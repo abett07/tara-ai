@@ -74,7 +74,7 @@ T.A.R.A defaults to the local scripted mock; no API key is required to explore t
 
 For live text generation, set `STILLROOM_API_KEY` in the launching process environment using a secure local method. In **Settings**, select the OpenAI-compatible provider and configure its API base URL and model ID. The base URL includes the version prefix, e.g. `https://api.openai.com/v1`.
 
-Live requests send only the active conversation and its owning bot’s instructions to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. See [environment configuration](.env.example).
+Live requests send only the active conversation and its owning bot’s instructions to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. The API key is bound to the canonical endpoint derived from STILLROOM_API_BASE_URL (default: https://api.openai.com/v1). For a custom provider, set the matching base URL and key before launching. A Settings URL change cannot send the previous key to a different endpoint. System HTTP proxies are disabled for provider requests. See [environment configuration](.env.example).
 
 **ChatGPT subscription authorization is not available in the running app yet.** The documented official authorization flow is being developed separately from API-key billing. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
 
@@ -96,7 +96,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint  passed **50/50 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint  passed **57/57 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 

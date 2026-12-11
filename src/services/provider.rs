@@ -109,6 +109,12 @@ impl ProviderConfig {
             return Ok(Completion::Immediate(MockChat.reply(history)));
         }
         let endpoint = self.endpoint()?;
+        let bound_url = match std::env::var("STILLROOM_API_BASE_URL") {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err("Invalid STILLROOM_API_BASE_URL.".into()),
+        };
+        verify_key_destination(&endpoint, bound_url.as_deref())?;
         let key = std::env::var("STILLROOM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
@@ -122,6 +128,22 @@ impl ProviderConfig {
             Duration::from_secs(90),
         )?))
     }
+}
+
+// Credentials are bound to the entire canonical endpoint (scheme, host,
+// port and path), not merely to a mutable Settings value.
+fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<(), String> {
+    let approved = ProviderConfig {
+        live: true,
+        model: "binding".into(),
+        base_url: bound_base.unwrap_or("https://api.openai.com/v1").into(),
+    }
+    .endpoint()
+    .map_err(|_| "Invalid STILLROOM_API_BASE_URL.".to_owned())?;
+    if &approved != endpoint {
+        return Err("The API key is not bound to this provider. Set STILLROOM_API_BASE_URL to the approved base URL with its matching key and relaunch.".into());
+    }
+    Ok(())
 }
 
 fn spawn(
@@ -185,6 +207,7 @@ async fn stream_response(
     const LIMIT: usize = 512 * 1024;
     let client = Client::builder()
         .redirect(Policy::none())
+        .no_proxy()
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
         .build()
@@ -578,5 +601,36 @@ mod tests {
         ));
         drop(stream);
         worker.join().unwrap();
+    }
+    #[test]
+    fn key_binding_blocks_destination_changes_before_transport() {
+        fn endpoint(base: &str) -> Url {
+            ProviderConfig {
+                live: true,
+                model: "fixture".into(),
+                base_url: base.into(),
+            }
+            .endpoint()
+            .unwrap()
+        }
+        let official = endpoint("https://api.openai.com/v1");
+        assert!(verify_key_destination(&official, None).is_ok());
+        assert!(verify_key_destination(&endpoint("https://API.OPENAI.COM:443/v1/"), None).is_ok());
+        for base in [
+            "https://example.invalid/v1",
+            "https://api.openai.com:444/v1",
+            "https://api.openai.com/other",
+            "http://127.0.0.1:1234/v1",
+        ] {
+            assert!(verify_key_destination(&endpoint(base), None).is_err());
+        }
+        let loopback = endpoint("http://127.0.0.1:1234/v1");
+        assert!(verify_key_destination(&loopback, Some("http://127.0.0.1:1234/v1/")).is_ok());
+        assert!(verify_key_destination(&loopback, Some("http://127.0.0.1:1235/v1")).is_err());
+        assert!(verify_key_destination(&official, Some("")).is_err());
+        assert!(
+            verify_key_destination(&official, Some("https://user:secret@api.openai.com/v1"))
+                .is_err()
+        );
     }
 }

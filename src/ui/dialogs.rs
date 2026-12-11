@@ -254,7 +254,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .placeholder("Model name supplied by your provider")
                     .on_edit(|state: &mut State| &mut state.settings.model)
                     .build(kit).key("provider-model"))
-                .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch.")
+                .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch. Custom endpoints require a matching STILLROOM_API_BASE_URL.")
                     .font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
             if let Some(error) = &state.settings_error {
                 fields = fields.child(

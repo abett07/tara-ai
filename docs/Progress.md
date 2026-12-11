@@ -68,3 +68,10 @@ Reintroduced each of the two previously missed faults separately in a disposable
 
 ## Independent provider verification
 Integrated the Dot’s independently tested provider finish-reason fix (source commit 992a534), based on 1cd33f7. See [[Independent Verification]] for six findings and native test evidence. The newer OAuth callback milestone is retained.
+
+## Independent QA integration and provider/durability hardening
+- Integrated the Dot's source commit 992a534 as 7436cf8 on fix/provider-and-durability, preserving the newer OAuth work. Full independent evidence in [[Independent Verification]]; only its pinned baseline had the native Retry/restart verification.
+- TARA-QA-001: API-key destination guard binds to the full canonical endpoint derived from STILLROOM_API_BASE_URL (default official OpenAI base); changes to scheme/host/port/path cannot reuse the key at a different endpoint. Custom and loopback providers require a matching explicit environment binding. No proxy or redirects. Resolver tests cover default, custom, changed origin/path/port and invalid bindings. No real credentials used.
+- TARA-QA-002: retain dirty state after SQLite contention, schedule a 750ms retry wake without new user input, and clear the warning only when the save succeeds. Revision conflicts block automatic writes and preserve unsaved data in memory with a warning; other non-busy failures also block automatic writes. Verified actual delayed wake, retry, reopen and exact transcript; tested stale concurrent writer cannot overwrite newer persisted state. A new full native-window reproduction has not been run.
+- TARA-QA-003: incorporated the independently verified incomplete-reply fix, reran loopback regression tests.
+- Fixed both reported strict Clippy warnings. Final locked offline Nextest 57/57 passed; strict all-target Clippy with -D warnings, formatting, Rune pins and diff checks passed. Remaining findings QA-004 through QA-006 open, and live OAuth still inactive. No push or merge to main.

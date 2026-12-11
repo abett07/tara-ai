@@ -65,7 +65,7 @@ fn random_value() -> Result<Zeroizing<String>, CallbackError> {
     SystemRandom::new()
         .fill(&mut *bytes)
         .map_err(|_| CallbackError::EntropyUnavailable)?;
-    Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(&*bytes)))
+    Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(bytes.as_slice())))
 }
 
 fn pkce_challenge(verifier: &str) -> String {

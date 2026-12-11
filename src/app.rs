@@ -1,4 +1,7 @@
-use std::sync::mpsc::TryRecvError;
+use std::{
+    sync::mpsc::TryRecvError,
+    time::{Duration, Instant},
+};
 
 use rune::{Key, KeyEvent, TextEdit, Tx, Waker};
 
@@ -7,7 +10,7 @@ use crate::{
         Message, MockChat, Role, STARTERS,
         provider::{Completion, Event, ProviderConfig, Stream},
     },
-    storage::{Store, local_path},
+    storage::{SaveError, Store, local_path},
     theme::Appearance,
     workspace::{Item, Section},
 };
@@ -142,6 +145,8 @@ pub struct State {
     next_id: i64,
     store: Option<Store>,
     dirty: bool,
+    storage_retry_at: Option<Instant>,
+    storage_blocked: bool,
     detached_edit: TextEdit,
 }
 
@@ -200,6 +205,8 @@ impl Default for State {
             next_id: 1,
             store: None,
             dirty: false,
+            storage_retry_at: None,
+            storage_blocked: false,
             detached_edit: TextEdit::default(),
         };
         for (title, prompt) in STARTERS.into_iter().rev() {
@@ -437,35 +444,63 @@ impl State {
     }
 
     pub fn checkpoint(&mut self) -> bool {
-        if !std::mem::take(&mut self.dirty) {
+        if !self.dirty
+            || self.storage_blocked
+            || self.storage_retry_at.is_some_and(|at| Instant::now() < at)
+        {
             return false;
         }
+        self.storage_retry_at = None;
         let id = self.current().id;
         self.sync_bot_profile();
-        if let Some(store) = &mut self.store {
-            let error = store
-                .save(
-                    &self.conversations,
-                    id,
-                    self.appearance,
-                    &self.provider,
-                    &self.workspace_items,
-                    &self.bots,
-                    &self.feed_prompt.text,
-                    &self.feed_liked,
-                    self.feed_generation,
-                )
-                .err()
-                .map(|_| {
-                    "Changes could not be saved. A second window may have changed the workspace."
-                        .to_owned()
-                });
-            if error != self.storage_error {
-                self.storage_error = error;
-                return true;
+        let Some(store) = &mut self.store else {
+            self.dirty = false;
+            return false;
+        };
+        let result = store.save(
+            &self.conversations,
+            id,
+            self.appearance,
+            &self.provider,
+            &self.workspace_items,
+            &self.bots,
+            &self.feed_prompt.text,
+            &self.feed_liked,
+            self.feed_generation,
+        );
+        let error = match result {
+            Ok(()) => {
+                self.dirty = false;
+                None
             }
+            Err(SaveError::Busy) => {
+                // Retain the entire unsaved snapshot in memory. A delayed wake
+                // retries without requiring an unrelated user interaction.
+                let delay = Duration::from_millis(750);
+                self.storage_retry_at = Some(Instant::now() + delay);
+                if let Some(wake) = self.wake.clone() {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        wake();
+                    });
+                }
+                Some("Local storage is busy. Changes are unsaved; retrying automatically.".into())
+            }
+            Err(SaveError::Conflict) => {
+                self.storage_blocked = true;
+                Some("Another window saved a newer workspace. Changes remain unsaved in this window; copy them before reopening.".into())
+            }
+            Err(SaveError::Other) => {
+                self.storage_blocked = true;
+                Some("Changes could not be saved. They remain in this window; copy unsaved work before reopening.".into())
+            }
+        };
+        if error != self.storage_error {
+            self.storage_error = error;
+            true
+        } else {
+            false
         }
-        false
     }
 
     pub fn current(&self) -> &Conversation {
@@ -1028,9 +1063,10 @@ impl State {
             Dialog::TemplateReview(_) | Dialog::MarketplaceDivisions
         ) {
             self.dialog = Dialog::Marketplace;
-        } else if self.dialog == Dialog::Marketplace {
-            self.dialog = Dialog::Bots;
-        } else if matches!(self.dialog, Dialog::CreateBot | Dialog::BotDetails) {
+        } else if matches!(
+            self.dialog,
+            Dialog::Marketplace | Dialog::CreateBot | Dialog::BotDetails
+        ) {
             self.dialog = Dialog::Bots;
         } else if self.dialog == Dialog::BotComputer {
             self.dialog = if self.computer_from_details {
@@ -1290,5 +1326,71 @@ mod provider_context_tests {
         s.choose_bot(specialist_id);
         s.bots.retain(|b| b.id != specialist_id);
         assert!(s.provider_context().is_err());
+    }
+    #[test]
+    fn busy_database_retries_without_new_edits_and_persists_once() {
+        let path = std::env::temp_dir().join(format!("tara-busy-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        state.new_conversation();
+        let chat = state.current().id;
+        state.checkpoint();
+        let lock = rusqlite::Connection::open(&path).unwrap();
+        let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+        state.setup(std::sync::Arc::new(move || {
+            let _ = wake_tx.send(());
+        }));
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(state.send("temporary lock fixture"));
+        assert!(state.checkpoint());
+        assert!(state.dirty);
+        assert!(state.storage_error.as_deref().unwrap().contains("busy"));
+        lock.execute_batch("ROLLBACK").unwrap();
+        wake_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("automatic save retry must wake the app");
+        assert!(state.checkpoint());
+        assert!(!state.dirty);
+        assert!(state.storage_error.is_none());
+        drop(state);
+        let reopened = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(reopened.current().id, chat);
+        assert_eq!(reopened.current().messages.len(), 2);
+        assert_eq!(
+            reopened.current().messages[0].body,
+            "temporary lock fixture"
+        );
+        drop(reopened);
+        drop(lock);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn newer_revision_is_never_overwritten_by_automatic_retry() {
+        let path =
+            std::env::temp_dir().join(format!("tara-conflict-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut first = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut stale = State::from_store(Store::open(&path).unwrap()).unwrap();
+        first.new_conversation();
+        first.send("newer saved turn");
+        first.checkpoint();
+        stale.new_conversation();
+        stale.send("stale unsaved turn");
+        assert!(stale.checkpoint());
+        assert!(stale.dirty && stale.storage_blocked);
+        assert!(
+            stale
+                .storage_error
+                .as_deref()
+                .unwrap()
+                .contains("newer workspace")
+        );
+        assert!(!stale.checkpoint());
+        drop(stale);
+        drop(first);
+        let reopened = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(reopened.current().messages[0].body, "newer saved turn");
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
     }
 }

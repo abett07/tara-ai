@@ -14,6 +14,25 @@ use crate::{
 
 pub struct Store(Connection, Option<i64>);
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveError {
+    Busy,
+    Conflict,
+    Other,
+}
+impl From<rusqlite::Error> for SaveError {
+    fn from(error: rusqlite::Error) -> Self {
+        if matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        ) {
+            Self::Busy
+        } else {
+            Self::Other
+        }
+    }
+}
+
 pub struct Saved {
     pub chats: Vec<Conversation>,
     pub active: i64,
@@ -270,7 +289,7 @@ impl Store {
         feed_prompt: &str,
         feed_liked: &[usize],
         feed_generation: u32,
-    ) -> rusqlite::Result<()> {
+    ) -> Result<(), SaveError> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -280,7 +299,7 @@ impl Store {
             })
             .optional()?;
         if revision != self.1 {
-            return Err(rusqlite::Error::InvalidQuery);
+            return Err(SaveError::Conflict);
         }
         let next_revision = revision.map_or(0, |revision| revision + 1);
         tx.execute("DELETE FROM chats", [])?;
