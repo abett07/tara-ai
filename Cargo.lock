@@ -2056,14 +2056,17 @@ dependencies = [
 name = "muse-inspired"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "directories",
  "image",
  "reqwest",
+ "ring",
  "rune",
  "rune-kit",
  "rusqlite",
  "serde_json",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

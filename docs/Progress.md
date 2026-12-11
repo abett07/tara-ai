@@ -55,3 +55,8 @@ Rewrote the GitHub README with T.A.R.A branding, implemented vs planned capabili
 
 ### Targeted mutation follow-up
 Reintroduced each of the two previously missed faults separately in a disposable detached Git worktree at e3840b0: omission of the temporary-storage warning, and omission of the mock-mode model validation override. Both new regression tests failed as expected (2/2 detected). Restored the source after each injection and removed the worktree. This targeted reproduction is not a fresh full cargo-mutants run or a new coverage measurement. GitHub main remains unchanged.
+
+## OAuth authentication foundation and independent review
+- Feature branch feat/chatgpt-auth-foundation; main and origin/main remain e0ae41b. Implemented cryptographically random state/nonce/PKCE, S256 challenge, loopback bind, stable per-attempt host binding, five-minute deadline, nonterminal invalid callback handling and terminal replay rejection. No actual sign-in or credential exchange performed.
+- Codex CLI 0.177.1, GPT-6.1-Sol medium, read-only: completed scoped review; addressed three findings (invalid callback consumes attempt, missing deadline, host rebinding/raw helper visibility). The token transport and verified identity boundary remain open by design. Dot delegation remains unavailable in this chat's tool set; user can request a separate Dot review through their account if available.
+- Verified 46/46 Nextest library tests, locked offline all-target compilation, fmt and diff checks. PKCE RFC test vector, exact redirect/code-exchange fields, fresh attempts, recovery, denial, expiry and replay tested. No full updated coverage, native-window run or live-provider authentication claimed.
