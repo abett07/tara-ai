@@ -40,3 +40,11 @@ Keep a test alongside each bug fix. Never assert 100% functional coverage from a
 - Explicit disconnected-service setup dialogs replace generic feedback for voice/call/invite. Real integrations remain out of scope.
 - Feed prompt/likes/generation persist (schema v8); duplicate spaces are rejected; bot editor saves name/instructions; computer viewer returns to its origin. Failed/stopped stream text is not committed as a completed assistant message, allowing retry without a duplicate user message.
 - Local Git checkpoint precedes the QA changes; the QA branch is separate from master. The Git repository has no configured remote. No changes were pushed.
+
+## Advanced QA tools (2026-12-11)
+Installed checksum-verified upstream Linux release binaries into ~/.cargo/bin: cargo-nextest 0.9.152, cargo-llvm-cov 0.9.4, cargo-mutants 27.1.0. Installed Rust llvm-tools-preview. Release metadata and logs are under target/qa-tools (ignored by Git).
+- Nextest: 26/26 pass, 6.43 s test execution.
+- Live Rune Inspector: 11/11 navigation transitions pass on an isolated workspace; snapshots saved. Run scripts/qa-live.py --socket PATH only against a dedicated test instance; it changes the current screen. The script retries revision races but asserts each destination.
+- scripts/qa-advanced.sh runs Nextest, instrumented LLVM coverage, and HTML report generation. Initial instrumented build is expensive. No coverage percentage established at time of writing.
+- Mutation testing: five candidates selected in a disposable detached worktree; baseline passed. No final mutation score established at time of writing. See target/qa-tools/mutation.log and mutation/mutants.out.
+- WayDriver/Dogtail: system dependency/download confirmation pending; the GNOME accessibility setting is off and a read-only AT-SPI probe did not identify Stillroom by name. No OS-level UI test with these tools claimed.
