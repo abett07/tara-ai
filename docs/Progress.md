@@ -44,3 +44,6 @@ User explicitly rejected a separate Job Buddy UI. Keep existing chat, bots, appr
 User selected **T.A.R.A — Task Automation & Reasoning Assistant**, replacing the Stillroom working name. Updated the app window title, default companion name for new workspaces, assistant accessibility label, future OAuth registration hint, and current documentation. Existing SQLite path, environment variable names, package/binary name and user-saved profile identities are preserved. Public trademark clearance and release review remain open. No GitHub push performed.
 
 Branding verification: 38/38 Nextest library tests passed.
+
+## Private repository preparation
+Rewrote the GitHub README with T.A.R.A branding, implemented vs planned capabilities, setup, provider security, test evidence, architecture, Obsidian links and attribution. Verified local README links. Reviewed tracked and historical filenames: no database, private screenshot, capture, archive, generated export or Obsidian settings paths were found; only the example environment file is tracked. Checksum-verified Gitleaks v8.30.1 scanned the ten preceding commits and reported no recognized secrets. This does not guarantee the absence of sensitive data or constitute licensing/trademark clearance. The project-wide distribution license remains undecided; private repository preparation only. No remote or push configured.

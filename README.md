@@ -1,104 +1,142 @@
-# T.A.R.A — Task Automation & Reasoning Assistant
+# T.A.R.A
 
-T.A.R.A is a reusable native Rust chat shell built with Rune and Rune Kit. It ships with
-sample conversations, a keyboard-submittable composer, and system, light, and dark appearance.
-It defaults to light appearance and offline mock mode. The desktop app saves conversations, drafts, message reactions, local workspace items, appearance,
-and provider configuration in a SQLite database in the OS local application data directory.
-Use `STILLROOM_DB_PATH` for a separate workspace or `--demo` for an in-memory session.
+**Task Automation & Reasoning Assistant**
 
-## Develop
+*A native AI companion with a unified interface and modular capabilities.*
 
-```sh
-rune dev
+T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune and Rune Kit. It aims to make conversation, personal assistance, specialist agents and task automation part of one cohesive application. Reference products inform useful capabilities when needed; T.A.R.A does not aim to reproduce their individual interfaces.
+
+> **Development preview:** The native frontend and local workflows are functional. Several agent capabilities and provider integrations are still in development. This repository is not a production-ready release.
+
+## Current capabilities
+
+| Capability | Status |
+|---|---|
+| Native chat, drafts, conversation search, rename and delete | Implemented locally |
+| Light, dark and system appearance; responsive layout | Implemented locally |
+| Message replies, reactions, collections, local tasks and text attachments | Implemented locally |
+| Bot profiles, avatar customization and independent chat histories | Implemented locally |
+| Specialist marketplace: 268 templates across 18 divisions | Offline discovery, review and import implemented |
+| Feed, ideas, goals and Spaces | Local workflows and sample content; live integrations incomplete |
+| SQLite persistence | Implemented for supported local state |
+| OpenAI-compatible provider | API-key streaming, error handling and cancellation implemented |
+| Job application capability | Tested in-memory application lifecycle; resume parsing, discovery and submission not connected |
+| Sign in with ChatGPT | Protocol foundation only; live OAuth and subscription inference not connected |
+| Agent coordination, long-term memory, browser/computer execution, tools and scheduled automation | Planned or incomplete |
+
+Imported specialist instructions are stored locally and editable. They are not yet passed to the live provider or given tool access automatically. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["Native Rune interface"] --> State["Application state and commands"]
+    State --> Storage["Local SQLite"]
+    State --> Provider["Mock or OpenAI-compatible provider"]
+    State --> Catalog["Offline specialist catalog"]
+    State -. planned .-> Coordinator["Shared agent coordinator"]
+    Coordinator -. planned .-> Capabilities["Capability services"]
+    Capabilities -. planned .-> Tools["Memory, computer, browser and connectors"]
+    Capabilities -. planned .-> Jobs["Job discovery and application workflows"]
+    Capabilities -. planned .-> Runs["Durable runs and approvals"]
 ```
 
-Use Command/Ctrl+N to create a chat. The conversation pane supports search, rename, and confirmed deletion. Global search (Ctrl/Cmd+F) matches titles and messages. Main chat and the local channel open independent chats. Ideas, notes, tasks and collections are persistent local workspaces. Message menus support copying, quoting, saving and creating tasks. The composer + opens the native file chooser to add UTF-8 text (up to 64 KiB) to the draft; it does not send automatically. The activity pane shows synthetic workspace events. External channels, voice, calls and invitations are not connected.
+Solid connections describe current implementation; dotted connections represent the intended platform. External capabilities will use existing chat, contextual native UI, approvals, activity, Spaces and computer controls where appropriate. No separate app-like dashboard is required unless a demonstrated use case demands it.
 
-## Connect an AI provider
+## Getting started
 
-Set `STILLROOM_API_KEY` in the launching process environment. Open **Settings**, select
-**OpenAI-compatible**, and save the provider's API base URL and model ID. The base URL
-includes the version prefix, for example `https://api.openai.com/v1`. Live requests send
-the active conversation to that endpoint. T.A.R.A streams the reply and surfaces connection,
-HTTP, and timeout errors in the chat. **Stop** cancels the request. The timeout is 90 seconds.
-
-Use HTTPS for remote endpoints. Loopback HTTP is available for local providers and tests.
-The client follows no redirects. The API key is not stored in SQLite. See
-[`.env.example`](.env.example) for supported variables. T.A.R.A does not load dotenv
-files automatically.
-
-## Verify
+The current development target is Linux desktop. Other operating systems have not been release-validated. Install Rust stable (edition 2024 support), Git, and the native graphics/build dependencies appropriate to your distribution. Rune and Rune Kit are pinned Git dependencies; the first Cargo build needs network access. See [Rune](https://github.com/anomalyco/rune) for its platform setup and CLI.
 
 ```sh
-rune doctor
-rune check
+cargo build --locked
+cargo run --locked -- --demo
+```
+
+The demo uses synthetic conversations and in-memory state. For normal local persistence, run:
+
+```sh
+cargo run --locked
+```
+
+Use a separate SQLite workspace with the existing compatibility variable:
+
+```sh
+STILLROOM_DB_PATH="$PWD/target/tara-dev.sqlite3" cargo run --locked
+```
+
+With the compatible Rune CLI installed, run `rune dev` for native development. Use Ctrl/Cmd+N to create a chat and Ctrl/Cmd+F to search. Open Bots → Discover specialist agents to browse and import templates.
+
+The Cargo package/binary and compatibility variables retain their original internal names to avoid breaking existing installs. Existing saved profile names are not overwritten.
+
+## AI provider configuration
+
+T.A.R.A defaults to the local scripted mock; no API key is required to explore the interface.
+
+For live text generation, set `STILLROOM_API_KEY` in the launching process environment using a secure local method. In **Settings**, select the OpenAI-compatible provider and configure its API base URL and model ID. The base URL includes the version prefix, e.g. `https://api.openai.com/v1`.
+
+Live requests send the active conversation to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. See [environment configuration](.env.example).
+
+**ChatGPT subscription authorization is not available in the running app yet.** The documented official authorization flow is being developed separately from API-key billing. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
+
+## Development and testing
+
+```sh
 cargo fmt --check
 cargo check --locked --all-targets
 cargo test --locked
+cargo clippy --locked --all-targets
+```
+
+With the matching Rune CLI:
+
+```sh
+rune doctor
 rune check --pins-only
 ```
 
-The provider tests use only local loopback endpoints. They cover SSE streaming, cancellation,
-HTTP errors, and timeout reporting.
+Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. The QA scripts and methodology are described in [QA.md](QA.md).
 
-## Export a standalone starter
+The latest verified application-development checkpoint before this README update passed **38/38 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
-```sh
-cargo run --locked --example theme_gallery
-scripts/export-starter.sh target/stillroom-starter
-scripts/smoke-starter.sh target/stillroom-starter-smoke
-```
-
-Both export commands require a new destination. The export includes the pinned manifest and
-lockfile, Rust modules, theme gallery, sample environment configuration, and a standalone
-README. It uses an explicit file list.
-
-## Headless captures
+For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 
 ```sh
-mkdir -p references/stillroom
-for width in 1440 1024 390; do
-    cargo run --locked -- --snap "references/stillroom/chat-${width}.png" \
-        --tree "references/stillroom/chat-${width}.json" --theme light --size "${width}x900" --scale 1
-done
+mkdir -p target/inspect target/captures
+cargo run --locked -- --scene marketplace --theme dark --size 1024x900 --scale 1 --snap target/captures/marketplace.png
+cargo run --locked -- --demo --inspect-socket "$PWD/target/inspect/tara.sock"
 ```
 
-## Live inspection
-
-From the project directory, launch the debug app with a local socket dedicated to T.A.R.A.
-
-```sh
-mkdir -p target/inspect
-cargo run --locked -- --inspect-socket "$PWD/target/inspect/stillroom.sock"
-```
-
-Connect from a second terminal in the project directory.
-
-```sh
-rune inspect hello --socket "$PWD/target/inspect/stillroom.sock"
-rune inspect tree --socket "$PWD/target/inspect/stillroom.sock"
-```
-
-On a machine without a display, add `--realtime --duration 120` to the app arguments.
-The pinned CLI also exposes a stdio MCP bridge through `rune inspect mcp --socket PATH`.
+From a second terminal, `rune inspect tree --socket "$PWD/target/inspect/tara.sock"` inspects the running native UI. Screenshots, trees, database files, and local reports should remain untracked.
 
 ## Project structure
 
-- `src/app.rs` owns conversation state, drafts, and submissions.
-- `src/services.rs` contains the local mock and its fixtures. `src/services/provider.rs`
-  implements the HTTP stream and its background worker.
-- `src/storage.rs` owns schema migrations and transactional checkpoints.
-- `src/theme.rs` defines appearance, semantic Rune Kit tokens, and compact and regular shell dimensions.
-- `src/widgets.rs` exposes state-independent native widgets. `src/view.rs` and `src/ui/`
-  assemble the application shell.
-- `src/workspace.rs` defines the local workspace data model. See [DESIGN.md](DESIGN.md) and [feature inventory](references/feature-matrix.md).
+| Path | Responsibility |
+|---|---|
+| `src/app.rs` | Application state and commands |
+| `src/ui/`, `src/view.rs`, `src/theme.rs`, `src/widgets.rs` | Native UI and theme |
+| `src/storage.rs` | SQLite migrations and persistence |
+| `src/services/` | Provider integrations and protocol contracts |
+| `src/catalog.rs`, `assets/agency/` | Offline specialist templates and catalog |
+| `src/jobs.rs` | Guarded job application lifecycle |
+| `docs/` | Git-backed Obsidian knowledge vault |
+| `scripts/` | Verification, catalog generation and starter export |
 
-The Muse URL and evidence location are in [REFERENCE.md](REFERENCE.md). See the
-[visual comparison](references/muse-layout.md) for measurements and remaining differences.
+The project uses pinned Rune revision `a62f7a4f63b86546a8995bb592b8581bbe18a95e`. Update the Rune, Rune Kit and patched Git dependencies together; verify the pins before committing.
 
-## Rune pin
+## Roadmap and knowledge base
 
-Pinned to Rune `dev` revision `a62f7a4f63b8`. Update `rune`, `rune-kit`, and every
-`[patch.crates-io]` entry together, then run `rune check --pins-only`.
+- [Master specification](docs/Master%20Spec.md)
+- [Source requirements](docs/Requirements.md) and [job capability parity register](docs/JOB_BUDDY_PARITY.md)
+- [Agent platform architecture](docs/AGENT_PLATFORM.md)
+- [Progress and verification evidence](docs/Progress.md)
+- [Development process](docs/Development%20Process.md)
 
-**Branding compatibility:** T.A.R.A is the new display name. The existing Cargo package, storage directory, environment variables, and saved profile names are unchanged to avoid breaking installations or losing data.
+Open `docs/` as an Obsidian vault to browse these linked notes. The Git history tracks changes to requirements, code and verification evidence.
+
+## Privacy, provenance and distribution
+
+T.A.R.A is independently implemented and is not affiliated with or endorsed by any reference product or AI provider. Its visual design is still evolving. Private reference captures, personal workspace data, credentials and generated artifacts must not be committed or distributed.
+
+The bundled [Agency Agents](https://github.com/msitarzewski/agency-agents) templates are sourced from revision `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1`; their upstream [MIT notice](assets/agency/LICENSE) is included. That notice applies to the upstream template content, not automatically to the entire T.A.R.A project. Other dependencies retain their respective licenses.
+
+**Repository status:** private development. A project-wide distribution license has not been selected. Public release requires a separate review of third-party licensing, trademark/branding, visual design and private reference documentation.
