@@ -45,7 +45,6 @@ pub fn run() {
             ("bot-computer", |s: &mut State| {
                 s.dialog = app::Dialog::BotComputer
             }),
-            ("shortcuts", |s: &mut State| s.open_shortcuts()),
             ("avatar-menu", |s: &mut State| s.open_profile()),
             ("avatar-studio", |s: &mut State| s.open_avatar_studio()),
             ("settings", |s: &mut State| s.open_settings()),
@@ -59,6 +58,29 @@ pub fn run() {
             ("inbox", |s: &mut State| {
                 s.mobile_pane = app::MobilePane::Activity;
                 s.activity_tab = 3;
+            }),
+            ("search", |s: &mut State| {
+                s.open_section(workspace::Section::Search)
+            }),
+            ("create-bot", |s: &mut State| s.start_bot()),
+            ("routine", |s: &mut State| s.start_bot_routine()),
+            ("app-menu", |s: &mut State| s.dialog = app::Dialog::AppMenu),
+            ("notes", |s: &mut State| {
+                s.open_section(workspace::Section::Notes)
+            }),
+            ("collections", |s: &mut State| {
+                s.open_section(workspace::Section::Collections)
+            }),
+            ("tasks", |s: &mut State| {
+                s.open_section(workspace::Section::Tasks)
+            }),
+            ("approvals", |s: &mut State| {
+                s.activity_tab = 1;
+                s.mobile_pane = app::MobilePane::Activity;
+            }),
+            ("identity", |s: &mut State| {
+                s.activity_tab = 2;
+                s.mobile_pane = app::MobilePane::Activity;
             }),
             ("history", |s: &mut State| {
                 s.mobile_pane = app::MobilePane::History;

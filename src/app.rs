@@ -33,6 +33,8 @@ pub enum Dialog {
     AvatarMenu,
     EditProfile,
     VoicePreview,
+    CallPreview,
+    InvitePreview,
     EmailPreview,
     GoalCategory,
     FeedPrompt,
@@ -46,6 +48,7 @@ pub enum Dialog {
     BotDetails,
     BotComputer,
     BotRoutine,
+    EditBot,
 }
 
 #[derive(Default)]
@@ -103,7 +106,9 @@ pub struct State {
     pub bot_instructions: TextEdit,
     pub bot_routine: TextEdit,
     pub bot_library: bool,
+    pub computer_from_details: bool,
     pub bot_suggestions: bool,
+    pub return_to_bot: bool,
     pub profile_draft: TextEdit,
     pub avatar_studio: crate::profile::AvatarStudio,
     pub feed_prompt: TextEdit,
@@ -158,7 +163,9 @@ impl Default for State {
             bot_instructions: TextEdit::default(),
             bot_routine: TextEdit::default(),
             bot_library: false,
+            computer_from_details: false,
             bot_suggestions: true,
+            return_to_bot: false,
             profile_draft: TextEdit::default(),
             avatar_studio: crate::profile::AvatarStudio::default(),
             feed_prompt: TextEdit::new(
@@ -320,6 +327,9 @@ impl State {
         if let Some(saved) = saved {
             state.provider = saved.provider;
             state.workspace_items = saved.items;
+            state.feed_prompt.replace_text(saved.feed_prompt);
+            state.feed_liked = saved.feed_liked;
+            state.feed_generation = saved.feed_generation;
             state.bots = saved.bots;
             let mut primary =
                 crate::profile::Bot::new(0, saved.profile.name.clone(), String::new());
@@ -428,6 +438,9 @@ impl State {
                     &self.provider,
                     &self.workspace_items,
                     &self.bots,
+                    &self.feed_prompt.text,
+                    &self.feed_liked,
+                    self.feed_generation,
                 )
                 .err()
                 .map(|_| {
@@ -594,10 +607,10 @@ impl State {
     }
     pub fn sync_bot_profile(&mut self) {
         let id = self.active_bot_id();
-        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id) {
-            if bot.profile.name != self.profile.name || bot.profile.bytes != self.profile.bytes {
-                bot.profile = self.profile.duplicate();
-            }
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id)
+            && (bot.profile.name != self.profile.name || bot.profile.bytes != self.profile.bytes)
+        {
+            bot.profile = self.profile.duplicate();
         }
     }
     pub fn load_active_bot_profile(&mut self) {
@@ -605,6 +618,40 @@ impl State {
         if let Some(bot) = self.bots.iter().find(|b| b.id == id) {
             self.profile = bot.profile.duplicate();
         }
+    }
+    pub fn open_computer(&mut self) {
+        self.computer_from_details = self.dialog == Dialog::BotDetails;
+        self.dialog = Dialog::BotComputer;
+    }
+    pub fn edit_bot(&mut self) {
+        self.bot_name.replace_text(self.profile.name.clone());
+        let id = self.active_bot_id();
+        let instructions = self
+            .bots
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.instructions.clone())
+            .unwrap_or_default();
+        self.bot_instructions.replace_text(instructions);
+        self.dialog = Dialog::EditBot;
+    }
+    pub fn save_bot_edit(&mut self) {
+        let name: String = self.bot_name.text.trim().chars().take(60).collect();
+        if name.is_empty() {
+            return;
+        }
+        self.profile.name = name;
+        let id = self.active_bot_id();
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id) {
+            bot.instructions = self.bot_instructions.text.trim().to_owned();
+        }
+        self.sync_bot_profile();
+        self.mark_dirty();
+        self.dialog = Dialog::BotDetails;
+    }
+    pub fn generate_feed_preview(&mut self) {
+        self.feed_generation = self.feed_generation.wrapping_add(1);
+        self.mark_dirty();
     }
     pub fn open_bots(&mut self) {
         self.sync_bot_profile();
@@ -698,6 +745,7 @@ impl State {
         self.dialog = Dialog::BotDetails;
     }
     pub fn open_profile(&mut self) {
+        self.return_to_bot = self.dialog == Dialog::BotDetails;
         self.section = None;
         self.show_activity = true;
         self.mobile_pane = MobilePane::Activity;
@@ -710,6 +758,7 @@ impl State {
     }
     pub fn save_feed_prompt(&mut self) {
         self.feed_prompt.replace_text(self.feed_draft.text.clone());
+        self.mark_dirty();
         self.close_dialog();
     }
     pub fn toggle_feed_like(&mut self, index: usize) {
@@ -718,6 +767,7 @@ impl State {
         } else {
             self.feed_liked.push(index);
         }
+        self.mark_dirty();
     }
     pub fn discuss_topic(&mut self, topic: &str) {
         self.new_conversation();
@@ -727,14 +777,23 @@ impl State {
         self.mark_dirty();
     }
     pub fn begin_space(&mut self) {
+        self.settings_error = None;
         self.workspace_input.replace_text("");
         self.dialog = Dialog::CreateSpace;
     }
     pub fn finish_space(&mut self) {
         let name = self.workspace_input.text.trim().to_owned();
-        if name.is_empty() {
+        if name.is_empty()
+            || ["Garden planning notes", "A weekend project brief"].contains(&name.as_str())
+            || self
+                .workspace_items
+                .iter()
+                .any(|i| i.section == Section::Spaces && i.body.eq_ignore_ascii_case(&name))
+        {
+            self.settings_error = Some("Choose a new, unique space name.".into());
             return;
         }
+        self.settings_error = None;
         self.save_workspace_item(Section::Spaces, name);
         self.workspace_input.replace_text("");
         self.close_dialog();
@@ -774,13 +833,20 @@ impl State {
     pub fn open_section(&mut self, section: Section) {
         if section == Section::Spaces && self.section != Some(Section::Artifact) {
             self.search.replace_text("");
+            self.space_select = false;
+            self.selected_spaces.clear();
+            self.space_filter = 0;
         }
         self.section = Some(section);
+        self.history_menu = false;
         self.workspace_input.replace_text("");
         self.mobile_pane = MobilePane::Chat;
     }
 
     pub fn show_chat(&mut self) {
+        if self.section == Some(Section::Search) {
+            self.search.replace_text("");
+        }
         self.section = None;
         self.mobile_pane = MobilePane::Chat;
     }
@@ -903,9 +969,28 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        if self.return_to_bot
+            && matches!(
+                self.dialog,
+                Dialog::AvatarMenu
+                    | Dialog::AvatarStudio
+                    | Dialog::EditProfile
+                    | Dialog::VoicePreview
+            )
+        {
+            self.return_to_bot = false;
+            self.dialog = Dialog::BotDetails;
+            return;
+        }
         if matches!(self.dialog, Dialog::CreateBot | Dialog::BotDetails) {
             self.dialog = Dialog::Bots;
-        } else if matches!(self.dialog, Dialog::BotComputer | Dialog::BotRoutine) {
+        } else if self.dialog == Dialog::BotComputer {
+            self.dialog = if self.computer_from_details {
+                Dialog::BotDetails
+            } else {
+                Dialog::None
+            };
+        } else if matches!(self.dialog, Dialog::BotRoutine | Dialog::EditBot) {
             self.dialog = Dialog::BotDetails;
         } else if self.dialog == Dialog::Shortcuts && self.shortcuts_from_settings {
             self.shortcuts_from_settings = false;
@@ -981,6 +1066,12 @@ impl State {
 
     pub fn busy(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn busy_current(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|p| p.chat == self.current().id)
     }
 
     pub fn streaming_text(&self) -> Option<&str> {
@@ -1059,7 +1150,7 @@ impl State {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        if !pending.text.is_empty() {
+        if result.is_ok() && !pending.text.is_empty() {
             if let Some(chat) = self
                 .conversations
                 .iter_mut()

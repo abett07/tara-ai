@@ -148,18 +148,18 @@ fn styled_paragraph(body: &str, kit: &Kit) -> El {
         } else {
             None
         };
-        if let Some((mark, mono)) = marker {
-            if let Some(end) = rest[mark.len()..].find(mark) {
-                let start = plain.len();
-                plain.push_str(&rest[mark.len()..mark.len() + end]);
-                spans.push(if mono {
-                    Span::new(start, plain.len()).mono()
-                } else {
-                    Span::new(start, plain.len()).bold()
-                });
-                rest = &rest[mark.len() * 2 + end..];
-                continue;
-            }
+        if let Some((mark, mono)) = marker
+            && let Some(end) = rest[mark.len()..].find(mark)
+        {
+            let start = plain.len();
+            plain.push_str(&rest[mark.len()..mark.len() + end]);
+            spans.push(if mono {
+                Span::new(start, plain.len()).mono()
+            } else {
+                Span::new(start, plain.len()).bold()
+            });
+            rest = &rest[mark.len() * 2 + end..];
+            continue;
         }
         let ch = rest.chars().next().unwrap();
         plain.push(ch);

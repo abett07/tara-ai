@@ -114,7 +114,13 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let float_control = |glyph: &'static rune::Icon, label: &'static str| {
         let control = if layout.compact {
             icon_action(glyph, &format!("{label} — UI preview only"))
-                .on_press(State::ui_only)
+                .on_press(move |s: &mut State| {
+                    s.dialog = if label == "Call" {
+                        crate::app::Dialog::CallPreview
+                    } else {
+                        crate::app::Dialog::InvitePreview
+                    }
+                })
                 .build(kit)
                 .size(38.0, 38.0)
         } else {
@@ -128,12 +134,23 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 })
                 .variant(ButtonVariant::Ghost)
                 .help("UI preview only")
-                .on_press(State::ui_only)
+                .on_press(move |s: &mut State| {
+                    s.dialog = if label == "Call" {
+                        crate::app::Dialog::CallPreview
+                    } else {
+                        crate::app::Dialog::InvitePreview
+                    }
+                })
                 .build(kit)
                 .h(38.0)
                 .px(14.0)
         };
         control
+            .key(if label == "Call" {
+                "call-control"
+            } else {
+                "invite-control"
+            })
             .radius(20.0)
             .fill(crate::theme::ChatSurfaces::new(kit).composer)
             .shadow(3.0, 18.0, kit.c.border_base)
@@ -246,6 +263,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             icon_action(&widgets::MENU, "Open history")
                 .on_press(|s: &mut State| s.mobile_pane = MobilePane::History)
                 .build(kit)
+                .key("open-history")
                 .size(38.0, 38.0)
                 .radius(19.0)
                 .fill(kit.c.bg_base)

@@ -56,24 +56,6 @@ pub fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
         .to_rgba8()
         .into_raw())
 }
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn avatar_import_is_cropped_and_can_be_reset() {
-        let path =
-            std::env::temp_dir().join(format!("stillroom-avatar-{}.png", std::process::id()));
-        image::RgbaImage::from_pixel(300, 180, image::Rgba([40, 130, 210, 255]))
-            .save(&path)
-            .unwrap();
-        let bytes = super::read_avatar(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
-        let mut profile = super::Profile::default();
-        profile.set_avatar(bytes);
-        assert_eq!(profile.pixels.as_ref().unwrap().size(), (256, 256));
-        profile.reset_avatar();
-        assert!(profile.pixels.is_none() && profile.bytes.is_empty());
-    }
-}
 
 pub const COLORS: [[u8; 3]; 8] = [
     [239, 235, 226],
@@ -241,5 +223,24 @@ impl Bot {
 impl Profile {
     pub fn duplicate(&self) -> Self {
         Self::from_parts(self.name.clone(), self.bytes.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn avatar_import_is_cropped_and_can_be_reset() {
+        let path =
+            std::env::temp_dir().join(format!("stillroom-avatar-{}.png", std::process::id()));
+        image::RgbaImage::from_pixel(300, 180, image::Rgba([40, 130, 210, 255]))
+            .save(&path)
+            .unwrap();
+        let bytes = super::read_avatar(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut profile = super::Profile::default();
+        profile.set_avatar(bytes);
+        assert_eq!(profile.pixels.as_ref().unwrap().size(), (256, 256));
+        profile.reset_avatar();
+        assert!(profile.pixels.is_none() && profile.bytes.is_empty());
     }
 }

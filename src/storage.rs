@@ -22,6 +22,9 @@ pub struct Saved {
     pub items: Vec<Item>,
     pub profile: crate::profile::Profile,
     pub bots: Vec<crate::profile::Bot>,
+    pub feed_prompt: String,
+    pub feed_liked: Vec<usize>,
+    pub feed_generation: u32,
 }
 
 pub fn local_path() -> Result<PathBuf, String> {
@@ -94,7 +97,7 @@ impl Store {
                 )?;
                 tx.commit()
             }
-            2 | 3 | 4 | 5 | 6 | 7 => Ok(()),
+            2..=8 => Ok(()),
             _ => Err(rusqlite::Error::InvalidQuery),
         }?;
         if version < 3 {
@@ -120,6 +123,11 @@ impl Store {
         if version < 7 {
             let tx = self.0.transaction()?;
             tx.execute_batch("ALTER TABLE chats ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0; CREATE TABLE bots (id INTEGER PRIMARY KEY, name TEXT NOT NULL, avatar BLOB NOT NULL, instructions TEXT NOT NULL, notifications INTEGER NOT NULL DEFAULT 0, routine TEXT NOT NULL DEFAULT ''); INSERT INTO bots(id,name,avatar,instructions) SELECT 0,name,avatar,'' FROM profile WHERE id=1; PRAGMA user_version=7;")?;
+            tx.commit()?;
+        }
+        if version < 8 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("CREATE TABLE feed_preferences(id INTEGER PRIMARY KEY CHECK(id=1), prompt TEXT NOT NULL, liked TEXT NOT NULL, generation INTEGER NOT NULL); PRAGMA user_version=8;")?;
             tx.commit()?;
         }
         Ok(())
@@ -231,7 +239,14 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let (feed_prompt,feed_liked,feed_generation)=self.0.query_row("SELECT prompt,liked,generation FROM feed_preferences WHERE id=1",[],|r| {
+            let raw:String=r.get(1)?;
+            Ok((r.get(0)?,serde_json::from_str::<Vec<usize>>(&raw).unwrap_or_default(),r.get(2)?))
+        }).optional()?.unwrap_or_else(||("Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.".into(),Vec::new(),0));
         Ok(Some(Saved {
+            feed_prompt,
+            feed_liked,
+            feed_generation,
             bots,
             profile,
             items,
@@ -242,6 +257,8 @@ impl Store {
         }))
     }
 
+    // All values are saved atomically in one transaction.
+    #[allow(clippy::too_many_arguments)]
     pub fn save(
         &mut self,
         chats: &[Conversation],
@@ -250,6 +267,9 @@ impl Store {
         provider: &ProviderConfig,
         items: &[Item],
         bots: &[crate::profile::Bot],
+        feed_prompt: &str,
+        feed_liked: &[usize],
+        feed_generation: u32,
     ) -> rusqlite::Result<()> {
         let tx = self
             .0
@@ -317,6 +337,7 @@ impl Store {
                 next_revision
             ],
         )?;
+        tx.execute("INSERT INTO feed_preferences(id,prompt,liked,generation) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,liked=excluded.liked,generation=excluded.generation",params![feed_prompt,serde_json::to_string(feed_liked).unwrap_or_else(|_|"[]".into()),feed_generation])?;
         tx.execute("DELETE FROM bots", [])?;
         for bot in bots {
             tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine) VALUES(?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine])?;
@@ -445,6 +466,27 @@ mod tests {
         s.choose_bot(0);
         assert_eq!(s.profile.name, "Primary");
         assert_eq!(s.current().bot_id, 0);
+        drop(s);
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn feed_preferences_persist() {
+        let path =
+            std::env::temp_dir().join(format!("stillroom-feed-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+            s.feed_draft.replace_text("A useful reading feed");
+            s.save_feed_prompt();
+            s.toggle_feed_like(2);
+            s.feed_generation = 3;
+            s.mark_dirty();
+            s.checkpoint();
+        }
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.feed_prompt.text, "A useful reading feed");
+        assert_eq!(s.feed_liked, vec![2]);
+        assert_eq!(s.feed_generation, 3);
         drop(s);
         let _ = std::fs::remove_file(path);
     }

@@ -16,7 +16,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
     match state.dialog {
         Dialog::None => return body,
         Dialog::Bots => return super::bots::directory(state, kit),
-        Dialog::CreateBot => return super::bots::create(state, kit),
+        Dialog::CreateBot | Dialog::EditBot => return super::bots::create(state, kit),
         Dialog::BotDetails => return super::bots::details(state, kit),
         Dialog::BotComputer => return super::bots::computer(state, kit),
         Dialog::BotRoutine => return super::bots::routine(state, kit),
@@ -43,6 +43,12 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .on_submit(|s: &mut State, _| s.finish_space())
                         .build(kit)
                         .key("space-name"),
+                )
+                .child(
+                    text(state.settings_error.as_deref().unwrap_or(""))
+                        .font(kit.ty.small)
+                        .color(kit.c.danger.fg)
+                        .wrap(),
                 )
                 .footer(
                     row().gap(8.0).justify_end().child(cancel()).child(
@@ -90,6 +96,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                             crate::widgets::icon_action(kit.glyph.close, "Close")
                                 .on_press(State::close_dialog)
                                 .build(kit)
+                                .key("profile-name-close")
                                 .size(30.0, 30.0),
                         ),
                 )
@@ -126,17 +133,27 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 8.0,
             ));
         }
-        Dialog::VoicePreview | Dialog::EmailPreview => {
-            let (title, message) = if state.dialog == Dialog::VoicePreview {
-                (
-                    "Change voice",
-                    "Voice previews and selection will be available when a voice provider is connected.",
-                )
-            } else {
-                (
+        Dialog::VoicePreview
+        | Dialog::EmailPreview
+        | Dialog::CallPreview
+        | Dialog::InvitePreview => {
+            let (title, message) = match state.dialog {
+                Dialog::VoicePreview => (
+                    "Voice",
+                    "Voice recording and selection require a connected audio provider.",
+                ),
+                Dialog::CallPreview => (
+                    "Call companion",
+                    "Calls require a connected voice service. No call has been placed.",
+                ),
+                Dialog::InvitePreview => (
+                    "Invite",
+                    "Invitations require a connected account service. Nothing has been sent.",
+                ),
+                _ => (
                     "Create an email",
                     "Your companion does not have an email address yet. Connect an email service to enable inbox functionality.",
-                )
+                ),
             };
             KitDialog::new("integration-preview", title)
                 .open(true)
@@ -514,7 +531,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .justify_start(),
         )
         .child(
-            Button::new(&format!("Appearance · {}", state.appearance.label()))
+            Button::new(format!("Appearance · {}", state.appearance.label()))
                 .variant(ButtonVariant::Ghost)
                 .on_press(State::cycle_theme)
                 .build(kit)

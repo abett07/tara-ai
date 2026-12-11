@@ -10,7 +10,7 @@ destination="$1"
 mkdir -p -- "$(dirname -- "$destination")"
 mkdir -- "$destination"
 files=(
-    .env.example .gitignore DESIGN.md
+    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py
     examples/theme_gallery.rs
     src/app.rs src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/storage.rs
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs

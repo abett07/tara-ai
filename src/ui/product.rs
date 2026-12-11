@@ -110,7 +110,7 @@ fn preview_image(i: usize, _k: &Kit) -> El {
                 .center()
                 .child(
                     icon(
-                        if i % 2 == 0 {
+                        if i.is_multiple_of(2) {
                             &widgets::BULB
                         } else {
                             &widgets::NOTE
@@ -162,9 +162,7 @@ pub fn feed(state: &State, k: &Kit) -> El {
                     .child(
                         Button::new("Generate")
                             .variant(ButtonVariant::Submit)
-                            .on_press(|s: &mut State| {
-                                s.feed_generation = s.feed_generation.wrapping_add(1)
-                            })
+                            .on_press(State::generate_feed_preview)
                             .build(k)
                             .key("feed-generate")
                             .radius(20.0),
@@ -192,7 +190,7 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                 .child(sub(title, k).grow(1.0))
                                 .child(text("Today").font(k.ty.small).color(k.c.text_muted))
                                 .child(
-                                    icon_action(&widgets::MORE, "Feed item options")
+                                    icon_action(&widgets::MORE, "Save feed item to Collections")
                                         .on_press(move |s: &mut State| {
                                             s.save_workspace_item(
                                                 Section::Collections,
@@ -200,7 +198,8 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                             )
                                         })
                                         .build(k)
-                                        .size(26.0, 26.0),
+                                        .size(26.0, 26.0)
+                                        .key(format!("feed-save-{i}")),
                                 ),
                         )
                         .child(p(description, k))
@@ -334,7 +333,7 @@ const IDEAS: [(&str, [(&str, &str); 3]); 5] = [
 ];
 pub fn ideas(state: &State, k: &Kit) -> El {
     let mut body=col().gap(15.0).child(h("Ideas",k)).child(p("I'm always thinking about new and different ways to help you. I'll surface my favorite ideas here.",k));
-    for (group, items) in IDEAS {
+    for (group_index, (group, items)) in IDEAS.into_iter().enumerate() {
         body = body.child(sub(group, k).pt(13.0));
         for (i, (title, detail)) in items.into_iter().enumerate() {
             body = body.child(
@@ -369,6 +368,7 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                             })
                             .on_press(move |s: &mut State| s.discuss_topic(title))
                             .build(k)
+                            .key(format!("idea-discuss-{group_index}-{i}"))
                             .grow(1.0)
                             .min_w(0.0)
                             .min_h(56.0)
@@ -380,6 +380,7 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                                 s.save_workspace_item(Section::Ideas, title.into())
                             })
                             .build(k)
+                            .key(format!("idea-save-{group_index}-{i}"))
                             .size(28.0, 28.0),
                     ),
             );
@@ -406,6 +407,7 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                         icon_action(k.glyph.close, "Remove idea")
                             .on_press(move |s: &mut State| s.remove_workspace_item(id))
                             .build(k)
+                            .key(format!("idea-remove-{id}"))
                             .size(24.0, 24.0),
                     ),
             );
@@ -480,13 +482,15 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     .child(
                         Button::new(if item.done { "Done" } else { "In progress" })
                             .on_press(move |s: &mut State| s.toggle_workspace_item(id))
-                            .build(k),
+                            .build(k)
+                            .key(format!("goal-toggle-{id}")),
                     )
                     .child(p(&item.body, k).grow(1.0))
                     .child(
                         icon_action(k.glyph.close, "Remove goal")
                             .on_press(move |s: &mut State| s.remove_workspace_item(id))
                             .build(k)
+                            .key(format!("goal-remove-{id}"))
                             .size(26.0, 26.0),
                     ),
             );
@@ -646,6 +650,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .on_press(move |s: &mut State| s.open_artifact(title))
                             .build(k)
                             .key(format!("artifact-{i}"))
+                            .fill(if state.selected_spaces.iter().any(|s| s == title) {
+                                k.c.layer_02
+                            } else {
+                                k.c.page
+                            })
                             .w_full()
                             .justify_start(),
                     )
@@ -658,13 +667,24 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             .iter()
             .filter(|i| i.section == Section::Spaces)
         {
+            if !item
+                .body
+                .to_lowercase()
+                .contains(&state.search.text.trim().to_lowercase())
+            {
+                continue;
+            }
             let title = item.body.clone();
             let label = title.clone();
+            let item_id = item.id;
+            let selected = state.selected_spaces.contains(&title);
             body = body.child(
                 Button::new(&label)
                     .variant(ButtonVariant::Ghost)
                     .on_press(move |s: &mut State| s.open_artifact(&title))
                     .build(k)
+                    .key(format!("custom-space-{item_id}"))
+                    .fill(if selected { k.c.layer_02 } else { k.c.page })
                     .w_full()
                     .justify_start()
                     .h(44.0)
@@ -710,6 +730,13 @@ pub fn artifact(state: &State, k: &Kit) -> El {
             .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
             .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
                 .child(sub("Your space is ready",k)).child(p("This is a local frontend preview. Documents and generated artifacts will be connected later.",k))),k);
+    }
+    if state.artifact_title == "A weekend project brief" {
+        return page_frame("workspace-artifact",col().gap(18.0)
+            .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
+                .child(sub("Weekend project",k)).child(p("Define one outcome, gather materials, set aside two focused sessions, and review what you built.",k))),k);
     }
     let mut body = col()
         .gap(18.0)

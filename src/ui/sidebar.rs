@@ -66,6 +66,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             s.history_menu = !s.history_menu;
                         })
                         .build(kit)
+                        .key(format!("conversation-menu-{index}"))
                         .size(20.0, 26.0),
                 ),
         );

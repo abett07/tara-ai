@@ -159,15 +159,16 @@ pub fn directory(s: &State, k: &Kit) -> El {
     frame("bot-directory", body, k)
 }
 pub fn create(s: &State, k: &Kit) -> El {
+    let editing = s.dialog == Dialog::EditBot;
     frame("bot-create",col().gap(16.0)
-        .child(header("Create a bot",k))
+        .child(header(if editing{"Edit bot"}else{"Create a bot"},k))
         .child(col().w_full().items_center().gap(8.0).padding(18.0).child(avatar(&s.profile,85.0)).child(p("Give your new companion a purpose.",k)))
         .child(title("Name",k))
         .child(TextInput::new(&s.bot_name).label("Bot name").placeholder("e.g. Research assistant").width(None).height(46.0).on_edit(|s:&mut State|&mut s.bot_name).build(k).key("bot-name"))
         .child(title("Instructions",k))
         .child(TextInput::new(&s.bot_instructions).label("Bot instructions").placeholder("What should this bot help with?").width(None).height(48.0).on_edit(|s:&mut State|&mut s.bot_instructions).build(k).key("bot-instructions"))
         .child(p("Each bot has its own profile and chat history. Instructions are saved locally; autonomous execution is not connected.",k))
-        .child(Button::new("Create bot").variant(ButtonVariant::Submit).disabled(s.bot_name.text.trim().is_empty()).on_press(State::create_bot).build(k).key("save-bot").w_full().h(46.0).radius(24.0)),k)
+        .child(Button::new(if editing{"Save changes"}else{"Create bot"}).variant(ButtonVariant::Submit).disabled(s.bot_name.text.trim().is_empty()).on_press(move |s:&mut State|if editing{s.save_bot_edit()}else{s.create_bot()}).build(k).key("save-bot").w_full().h(46.0).radius(24.0)),k)
 }
 pub fn details(s: &State, k: &Kit) -> El {
     let bot = s.bots.iter().find(|b| b.id == s.active_bot_id());
@@ -198,7 +199,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                         .child(
                             Button::new("Edit")
                                 .variant(ButtonVariant::Ghost)
-                                .on_press(State::open_profile)
+                                .on_press(State::edit_bot)
                                 .build(k)
                                 .key("bot-edit")
                                 .h(38.0)
@@ -360,7 +361,7 @@ pub fn computer_card(k: &Kit) -> El {
         .key("bot-computer-card")
         .role("button")
         .label("Bot's computer")
-        .on_press(|s: &mut State| s.dialog = Dialog::BotComputer)
+        .on_press(State::open_computer)
         .child(
             col()
                 .grow(1.0)

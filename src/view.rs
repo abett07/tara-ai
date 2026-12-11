@@ -28,6 +28,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                         rune::el()
                             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                             .fill(rune::Color::BLACK.alpha(0.35))
+                            .key("history-scrim")
+                            .label("Dismiss history")
                             .on_press(|s: &mut State| s.mobile_pane = MobilePane::Chat),
                     )
                     .child(
@@ -99,6 +101,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 rune::el()
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .fill(rune::Color::BLACK.alpha(0.28))
+                    .key("search-scrim")
+                    .label("Dismiss search")
                     .on_press(State::show_chat),
             )
             .child(
@@ -122,6 +126,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             .child(
                 rune::el()
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .key("app-menu-scrim")
+                    .label("Dismiss menu")
                     .on_press(State::close_dialog),
             )
             .child(if layout.handheld {
@@ -556,5 +562,272 @@ mod tests {
         click(&mut runtime, "bot-back");
         click(&mut runtime, "bot-1");
         assert_eq!(runtime.state.profile.name, "Research bot");
+    }
+    #[test]
+    fn integration_setup_controls_are_explicit_and_return_to_chat() {
+        use crate::app::Dialog;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        for (key_id, expected) in [
+            ("call-control", Dialog::CallPreview),
+            ("invite-control", Dialog::InvitePreview),
+            ("voice-control", Dialog::VoicePreview),
+        ] {
+            click(&mut r, key_id);
+            assert!(r.state.dialog == expected);
+            click(&mut r, "dialog-cancel");
+            assert!(r.state.dialog == Dialog::None);
+        }
+    }
+    #[test]
+    fn feed_and_spaces_cross_screen_workflows() {
+        use crate::workspace::Section;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        click(&mut r, "feed");
+        click(&mut r, "feed-like-0");
+        assert!(r.state.feed_liked.contains(&0));
+        click(&mut r, "feed-edit");
+        r.state.feed_draft.replace_text("Gardening");
+        r.frame(0.0);
+        click(&mut r, "feed-prompt-save");
+        assert_eq!(r.state.feed_prompt.text, "Gardening");
+        click(&mut r, "feed-discuss-0");
+        assert!(r.state.current().draft.text.starts_with("Let's discuss:"));
+        click(&mut r, "spaces");
+        click(&mut r, "create-space");
+        click(&mut r, "space-name");
+        key(&mut r, Key::Text("QA workspace".into()));
+        click(&mut r, "space-save");
+        let id = r
+            .state
+            .workspace_items
+            .iter()
+            .find(|i| i.section == Section::Spaces && i.body == "QA workspace")
+            .unwrap()
+            .id;
+        click(&mut r, &format!("custom-space-{id}"));
+        assert_eq!(r.state.section, Some(Section::Artifact));
+        assert_eq!(r.state.artifact_title, "QA workspace");
+        click(&mut r, "artifact-back");
+        click(&mut r, "space-select");
+        click(&mut r, "artifact-0");
+        assert_eq!(r.state.selected_spaces.len(), 1);
+        click(&mut r, "space-select");
+        assert!(r.state.selected_spaces.is_empty());
+    }
+    #[test]
+    fn bot_edit_return_and_new_conversation_stays_in_bot() {
+        use crate::app::Dialog;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.state.bot_name.replace_text("QA bot");
+        r.state.create_bot();
+        r.frame(0.0);
+        click(&mut r, "bot-edit");
+        r.state.bot_name.replace_text("Renamed bot");
+        r.state
+            .bot_instructions
+            .replace_text("Research and summarize");
+        r.frame(0.0);
+        click(&mut r, "save-bot");
+        assert_eq!(r.state.bots[1].instructions, "Research and summarize");
+        assert!(r.state.dialog == Dialog::BotDetails);
+        assert_eq!(r.state.profile.name, "Renamed bot");
+        click(&mut r, "bot-chat");
+        r.state.new_conversation();
+        assert_eq!(r.state.current().bot_id, 1);
+        r.state.choose_bot(0);
+        assert_eq!(r.state.profile.name, "Stillroom");
+        r.state.choose_bot(1);
+        assert_eq!(r.state.profile.name, "Renamed bot");
+    }
+    #[test]
+    fn computer_returns_to_the_origin_and_bot_library_routes() {
+        use crate::app::Dialog;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        click(&mut r, "bot-computer-card");
+        assert!(r.state.dialog == Dialog::BotComputer);
+        click(&mut r, "bot-back");
+        assert!(r.state.dialog == Dialog::None);
+        click(&mut r, "bots");
+        click(&mut r, "bot-0");
+        click(&mut r, "bot-tab-1");
+        assert!(r.state.bot_library);
+        let idx = r.state.conversations.len() - 1;
+        click(&mut r, &format!("bot-library-{idx}"));
+        assert!(r.state.dialog == Dialog::None);
+    }
+    #[test]
+    fn feed_and_idea_actions_preserve_source_and_open_drafts() {
+        use crate::workspace::Section;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        click(&mut r, "feed");
+        click(&mut r, "feed-save-0");
+        assert!(
+            r.state
+                .workspace_items
+                .iter()
+                .any(|i| i.section == Section::Collections)
+        );
+        click(&mut r, "ideas");
+        click(&mut r, "idea-save-0-0");
+        assert!(
+            r.state
+                .workspace_items
+                .iter()
+                .any(|i| i.section == Section::Ideas)
+        );
+        click(&mut r, "idea-discuss-0-0");
+        assert!(r.state.current().draft.text.starts_with("Let's discuss:"));
+    }
+    #[test]
+    fn duplicate_space_is_rejected_without_losing_previous_items() {
+        use crate::workspace::Section;
+        let mut s = State::default();
+        s.open_section(Section::Spaces);
+        s.begin_space();
+        s.workspace_input.replace_text("My notes");
+        s.finish_space();
+        s.begin_space();
+        s.workspace_input.replace_text("my notes");
+        s.finish_space();
+        assert_eq!(
+            s.workspace_items
+                .iter()
+                .filter(|i| i.section == Section::Spaces)
+                .count(),
+            1
+        );
+        assert!(s.settings_error.is_some());
+    }
+    #[test]
+    fn semantic_controls_across_all_suggestion_categories() {
+        use crate::workspace::Section;
+        use rune::accesskit::Action;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 4200.0),
+            Env::new(false, 1.0),
+        );
+        r.state.open_section(Section::Ideas);
+        r.frame(0.0);
+        for group in 0..5 {
+            for item in 0..3 {
+                let selector = format!("idea-save-{group}-{item}");
+                assert!(
+                    r.accessibility_action(&selector, Action::Click, None),
+                    "{selector}"
+                );
+                r.frame(0.0);
+            }
+        }
+        assert_eq!(
+            r.state
+                .workspace_items
+                .iter()
+                .filter(|i| i.section == Section::Ideas)
+                .count(),
+            15
+        );
+        // Fresh runtime: ensure each page has its own semantic layout and frame.
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 4200.0),
+            Env::new(false, 1.0),
+        );
+        r.state.open_section(Section::Feed);
+        r.frame(0.0);
+        for item in 0..5 {
+            click(&mut r, &format!("feed-save-{item}"));
+            click(&mut r, &format!("feed-like-{item}"));
+        }
+        assert_eq!(
+            r.state
+                .workspace_items
+                .iter()
+                .filter(|i| i.section == Section::Collections)
+                .count(),
+            5
+        );
+        assert_eq!(r.state.feed_liked.len(), 5);
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 4200.0),
+            Env::new(false, 1.0),
+        );
+        r.state.open_section(Section::Goals);
+        r.frame(0.0);
+        for category in 0..7 {
+            assert!(r.accessibility_action(
+                &format!("goal-category-{category}"),
+                Action::Click,
+                None
+            ));
+            r.frame(0.0);
+            r.state
+                .workspace_input
+                .replace_text(format!("Goal {category}"));
+            r.frame(0.0);
+            assert!(r.accessibility_action("goal-save", Action::Click, None));
+            r.frame(0.0);
+        }
+        let ids: Vec<i64> = r
+            .state
+            .workspace_items
+            .iter()
+            .filter(|i| i.section == Section::Goals)
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids.len(), 7);
+        for id in ids {
+            assert!(r.accessibility_action(&format!("goal-toggle-{id}"), Action::Click, None));
+            r.frame(0.0);
+            assert!(
+                r.state
+                    .workspace_items
+                    .iter()
+                    .find(|i| i.id == id)
+                    .unwrap()
+                    .done
+            );
+            assert!(r.accessibility_action(&format!("goal-remove-{id}"), Action::Click, None));
+            r.frame(0.0);
+        }
+        assert!(
+            !r.state
+                .workspace_items
+                .iter()
+                .any(|i| i.section == Section::Goals)
+        );
     }
 }

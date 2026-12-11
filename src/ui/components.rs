@@ -92,7 +92,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
         }
     };
 
-    let button = if state.busy() {
+    let button = if state.busy_current() {
         Button::new("Stop")
             .variant(ButtonVariant::Outline)
             .control_size(ControlSize::ExtraLarge)
@@ -105,7 +105,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
             .variant(ButtonVariant::Submit)
             .control_size(ControlSize::ExtraLarge)
             .press_on_return(true)
-            .disabled(state.current().draft.text.trim().is_empty())
+            .disabled(state.busy() || state.current().draft.text.trim().is_empty())
             .on_press(send.clone())
             .build(kit)
             .key("send")
@@ -164,67 +164,70 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(if state.busy() || !state.current().draft.text.is_empty() {
-            button
-        } else {
-            crate::widgets::icon_action(&crate::widgets::MIC, "Voice — UI preview only")
-                .on_press(State::ui_only)
-                .build(kit)
-                .size(24.0, 24.0)
-        });
+        .child(
+            if state.busy_current() || !state.current().draft.text.is_empty() {
+                button
+            } else {
+                crate::widgets::icon_action(&crate::widgets::MIC, "Voice — UI preview only")
+                    .on_press(|s: &mut State| s.dialog = crate::app::Dialog::VoicePreview)
+                    .build(kit)
+                    .key("voice-control")
+                    .size(24.0, 24.0)
+            },
+        );
     let mut wrapper = col().w_full().gap(6.0).instant_changes();
-    if let Some(index) = state.current().reply_to {
-        if let Some(original) = state.current().messages.get(index) {
-            let excerpt: String = original
-                .body
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(100)
-                .collect();
-            wrapper = wrapper.child(
-                row()
-                    .key("reply-preview")
-                    .instant_changes()
-                    .w_full()
-                    .center_y()
-                    .gap(10.0)
-                    .padding(12.0)
-                    .radius(16.0)
-                    .fill(kit.c.layer_01)
-                    .child(el().w(3.0).h(36.0).radius(2.0).fill(kit.c.bg_accent))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(3.0)
-                            .child(
-                                text(if original.role == Role::User {
-                                    "Replying to you"
-                                } else {
-                                    "Replying to companion"
-                                })
-                                .font(kit.ty.ui_medium)
-                                .color(kit.c.text_base),
-                            )
-                            .child(
-                                text(excerpt)
-                                    .font(kit.ty.small)
-                                    .color(kit.c.text_muted)
-                                    .truncate(),
-                            ),
-                    )
-                    .child(
-                        crate::widgets::icon_action(kit.glyph.close, "Cancel reply")
-                            .on_press(State::cancel_reply)
-                            .build(kit)
-                            .key("cancel-reply")
-                            .instant_changes()
-                            .size(30.0, 30.0),
-                    ),
-            );
-        }
+    if let Some(index) = state.current().reply_to
+        && let Some(original) = state.current().messages.get(index)
+    {
+        let excerpt: String = original
+            .body
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(100)
+            .collect();
+        wrapper = wrapper.child(
+            row()
+                .key("reply-preview")
+                .instant_changes()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .padding(12.0)
+                .radius(16.0)
+                .fill(kit.c.layer_01)
+                .child(el().w(3.0).h(36.0).radius(2.0).fill(kit.c.bg_accent))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            text(if original.role == Role::User {
+                                "Replying to you"
+                            } else {
+                                "Replying to companion"
+                            })
+                            .font(kit.ty.ui_medium)
+                            .color(kit.c.text_base),
+                        )
+                        .child(
+                            text(excerpt)
+                                .font(kit.ty.small)
+                                .color(kit.c.text_muted)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    crate::widgets::icon_action(kit.glyph.close, "Cancel reply")
+                        .on_press(State::cancel_reply)
+                        .build(kit)
+                        .key("cancel-reply")
+                        .instant_changes()
+                        .size(30.0, 30.0),
+                ),
+        );
     }
     wrapper.child(input_row)
 }
