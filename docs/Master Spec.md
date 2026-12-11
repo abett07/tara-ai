@@ -1,4 +1,6 @@
-# Stillroom master specification
+# T.A.R.A master specification
+
+**Task Automation & Reasoning Assistant.** Former working name: Stillroom. Preserve storage compatibility and existing saved identities.
 
 ## Product decision
 One cohesive native companion workspace, not eight applications. Rust + pinned Rune + Rune Kit; no React/Electron/WebView frontend. Shared command/state, profile, memory, permissions, provider, computer, workflow and connector services; specialized packs consume those same contracts. Desktop first, responsive layout. Original branding and licensed assets.

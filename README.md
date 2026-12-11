@@ -1,6 +1,6 @@
-# Stillroom
+# T.A.R.A — Task Automation & Reasoning Assistant
 
-Stillroom is a reusable native Rust chat shell built with Rune and Rune Kit. It ships with
+T.A.R.A is a reusable native Rust chat shell built with Rune and Rune Kit. It ships with
 sample conversations, a keyboard-submittable composer, and system, light, and dark appearance.
 It defaults to light appearance and offline mock mode. The desktop app saves conversations, drafts, message reactions, local workspace items, appearance,
 and provider configuration in a SQLite database in the OS local application data directory.
@@ -19,12 +19,12 @@ Use Command/Ctrl+N to create a chat. The conversation pane supports search, rena
 Set `STILLROOM_API_KEY` in the launching process environment. Open **Settings**, select
 **OpenAI-compatible**, and save the provider's API base URL and model ID. The base URL
 includes the version prefix, for example `https://api.openai.com/v1`. Live requests send
-the active conversation to that endpoint. Stillroom streams the reply and surfaces connection,
+the active conversation to that endpoint. T.A.R.A streams the reply and surfaces connection,
 HTTP, and timeout errors in the chat. **Stop** cancels the request. The timeout is 90 seconds.
 
 Use HTTPS for remote endpoints. Loopback HTTP is available for local providers and tests.
 The client follows no redirects. The API key is not stored in SQLite. See
-[`.env.example`](.env.example) for supported variables. Stillroom does not load dotenv
+[`.env.example`](.env.example) for supported variables. T.A.R.A does not load dotenv
 files automatically.
 
 ## Verify
@@ -65,7 +65,7 @@ done
 
 ## Live inspection
 
-From the project directory, launch the debug app with a local socket dedicated to Stillroom.
+From the project directory, launch the debug app with a local socket dedicated to T.A.R.A.
 
 ```sh
 mkdir -p target/inspect
@@ -100,3 +100,5 @@ The Muse URL and evidence location are in [REFERENCE.md](REFERENCE.md). See the
 
 Pinned to Rune `dev` revision `a62f7a4f63b8`. Update `rune`, `rune-kit`, and every
 `[patch.crates-io]` entry together, then run `rune check --pins-only`.
+
+**Branding compatibility:** T.A.R.A is the new display name. The existing Cargo package, storage directory, environment variables, and saved profile names are unchanged to avoid breaking installations or losing data.

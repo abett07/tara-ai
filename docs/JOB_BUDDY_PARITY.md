@@ -1,6 +1,6 @@
 # Job Buddy capability pack — full parity target
 
-The user's Project 2 technical reference (Job Buddy, video YbUJpaOlUbk, sections 2.1–2.9) defines the parity scope. Keep one native Rust/Rune Stillroom app. Job Buddy is a shared capability service available through the existing companion and authorized specialist agents. It is not a separate application, Jobs workspace, dashboard, navigation tab, or dedicated agent that the user must switch to. Preserve the described features; replace the reference stack only where equivalent native services make sense. No provider accounts, payments, or actual submissions are authorized by this development task.
+The user's Project 2 technical reference (Job Buddy, video YbUJpaOlUbk, sections 2.1–2.9) defines the parity scope. Keep one native Rust/Rune T.A.R.A app. Job Buddy is a shared capability service available through the existing companion and authorized specialist agents. It is not a separate application, Jobs workspace, dashboard, navigation tab, or dedicated agent that the user must switch to. Preserve the described features; replace the reference stack only where equivalent native services make sense. No provider accounts, payments, or actual submissions are authorized by this development task.
 
 | ID | Capability | Acceptance gate | Initial status |
 |---|---|---|---|
@@ -54,5 +54,5 @@ Hosted billing remains an optional deployment feature, not a paywall for the own
 - Shared candidate profile and authorized resume files are referenced by the job service, not copied into a separate app or agent memory by default.
 - Search results, saved opportunities, structured candidate review, status and evidence are contextual native cards in the existing conversation; reports may be saved in Spaces. Sensitive answers and final submission are reviewed through the existing approvals mechanism; the existing computer viewer is reused for ATS browser sessions.
 - The same job command contract is available to authorized specialists and the coordinator; no mandatory specialist switch. Job-specific service code and durable data are appropriate, but no job-specific navigation or independent product shell.
-- Keep all 34 acceptance IDs and reference capabilities. UI parity means equivalent functionality through the existing Stillroom interaction model, not copying Job Buddy's screen organization. Auth, provider, scheduling, billing and permissions are shared platform concerns.
+- Keep all 34 acceptance IDs and reference capabilities. UI parity means equivalent functionality through the existing T.A.R.A interaction model, not copying Job Buddy's screen organization. Auth, provider, scheduling, billing and permissions are shared platform concerns.
 - Current implementation remains the in-memory guarded application lifecycle. Next implement durable candidate/application data and shared command/event interfaces, then connect those actions to chat, approvals and computer services; no standalone Jobs page.

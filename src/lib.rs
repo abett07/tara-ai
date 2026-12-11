@@ -93,6 +93,6 @@ pub fn run() {
                 s.mobile_pane = app::MobilePane::History;
             }),
         ],
-        ..AppSpec::new("Stillroom", theme::WINDOW_SIZE, State::start, view::view)
+        ..AppSpec::new("T.A.R.A", theme::WINDOW_SIZE, State::start, view::view)
     });
 }

@@ -1,4 +1,6 @@
-# Stillroom — project knowledge vault
+# T.A.R.A — Task Automation & Reasoning Assistant
+
+Project knowledge vault
 
 One native application, one shared architecture, many specialized workflow packs.
 

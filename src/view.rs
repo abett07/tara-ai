@@ -558,7 +558,7 @@ mod tests {
         click(&mut runtime, "bots");
         click(&mut runtime, "bot-0");
         assert_eq!(runtime.state.active_bot_id(), 0);
-        assert_eq!(runtime.state.profile.name, "Stillroom");
+        assert_eq!(runtime.state.profile.name, "T.A.R.A");
         click(&mut runtime, "bot-back");
         click(&mut runtime, "bot-1");
         assert_eq!(runtime.state.profile.name, "Research bot");
@@ -652,7 +652,7 @@ mod tests {
         r.state.new_conversation();
         assert_eq!(r.state.current().bot_id, 1);
         r.state.choose_bot(0);
-        assert_eq!(r.state.profile.name, "Stillroom");
+        assert_eq!(r.state.profile.name, "T.A.R.A");
         r.state.choose_bot(1);
         assert_eq!(r.state.profile.name, "Renamed bot");
     }

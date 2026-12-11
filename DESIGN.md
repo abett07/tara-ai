@@ -1,6 +1,6 @@
-# Stillroom native architecture and design system
+# T.A.R.A native architecture and design system
 
-Stillroom is a clean-room native Rust application inspired by an observed chat workspace. It is not a copy of the reference's code, private data or service.
+T.A.R.A is a clean-room native Rust application inspired by an observed chat workspace. It is not a copy of the reference's code, private data or service.
 
 ## Navigation
 - Chat: main conversation, channel-like local conversation, side conversations.

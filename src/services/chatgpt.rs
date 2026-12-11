@@ -60,7 +60,7 @@ pub fn authorization_url(
             .append_pair("code_challenge_method", "S256")
             .append_pair("code_challenge", challenge);
         if issued_client.is_none() {
-            q.append_pair("agent_name_hint", "Stillroom");
+            q.append_pair("agent_name_hint", "T.A.R.A");
         }
     }
     Ok(url)
@@ -165,7 +165,7 @@ mod tests {
         .unwrap();
         let q: std::collections::HashMap<_, _> = url.query_pairs().collect();
         assert_eq!(q["client_id"], DYNAMIC_CLIENT);
-        assert_eq!(q["agent_name_hint"], "Stillroom");
+        assert_eq!(q["agent_name_hint"], "T.A.R.A");
         assert_eq!(q["redirect_uri"], redirect().as_str());
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["resource"], RESOURCE);

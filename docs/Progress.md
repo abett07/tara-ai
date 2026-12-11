@@ -39,3 +39,8 @@ User explicitly rejected a separate Job Buddy UI. Keep existing chat, bots, appr
 - Official Sign in with ChatGPT documentation reviewed and linked in [[ChatGPT Provider]]. Added seven acceptance gates covering consent, dynamic registration, protected credentials, official inference, streaming, settings and supported capability boundaries.
 - Implemented isolated Rust authorization URL, callback validation, scope checking and Responses API payload contract. This code is intentionally dormant until complete authentication is connected. No account credentials read, network requests made, or subscription usage incurred.
 - Nextest: 38/38 library tests passed, including three new protocol-contract tests. Live OAuth, ID-token cryptography, token exchange/renewal, account storage and provider Settings/inference integration remain open.
+
+## Branding decision — 2026-12-11
+User selected **T.A.R.A — Task Automation & Reasoning Assistant**, replacing the Stillroom working name. Updated the app window title, default companion name for new workspaces, assistant accessibility label, future OAuth registration hint, and current documentation. Existing SQLite path, environment variable names, package/binary name and user-saved profile identities are preserved. Public trademark clearance and release review remain open. No GitHub push performed.
+
+Branding verification: 38/38 Nextest library tests passed.

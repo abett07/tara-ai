@@ -159,11 +159,7 @@ impl Default for State {
             workspace_items: Vec::new(),
             workspace_input: TextEdit::default(),
             profile: crate::profile::Profile::default(),
-            bots: vec![crate::profile::Bot::new(
-                0,
-                "Stillroom".into(),
-                String::new(),
-            )],
+            bots: vec![crate::profile::Bot::new(0, "T.A.R.A".into(), String::new())],
             bot_search: TextEdit::default(),
             catalog_query: TextEdit::default(),
             catalog_division: None,

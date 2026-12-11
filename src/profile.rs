@@ -7,7 +7,7 @@ pub struct Profile {
 }
 impl Default for Profile {
     fn default() -> Self {
-        Self::from_parts("Stillroom".into(), Vec::new())
+        Self::from_parts("T.A.R.A".into(), Vec::new())
     }
 }
 impl Profile {

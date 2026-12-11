@@ -18,7 +18,7 @@ pub fn message(
 ) -> El {
     let (side, label) = match role {
         Role::User => (MessageSide::Outgoing, "You"),
-        Role::Assistant => (MessageSide::Incoming, "Stillroom"),
+        Role::Assistant => (MessageSide::Incoming, "T.A.R.A"),
     };
     let _ = label;
     crate::widgets::message_bubble_interactive(
