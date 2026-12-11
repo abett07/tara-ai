@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+pub mod jobs;
 mod profile;
 mod services;
 mod storage;
