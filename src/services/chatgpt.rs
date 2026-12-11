@@ -1,4 +1,4 @@
-//! Dormant official ChatGPT-plan OAuth protocol foundation. No remote calls.
+//! Dormant official ChatGPT-plan OAuth foundation; no runtime integration.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
 use ring::{
@@ -7,7 +7,8 @@ use ring::{
 };
 use serde_json::{Value, json};
 use std::{
-    net::TcpListener,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
     time::{Duration, Instant},
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -34,11 +35,11 @@ pub enum CallbackError {
     ListenerUnavailable,
     Expired,
     Finished,
+    CallbackIo,
 }
 
 /// A fresh, one-use attempt. The listener is bound before a URL is produced.
-/// The future HTTP callback adapter must accept bounded GETs on this listener,
-/// check the exact Host/path, and pass only the validated callback URL here.
+/// Poll the bounded HTTP callback receiver on a worker, never the UI thread.
 /// No browser is opened, no credentials are exchanged, and no request is logged.
 pub struct PendingAuthorization {
     listener: Option<TcpListener>,
@@ -84,6 +85,9 @@ impl PendingAuthorization {
         }
         let listener =
             TcpListener::bind(("127.0.0.1", 0)).map_err(|_| CallbackError::ListenerUnavailable)?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|_| CallbackError::ListenerUnavailable)?;
         let port = listener
             .local_addr()
             .map_err(|_| CallbackError::ListenerUnavailable)?
@@ -128,11 +132,45 @@ impl PendingAuthorization {
         self.nonce.zeroize();
         self.verifier.zeroize();
     }
-    pub fn listener(&mut self) -> Result<&TcpListener, CallbackError> {
+    fn listener(&mut self) -> Result<&TcpListener, CallbackError> {
         self.ensure_active()?;
         self.listener.as_ref().ok_or(CallbackError::Finished)
     }
-    pub fn complete(&mut self, callback: &Url) -> Result<CodeExchange, CallbackError> {
+    /// Nonblocking accept; a single accepted connection has at most two seconds
+    /// to send its headers. Call on an isolated worker, not the UI thread.
+    pub fn poll_callback(&mut self) -> Result<Option<CodeExchange>, CallbackError> {
+        let (mut stream, peer) = match self.listener()?.accept() {
+            Ok(connection) => connection,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(_) => return Err(CallbackError::CallbackIo),
+        };
+        if !peer.ip().is_loopback() {
+            return Err(CallbackError::InvalidCallback);
+        }
+        let deadline = self.deadline.min(Instant::now() + Duration::from_secs(2));
+        let result = read_callback(&mut stream, &self.redirect, deadline)
+            .and_then(|url| self.complete(&url));
+        // Never reflect the callback query, errors, or code into the browser.
+        let (status, body) = match &result {
+            Ok(_) => (
+                "200 OK",
+                "Authorization response received. Return to T.A.R.A to finish verification.",
+            ),
+            Err(CallbackError::Denied) => ("200 OK", "Authorization cancelled. Return to T.A.R.A."),
+            Err(_) => (
+                "400 Bad Request",
+                "Invalid authorization response. Return to T.A.R.A.",
+            ),
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        result.map(Some)
+    }
+    fn complete(&mut self, callback: &Url) -> Result<CodeExchange, CallbackError> {
         self.ensure_active()?;
         match validate_callback(
             callback,
@@ -159,10 +197,100 @@ impl PendingAuthorization {
         }
     }
 }
+const MAX_CALLBACK_HEADERS: usize = 16 * 1024;
+
+fn read_callback(
+    stream: &mut TcpStream,
+    redirect: &Url,
+    deadline: Instant,
+) -> Result<Url, CallbackError> {
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| CallbackError::CallbackIo)?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut chunk = Zeroizing::new([0u8; 1024]);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(CallbackError::InvalidCallback);
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|_| CallbackError::CallbackIo)?;
+        let n = stream
+            .read(&mut *chunk)
+            .map_err(|_| CallbackError::InvalidCallback)?;
+        if n == 0 || bytes.len() + n > MAX_CALLBACK_HEADERS {
+            return Err(CallbackError::InvalidCallback);
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        chunk.zeroize();
+        if bytes.ends_with(b"\r\n\r\n") {
+            break;
+        }
+        if bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+            return Err(CallbackError::InvalidCallback);
+        }
+    }
+    parse_callback_headers(&bytes, redirect)
+}
+
+fn parse_callback_headers(bytes: &[u8], redirect: &Url) -> Result<Url, CallbackError> {
+    let invalid = CallbackError::InvalidCallback;
+    if bytes.len() > MAX_CALLBACK_HEADERS || !bytes.ends_with(b"\r\n\r\n") {
+        return Err(invalid);
+    }
+    let raw = std::str::from_utf8(bytes).map_err(|_| CallbackError::InvalidCallback)?;
+    let mut lines = raw[..raw.len() - 4].split("\r\n");
+    let mut request = lines
+        .next()
+        .ok_or(CallbackError::InvalidCallback)?
+        .split(' ');
+    if request.next() != Some("GET") {
+        return Err(CallbackError::InvalidCallback);
+    }
+    let target = request.next().ok_or(CallbackError::InvalidCallback)?;
+    if request.next() != Some("HTTP/1.1")
+        || request.next().is_some()
+        || !target.starts_with("/auth/callback?")
+        || target.contains('#')
+        || target.bytes().any(|b| b <= 32 || b >= 127)
+    {
+        return Err(CallbackError::InvalidCallback);
+    }
+    let mut host = None;
+    for line in lines {
+        let (name, value) = line.split_once(':').ok_or(CallbackError::InvalidCallback)?;
+        if name.is_empty()
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || value.bytes().any(|b| b < 32 && b != b'\t' || b == 127)
+        {
+            return Err(CallbackError::InvalidCallback);
+        }
+        if name.eq_ignore_ascii_case("host") {
+            if host.replace(value.trim()).is_some() {
+                return Err(CallbackError::InvalidCallback);
+            }
+        } else if name.eq_ignore_ascii_case("transfer-encoding")
+            || name.eq_ignore_ascii_case("content-length")
+        {
+            return Err(CallbackError::InvalidCallback);
+        }
+    }
+    let authority = format!(
+        "127.0.0.1:{}",
+        redirect.port().ok_or(CallbackError::InvalidCallback)?
+    );
+    if host != Some(authority.as_str()) {
+        return Err(CallbackError::InvalidCallback);
+    }
+    Url::parse(&format!("http://{authority}{target}")).map_err(|_| CallbackError::InvalidCallback)
+}
+
 impl CodeExchange {
     /// Caller posts this form only to TOKEN_URL, without redirects or retries.
     /// Do not log the form. ID token verification must use the retained nonce.
-    pub fn form(&self) -> [(&str, &str); 6] {
+    fn form(&self) -> [(&str, &str); 6] {
         [
             ("grant_type", "authorization_code"),
             ("client_id", &self.client_id),
@@ -172,8 +300,116 @@ impl CodeExchange {
             ("resource", RESOURCE),
         ]
     }
-    pub fn nonce(&self) -> &str {
+    fn nonce(&self) -> &str {
         &self.nonce
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExchangeError {
+    Transport,
+    Http(u16),
+    InvalidResponse,
+}
+
+// Deliberately private: not a session, not an inference credential.
+// The next milestone must validate the ID token and account binding before activation.
+struct UnverifiedTokens {
+    client_id: String,
+    nonce: Zeroizing<String>,
+    id_token: Zeroizing<String>,
+    access_token: Zeroizing<String>,
+    refresh_token: Option<Zeroizing<String>>,
+    scope: String,
+    expires_in: u64,
+}
+
+fn token_client() -> Result<reqwest::Client, ExchangeError> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| ExchangeError::Transport)
+}
+
+impl CodeExchange {
+    fn request(&self, client: &reqwest::Client) -> Result<reqwest::Request, ExchangeError> {
+        client
+            .post(TOKEN_URL)
+            .form(&self.form())
+            .build()
+            .map_err(|_| ExchangeError::Transport)
+    }
+    async fn exchange(self) -> Result<UnverifiedTokens, ExchangeError> {
+        let client = token_client()?;
+        let mut response = client
+            .execute(self.request(&client)?)
+            .await
+            .map_err(|_| ExchangeError::Transport)?;
+        if !response.status().is_success() {
+            return Err(ExchangeError::Http(response.status().as_u16()));
+        }
+        const LIMIT: usize = 128 * 1024;
+        if response.content_length().is_some_and(|n| n > LIMIT as u64) {
+            return Err(ExchangeError::InvalidResponse);
+        }
+        let mut bytes = Zeroizing::new(Vec::new());
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| ExchangeError::Transport)?
+        {
+            if bytes.len() + chunk.len() > LIMIT {
+                return Err(ExchangeError::InvalidResponse);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        self.parse_tokens(&bytes)
+    }
+    fn parse_tokens(self, bytes: &[u8]) -> Result<UnverifiedTokens, ExchangeError> {
+        // Parse into owned strings; never print the JSON or a parser error.
+        let mut value: Value =
+            serde_json::from_slice(bytes).map_err(|_| ExchangeError::InvalidResponse)?;
+        fn take_string(v: &mut Value, key: &str) -> Option<Zeroizing<String>> {
+            match v.as_object_mut()?.remove(key)? {
+                Value::String(s) if !s.trim().is_empty() => Some(Zeroizing::new(s)),
+                _ => None,
+            }
+        }
+        let id_token = take_string(&mut value, "id_token").ok_or(ExchangeError::InvalidResponse)?;
+        let access_token =
+            take_string(&mut value, "access_token").ok_or(ExchangeError::InvalidResponse)?;
+        let refresh_token = if value.get("refresh_token").is_some() {
+            Some(take_string(&mut value, "refresh_token").ok_or(ExchangeError::InvalidResponse)?)
+        } else {
+            None
+        };
+        let scope = take_string(&mut value, "scope")
+            .ok_or(ExchangeError::InvalidResponse)?
+            .to_string();
+        let expires_in = value["expires_in"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(ExchangeError::InvalidResponse)?;
+        if !value["token_type"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("Bearer"))
+        {
+            return Err(ExchangeError::InvalidResponse);
+        }
+        Ok(UnverifiedTokens {
+            client_id: self.client_id,
+            nonce: self.nonce,
+            id_token,
+            access_token,
+            refresh_token,
+            scope,
+            expires_in,
+        })
     }
 }
 
@@ -499,5 +735,109 @@ mod tests {
         expired.deadline = Instant::now();
         assert_eq!(expired.browser_url().err(), Some(CallbackError::Expired));
         assert!(expired.listener.is_none());
+    }
+    #[test]
+    fn callback_http_rejects_wrong_host_path_method_and_duplicate_host() {
+        let redirect = redirect();
+        for raw in [
+            "POST /auth/callback?state=x HTTP/1.1\r\nHost: 127.0.0.1:1455\r\n\r\n",
+            "GET /other/../auth/callback?state=x HTTP/1.1\r\nHost: 127.0.0.1:1455\r\n\r\n",
+            "GET /auth/callback?state=x HTTP/1.1\r\nHost: localhost:1455\r\n\r\n",
+            "GET /auth/callback?state=x HTTP/1.1\r\nHost: 127.0.0.1:1455\r\nHost: other\r\n\r\n",
+            "GET /auth/callback?state=x HTTP/1.1\r\nHost: 127.0.0.1:1455\r\nTransfer-Encoding: chunked\r\n\r\n",
+        ] {
+            assert!(parse_callback_headers(raw.as_bytes(), &redirect).is_err());
+        }
+        assert!(parse_callback_headers(&vec![b'x'; MAX_CALLBACK_HEADERS + 1], &redirect).is_err());
+    }
+    #[test]
+    fn real_loopback_callback_accepts_only_matching_attempt_and_never_reflects_code() {
+        let mut attempt = PendingAuthorization::begin("fixture-host".into(), None).unwrap();
+        assert!(attempt.poll_callback().unwrap().is_none());
+        let addr = attempt.listener().unwrap().local_addr().unwrap();
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(socket,"GET /auth/callback?state=wrong&code=fixture-only&client_id=oaiapp_fixture HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+        assert_eq!(
+            attempt.poll_callback().err(),
+            Some(CallbackError::StateMismatch)
+        );
+        let mut response = String::new();
+        socket.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 400"));
+        assert!(!response.contains("fixture-only"));
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(socket,"GET /auth/callback?state={}&code=fixture-only&client_id=oaiapp_fixture HTTP/1.1\r\nHost: {addr}\r\n\r\n",attempt.state.as_str()).unwrap();
+        let exchange = attempt.poll_callback().unwrap().unwrap();
+        response.clear();
+        socket.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("Cache-Control: no-store"));
+        assert!(!response.contains("fixture-only"));
+        assert_eq!(exchange.code.as_str(), "fixture-only");
+        assert_eq!(attempt.poll_callback().err(), Some(CallbackError::Finished));
+    }
+    fn exchange_fixture() -> CodeExchange {
+        let mut attempt = PendingAuthorization::begin("fixture-host".into(), None).unwrap();
+        let mut callback = attempt.redirect.clone();
+        callback
+            .query_pairs_mut()
+            .append_pair("state", &attempt.state)
+            .append_pair("code", "fixture-code")
+            .append_pair("client_id", "oaiapp_fixture");
+        attempt.complete(&callback).unwrap()
+    }
+    #[test]
+    fn token_request_is_pinned_and_token_response_is_not_a_verified_session() {
+        let exchange = exchange_fixture();
+        let request = exchange.request(&token_client().unwrap()).unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url().as_str(), TOKEN_URL);
+        assert_eq!(
+            request.headers()["content-type"],
+            "application/x-www-form-urlencoded"
+        );
+        let form = std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert!(form.contains("grant_type=authorization_code"));
+        assert!(form.contains("client_id=oaiapp_fixture"));
+        assert!(form.contains("code_verifier="));
+        assert!(!form.contains("client_secret"));
+        let nonce = exchange.nonce().to_owned();
+        let result=exchange.parse_tokens(br#"{"id_token":"fixture-id","access_token":"fixture-access","refresh_token":"fixture-refresh","scope":"openid profile","expires_in":3600,"token_type":"Bearer"}"#).unwrap();
+        assert_eq!(result.client_id, "oaiapp_fixture");
+        assert_eq!(result.nonce.as_str(), nonce);
+        assert!(!plan_authorized(&result.scope));
+        assert_eq!(result.expires_in, 3600);
+        assert!(
+            exchange_fixture()
+                .parse_tokens(br#"{"access_token":"fixture","token_type":"Bearer","expires_in":1}"#)
+                .is_err()
+        );
+    }
+    #[test]
+    fn optional_refresh_token_must_be_absent_or_nonempty_string() {
+        let body=br#"{"id_token":"fixture-id","access_token":"fixture-access","scope":"openid profile","expires_in":3600,"token_type":"Bearer"}"#;
+        assert!(
+            exchange_fixture()
+                .parse_tokens(body)
+                .unwrap()
+                .refresh_token
+                .is_none()
+        );
+        for value in [json!(""), json!("   "), json!(null), json!(123)] {
+            let mut packet: Value = serde_json::from_slice(body).unwrap();
+            packet["refresh_token"] = value;
+            assert_eq!(
+                exchange_fixture()
+                    .parse_tokens(&serde_json::to_vec(&packet).unwrap())
+                    .err(),
+                Some(ExchangeError::InvalidResponse)
+            );
+        }
     }
 }
