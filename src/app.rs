@@ -49,6 +49,9 @@ pub enum Dialog {
     BotComputer,
     BotRoutine,
     EditBot,
+    Marketplace,
+    MarketplaceDivisions,
+    TemplateReview(usize),
 }
 
 #[derive(Default)]
@@ -102,6 +105,9 @@ pub struct State {
     pub profile: crate::profile::Profile,
     pub bots: Vec<crate::profile::Bot>,
     pub bot_search: TextEdit,
+    pub catalog_query: TextEdit,
+    pub catalog_division: Option<String>,
+    pub catalog_page: usize,
     pub bot_name: TextEdit,
     pub bot_instructions: TextEdit,
     pub bot_routine: TextEdit,
@@ -159,6 +165,9 @@ impl Default for State {
                 String::new(),
             )],
             bot_search: TextEdit::default(),
+            catalog_query: TextEdit::default(),
+            catalog_division: None,
+            catalog_page: 0,
             bot_name: TextEdit::default(),
             bot_instructions: TextEdit::default(),
             bot_routine: TextEdit::default(),
@@ -658,6 +667,34 @@ impl State {
         self.bot_search.replace_text("");
         self.dialog = Dialog::Bots;
     }
+    pub fn open_marketplace(&mut self) {
+        self.catalog_query.replace_text("");
+        self.catalog_division = None;
+        self.catalog_page = 0;
+        self.dialog = Dialog::Marketplace;
+    }
+    pub fn select_catalog_division(&mut self, division: Option<String>) {
+        self.catalog_division = division;
+        self.catalog_page = 0;
+        self.dialog = Dialog::Marketplace;
+    }
+    pub fn review_template(&mut self, index: usize) {
+        if self.dialog == Dialog::Marketplace && index < crate::catalog::catalog().templates.len() {
+            self.dialog = Dialog::TemplateReview(index);
+        }
+    }
+    pub fn import_template(&mut self, index: usize) {
+        // A template cannot create a bot merely by appearing in search results.
+        if self.dialog != Dialog::TemplateReview(index) {
+            return;
+        }
+        if let Some(t) = crate::catalog::catalog().templates.get(index) {
+            self.bot_name.replace_text(t.name.clone());
+            self.bot_instructions
+                .replace_text(t.imported_instructions());
+            self.create_bot();
+        }
+    }
     pub fn start_bot(&mut self) {
         self.bot_name.replace_text("");
         self.bot_instructions.replace_text("");
@@ -982,7 +1019,14 @@ impl State {
             self.dialog = Dialog::BotDetails;
             return;
         }
-        if matches!(self.dialog, Dialog::CreateBot | Dialog::BotDetails) {
+        if matches!(
+            self.dialog,
+            Dialog::TemplateReview(_) | Dialog::MarketplaceDivisions
+        ) {
+            self.dialog = Dialog::Marketplace;
+        } else if self.dialog == Dialog::Marketplace {
+            self.dialog = Dialog::Bots;
+        } else if matches!(self.dialog, Dialog::CreateBot | Dialog::BotDetails) {
             self.dialog = Dialog::Bots;
         } else if self.dialog == Dialog::BotComputer {
             self.dialog = if self.computer_from_details {

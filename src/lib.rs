@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod catalog;
 pub mod jobs;
 mod profile;
 mod services;
@@ -42,6 +43,11 @@ pub fn run() {
                 s.show_activity = true;
             }),
             ("bots", |s: &mut State| s.open_bots()),
+            ("marketplace", |s: &mut State| s.open_marketplace()),
+            ("template-review", |s: &mut State| {
+                s.open_marketplace();
+                s.review_template(0);
+            }),
             ("bot-details", |s: &mut State| s.bot_details()),
             ("bot-computer", |s: &mut State| {
                 s.dialog = app::Dialog::BotComputer

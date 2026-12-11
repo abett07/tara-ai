@@ -14,6 +14,9 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 5. **[2026-12-11] Mutation survivors reveal weak tests.**  
    Do instead: add targeted assertions for startup storage errors and provider model persistence, then rerun the same sample.
 
+6. **[2026-12-11] Filtered lists can shift during pointer selection.**
+   Do instead: avoid animating result positions, settle frames for regression tests and assert the exact selected stable template before confirming import.
+
 ## State and persistence
 1. **[2026-12-11] Concurrent migration edits conflicted.**  
    Do instead: assign one migration owner, back up the database and test upgrade/restart.

@@ -7,7 +7,7 @@ Reference: https://github.com/msitarzewski/agency-agents
 Pinned source: dca2ec4dfad654e7e0b355786aa79566ecdeb7d1 (MIT, retain upstream notice).
 The pinned inventory contains 268 frontmatter agent profiles in 18 divisions. These are role templates, not autonomous executors or permissions. Do not run upstream install scripts or automatically treat imported prompts as trusted commands.
 Catalog build: python3 scripts/build-agent-catalog.py --source ../muse-inspired/target/references/agency-agents --out target/agent-catalog.json
-The catalog is metadata only. A future native picker will search/filter, show full instructions as inert content, and create a bot only after the user confirms import. Give each imported bot its own identity, memory and policy; editing a bot must not mutate its source template. Network, shell, browsing, or connector privileges are separate and default-deny. No model will receive secrets.
+The metadata-only catalog build remains available. The native picker now bundles the pinned MIT-licensed template text, searches and filters it, shows full instructions as inert content, and creates a bot only after the user selects Import as bot in the review screen. Give each imported bot its own identity, memory and policy; editing a bot must not mutate its source template. Network, shell, browsing, or connector privileges are separate and default-deny. No model will receive secrets.
 
 ## Phased delivery
 P0: QA and security gates; storage errors, provider configuration, permissions, scoped credentials, auditable approvals, data export/revoke, stop controls.

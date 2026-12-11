@@ -16,6 +16,9 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
     match state.dialog {
         Dialog::None => return body,
         Dialog::Bots => return super::bots::directory(state, kit),
+        Dialog::Marketplace => return super::catalog::marketplace(state, kit),
+        Dialog::MarketplaceDivisions => return super::catalog::divisions(kit),
+        Dialog::TemplateReview(index) => return super::catalog::review(index, kit),
         Dialog::CreateBot | Dialog::EditBot => return super::bots::create(state, kit),
         Dialog::BotDetails => return super::bots::details(state, kit),
         Dialog::BotComputer => return super::bots::computer(state, kit),

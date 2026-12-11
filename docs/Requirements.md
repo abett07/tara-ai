@@ -33,7 +33,7 @@ Source: ai_agent_features_and_functions.md, user-provided. Original wording and 
 - [ ] SR-029 — Parallel execution by multiple specialist agents — Grok Bot.
 - [ ] SR-030 — Shared team agents — Grok Bot.
 - [ ] SR-031 — Creating, importing and sharing agent templates — Grok Bot.
-- [ ] SR-032 — Discovering preconfigured specialist agents — Grok Bot.
+- [x] SR-032 — Discovering preconfigured specialist agents — Grok Bot.
 - [ ] SR-033 — Hiding unused agents without deleting them — Grok Bot.
 - [ ] SR-034 — Transferring eligible team-agent ownership — Grok Bot.
 - [ ] SR-035 — Delegation to ChatGPT Work for professional tasks — ChatGPT Dots.

@@ -97,6 +97,16 @@ pub fn directory(s: &State, k: &Kit) -> El {
                 .build(k)
                 .key("bot-search"),
         );
+    body = body.child(
+        Button::new("Discover specialist agents")
+            .variant(ButtonVariant::Submit)
+            .on_press(State::open_marketplace)
+            .build(k)
+            .key("open-marketplace")
+            .w_full()
+            .h(44.0)
+            .radius(22.0),
+    );
     let query = s.bot_search.text.trim().to_lowercase();
     if query.is_empty() {
         body = body.child(

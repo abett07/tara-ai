@@ -9,3 +9,5 @@ pub mod workspace;
 pub mod product;
 
 pub mod bots;
+
+pub mod catalog;

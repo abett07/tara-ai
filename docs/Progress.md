@@ -21,3 +21,11 @@ Created Git-backed Obsidian vault in docs; source requirements reproduced with 2
 - Karpathy, Napkin and 100x reference checkouts pinned; useful practices adapted in AGENTS.md. No external hooks installed.
 - Job Buddy core: 6/6 isolated Rust tests pass, including a new matrix checking seven operations against ten reachable status fixtures (70 cases). Full platform-suite rerun is not established by this targeted test.
 - Exact Pigtail source is unresolved. Obsidian folder exists and is ready to open as a vault; the previous registrations referenced missing folders.
+
+## Native Agent Marketplace — verified milestone
+- Added the native Bots → Discover specialist agents flow. All 268 templates across 18 divisions are bundled offline, with search, division selection, paging, full read-only instructions, source revision and explicit import.
+- SR-032 discovery implemented and tested; SR-031 creation/import implemented locally, template sharing/export still open. SR-021 local bot profiles already exist; coordination and actual specialist execution are not implied.
+- Import creates an independent bot and empty chat using existing storage. Editing an imported bot does not alter the catalog. No permissions, credentials, routines or notifications are enabled by importing a template. Provider execution still does not use bot instructions.
+- All 268 source file SHA-256 values and exact instruction bodies checked against the pinned checkout; upstream MIT notice included. Imported instructions retain source/revision/template provenance until the user edits them.
+- Nextest: 35/35 library tests passed (7.068 s test execution), including a full marketplace pointer workflow and restart/independent editing tests. Initial pointer test caught an adjacent-card selection mismatch during filtering; immediate layout changes and settled frame assertions now pass. Real native-window smoke and new visual baselines are not yet run.
+- Build remains on feat/agent-platform; the stable QA branch is unchanged. No changes pushed or merged. Next: native Jobs workspace and persisted candidate/application state, then live discovery adapters; team delegation and shared permissions remain open.

@@ -490,4 +490,41 @@ mod tests {
         drop(s);
         let _ = std::fs::remove_file(path);
     }
+    #[test]
+    fn imported_agent_preserves_provenance_and_independent_edits() {
+        let path =
+            std::env::temp_dir().join(format!("stillroom-catalog-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let original = crate::catalog::catalog().templates[0].imported_instructions();
+        {
+            let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+            s.open_bots();
+            s.open_marketplace();
+            s.review_template(0);
+            s.import_template(0);
+            assert_eq!(s.bots[1].instructions, original.trim());
+            assert!(!s.bots[1].notifications);
+            assert!(s.bots[1].routine.is_empty());
+            s.edit_bot();
+            s.bot_instructions.replace_text("My customized specialist");
+            s.save_bot_edit();
+            s.checkpoint();
+        }
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.bots.len(), 2);
+        assert_eq!(s.bots[1].instructions, "My customized specialist");
+        assert_eq!(
+            crate::catalog::catalog().templates[0].imported_instructions(),
+            original
+        );
+        s.open_marketplace();
+        s.review_template(0);
+        s.import_template(0);
+        assert_eq!(s.bots.len(), 3);
+        assert_eq!(s.bots[2].instructions, original.trim());
+        assert_eq!(s.bots[1].instructions, "My customized specialist");
+        assert_ne!(s.bots[1].id, s.bots[2].id);
+        drop(s);
+        let _ = std::fs::remove_file(path);
+    }
 }

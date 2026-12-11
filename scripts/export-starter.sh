@@ -12,9 +12,9 @@ mkdir -- "$destination"
 files=(
     .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py
     examples/theme_gallery.rs
-    src/app.rs src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/storage.rs
+    src/app.rs src/catalog.rs src/jobs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/storage.rs
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
-    src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs
+    src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs src/ui/catalog.rs
 )
 for file in "${files[@]}"; do
     mkdir -p -- "$destination/$(dirname "$file")"

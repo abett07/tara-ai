@@ -9,7 +9,7 @@ import yaml
 
 PIN = "dca2ec4dfad654e7e0b355786aa79566ecdeb7d1"
 
-def build(source: Path) -> dict:
+def build(source: Path, include_instructions: bool = False) -> dict:
     source = source.resolve()
     revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     if revision != PIN:
@@ -30,7 +30,7 @@ def build(source: Path) -> dict:
             text = raw.decode("utf-8")
             if not text.startswith("---\n"):
                 continue
-            _, front, _ = text.split("---\n", 2)
+            _, front, body = text.split("---\n", 2)
             data = yaml.safe_load(front)
             if not isinstance(data, dict) or not all(isinstance(data.get(k), str) and data[k].strip() for k in ("name", "description")):
                 raise ValueError(f"Invalid template metadata: {file.name}")
@@ -43,6 +43,8 @@ def build(source: Path) -> dict:
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "permissions": [],
             })
+            if include_instructions:
+                entries[-1]["instructions"] = body
     if len({e["id"] for e in entries}) != len(entries):
         raise ValueError("Duplicate template ID")
     return {"schema_version": 1, "source": "https://github.com/msitarzewski/agency-agents", "revision": revision, "license": license_text, "divisions": divisions, "templates": entries}
@@ -51,8 +53,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--include-instructions", action="store_true", help="Include inert template text for the native review screen")
     args = p.parse_args()
-    catalog = build(args.source)
+    catalog = build(args.source, args.include_instructions)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
     print(f"{len(catalog['templates'])} templates / {len(catalog['divisions'])} divisions; no permissions granted")

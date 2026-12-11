@@ -830,4 +830,61 @@ mod tests {
                 .any(|i| i.section == Section::Goals)
         );
     }
+    #[test]
+    fn marketplace_review_cancel_filter_and_import() {
+        use crate::{app::Dialog, catalog::catalog};
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        let count = r.state.bots.len();
+        let chat_count = r.state.conversations.len();
+        click(&mut r, "bots");
+        click(&mut r, "open-marketplace");
+        assert!(r.find("marketplace-page").is_some());
+        // Import cannot occur without the matching review state.
+        r.state.import_template(0);
+        assert_eq!(r.state.bots.len(), count);
+        click(&mut r, "catalog-next");
+        assert_eq!(r.state.catalog_page, 1);
+        click(&mut r, "catalog-previous");
+        assert_eq!(r.state.catalog_page, 0);
+        click(&mut r, "catalog-agent-0");
+        assert!(r.state.dialog == Dialog::TemplateReview(0));
+        assert_eq!(r.state.bots.len(), count);
+        r.state.import_template(1);
+        assert_eq!(r.state.bots.len(), count);
+        click(&mut r, "catalog-back");
+        assert_eq!(r.state.bots.len(), count);
+        click(&mut r, "catalog-divisions");
+        click(&mut r, "division-engineering");
+        assert_eq!(r.state.catalog_division.as_deref(), Some("engineering"));
+        click(&mut r, "catalog-search");
+        key(&mut r, Key::Text("AI Engineer".into()));
+        let results = catalog().matching(&r.state.catalog_query.text, Some("engineering"));
+        assert!(!results.is_empty());
+        let index = results[0];
+        r.frame(0.35);
+        click(&mut r, &format!("catalog-agent-{index}"));
+        assert!(
+            r.state.dialog == Dialog::TemplateReview(index),
+            "wrong review opened"
+        );
+        r.frame(0.35);
+        click(&mut r, "catalog-import");
+        assert!(r.state.dialog == Dialog::BotDetails);
+        assert_eq!(r.state.bots.len(), count + 1);
+        assert_eq!(r.state.conversations.len(), chat_count + 1);
+        assert_eq!(r.state.current().bot_id, r.state.bots.last().unwrap().id);
+        assert!(r.state.current().messages.is_empty());
+        assert_eq!(
+            r.state.bots.last().unwrap().instructions,
+            catalog().templates[index].imported_instructions().trim()
+        );
+        r.state.import_template(index);
+        assert_eq!(r.state.bots.len(), count + 1);
+    }
 }
