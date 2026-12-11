@@ -85,7 +85,26 @@ impl ProviderConfig {
         Ok(url)
     }
 
-    pub fn start(&self, history: &[Message], wake: Option<Waker>) -> Result<Completion, String> {
+    pub(crate) fn request_body(&self, history: &[Message], instructions: &str) -> Value {
+        let mut messages = Vec::with_capacity(history.len() + 1);
+        if !instructions.trim().is_empty() {
+            messages.push(json!({"role": "system", "content": instructions.trim()}));
+        }
+        messages.extend(history.iter().map(|message| {
+            json!({
+                "role": match message.role { Role::User => "user", Role::Assistant => "assistant" },
+                "content": message.body,
+            })
+        }));
+        json!({ "model": self.model.trim(), "messages": messages, "stream": true })
+    }
+
+    pub fn start(
+        &self,
+        history: &[Message],
+        instructions: &str,
+        wake: Option<Waker>,
+    ) -> Result<Completion, String> {
         if !self.live {
             return Ok(Completion::Immediate(MockChat.reply(history)));
         }
@@ -94,11 +113,7 @@ impl ProviderConfig {
             .ok()
             .filter(|key| !key.trim().is_empty())
             .ok_or("Set STILLROOM_API_KEY and relaunch to use a live provider.")?;
-        let messages: Vec<_> = history.iter().map(|message| json!({
-            "role": match message.role { Role::User => "user", Role::Assistant => "assistant" },
-            "content": message.body,
-        })).collect();
-        let body = json!({ "model": self.model.trim(), "messages": messages, "stream": true });
+        let body = self.request_body(history, instructions);
         Ok(Completion::Streaming(spawn(
             endpoint,
             key,
@@ -309,6 +324,30 @@ mod tests {
     }
 
     #[test]
+    fn bot_instructions_are_system_context_without_tools_or_history_mutation() {
+        let config = ProviderConfig {
+            model: "fixture-model".into(),
+            ..ProviderConfig::default()
+        };
+        let history = [
+            Message::new(Role::User, "Hello"),
+            Message::new(Role::Assistant, "Hi"),
+        ];
+        let payload = config.request_body(&history, "  Be concise  ");
+        assert_eq!(
+            payload,
+            json!({"model":"fixture-model","stream":true,"messages":[
+                {"role":"system","content":"Be concise"},{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi"}
+            ]})
+        );
+        assert!(payload.get("tools").is_none());
+        assert_eq!(history.len(), 2);
+        let blank = config.request_body(&history, "  ");
+        assert_eq!(blank["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(blank["messages"][0]["role"], "user");
+    }
+
+    #[test]
     fn rejects_insecure_or_credentialed_endpoints() {
         for invalid in [
             "http://example.com/v1",
@@ -343,14 +382,15 @@ mod tests {
                 .unwrap();
             socket.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n\ndata: [DONE]\n\n").unwrap();
         });
-        let stream = spawn(
-            url,
-            "Test-token".into(),
-            json!({"stream":true}),
-            None,
-            Duration::from_secs(4),
-        )
-        .unwrap();
+        let config = ProviderConfig {
+            model: "fixture-model".into(),
+            ..ProviderConfig::default()
+        };
+        let body = config.request_body(
+            &[Message::new(Role::User, "Fixture prompt")],
+            "Fixture specialist",
+        );
+        let stream = spawn(url, "Test-token".into(), body, None, Duration::from_secs(4)).unwrap();
         assert!(
             matches!(stream.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Delta(text) if text == "Hello ")
         );

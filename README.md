@@ -24,7 +24,7 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Sign in with ChatGPT | Protocol foundation only; live OAuth and subscription inference not connected |
 | Agent coordination, long-term memory, browser/computer execution, tools and scheduled automation | Planned or incomplete |
 
-Imported specialist instructions are stored locally and editable. They are not yet passed to the live provider or given tool access automatically. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
+Imported specialist instructions are stored locally and editable. The selected conversation’s bot instructions are passed as system context to the configured OpenAI-compatible provider in live mode. Import does not grant tool access. The offline mock remains scripted. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
 
 ## Architecture
 
@@ -74,7 +74,7 @@ T.A.R.A defaults to the local scripted mock; no API key is required to explore t
 
 For live text generation, set `STILLROOM_API_KEY` in the launching process environment using a secure local method. In **Settings**, select the OpenAI-compatible provider and configure its API base URL and model ID. The base URL includes the version prefix, e.g. `https://api.openai.com/v1`.
 
-Live requests send the active conversation to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. See [environment configuration](.env.example).
+Live requests send only the active conversation and its owning bot’s instructions to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. See [environment configuration](.env.example).
 
 **ChatGPT subscription authorization is not available in the running app yet.** The documented official authorization flow is being developed separately from API-key billing. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
 
@@ -96,7 +96,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint before this README update passed **38/38 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint  passed **42/42 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 

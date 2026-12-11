@@ -306,7 +306,15 @@ impl State {
             }
             return state;
         }
-        match local_path()
+        Self::start_with_storage(local_path(), theme)
+    }
+
+    // Dependency injection for deterministic failure tests; never read a real user workspace in tests.
+    fn start_with_storage(
+        path: Result<std::path::PathBuf, String>,
+        theme: Option<Appearance>,
+    ) -> Self {
+        match path
             .and_then(|path| Store::open(&path))
             .and_then(Self::from_store)
         {
@@ -1151,6 +1159,18 @@ impl State {
         true
     }
 
+    // Resolve from the conversation owner, never from the currently visible profile or
+    // another bot. Only the selected conversation and that bot's instructions are sent.
+    fn provider_context(&self) -> Result<(&[Message], &str), String> {
+        let conversation = self.current();
+        let bot = self
+            .bots
+            .iter()
+            .find(|bot| bot.id == conversation.bot_id)
+            .ok_or("This conversation's bot is unavailable.")?;
+        Ok((&conversation.messages, &bot.instructions))
+    }
+
     pub fn retry(&mut self) {
         let conversation = self.current();
         if self.busy()
@@ -1163,9 +1183,16 @@ impl State {
         }
         let id = conversation.id;
         self.notice = None;
+        let (history, instructions) = match self.provider_context() {
+            Ok(context) => context,
+            Err(error) => {
+                self.notice = Some((id, error));
+                return;
+            }
+        };
         match self
             .provider
-            .start(&self.current().messages, self.wake.clone())
+            .start(history, instructions, self.wake.clone())
         {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
@@ -1208,5 +1235,60 @@ impl State {
             return;
         }
         self.notice = result.err().map(|error| (pending.chat, error));
+    }
+}
+
+#[cfg(test)]
+mod provider_context_tests {
+    use super::*;
+
+    #[test]
+    fn startup_storage_failure_is_explicit_and_temporary() {
+        let mut s = State::start_with_storage(Err("fixture unavailable".into()), None);
+        assert_eq!(
+            s.storage_error.as_deref(),
+            Some("Local storage could not be opened. This session is temporary.")
+        );
+        assert!(s.store.is_none());
+        assert!(s.send("Local test prompt"));
+        s.checkpoint();
+        assert!(s.storage_error.is_some());
+    }
+
+    #[test]
+    fn provider_context_is_owned_by_selected_bot_and_chat() {
+        let mut s = State::default();
+        s.bots[0].instructions = "Primary-only instructions".into();
+        s.new_conversation();
+        let primary_id = s.current().id;
+        assert!(s.send("Primary-only prompt"));
+        s.start_bot();
+        s.bot_name.replace_text("Specialist");
+        s.bot_instructions
+            .replace_text("Specialist-only instructions");
+        s.create_bot();
+        let specialist_id = s.active_bot_id();
+        assert!(s.send("Specialist-only prompt"));
+        let (messages, instructions) = s.provider_context().unwrap();
+        assert_eq!(instructions, "Specialist-only instructions");
+        let body = s.provider.request_body(messages, instructions);
+        let text = body.to_string();
+        assert!(text.contains("Specialist-only prompt"));
+        assert!(text.contains("Specialist-only instructions"));
+        assert!(!text.contains("Primary-only"));
+        let primary_index = s
+            .conversations
+            .iter()
+            .position(|c| c.id == primary_id)
+            .unwrap();
+        s.open_conversation(primary_index);
+        let (messages, instructions) = s.provider_context().unwrap();
+        let text = s.provider.request_body(messages, instructions).to_string();
+        assert!(text.contains("Primary-only prompt"));
+        assert!(text.contains("Primary-only instructions"));
+        assert!(!text.contains("Specialist-only"));
+        s.choose_bot(specialist_id);
+        s.bots.retain(|b| b.id != specialist_id);
+        assert!(s.provider_context().is_err());
     }
 }

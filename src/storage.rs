@@ -419,6 +419,48 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
+    fn provider_settings_save_model_and_reject_invalid_configuration() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-provider-settings-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+            s.open_settings();
+            s.settings.model.replace_text("  fixture-model  ");
+            s.settings
+                .base_url
+                .replace_text("https://example.invalid/v1");
+            s.settings.live = false;
+            s.save_settings();
+            assert_eq!(s.provider.model, "fixture-model");
+            assert_eq!(s.provider.base_url, "https://example.invalid/v1");
+            s.open_settings();
+            s.settings.live = true;
+            s.settings.model.replace_text("");
+            s.save_settings();
+            assert!(s.settings_error.is_some());
+            assert_eq!(s.provider.model, "fixture-model");
+            assert!(!s.provider.live);
+            s.checkpoint();
+        }
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.provider.model, "fixture-model");
+        assert!(!s.provider.live);
+        s.open_settings();
+        s.settings.model.replace_text("");
+        s.save_settings();
+        assert!(s.provider.model.is_empty());
+        s.checkpoint();
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(s.provider.model.is_empty());
+        drop(s);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn message_reply_and_pending_reply_survive_restart() {
         let path =
             std::env::temp_dir().join(format!("stillroom-reply-{}.sqlite3", std::process::id()));
