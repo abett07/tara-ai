@@ -87,3 +87,7 @@ impl MockChat {
 }
 
 pub mod provider;
+
+// Dormant protocol foundation; activated only after complete OAuth validation.
+#[allow(dead_code)]
+pub mod chatgpt;

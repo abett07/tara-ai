@@ -13,3 +13,5 @@ One native application, one shared architecture, many specialized workflow packs
 - [[Skills and Tools]] — pinned external resources and intended use
 
 This directory is the canonical Git-tracked knowledge base. Open it as a vault in Obsidian. Local Obsidian settings and private runtime artifacts are excluded from Git. Do not paste secrets, resumes, private chats or raw authenticated screenshots here.
+
+- [[ChatGPT Provider]] — official subscription authorization and acceptance gates

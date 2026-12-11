@@ -9,8 +9,10 @@ The pinned inventory contains 268 frontmatter agent profiles in 18 divisions. Th
 Catalog build: python3 scripts/build-agent-catalog.py --source ../muse-inspired/target/references/agency-agents --out target/agent-catalog.json
 The metadata-only catalog build remains available. The native picker now bundles the pinned MIT-licensed template text, searches and filters it, shows full instructions as inert content, and creates a bot only after the user selects Import as bot in the review screen. Give each imported bot its own identity, memory and policy; editing a bot must not mutate its source template. Network, shell, browsing, or connector privileges are separate and default-deny. No model will receive secrets.
 
+All reference projects contribute capabilities only when explicitly needed. Use the existing Stillroom interaction model and shared services; add contextual UI only for a demonstrated requirement. Avoid copying navigation or standalone reference dashboards.
+
 ## Phased delivery
-P0: QA and security gates; storage errors, provider configuration, permissions, scoped credentials, auditable approvals, data export/revoke, stop controls.
+P0: QA and security gates; official [[ChatGPT Provider]] subscription authorization; storage errors, provider configuration, permissions, scoped credentials, auditable approvals, data export/revoke, stop controls.
 P1: Native catalog and team UI: discover/import/export templates; bot editing, hiding and selection; coordinator and specialist roles, group chat, task delegation and shared artifacts. Initial implementation local-only; real execution behind adapters.
 P2: Memory and identity: scoped facts, provenance, selective sharing, editable/revocable memory, goal progress, preferences and proactive suggestions.
 P3: Computer and browser: session manager and status/viewer, isolated worker, file permissions, browser takeover, pause/resume, explicit authorization; no fake connection or activity.

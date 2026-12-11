@@ -11,3 +11,5 @@ Read docs/Home.md, docs/Master Spec.md, the relevant requirement IDs and docs/Na
 
 ## Shared capability packs
 Job Buddy and other reference products supply functionality to the existing companion and authorized agents, not separate app-like navigation. In particular, do not build a standalone Jobs workspace, dashboard, or mandatory Job Buddy bot. Prefer typed service commands and events, existing chat and contextual cards, approvals, activity, computer viewer, Spaces and shared settings. Follow docs/JOB_BUDDY_PARITY.md; preserve functional scope without copying the reference product's UI organization.
+
+All reference products: adopt only explicitly needed capabilities, not their interfaces. A new UI surface requires a functional need. Add official Sign in with ChatGPT plan authorization in shared provider settings according to docs/ChatGPT Provider.md; no private endpoints or copied login tokens, no silent paid fallback. Provider authorization is not tool authorization.

@@ -3,6 +3,8 @@
 ## Product decision
 One cohesive native companion workspace, not eight applications. Rust + pinned Rune + Rune Kit; no React/Electron/WebView frontend. Shared command/state, profile, memory, permissions, provider, computer, workflow and connector services; specialized packs consume those same contracts. Desktop first, responsive layout. Original branding and licensed assets.
 
+All reference projects are capability sources, not interface templates. Adopt only what is explicitly needed for a requirement or an approved use case. Reuse chat, existing surfaces and contextual native UI; new screens require a concrete functional reason. No mandatory duplicate dashboards or isolated application shells.
+
 ## User experience
 Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identity, approvals and inbox. Neutral charcoal dark palette and blue accent; light/system variants. Individual bots, editable names and avatars, independent histories, bot directory, Activity/Library and computer viewer. Current avatars are locally rendered static 3D-style portraits, not animated 3D meshes.
 
@@ -13,6 +15,8 @@ Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identi
 - Local SQLite now; durable authenticated workers and hosted tenant isolation only when implemented. Do not present preview states as live service connections.
 - Job Buddy is a full shared capability pack (see [[JOB_BUDDY_PARITY]]), not a separate screen, workspace, app or mandatory specialist. The existing companion can invoke job discovery, matching, candidate profile/resume, saved jobs, application preparation, browser work and tracking from chat; reuse existing contextual cards, approvals, activity, Spaces, computer viewer and settings. Retain all reference capabilities; hosted billing is optional and does not gate the personal local app.
 - Agency Agents templates are data, not executable permissions. Catalog pin and source attribution in [[AGENT_PLATFORM]].
+
+- Add official ChatGPT subscription authorization as a shared provider option, subject to eligibility and explicit consent. See [[ChatGPT Provider]].
 
 ## Requirements and verification
 [[Requirements]] preserves 262 source features. [[JOB_BUDDY_PARITY]] adds a detailed job-specific acceptance matrix. These overlap and must not be added together as unique functionality. Each implementation slice must identify requirements, command/event contract, tests, and actual evidence. No blanket claim of parity or coverage based on screenshots. [[Development Process]] is mandatory.

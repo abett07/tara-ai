@@ -33,3 +33,9 @@ Created Git-backed Obsidian vault in docs; source requirements reproduced with 2
 
 ## Product architecture clarification
 User explicitly rejected a separate Job Buddy UI. Keep existing chat, bots, approvals, activity, Spaces and computer viewer as the interaction surfaces. Job Buddy supplies capabilities through shared services and typed commands, available to the existing companion and authorized agents. The 34-point parity register is retained and its UI acceptance criteria adapted. No new Jobs page was built; the existing guarded lifecycle remains unchanged. This checkpoint changes specification and roadmap, not runtime capability.
+
+## Shared capabilities and ChatGPT subscription authorization
+- Product decision: all reference products contribute only capabilities explicitly needed; no copied navigation or duplicate dashboards. Existing Stillroom native interface is the primary experience.
+- Official Sign in with ChatGPT documentation reviewed and linked in [[ChatGPT Provider]]. Added seven acceptance gates covering consent, dynamic registration, protected credentials, official inference, streaming, settings and supported capability boundaries.
+- Implemented isolated Rust authorization URL, callback validation, scope checking and Responses API payload contract. This code is intentionally dormant until complete authentication is connected. No account credentials read, network requests made, or subscription usage incurred.
+- Nextest: 38/38 library tests passed, including three new protocol-contract tests. Live OAuth, ID-token cryptography, token exchange/renewal, account storage and provider Settings/inference integration remain open.
