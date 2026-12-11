@@ -157,6 +157,24 @@ fn spawn(
     })
 }
 
+fn finished_normally(reason: &Value) -> Result<bool, String> {
+    if reason.is_null() {
+        return Ok(false);
+    }
+    match reason.as_str() {
+        Some("stop") => Ok(true),
+        Some("length") => Err("The reply reached the output limit. Ask for a shorter answer."),
+        Some("content_filter") => {
+            Err("The provider filtered the reply. Try rephrasing your request.")
+        }
+        Some("tool_calls" | "function_call") => {
+            Err("This chat cannot run tools. Ask for a text-only answer.")
+        }
+        _ => Err("The provider returned an unsupported finish reason. Try another model."),
+    }
+    .map_err(String::from)
+}
+
 async fn stream_response(
     endpoint: Url,
     key: &str,
@@ -219,10 +237,10 @@ async fn stream_response(
                     return Err("The provider reported a stream error.".into());
                 }
                 let choice = &packet["choices"][0];
+                finished |= finished_normally(&choice["finish_reason"])?;
                 if let Some(part) = choice["delta"]["content"].as_str() {
                     emit(part.to_owned());
                 }
-                finished |= choice["finish_reason"].is_string();
                 data.clear();
             } else if let Some(value) = line.strip_prefix(b"data:") {
                 data.extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
@@ -234,7 +252,9 @@ async fn stream_response(
     if !is_sse {
         let packet: Value =
             serde_json::from_slice(&buffer).map_err(|_| "Invalid provider response.")?;
-        let part = packet["choices"][0]["message"]["content"]
+        let choice = &packet["choices"][0];
+        finished_normally(&choice["finish_reason"])?;
+        let part = choice["message"]["content"]
             .as_str()
             .ok_or("The provider returned no assistant message.")?;
         emit(part.to_owned());
@@ -402,6 +422,100 @@ mod tests {
             Event::Done(Ok(()))
         ));
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn only_stop_is_an_explicit_success() {
+        assert_eq!(finished_normally(&Value::Null), Ok(false));
+        assert_eq!(finished_normally(&json!("stop")), Ok(true));
+        for reason in [
+            "length",
+            "content_filter",
+            "tool_calls",
+            "function_call",
+            "private-value",
+        ] {
+            let error = finished_normally(&json!(reason)).unwrap_err();
+            assert!(!error.contains("private-value"));
+        }
+        assert!(finished_normally(&json!(42)).is_err());
+    }
+
+    fn fixture_reply(mime: &'static str, body: String) -> (String, Result<(), String>) {
+        let (url, worker) = fake(move |mut socket| {
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: {mime}\r\nconnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        let mut text = String::new();
+        loop {
+            match stream.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::Delta(part) => text.push_str(&part),
+                Event::Done(result) => {
+                    worker.join().unwrap();
+                    return (text, result);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sse_stop_completes_but_null_requires_done() {
+        for (reason, success) in [(json!("stop"), true), (Value::Null, false)] {
+            let packet = json!({"choices":[{"delta":{"content":"answer"},"finish_reason":reason}]});
+            let (text, result) = fixture_reply("text/event-stream", format!("data: {packet}\n\n"));
+            assert_eq!(text, "answer");
+            assert_eq!(result.is_ok(), success);
+        }
+    }
+
+    #[test]
+    fn incomplete_replies_fail_even_with_done_or_json_text() {
+        for (reason, detail) in [
+            ("length", "output limit"),
+            ("content_filter", "filtered"),
+            ("tool_calls", "tool"),
+            ("function_call", "tool"),
+            ("private-value", "unsupported"),
+        ] {
+            let delta = json!({"choices":[{"delta":{"content":"partial"},"finish_reason":null}]});
+            let end = json!({"choices":[{"delta":{},"finish_reason":reason}]});
+            let body = format!("data: {delta}\n\ndata: {end}\n\ndata: [DONE]\n\n");
+            let (text, result) = fixture_reply("text/event-stream", body);
+            assert_eq!(text, "partial");
+            let error = result.unwrap_err();
+            assert!(error.contains(detail) && !error.contains("private-value"));
+
+            let packet =
+                json!({"choices":[{"message":{"content":"partial"},"finish_reason":reason}]});
+            assert_eq!(
+                fixture_reply("application/json", packet.to_string()),
+                (String::new(), Err(error))
+            );
+        }
+    }
+
+    #[test]
+    fn json_accepts_stop_and_legacy_text() {
+        for packet in [
+            json!({"choices":[{"message":{"content":"answer"}}]}),
+            json!({"choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}),
+        ] {
+            assert_eq!(
+                fixture_reply("application/json", packet.to_string()),
+                ("answer".into(), Ok(()))
+            );
+        }
     }
 
     #[test]

@@ -65,3 +65,6 @@ Reintroduced each of the two previously missed faults separately in a disposable
 - New local branch feat/chatgpt-callback-transport; verified official registration and session endpoint documentation. Added real bounded loopback HTTP receiver, safe static browser response and fixed HTTPS token-exchange transport. No sign-in browser launch, live exchange, real credentials or inference. Token responses remain private and unverified.
 - Codex GPT-6.1-Sol medium read-only review completed; corrected malformed optional refresh token handling and strengthened scratch buffer zeroization. Residual library-managed secret copies are documented, not represented as fully erased.
 - Final Nextest 50/50 library tests passed; locked offline all-target compilation, formatting, Rune pins and diff checks passed. Local TCP callback and synthetic request/response tests, not live OAuth verification. ID-token/JWKS verification and account binding are the next release gate. GitHub main unchanged. No new UI surfaces.
+
+## Independent provider verification
+Integrated the Dot’s independently tested provider finish-reason fix (source commit 992a534), based on 1cd33f7. See [[Independent Verification]] for six findings and native test evidence. The newer OAuth callback milestone is retained.
