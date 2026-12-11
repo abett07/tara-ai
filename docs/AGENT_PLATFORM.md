@@ -22,7 +22,7 @@ P8: Enterprise and hardware: tenant separation, access policies, audit, usage, r
 
 ## Reference projects and architectural lessons
 1. Muse clone: streaming tool calls, persistent threads, browser preview and login handoff, MCP connection hub and schedule cards.
-2. Job Buddy: parse profile, discover jobs, detect fields, review missing info, approval before submit, durable status.
+2. Job Buddy: adapt profile parsing, job discovery, form detection, missing-info review, approval before submit and durable status as shared capabilities of Stillroom, invoked via existing chat and native contextual UI. No separate Jobs workspace or required Job Buddy bot.
 3. Groovy: configurable specialist bots, UTC scheduling with IANA timezone, run/pause/resume/edit lifecycle.
 4. Orbit: typed generative UI, per-agent tool sessions, persistent cloud desktop and routine logs.
 5. Crusoe: optional schema-constrained model evaluation/fine-tuning pipeline; not required for base app.

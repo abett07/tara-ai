@@ -11,7 +11,7 @@
 | Desktop QA | Dogtail packages and WayDriver checkout downloaded | Accessibility/compositor verification open |
 
 ## Next acceptance slice
-Native agent catalog picker and import, with read-only review and no granted capabilities; then Job Buddy native workspace and local persistence. Preserve full source feature scope and route all external actions through shared permissions. Strengthen the two missed mutation tests before a release.
+Native agent catalog picker and import, with read-only review and no granted capabilities; then Job Buddy shared capability services and local persistence. Preserve full source feature scope and route all external actions through shared permissions. Strengthen the two missed mutation tests before a release.
 
 ## Documentation
 Created Git-backed Obsidian vault in docs; source requirements reproduced with 262 IDs, plus existing parity matrix. The two old registered vault directories were absent; no existing notes were overwritten. Update this note with each verified milestone, including exact commit and test results.
@@ -28,4 +28,8 @@ Created Git-backed Obsidian vault in docs; source requirements reproduced with 2
 - Import creates an independent bot and empty chat using existing storage. Editing an imported bot does not alter the catalog. No permissions, credentials, routines or notifications are enabled by importing a template. Provider execution still does not use bot instructions.
 - All 268 source file SHA-256 values and exact instruction bodies checked against the pinned checkout; upstream MIT notice included. Imported instructions retain source/revision/template provenance until the user edits them.
 - Nextest: 35/35 library tests passed (7.068 s test execution), including a full marketplace pointer workflow and restart/independent editing tests. Initial pointer test caught an adjacent-card selection mismatch during filtering; immediate layout changes and settled frame assertions now pass. Real native-window smoke and new visual baselines are not yet run.
-- Build remains on feat/agent-platform; the stable QA branch is unchanged. No changes pushed or merged. Next: native Jobs workspace and persisted candidate/application state, then live discovery adapters; team delegation and shared permissions remain open.
+- Build remains on feat/agent-platform; the stable QA branch is unchanged. No changes pushed or merged. Next: shared job capability commands and persisted candidate/application state, contextual chat integration, then live discovery adapters; team delegation and shared permissions remain open.
+
+
+## Product architecture clarification
+User explicitly rejected a separate Job Buddy UI. Keep existing chat, bots, approvals, activity, Spaces and computer viewer as the interaction surfaces. Job Buddy supplies capabilities through shared services and typed commands, available to the existing companion and authorized agents. The 34-point parity register is retained and its UI acceptance criteria adapted. No new Jobs page was built; the existing guarded lifecycle remains unchanged. This checkpoint changes specification and roadmap, not runtime capability.

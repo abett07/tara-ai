@@ -1,6 +1,6 @@
 # Job Buddy capability pack — full parity target
 
-The user's Project 2 technical reference (Job Buddy, video YbUJpaOlUbk, sections 2.1–2.9) defines the parity scope. Keep one native Rust/Rune Stillroom app. Jobs is a built-in workspace and typed agent capability shared with authorized specialist bots, not a second app. Preserve the described features; replace the reference stack only where equivalent native services make sense. No provider accounts, payments, or actual submissions are authorized by this development task.
+The user's Project 2 technical reference (Job Buddy, video YbUJpaOlUbk, sections 2.1–2.9) defines the parity scope. Keep one native Rust/Rune Stillroom app. Job Buddy is a shared capability service available through the existing companion and authorized specialist agents. It is not a separate application, Jobs workspace, dashboard, navigation tab, or dedicated agent that the user must switch to. Preserve the described features; replace the reference stack only where equivalent native services make sense. No provider accounts, payments, or actual submissions are authorized by this development task.
 
 | ID | Capability | Acceptance gate | Initial status |
 |---|---|---|---|
@@ -30,21 +30,29 @@ The user's Project 2 technical reference (Job Buddy, video YbUJpaOlUbk, sections
 | JB24 | Retry and recovery | Known failure retry, no blind retry of uncertain submission | Core state only |
 | JB25 | Free/Pro/Unlimited | Free 5 applies/day and 10 results, Pro 25/day, unlimited plan | Open |
 | JB26 | Daily credit accounting | Atomic quota reservation, concurrency and idempotency tests | Open |
-| JB27 | Billing & Credits screen | Plan, usage, billing history | Open |
+| JB27 | Billing & Credits functionality | Plan, usage, billing history through shared account settings in optional hosted mode | Open |
 | JB28 | Stripe checkout, portal, webhook sync | Test mode, signed events, idempotency, plan changes, cancellations | Open |
 | JB29 | Payment methods | Cards, Apple Pay, Link, Amazon Pay, UPI where available | Open |
 | JB30 | Configurable AI model and provider | Model ID config, fallback, failure UX | Open |
 | JB31 | Durable hosted worker | Authenticated event endpoint, retries, queue, per-user isolation | Open |
-| JB32 | Native dashboard/hosted landing | Jobs, Resume, Profile, Applications, Saved, Billing; landing if hosted | Open |
+| JB32 | Reference dashboard capabilities | Discover and retrieve jobs, resume/profile, applications, saved items and hosted billing through existing chat, contextual cards, Spaces, activity, approvals and shared settings; no dedicated Jobs dashboard | Open |
 | JB33 | Data rights | Delete resume/profile/history, revoke connector access, retention | Open |
 | JB34 | QA and monitoring | Native interaction tests, adapter fixtures, live smoke, quota tests, telemetry | Core tests only |
 
 Hosted billing remains an optional deployment feature, not a paywall for the owner's personal local app. Do not invent results, mark an unconfirmed application submitted, fabricate credentials or infer answers to sensitive eligibility questions. Review any proposed answer, permit user takeover, honor site rules, and stop on an ambiguous submission outcome.
 
 ## Implementation boundaries
-1. Native Jobs workspace with shared navigation and theme.
+1. Existing native chat and composer are the primary entry point. Reuse existing attachments, conversational cards, activity, approvals, bot computer and Spaces/artifacts for job actions, evidence and results. Candidate editing and missing-field review appear contextually in the existing conversation. Do not create a separate Jobs UI.
 2. Typed job service: candidate, resume, search, cache, saved jobs, matching, application state.
 3. Isolated browser adapter and durable worker: collect fields, persist, pause, resume only on approved payload, submit, capture evidence.
 4. Hosted account, quota and billing modules as optional shared services.
 5. Agent coordinator may request job actions through the same command contract; no implicit privileges or bypass of approval.
 6. Test every action and state, including denied/stale approval, missing fields, duplicate submissions, timeouts, crash/restart, cross-user isolation and malformed receipts. No claim of parity until the integration tests pass.
+
+## UX integration decision — user clarification
+- User asks the existing companion in natural language to find matching jobs, assess fit, prepare applications, manage missing information, and track progress.
+- Shared candidate profile and authorized resume files are referenced by the job service, not copied into a separate app or agent memory by default.
+- Search results, saved opportunities, structured candidate review, status and evidence are contextual native cards in the existing conversation; reports may be saved in Spaces. Sensitive answers and final submission are reviewed through the existing approvals mechanism; the existing computer viewer is reused for ATS browser sessions.
+- The same job command contract is available to authorized specialists and the coordinator; no mandatory specialist switch. Job-specific service code and durable data are appropriate, but no job-specific navigation or independent product shell.
+- Keep all 34 acceptance IDs and reference capabilities. UI parity means equivalent functionality through the existing Stillroom interaction model, not copying Job Buddy's screen organization. Auth, provider, scheduling, billing and permissions are shared platform concerns.
+- Current implementation remains the in-memory guarded application lifecycle. Next implement durable candidate/application data and shared command/event interfaces, then connect those actions to chat, approvals and computer services; no standalone Jobs page.

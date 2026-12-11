@@ -11,7 +11,7 @@ Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identi
 - Shared coordinator dispatches tasks to explicitly authorized agents; independent and selectively shared context.
 - Tool, credential, browser, worker, and storage boundaries are explicit. Default-deny capabilities; preview consequential actions, record approvals and stop/revoke.
 - Local SQLite now; durable authenticated workers and hosted tenant isolation only when implemented. Do not present preview states as live service connections.
-- Job Buddy is a full workflow pack (see [[JOB_BUDDY_PARITY]]), not just a chat agent. Retain all reference capabilities; hosted billing is optional and does not gate the personal local app.
+- Job Buddy is a full shared capability pack (see [[JOB_BUDDY_PARITY]]), not a separate screen, workspace, app or mandatory specialist. The existing companion can invoke job discovery, matching, candidate profile/resume, saved jobs, application preparation, browser work and tracking from chat; reuse existing contextual cards, approvals, activity, Spaces, computer viewer and settings. Retain all reference capabilities; hosted billing is optional and does not gate the personal local app.
 - Agency Agents templates are data, not executable permissions. Catalog pin and source attribution in [[AGENT_PLATFORM]].
 
 ## Requirements and verification
