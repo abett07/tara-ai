@@ -1,0 +1,275 @@
+use crate::widgets::{self, icon_action};
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
+
+use crate::{
+    app::{MobilePane, State},
+    services::Role,
+    theme::ShellLayout,
+};
+
+use super::components::{composer, message, starters};
+
+pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+    let current = state.current();
+    let scroll_key = format!("transcript-{}", current.id);
+    let content = if current.messages.is_empty() {
+        starters(kit, layout)
+    } else {
+        let mut history = chat_column(layout)
+            .px(if layout.handheld {
+                16.0
+            } else if layout.compact {
+                14.0
+            } else {
+                22.0
+            })
+            .min_h(if layout.handheld { 766.0 } else { 818.0 })
+            .justify_end()
+            .pt(0.0)
+            .pb(24.0)
+            .gap(22.0)
+            .children(current.messages.iter().enumerate().map(|(index, entry)| {
+                let bubble = message(
+                    format!("message-{index}"),
+                    &entry.role,
+                    &entry.body,
+                    entry.reacted,
+                    kit,
+                    layout,
+                );
+                if let Some(original) = entry.reply_to.and_then(|i| current.messages.get(i)) {
+                    let quote: String = original
+                        .body
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(100)
+                        .collect();
+                    col()
+                        .w_full()
+                        .gap(5.0)
+                        .child(
+                            row().w_full().justify_end().child(
+                                row()
+                                    .max_w_frac(0.8)
+                                    .padding(9.0)
+                                    .radius(10.0)
+                                    .fill(kit.c.layer_01)
+                                    .gap(8.0)
+                                    .child(el().w(3.0).h(32.0).radius(2.0).fill(kit.c.bg_accent))
+                                    .child(
+                                        col()
+                                            .min_w(0.0)
+                                            .gap(3.0)
+                                            .child(
+                                                text("Reply")
+                                                    .font(kit.ty.small)
+                                                    .color(kit.c.text_muted),
+                                            )
+                                            .child(
+                                                text(quote)
+                                                    .font(kit.ty.ui)
+                                                    .color(kit.c.text_base)
+                                                    .truncate(),
+                                            ),
+                                    ),
+                            ),
+                        )
+                        .child(bubble)
+                } else {
+                    bubble
+                }
+            }));
+        if let Some(part) = state.streaming_text() {
+            history = history.child(if part.is_empty() {
+                text("Waiting for the provider…")
+                    .key("provider-loading")
+                    .role("status")
+                    .font(kit.ty.ui)
+                    .color(kit.c.text_muted)
+            } else {
+                message(
+                    "provider-stream",
+                    &Role::Assistant,
+                    part,
+                    false,
+                    kit,
+                    layout,
+                )
+            });
+        }
+        col()
+            .key(&scroll_key)
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .items_center()
+            .scroll(ScrollSpec::stick_bottom())
+            .child(history)
+            .scroll_bar(kit)
+    };
+
+    let float_control = |glyph: &'static rune::Icon, label: &'static str| {
+        let control = if layout.compact {
+            icon_action(glyph, &format!("{label} — UI preview only"))
+                .on_press(State::ui_only)
+                .build(kit)
+                .size(38.0, 38.0)
+        } else {
+            Button::new(label)
+                .label_with(move |style, ink| {
+                    row()
+                        .gap(7.0)
+                        .center_y()
+                        .child(rune::icon(glyph, 16.0).color(ink))
+                        .child(text(label).font(style).color(ink))
+                })
+                .variant(ButtonVariant::Ghost)
+                .help("UI preview only")
+                .on_press(State::ui_only)
+                .build(kit)
+                .h(38.0)
+                .px(14.0)
+        };
+        control
+            .radius(20.0)
+            .fill(crate::theme::ChatSurfaces::new(kit).composer)
+            .shadow(3.0, 18.0, kit.c.border_base)
+    };
+    let floating = row()
+        .gap(8.0)
+        .center_y()
+        .child(float_control(&widgets::PHONE, "Call"))
+        .child(float_control(&widgets::GIFT, "Invite"))
+        .pin(None, Some(12.0), Some(12.0), None);
+    let mut feedback = chat_column(layout).gap(4.0);
+    for message in [state.storage_error.as_deref(), state.notice()]
+        .into_iter()
+        .flatten()
+    {
+        feedback = feedback.child(
+            text(message)
+                .role("alert")
+                .w_full()
+                .wrap()
+                .font(kit.ty.ui)
+                .color(kit.c.danger.fg),
+        );
+    }
+    if state.notice().is_some()
+        && !state.busy()
+        && current
+            .messages
+            .last()
+            .is_some_and(|m| m.role == Role::User)
+    {
+        feedback = feedback.child(
+            Button::new("Retry reply")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .on_press(State::retry)
+                .build(kit)
+                .key("retry-reply"),
+        );
+    }
+
+    col()
+        .key("chat")
+        .role("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .fill(kit.c.page)
+        .child(content)
+        .child(col().w_full().items_center().child(feedback))
+        .child(
+            col().w_full().items_center().child(
+                chat_column(layout)
+                    .pt(8.0)
+                    .pb(if layout.handheld { 11.0 } else { 14.0 })
+                    .child(composer(state, kit, &scroll_key)),
+            ),
+        )
+        .child(
+            el().h(85.0)
+                .pin(Some(0.0), Some(0.0), Some(0.0), None)
+                .linear_gradient(
+                    std::f32::consts::PI,
+                    [
+                        (0.0, kit.c.page),
+                        (
+                            1.0,
+                            rune::Color {
+                                a: 0.0,
+                                ..kit.c.page
+                            },
+                        ),
+                    ],
+                )
+                .a11y_hidden(),
+        )
+        .child(floating)
+        .child(if layout.handheld || !state.show_activity {
+            row()
+                .justify_center()
+                .child(
+                    col()
+                        .items_center()
+                        .gap(2.0)
+                        .child(
+                            el().size(46.0, 46.0)
+                                .key("mobile-profile")
+                                .role("button")
+                                .label("Open companion profile")
+                                .cursor(rune::Cursor::Pointer)
+                                .on_press(|s: &mut State| {
+                                    s.section = None;
+                                    s.mobile_pane = MobilePane::Activity;
+                                    s.show_activity = true;
+                                })
+                                .child(widgets::profile_avatar(state, 46.0, kit)),
+                        )
+                        .child(
+                            text(&state.profile.name)
+                                .font(kit.ty.small)
+                                .color(kit.c.text_muted),
+                        ),
+                )
+                .pin(Some(105.0), Some(12.0), Some(105.0), None)
+        } else {
+            col()
+        })
+        .child(if layout.handheld {
+            icon_action(&widgets::MENU, "Open history")
+                .on_press(|s: &mut State| s.mobile_pane = MobilePane::History)
+                .build(kit)
+                .size(38.0, 38.0)
+                .radius(19.0)
+                .fill(kit.c.bg_base)
+                .absolute(12.0, 12.0)
+                .child(
+                    el().size(7.0, 7.0)
+                        .radius(4.0)
+                        .fill(kit.c.bg_accent)
+                        .absolute(26.0, 5.0),
+                )
+        } else if !state.show_history {
+            Button::new("Chats")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.show_history = true)
+                .build(kit)
+                .key("floating-chats")
+                .radius(20.0)
+                .fill(kit.c.layer_01)
+                .absolute(12.0, 12.0)
+        } else {
+            col()
+        })
+}
+
+fn chat_column(layout: &ShellLayout) -> El {
+    col().w_full().max_w(780.0).px(layout.gutter)
+}

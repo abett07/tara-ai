@@ -1,0 +1,428 @@
+use std::{sync::mpsc, thread, time::Duration};
+
+use reqwest::{Client, Url, redirect::Policy};
+use rune::Waker;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+
+use super::{Message, MockChat, Role};
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderConfig {
+    pub live: bool,
+    pub base_url: String,
+    pub model: String,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            live: false,
+            base_url: "https://api.openai.com/v1".into(),
+            model: String::new(),
+        }
+    }
+}
+
+pub enum Completion {
+    Immediate(Message),
+    Streaming(Stream),
+}
+
+pub enum Event {
+    Delta(String),
+    Done(Result<(), String>),
+}
+
+pub struct Stream {
+    pub events: mpsc::Receiver<Event>,
+    cancel: Option<oneshot::Sender<()>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+    }
+}
+
+impl ProviderConfig {
+    pub fn label(&self) -> &'static str {
+        if self.live {
+            "Live provider"
+        } else {
+            MockChat::LABEL
+        }
+    }
+
+    pub fn endpoint(&self) -> Result<Url, String> {
+        if self.model.trim().is_empty() {
+            return Err("Enter a model ID in Settings.".into());
+        }
+        let mut url =
+            Url::parse(self.base_url.trim()).map_err(|_| "Enter a valid provider base URL.")?;
+        let loopback = url.host_str().is_some_and(|host| {
+            host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        });
+        if (url.scheme() != "https" && !(url.scheme() == "http" && loopback))
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Use an HTTPS base URL, or HTTP on loopback, without credentials, query, or fragment.".into());
+        }
+        url.path_segments_mut()
+            .map_err(|_| "Enter a valid provider base URL.")?
+            .pop_if_empty()
+            .extend(["chat", "completions"]);
+        Ok(url)
+    }
+
+    pub fn start(&self, history: &[Message], wake: Option<Waker>) -> Result<Completion, String> {
+        if !self.live {
+            return Ok(Completion::Immediate(MockChat.reply(history)));
+        }
+        let endpoint = self.endpoint()?;
+        let key = std::env::var("STILLROOM_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+            .ok_or("Set STILLROOM_API_KEY and relaunch to use a live provider.")?;
+        let messages: Vec<_> = history.iter().map(|message| json!({
+            "role": match message.role { Role::User => "user", Role::Assistant => "assistant" },
+            "content": message.body,
+        })).collect();
+        let body = json!({ "model": self.model.trim(), "messages": messages, "stream": true });
+        Ok(Completion::Streaming(spawn(
+            endpoint,
+            key,
+            body,
+            wake,
+            Duration::from_secs(90),
+        )?))
+    }
+}
+
+fn spawn(
+    endpoint: Url,
+    key: String,
+    body: Value,
+    wake: Option<Waker>,
+    timeout: Duration,
+) -> Result<Stream, String> {
+    let (events, receiver) = mpsc::channel();
+    let (cancel, canceled) = oneshot::channel();
+    thread::Builder::new().name("stillroom-provider".into()).spawn(move || {
+        let publish = |event| {
+            let _ = events.send(event);
+            if let Some(wake) = &wake {
+                wake();
+            }
+        };
+        let result = tokio::runtime::Builder::new_current_thread().enable_all().build()
+            .map_err(|_| "Could not start the AI worker.".to_owned())
+            .and_then(|runtime| runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = canceled => Err("Response stopped.".into()),
+                    result = stream_response(endpoint, &key, &body, timeout, |part| publish(Event::Delta(part))) => result,
+                }
+            }));
+        publish(Event::Done(result));
+    }).map_err(|_| "Could not start the AI worker.".to_owned())?;
+    Ok(Stream {
+        events: receiver,
+        cancel: Some(cancel),
+    })
+}
+
+async fn stream_response(
+    endpoint: Url,
+    key: &str,
+    body: &Value,
+    timeout: Duration,
+    mut emit: impl FnMut(String),
+) -> Result<(), String> {
+    const LIMIT: usize = 512 * 1024;
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .build()
+        .map_err(|_| "Could not initialize the HTTP client.")?;
+    let mut response = client
+        .post(endpoint)
+        .bearer_auth(key)
+        .json(body)
+        .send()
+        .await
+        .map_err(network_error)?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Provider returned HTTP {}.",
+            response.status().as_u16()
+        ));
+    }
+    let is_sse = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|mime| mime.starts_with("text/event-stream"));
+    let mut buffer = Vec::new();
+    let mut data = Vec::new();
+    let mut total = 0;
+    let mut finished = false;
+    while let Some(chunk) = response.chunk().await.map_err(network_error)? {
+        total += chunk.len();
+        if total > LIMIT {
+            return Err("The provider response exceeded the size limit.".into());
+        }
+        buffer.extend_from_slice(&chunk);
+        if !is_sse {
+            continue;
+        }
+        let mut consumed = 0;
+        while let Some(end) = buffer[consumed..].iter().position(|b| *b == b'\n') {
+            let end = consumed + end;
+            let line = &buffer[consumed..end];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            consumed = end + 1;
+            if line.is_empty() && !data.is_empty() {
+                data.pop();
+                if data == b"[DONE]" {
+                    return Ok(());
+                }
+                let packet: Value =
+                    serde_json::from_slice(&data).map_err(|_| "Invalid provider stream event.")?;
+                if packet.get("error").is_some() {
+                    return Err("The provider reported a stream error.".into());
+                }
+                let choice = &packet["choices"][0];
+                if let Some(part) = choice["delta"]["content"].as_str() {
+                    emit(part.to_owned());
+                }
+                finished |= choice["finish_reason"].is_string();
+                data.clear();
+            } else if let Some(value) = line.strip_prefix(b"data:") {
+                data.extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
+                data.push(b'\n');
+            }
+        }
+        buffer.drain(..consumed);
+    }
+    if !is_sse {
+        let packet: Value =
+            serde_json::from_slice(&buffer).map_err(|_| "Invalid provider response.")?;
+        let part = packet["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or("The provider returned no assistant message.")?;
+        emit(part.to_owned());
+        return Ok(());
+    }
+    if finished {
+        Ok(())
+    } else {
+        Err("The provider stream ended before completion.".into())
+    }
+}
+
+fn network_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "The provider request timed out.".into()
+    } else {
+        "Could not connect to the provider or read its response.".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
+    };
+
+    fn fake(handler: impl FnOnce(TcpStream) + Send + 'static) -> (Url, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let endpoint = Url::parse(&format!(
+            "http://{}/v1/chat/completions",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let worker = thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let mut connection = loop {
+                match listener.accept() {
+                    Ok((connection, _)) => break connection,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && start.elapsed() < Duration::from_secs(4) =>
+                    {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("fake server did not receive a connection: {error}"),
+                }
+            };
+            connection
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut headers = String::new();
+            let mut reader = BufReader::new(&mut connection);
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            assert!(headers.starts_with("POST /v1/chat/completions HTTP/1.1"));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer test-token")
+            );
+            let len = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["stream"],
+                true
+            );
+            handler(connection);
+        });
+        (endpoint, worker)
+    }
+
+    #[test]
+    fn rejects_insecure_or_credentialed_endpoints() {
+        for invalid in [
+            "http://example.com/v1",
+            "https://name:secret@example.com/v1",
+            "https://example.com/v1?key=secret",
+        ] {
+            let config = ProviderConfig {
+                live: true,
+                model: "sample".into(),
+                base_url: invalid.into(),
+            };
+            assert!(config.endpoint().is_err());
+        }
+        let config = ProviderConfig {
+            live: true,
+            model: "sample".into(),
+            base_url: "http://[::1]:8000/v1/".into(),
+        };
+        assert_eq!(config.endpoint().unwrap().path(), "/v1/chat/completions");
+    }
+
+    #[test]
+    fn receives_sse_deltas_and_done_from_local_provider() {
+        let (url, worker) = fake(|mut socket| {
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+            socket
+                .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\r\n\r\n")
+                .unwrap();
+            socket.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n\ndata: [DONE]\n\n").unwrap();
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        assert!(
+            matches!(stream.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Delta(text) if text == "Hello ")
+        );
+        assert!(
+            matches!(stream.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Delta(text) if text == "there")
+        );
+        assert!(matches!(
+            stream.events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Done(Ok(()))
+        ));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn reports_status_and_timeout_without_exposing_response_body() {
+        let (url, worker) = fake(|mut socket| {
+            socket
+                .write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 6\r\n\r\nsecret")
+                .unwrap();
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        assert!(
+            matches!(stream.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Done(Err(error)) if error == "Provider returned HTTP 429.")
+        );
+        worker.join().unwrap();
+
+        let (url, worker) = fake(|mut socket| {
+            // No response; the worker should terminate the connection at the request deadline.
+            let mut byte = [0];
+            assert_eq!(socket.read(&mut byte).unwrap(), 0);
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_millis(700),
+        )
+        .unwrap();
+        assert!(
+            matches!(stream.events.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Done(Err(error)) if error.contains("timed out"))
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn dropping_stream_closes_live_request() {
+        let (url, worker) = fake(|mut socket| {
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").unwrap();
+            let mut byte = [0];
+            assert_eq!(socket.read(&mut byte).unwrap(), 0);
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(15),
+        )
+        .unwrap();
+        assert!(matches!(
+            stream.events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Delta(_)
+        ));
+        drop(stream);
+        worker.join().unwrap();
+    }
+}

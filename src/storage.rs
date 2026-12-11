@@ -1,0 +1,451 @@
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+use crate::{
+    app::Conversation,
+    services::{Message, Role, provider::ProviderConfig},
+    theme::Appearance,
+    workspace::{Item, Section},
+};
+
+pub struct Store(Connection, Option<i64>);
+
+pub struct Saved {
+    pub chats: Vec<Conversation>,
+    pub active: i64,
+    pub appearance: Appearance,
+    pub provider: ProviderConfig,
+    pub items: Vec<Item>,
+    pub profile: crate::profile::Profile,
+    pub bots: Vec<crate::profile::Bot>,
+}
+
+pub fn local_path() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("STILLROOM_DB_PATH") {
+        return Ok(path.into());
+    }
+    directories::ProjectDirs::from("org", "Stillroom", "Stillroom")
+        .map(|dirs| dirs.data_local_dir().join("stillroom.sqlite3"))
+        .ok_or("Could not locate the local application data directory.".into())
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(path)
+                .map_err(|e| e.to_string())?;
+        }
+        let connection = Connection::open(path).map_err(|e| e.to_string())?;
+        let mut store = Self(connection, None);
+        store.migrate().map_err(|e| e.to_string())?;
+        Ok(store)
+    }
+
+    fn migrate(&mut self) -> rusqlite::Result<()> {
+        self.0.busy_timeout(Duration::from_millis(250))?;
+        self.0.pragma_update(None, "foreign_keys", "ON")?;
+        let version: u32 = self
+            .0
+            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        match version {
+            0 => {
+                let tx = self.0.transaction()?;
+                tx.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS chats (
+                        id INTEGER PRIMARY KEY, title TEXT NOT NULL, draft TEXT NOT NULL,
+                        named INTEGER NOT NULL DEFAULT 0
+                     );
+                     CREATE TABLE IF NOT EXISTS messages (
+                        chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                        position INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                        body TEXT NOT NULL, PRIMARY KEY(chat_id, position)
+                     );
+                     CREATE TABLE IF NOT EXISTS settings (
+                        id INTEGER PRIMARY KEY CHECK(id = 1), active INTEGER NOT NULL,
+                        appearance TEXT NOT NULL, live INTEGER NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+                        revision INTEGER NOT NULL
+                     );
+                     PRAGMA user_version = 2;",
+                )?;
+                tx.commit()
+            }
+            1 => {
+                let tx = self.0.transaction()?;
+                tx.execute_batch(
+                    "ALTER TABLE settings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+                    PRAGMA user_version = 2;",
+                )?;
+                tx.commit()
+            }
+            2 | 3 | 4 | 5 | 6 | 7 => Ok(()),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }?;
+        if version < 3 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items (id INTEGER PRIMARY KEY, section TEXT NOT NULL, body TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=3;")?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("ALTER TABLE messages ADD COLUMN reacted INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=4;")?;
+            tx.commit()?;
+        }
+        if version < 5 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, avatar BLOB NOT NULL); PRAGMA user_version=5;")?;
+            tx.commit()?;
+        }
+        if version < 6 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("ALTER TABLE messages ADD COLUMN reply_to INTEGER; ALTER TABLE chats ADD COLUMN reply_to INTEGER; PRAGMA user_version=6;")?;
+            tx.commit()?;
+        }
+        if version < 7 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch("ALTER TABLE chats ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0; CREATE TABLE bots (id INTEGER PRIMARY KEY, name TEXT NOT NULL, avatar BLOB NOT NULL, instructions TEXT NOT NULL, notifications INTEGER NOT NULL DEFAULT 0, routine TEXT NOT NULL DEFAULT ''); INSERT INTO bots(id,name,avatar,instructions) SELECT 0,name,avatar,'' FROM profile WHERE id=1; PRAGMA user_version=7;")?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn load(&mut self) -> rusqlite::Result<Option<Saved>> {
+        let settings = self
+            .0
+            .query_row(
+                "SELECT active, appearance, live, base_url, model, revision FROM settings WHERE id=1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        ProviderConfig {
+                            live: row.get(2)?,
+                            base_url: row.get(3)?,
+                            model: row.get(4)?,
+                        },
+                        row.get::<_, i64>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((active, appearance, provider, revision)) = settings else {
+            return Ok(None);
+        };
+        self.1 = Some(revision);
+        let mut query = self
+            .0
+            .prepare("SELECT id, title, draft, named, reply_to, bot_id FROM chats ORDER BY id")?;
+        let mut messages = self.0.prepare(
+            "SELECT role, body, reacted, reply_to FROM messages WHERE chat_id=? ORDER BY position",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, bool>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut chats = Vec::new();
+        for row in rows {
+            let (id, title, draft, named, reply_to, bot_id) = row?;
+            let history = messages
+                .query_map([id], |row| {
+                    let role = if row.get::<_, String>(0)? == "user" {
+                        Role::User
+                    } else {
+                        Role::Assistant
+                    };
+                    let mut entry = Message::new(role, row.get::<_, String>(1)?);
+                    entry.reacted = row.get(2)?;
+                    entry.reply_to = row
+                        .get::<_, Option<i64>>(3)?
+                        .and_then(|v| usize::try_from(v).ok());
+                    Ok(entry)
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut chat = Conversation::new(id, title, history);
+            chat.named = named;
+            chat.bot_id = bot_id;
+            chat.reply_to = reply_to
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|i| *i < chat.messages.len());
+            chat.draft.replace_text(draft);
+            chats.push(chat);
+        }
+        let mut workspace = self
+            .0
+            .prepare("SELECT id,section,body,done FROM workspace_items ORDER BY id")?;
+        let items = workspace
+            .query_map([], |row| {
+                let section = Section::from_key(&row.get::<_, String>(1)?)
+                    .ok_or(rusqlite::Error::InvalidQuery)?;
+                Ok(Item {
+                    id: row.get(0)?,
+                    section,
+                    body: row.get(2)?,
+                    done: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let profile = self
+            .0
+            .query_row("SELECT name,avatar FROM profile WHERE id=1", [], |row| {
+                Ok(crate::profile::Profile::from_parts(
+                    row.get(0)?,
+                    row.get(1)?,
+                ))
+            })
+            .optional()?
+            .unwrap_or_default();
+        let mut bot_query = self.0.prepare(
+            "SELECT id,name,avatar,instructions,notifications,routine FROM bots ORDER BY id",
+        )?;
+        let bots = bot_query
+            .query_map([], |row| {
+                Ok(crate::profile::Bot {
+                    id: row.get(0)?,
+                    profile: crate::profile::Profile::from_parts(row.get(1)?, row.get(2)?),
+                    instructions: row.get(3)?,
+                    notifications: row.get(4)?,
+                    routine: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(Saved {
+            bots,
+            profile,
+            items,
+            chats,
+            active,
+            appearance: Appearance::from_label(&appearance),
+            provider,
+        }))
+    }
+
+    pub fn save(
+        &mut self,
+        chats: &[Conversation],
+        active: i64,
+        appearance: Appearance,
+        provider: &ProviderConfig,
+        items: &[Item],
+        bots: &[crate::profile::Bot],
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision: Option<i64> = tx
+            .query_row("SELECT revision FROM settings WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if revision != self.1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let next_revision = revision.map_or(0, |revision| revision + 1);
+        tx.execute("DELETE FROM chats", [])?;
+        {
+            let mut chat = tx.prepare(
+                "INSERT INTO chats(id,title,draft,named,reply_to,bot_id) VALUES (?,?,?,?,?,?)",
+            )?;
+            let mut message = tx.prepare(
+                "INSERT INTO messages(chat_id,position,role,body,reacted,reply_to) VALUES (?,?,?,?,?,?)",
+            )?;
+            for item in chats {
+                chat.execute(params![
+                    item.id,
+                    item.title,
+                    item.draft.text,
+                    item.named,
+                    item.reply_to.map(|v| v as i64),
+                    item.bot_id
+                ])?;
+                for (position, entry) in item.messages.iter().enumerate() {
+                    let role = match entry.role {
+                        Role::User => "user",
+                        Role::Assistant => "assistant",
+                    };
+                    message.execute(params![
+                        item.id,
+                        position,
+                        role,
+                        entry.body,
+                        entry.reacted,
+                        entry.reply_to.map(|v| v as i64)
+                    ])?;
+                }
+            }
+        }
+        tx.execute("DELETE FROM workspace_items", [])?;
+        {
+            let mut insert =
+                tx.prepare("INSERT INTO workspace_items(id,section,body,done) VALUES (?,?,?,?)")?;
+            for item in items {
+                insert.execute(params![item.id, item.section.key(), item.body, item.done])?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO settings(id,active,appearance,live,base_url,model,revision) VALUES (1,?,?,?,?,?,?)
+             ON CONFLICT(id) DO UPDATE SET active=excluded.active, appearance=excluded.appearance,
+               live=excluded.live, base_url=excluded.base_url, model=excluded.model, revision=excluded.revision",
+            params![
+                active,
+                appearance.label(),
+                provider.live,
+                provider.base_url,
+                provider.model,
+                next_revision
+            ],
+        )?;
+        tx.execute("DELETE FROM bots", [])?;
+        for bot in bots {
+            tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine) VALUES(?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine])?;
+            if bot.id == 0 {
+                tx.execute("INSERT INTO profile(id,name,avatar) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, avatar=excluded.avatar",params![bot.profile.name,bot.profile.bytes])?;
+            }
+        }
+        tx.commit()?;
+        self.1 = Some(next_revision);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::State;
+
+    #[test]
+    fn chats_drafts_and_nonsecret_settings_survive_restart() {
+        let directory = std::env::temp_dir().join(format!(
+            "stillroom-sqlite-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let path = directory.join("workspace.sqlite3");
+        let deleted;
+        let chat;
+        {
+            let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+            deleted = state.current().id;
+            state.request_delete();
+            state.confirm_delete();
+            state.new_conversation();
+            chat = state.current().id;
+            state.start_rename();
+            state.rename.replace_text("A working draft");
+            state.commit_rename();
+            assert!(state.send("Plan a garden article"));
+            state.toggle_message_reaction(1);
+            state
+                .draft_for(chat)
+                .replace_text("Keep this draft between launches");
+            state.cycle_theme();
+            state.provider.model = "sample-model".into();
+            state.profile.name = "My companion".into();
+            state
+                .profile
+                .set_avatar(vec![127; crate::profile::AVATAR_BYTES]);
+            state.save_workspace_item(Section::Tasks, "Water the plants".into());
+            state.toggle_workspace_item(1);
+            state.mark_dirty();
+            state.checkpoint();
+            assert!(state.storage_error.is_none());
+        }
+        let reopened = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(reopened.current().id, chat);
+        assert_eq!(reopened.current().title, "A working draft");
+        assert_eq!(
+            reopened.current().draft.text,
+            "Keep this draft between launches"
+        );
+        assert_eq!(reopened.current().messages.len(), 2);
+        assert!(reopened.current().messages[1].reacted);
+        assert_eq!(reopened.current().messages[0].role, Role::User);
+        assert_eq!(reopened.appearance, Appearance::Dark);
+        assert_eq!(reopened.provider.model, "sample-model");
+        assert_eq!(reopened.profile.name, "My companion");
+        assert_eq!(reopened.profile.bytes.len(), crate::profile::AVATAR_BYTES);
+        assert_eq!(reopened.workspace_items.len(), 1);
+        assert_eq!(reopened.workspace_items[0].body, "Water the plants");
+        assert!(reopened.workspace_items[0].done);
+        assert!(!reopened.provider.live);
+        assert!(!reopened.conversations.iter().any(|item| item.id == deleted));
+        drop(reopened);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn message_reply_and_pending_reply_survive_restart() {
+        let path =
+            std::env::temp_dir().join(format!("stillroom-reply-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+            state.reply_to_message(3);
+            state.draft_for(state.current().id).replace_text("Thanks!");
+            assert!(state.send_draft());
+            state.reply_to_message(1);
+            state.checkpoint();
+        }
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.current().messages[4].reply_to, Some(3));
+        assert_eq!(state.current().reply_to, Some(1));
+        drop(state);
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn multiple_bots_profiles_and_chat_ownership_survive_restart() {
+        let path =
+            std::env::temp_dir().join(format!("stillroom-bots-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+            s.profile.name = "Primary".into();
+            s.bot_name.replace_text("Research bot");
+            s.bot_instructions.replace_text("Collect notes");
+            s.create_bot();
+            s.profile.name = "My research bot".into();
+            s.bot_notifications();
+            s.bot_routine.replace_text("Read news");
+            s.save_bot_routine();
+            assert!(s.send("Find a topic"));
+            s.checkpoint();
+        }
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.bots.len(), 2);
+        assert_eq!(s.active_bot_id(), 1);
+        assert_eq!(s.profile.name, "My research bot");
+        assert!(s.bots[1].notifications);
+        assert_eq!(s.bots[1].routine, "Read news");
+        assert_eq!(s.bots[1].instructions, "Collect notes");
+        assert_eq!(s.current().messages[0].body, "Find a topic");
+        s.choose_bot(0);
+        assert_eq!(s.profile.name, "Primary");
+        assert_eq!(s.current().bot_id, 0);
+        drop(s);
+        let _ = std::fs::remove_file(path);
+    }
+}

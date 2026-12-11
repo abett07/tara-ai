@@ -1,0 +1,1081 @@
+use std::sync::mpsc::TryRecvError;
+
+use rune::{Key, KeyEvent, TextEdit, Tx, Waker};
+
+use crate::{
+    services::{
+        Message, MockChat, Role, STARTERS,
+        provider::{Completion, Event, ProviderConfig, Stream},
+    },
+    storage::{Store, local_path},
+    theme::Appearance,
+    workspace::{Item, Section},
+};
+
+const UNTITLED: &str = "New conversation";
+
+#[derive(Default, PartialEq, Eq)]
+pub enum MobilePane {
+    #[default]
+    Chat,
+    History,
+    Activity,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub enum Dialog {
+    #[default]
+    None,
+    Settings,
+    Rename(i64),
+    Delete(i64),
+    MessageActions(usize),
+    AvatarMenu,
+    EditProfile,
+    VoicePreview,
+    EmailPreview,
+    GoalCategory,
+    FeedPrompt,
+    CreateSpace,
+    AppMenu,
+    Shortcuts,
+    AvatarStudio,
+    ProviderSettings,
+    Bots,
+    CreateBot,
+    BotDetails,
+    BotComputer,
+    BotRoutine,
+}
+
+#[derive(Default)]
+pub struct SettingsDraft {
+    pub live: bool,
+    pub base_url: TextEdit,
+    pub model: TextEdit,
+}
+
+pub struct Conversation {
+    pub id: i64,
+    pub title: String,
+    pub messages: Vec<Message>,
+    pub draft: TextEdit,
+    pub named: bool,
+    pub reply_to: Option<usize>,
+    pub bot_id: i64,
+}
+
+impl Conversation {
+    pub fn new(id: i64, title: impl Into<String>, messages: Vec<Message>) -> Self {
+        Self {
+            id,
+            title: title.into(),
+            messages,
+            draft: TextEdit::default(),
+            named: false,
+            reply_to: None,
+            bot_id: 0,
+        }
+    }
+}
+
+struct Pending {
+    chat: i64,
+    stream: Stream,
+    text: String,
+}
+
+pub struct State {
+    pub conversations: Vec<Conversation>,
+    pub active: usize,
+    pub appearance: Appearance,
+    pub search: TextEdit,
+    pub show_history: bool,
+    pub history_menu: bool,
+    pub activity_tab: usize,
+    pub section: Option<Section>,
+    pub workspace_items: Vec<Item>,
+    pub workspace_input: TextEdit,
+    pub profile: crate::profile::Profile,
+    pub bots: Vec<crate::profile::Bot>,
+    pub bot_search: TextEdit,
+    pub bot_name: TextEdit,
+    pub bot_instructions: TextEdit,
+    pub bot_routine: TextEdit,
+    pub bot_library: bool,
+    pub bot_suggestions: bool,
+    pub profile_draft: TextEdit,
+    pub avatar_studio: crate::profile::AvatarStudio,
+    pub feed_prompt: TextEdit,
+    pub feed_draft: TextEdit,
+    pub feed_liked: Vec<usize>,
+    pub feed_generation: u32,
+    pub goal_category: String,
+    pub space_filter: usize,
+    pub space_select: bool,
+    pub selected_spaces: Vec<String>,
+    pub artifact_title: String,
+    pub activity_collapsed: bool,
+    pub show_activity: bool,
+    pub mobile_pane: MobilePane,
+    pub dialog: Dialog,
+    pub shortcuts_from_settings: bool,
+    pub rename: TextEdit,
+    pub settings: SettingsDraft,
+    pub provider: ProviderConfig,
+    notice: Option<(i64, String)>,
+    pub storage_error: Option<String>,
+    pub settings_error: Option<String>,
+    pending: Option<Pending>,
+    wake: Option<Waker>,
+    next_id: i64,
+    store: Option<Store>,
+    dirty: bool,
+    detached_edit: TextEdit,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let mut state = Self {
+            conversations: Vec::new(),
+            active: 0,
+            appearance: Appearance::Light,
+            search: TextEdit::default(),
+            show_history: true,
+            history_menu: false,
+            activity_tab: 0,
+            section: None,
+            workspace_items: Vec::new(),
+            workspace_input: TextEdit::default(),
+            profile: crate::profile::Profile::default(),
+            bots: vec![crate::profile::Bot::new(
+                0,
+                "Stillroom".into(),
+                String::new(),
+            )],
+            bot_search: TextEdit::default(),
+            bot_name: TextEdit::default(),
+            bot_instructions: TextEdit::default(),
+            bot_routine: TextEdit::default(),
+            bot_library: false,
+            bot_suggestions: true,
+            profile_draft: TextEdit::default(),
+            avatar_studio: crate::profile::AvatarStudio::default(),
+            feed_prompt: TextEdit::new(
+                "Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.",
+            ),
+            feed_draft: TextEdit::default(),
+            feed_liked: Vec::new(),
+            feed_generation: 0,
+            goal_category: String::new(),
+            space_filter: 0,
+            space_select: false,
+            selected_spaces: Vec::new(),
+            artifact_title: "Garden planning notes".into(),
+            activity_collapsed: false,
+            show_activity: true,
+            mobile_pane: MobilePane::Chat,
+            dialog: Dialog::None,
+            shortcuts_from_settings: false,
+            rename: TextEdit::default(),
+            settings: SettingsDraft::default(),
+            provider: ProviderConfig::default(),
+            notice: None,
+            storage_error: None,
+            settings_error: None,
+            pending: None,
+            wake: None,
+            next_id: 1,
+            store: None,
+            dirty: false,
+            detached_edit: TextEdit::default(),
+        };
+        for (title, prompt) in STARTERS.into_iter().rev() {
+            let mut messages = Vec::new();
+            if title == STARTERS[0].0 {
+                messages.push(Message::new(
+                    Role::User,
+                    "Help me explore an idea for a weekend project.",
+                ));
+                messages.push(MockChat.reply(&messages));
+            }
+            messages.push(Message::new(Role::User, prompt));
+            messages.push(MockChat.reply(&messages));
+            state.push_chat(title, messages);
+        }
+        // Synthetic visual fixture: similar paragraph density without reference account content.
+        state.conversations[2].messages = vec![
+            Message::new(
+                Role::Assistant,
+                "I’ll prepare a small garden plan and check the space available.\n\nWe can start with two containers, a sunny corner, and a simple care routine. I’ll collect a few ideas for the first weekend.\n\nI’ll share the next steps shortly.",
+            ),
+            Message::new(Role::User, "Try the balcony plan"),
+            Message::new(
+                Role::Assistant,
+                "Try this first — put the containers beside the balcony wall and check how much afternoon light reaches them.\n\nThe space is small, so choose a pair of sturdy plants and leave enough room to water them. We can adjust the layout after the first week.\n\nI’ll outline the next steps below.",
+            ),
+            Message::new(
+                Role::Assistant,
+                "**A small garden, ready to begin.**\n\nHere’s the plan:\n\n• Start with two containers (about `30 cm` wide), and place them where the morning light reaches the leaves — **keep the walkway clear**.\n\n• Choose **basil and leafy greens** for the first planting. Both fit a small space and make it easy to see what is growing well.\n\n• Check the soil each morning, then water gently when the top layer feels dry.\n\nWhy this works: a small first planting gives you time to learn the light and watering rhythm before adding more plants.\n\n**Next step:** gather the pots, soil and seeds this weekend. Sketch the arrangement, leave room to move, and make a short note of the sunlight each day.",
+            ),
+        ];
+        let active = state.active;
+        for title in [
+            "Start a new sketch",
+            "Learn about herbs",
+            "Connect a reading list",
+            "Respond to a question",
+            "Image ideas for spring",
+            "Balcony light study",
+            "A realistic weekend plan",
+            "Create a small checklist",
+            "Edit a short field note",
+            "New project reading",
+            "Find useful garden tools",
+        ] {
+            state.push_chat(
+                title,
+                vec![Message::new(
+                    Role::Assistant,
+                    "This is a synthetic local conversation. Write a message to continue.",
+                )],
+            );
+        }
+        state.active = active;
+        state.dirty = false;
+        state
+    }
+}
+
+impl State {
+    pub fn ui_only(&mut self) {
+        self.notice = Some((
+            self.current().id,
+            "UI preview only — this control has no connected integration.".into(),
+        ));
+    }
+    pub fn start() -> Self {
+        let deterministic = std::env::args_os().skip(1).any(|arg| {
+            arg.to_str().is_some_and(|arg| {
+                [
+                    "--snap",
+                    "--tree",
+                    "--scene",
+                    "--realtime",
+                    "--demo",
+                    "--list-scenes",
+                ]
+                .iter()
+                .any(|flag| arg == *flag || arg.starts_with(&format!("{flag}=")))
+            })
+        });
+        // Explicit command-line theme must override the fixture's Light default.
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let theme = args
+            .iter()
+            .enumerate()
+            .find_map(|(i, arg)| {
+                if arg == "--theme" {
+                    args.get(i + 1).map(String::as_str)
+                } else {
+                    arg.strip_prefix("--theme=")
+                }
+            })
+            .and_then(|theme| match theme {
+                "dark" => Some(Appearance::Dark),
+                "light" => Some(Appearance::Light),
+                "system" => Some(Appearance::System),
+                _ => None,
+            });
+        if deterministic {
+            let mut state = Self::default();
+            if let Some(appearance) = theme {
+                state.appearance = appearance;
+            }
+            return state;
+        }
+        match local_path()
+            .and_then(|path| Store::open(&path))
+            .and_then(Self::from_store)
+        {
+            Ok(mut state) => {
+                if let Some(appearance) = theme {
+                    state.appearance = appearance;
+                }
+                state
+            }
+            Err(_) => Self {
+                storage_error: Some(
+                    "Local storage could not be opened. This session is temporary.".into(),
+                ),
+                ..Self::default()
+            },
+        }
+    }
+
+    pub fn from_store(mut store: Store) -> Result<Self, String> {
+        let saved = store.load().map_err(|e| e.to_string())?;
+        let is_new = saved.is_none();
+        let mut state = Self::default();
+        if let Some(saved) = saved {
+            state.provider = saved.provider;
+            state.workspace_items = saved.items;
+            state.bots = saved.bots;
+            let mut primary =
+                crate::profile::Bot::new(0, saved.profile.name.clone(), String::new());
+            primary.profile = saved.profile;
+            if !state.bots.iter().any(|b| b.id == 0) {
+                state.bots.insert(0, primary);
+            }
+
+            state.appearance = saved.appearance;
+            state.conversations = saved.chats;
+            state.next_id = state.conversations.last().map_or(1, |chat| chat.id + 1);
+            state.active = state
+                .conversations
+                .iter()
+                .position(|chat| chat.id == saved.active)
+                .unwrap_or(0);
+            if state.conversations.is_empty() {
+                state.new_conversation();
+            }
+            state.load_active_bot_profile();
+        }
+        state.store = Some(store);
+        if is_new {
+            state.mark_dirty();
+        }
+        state.checkpoint();
+        Ok(state)
+    }
+
+    pub fn setup(&mut self, wake: Waker) {
+        self.wake = Some(wake);
+    }
+
+    pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(pending) = &mut self.pending {
+            let id = pending.chat;
+            loop {
+                match pending.stream.events.try_recv() {
+                    Ok(Event::Delta(part)) => {
+                        pending.text.push_str(&part);
+                        changed = true;
+                    }
+                    Ok(Event::Done(result)) => {
+                        self.finish(result);
+                        changed = true;
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.finish(Err("The AI worker stopped unexpectedly.".into()));
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if changed && id == self.current().id {
+                tx.scroll_to_bottom_instant(format!("transcript-{id}"));
+            }
+        }
+        changed | self.checkpoint()
+    }
+
+    pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if event.is_command('f') && self.dialog == Dialog::None {
+            self.open_section(Section::Search);
+            tx.focus_when_shown("global-search-input", true);
+            return true;
+        }
+        if event.key == Key::Escape && self.dialog != Dialog::None {
+            self.close_dialog();
+            return true;
+        }
+        if event.key == Key::Escape && self.section == Some(Section::Search) {
+            self.show_chat();
+            return true;
+        }
+        if event.key == Key::Escape && self.current().reply_to.is_some() && self.section.is_none() {
+            self.cancel_reply();
+            return true;
+        }
+        if event.is_command('n') && self.dialog == Dialog::None {
+            self.new_conversation();
+            tx.focus_when_shown("message-input", true);
+            return true;
+        }
+        false
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn checkpoint(&mut self) -> bool {
+        if !std::mem::take(&mut self.dirty) {
+            return false;
+        }
+        let id = self.current().id;
+        self.sync_bot_profile();
+        if let Some(store) = &mut self.store {
+            let error = store
+                .save(
+                    &self.conversations,
+                    id,
+                    self.appearance,
+                    &self.provider,
+                    &self.workspace_items,
+                    &self.bots,
+                )
+                .err()
+                .map(|_| {
+                    "Changes could not be saved. A second window may have changed the workspace."
+                        .to_owned()
+                });
+            if error != self.storage_error {
+                self.storage_error = error;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn current(&self) -> &Conversation {
+        &self.conversations[self.active]
+    }
+
+    pub fn draft_for(&mut self, id: i64) -> &mut TextEdit {
+        self.conversations
+            .iter_mut()
+            .find(|chat| chat.id == id)
+            .map(|chat| &mut chat.draft)
+            .unwrap_or(&mut self.detached_edit)
+    }
+
+    fn push_chat(&mut self, title: &str, messages: Vec<Message>) {
+        let bot_id = self.conversations.get(self.active).map_or(0, |c| c.bot_id);
+        self.active = self.conversations.len();
+        let mut chat = Conversation::new(self.next_id, title, messages);
+        chat.bot_id = bot_id;
+        self.conversations.push(chat);
+        self.next_id += 1;
+    }
+
+    pub fn toggle_message_reaction(&mut self, index: usize) {
+        if let Some(message) = self.conversations[self.active].messages.get_mut(index) {
+            message.reacted = !message.reacted;
+            self.mark_dirty();
+        }
+    }
+
+    pub fn open_message_actions(&mut self, index: usize) {
+        if index < self.current().messages.len() {
+            self.dialog = Dialog::MessageActions(index);
+        }
+    }
+
+    pub fn reply_to_message(&mut self, index: usize) {
+        if index < self.current().messages.len() {
+            self.conversations[self.active].reply_to = Some(index);
+            self.close_dialog();
+            self.mark_dirty();
+        }
+    }
+    pub fn cancel_reply(&mut self) {
+        self.conversations[self.active].reply_to = None;
+        self.mark_dirty();
+    }
+    pub fn collect_message(&mut self, index: usize, section: Section) {
+        if let Some(message) = self.current().messages.get(index) {
+            let body = message.body.clone();
+            self.save_workspace_item(section, body);
+            self.close_dialog();
+        }
+    }
+
+    pub fn attach_text_file(&mut self, chat_id: i64, path: &std::path::Path) {
+        use std::io::Read;
+        const MAX_BYTES: u64 = 64 * 1024;
+        let read = || -> Result<String, String> {
+            let file = std::fs::File::open(path).map_err(|_| "Unable to open the chosen file.")?;
+            let meta = file
+                .metadata()
+                .map_err(|_| "Unable to read file metadata.")?;
+            if !meta.is_file() || meta.len() > MAX_BYTES {
+                return Err("Choose a regular text file under 64 KiB.".into());
+            }
+            let mut bytes = Vec::new();
+            file.take(MAX_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "Unable to read the chosen file.")?;
+            if bytes.len() as u64 > MAX_BYTES {
+                return Err("Text attachment exceeds 64 KiB.".into());
+            }
+            let body =
+                String::from_utf8(bytes).map_err(|_| "Only UTF-8 text files are supported.")?;
+            if body.contains('\0') {
+                return Err("Only plain text files are supported.".into());
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("attachment");
+            Ok(format!("\n\n[Text attachment: {name}]\n{body}"))
+        };
+        match read() {
+            Ok(content) => {
+                if let Some(chat) = self.conversations.iter_mut().find(|c| c.id == chat_id) {
+                    let draft = format!("{}{content}", chat.draft.text);
+                    chat.draft.replace_text(draft);
+                    self.mark_dirty();
+                }
+            }
+            Err(error) => self.notice = Some((chat_id, error)),
+        }
+    }
+
+    pub fn open_avatar_studio(&mut self) {
+        self.avatar_studio = crate::profile::AvatarStudio::default();
+        if !self.profile.bytes.is_empty() {
+            self.avatar_studio.set_image(self.profile.bytes.clone());
+        }
+        self.settings_error = None;
+        self.dialog = Dialog::AvatarStudio;
+    }
+    pub fn save_avatar_studio(&mut self) {
+        self.profile.set_avatar(self.avatar_studio.bytes.clone());
+        self.mark_dirty();
+        self.close_dialog();
+    }
+    pub fn upload_avatar_studio(&mut self, path: &std::path::Path) {
+        match crate::profile::read_avatar(path) {
+            Ok(bytes) => {
+                self.avatar_studio.set_image(bytes);
+                self.settings_error = None;
+            }
+            Err(e) => self.settings_error = Some(e),
+        }
+    }
+    pub fn edit_profile(&mut self) {
+        self.profile_draft.replace_text(self.profile.name.clone());
+        self.dialog = Dialog::EditProfile;
+    }
+    pub fn save_profile_name(&mut self) {
+        let name = self.profile_draft.text.trim();
+        if !name.is_empty() {
+            self.profile.name = name.chars().take(60).collect();
+            self.mark_dirty();
+            self.close_dialog();
+        }
+    }
+    pub fn change_avatar(&mut self, path: &std::path::Path) {
+        match crate::profile::read_avatar(path) {
+            Ok(bytes) => {
+                self.profile.set_avatar(bytes);
+                self.settings_error = None;
+                self.mark_dirty();
+                self.close_dialog();
+            }
+            Err(error) => {
+                self.settings_error = Some(error);
+                self.dialog = Dialog::AvatarMenu;
+            }
+        }
+    }
+    pub fn reset_avatar(&mut self) {
+        self.profile.reset_avatar();
+        self.mark_dirty();
+        self.close_dialog();
+    }
+    pub fn active_bot_id(&self) -> i64 {
+        self.conversations.get(self.active).map_or(0, |c| c.bot_id)
+    }
+    pub fn sync_bot_profile(&mut self) {
+        let id = self.active_bot_id();
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id) {
+            if bot.profile.name != self.profile.name || bot.profile.bytes != self.profile.bytes {
+                bot.profile = self.profile.duplicate();
+            }
+        }
+    }
+    pub fn load_active_bot_profile(&mut self) {
+        let id = self.active_bot_id();
+        if let Some(bot) = self.bots.iter().find(|b| b.id == id) {
+            self.profile = bot.profile.duplicate();
+        }
+    }
+    pub fn open_bots(&mut self) {
+        self.sync_bot_profile();
+        self.bot_search.replace_text("");
+        self.dialog = Dialog::Bots;
+    }
+    pub fn start_bot(&mut self) {
+        self.bot_name.replace_text("");
+        self.bot_instructions.replace_text("");
+        self.dialog = Dialog::CreateBot;
+    }
+    pub fn create_bot(&mut self) {
+        let name: String = self.bot_name.text.trim().chars().take(60).collect();
+        if name.is_empty() {
+            return;
+        }
+        self.sync_bot_profile();
+        let id = self.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+        let mut bot = crate::profile::Bot::new(
+            id,
+            name.clone(),
+            self.bot_instructions.text.trim().to_owned(),
+        );
+        let avatar = crate::profile::render(
+            id as usize % 6,
+            (id as usize + 2) % crate::profile::COLORS.len(),
+            id as u32,
+        );
+        bot.profile.set_avatar(avatar);
+        self.bots.push(bot);
+        let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
+        chat.bot_id = id;
+        chat.named = true;
+        self.next_id += 1;
+        self.conversations.push(chat);
+        self.active = self.conversations.len() - 1;
+        self.load_active_bot_profile();
+        self.section = None;
+        self.mobile_pane = MobilePane::Chat;
+        self.bot_library = false;
+        self.dialog = Dialog::BotDetails;
+        self.mark_dirty();
+    }
+    pub fn choose_bot(&mut self, id: i64) {
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, c)| c.bot_id == id)
+            .map(|(i, _)| i)
+        {
+            self.open_conversation(index);
+            self.bot_library = false;
+            self.bot_suggestions = true;
+            self.dialog = Dialog::BotDetails;
+        }
+    }
+    pub fn open_bot_chat(&mut self) {
+        self.dialog = Dialog::None;
+        self.show_chat();
+    }
+    pub fn bot_details(&mut self) {
+        self.bot_library = false;
+        self.dialog = Dialog::BotDetails;
+    }
+    pub fn bot_notifications(&mut self) {
+        let id = self.active_bot_id();
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id) {
+            bot.notifications = !bot.notifications;
+            self.mark_dirty();
+        }
+    }
+    pub fn start_bot_routine(&mut self) {
+        let id = self.active_bot_id();
+        let value = self
+            .bots
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.routine.clone())
+            .unwrap_or_default();
+        self.bot_routine.replace_text(value);
+        self.dialog = Dialog::BotRoutine;
+    }
+    pub fn save_bot_routine(&mut self) {
+        let id = self.active_bot_id();
+        if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id) {
+            bot.routine = self.bot_routine.text.trim().to_owned();
+            self.mark_dirty();
+        }
+        self.dialog = Dialog::BotDetails;
+    }
+    pub fn open_profile(&mut self) {
+        self.section = None;
+        self.show_activity = true;
+        self.mobile_pane = MobilePane::Activity;
+        self.dialog = Dialog::AvatarMenu;
+        self.settings_error = None;
+    }
+    pub fn edit_feed_prompt(&mut self) {
+        self.feed_draft.replace_text(self.feed_prompt.text.clone());
+        self.dialog = Dialog::FeedPrompt;
+    }
+    pub fn save_feed_prompt(&mut self) {
+        self.feed_prompt.replace_text(self.feed_draft.text.clone());
+        self.close_dialog();
+    }
+    pub fn toggle_feed_like(&mut self, index: usize) {
+        if self.feed_liked.contains(&index) {
+            self.feed_liked.retain(|i| *i != index);
+        } else {
+            self.feed_liked.push(index);
+        }
+    }
+    pub fn discuss_topic(&mut self, topic: &str) {
+        self.new_conversation();
+        let id = self.current().id;
+        self.draft_for(id)
+            .replace_text(format!("Let's discuss: {topic}"));
+        self.mark_dirty();
+    }
+    pub fn begin_space(&mut self) {
+        self.workspace_input.replace_text("");
+        self.dialog = Dialog::CreateSpace;
+    }
+    pub fn finish_space(&mut self) {
+        let name = self.workspace_input.text.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.save_workspace_item(Section::Spaces, name);
+        self.workspace_input.replace_text("");
+        self.close_dialog();
+        self.open_section(Section::Spaces);
+    }
+    pub fn open_artifact(&mut self, title: &str) {
+        if self.space_select {
+            if self.selected_spaces.iter().any(|s| s == title) {
+                self.selected_spaces.retain(|s| s != title);
+            } else {
+                self.selected_spaces.push(title.into());
+            }
+        } else {
+            self.artifact_title = title.into();
+            self.open_section(Section::Artifact);
+        }
+    }
+    pub fn toggle_space_select(&mut self) {
+        self.space_select = !self.space_select;
+        self.selected_spaces.clear();
+    }
+    pub fn begin_goal(&mut self, category: &str) {
+        self.goal_category = category.into();
+        self.workspace_input.replace_text("");
+        self.dialog = Dialog::GoalCategory;
+    }
+    pub fn finish_goal(&mut self) {
+        let goal = self.workspace_input.text.trim().to_owned();
+        if goal.is_empty() {
+            return;
+        }
+        self.save_workspace_item(Section::Goals, format!("{} · {}", self.goal_category, goal));
+        self.workspace_input.replace_text("");
+        self.close_dialog();
+    }
+
+    pub fn open_section(&mut self, section: Section) {
+        if section == Section::Spaces && self.section != Some(Section::Artifact) {
+            self.search.replace_text("");
+        }
+        self.section = Some(section);
+        self.workspace_input.replace_text("");
+        self.mobile_pane = MobilePane::Chat;
+    }
+
+    pub fn show_chat(&mut self) {
+        self.section = None;
+        self.mobile_pane = MobilePane::Chat;
+    }
+
+    pub fn add_workspace_item(&mut self) {
+        let Some(section) = self.section else {
+            return;
+        };
+        let body = self.workspace_input.text.trim().to_owned();
+        if body.is_empty() || section == Section::Search {
+            return;
+        }
+        self.save_workspace_item(section, body);
+        self.workspace_input.replace_text("");
+    }
+
+    pub fn save_workspace_item(&mut self, section: Section, body: String) {
+        let id = self.workspace_items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+        self.workspace_items.push(Item {
+            id,
+            section,
+            body,
+            done: false,
+        });
+        self.mark_dirty();
+    }
+
+    pub fn toggle_workspace_item(&mut self, id: i64) {
+        if let Some(item) = self.workspace_items.iter_mut().find(|item| item.id == id) {
+            item.done = !item.done;
+            self.mark_dirty();
+        }
+    }
+
+    pub fn remove_workspace_item(&mut self, id: i64) {
+        self.workspace_items.retain(|item| item.id != id);
+        self.mark_dirty();
+    }
+
+    pub fn open_named_chat(&mut self, name: &str) {
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .position(|c| c.title == name && c.bot_id == self.active_bot_id())
+        {
+            self.open_conversation(index);
+        } else {
+            self.push_chat(name, Vec::new());
+            self.conversations[self.active].named = true;
+            self.show_chat();
+            self.mark_dirty();
+        }
+    }
+
+    pub fn new_conversation(&mut self) {
+        self.section = None;
+        self.push_chat(UNTITLED, Vec::new());
+        self.mobile_pane = MobilePane::Chat;
+        self.notice = None;
+        self.mark_dirty();
+    }
+
+    pub fn open_conversation(&mut self, index: usize) {
+        if index >= self.conversations.len() {
+            return;
+        }
+        self.sync_bot_profile();
+        self.section = None;
+        self.active = index;
+        self.load_active_bot_profile();
+        self.mobile_pane = MobilePane::Chat;
+        self.mark_dirty();
+    }
+
+    pub fn cycle_theme(&mut self) {
+        self.appearance = self.appearance.next();
+        self.mark_dirty();
+    }
+
+    pub fn open_settings(&mut self) {
+        self.settings.live = self.provider.live;
+        self.settings
+            .base_url
+            .replace_text(self.provider.base_url.clone());
+        self.settings
+            .model
+            .replace_text(self.provider.model.clone());
+        self.settings_error = None;
+        self.dialog = Dialog::Settings;
+    }
+
+    pub fn save_settings(&mut self) {
+        let base_url = self.settings.base_url.text.trim();
+        let model = self.settings.model.text.trim();
+        let settings = ProviderConfig {
+            live: self.settings.live,
+            base_url: base_url.into(),
+            model: model.into(),
+        };
+        // Validate a saved endpoint even in mock mode to keep embedded credentials out of SQLite.
+        let validated = ProviderConfig {
+            model: if !settings.live && model.is_empty() {
+                "unused".into()
+            } else {
+                settings.model.clone()
+            },
+            ..settings.clone()
+        };
+        if let Err(error) = validated.endpoint() {
+            self.settings_error = Some(error);
+            return;
+        }
+        self.provider = settings;
+        self.close_dialog();
+        self.mark_dirty();
+    }
+
+    pub fn open_shortcuts(&mut self) {
+        self.shortcuts_from_settings = self.dialog == Dialog::Settings;
+        self.dialog = Dialog::Shortcuts;
+    }
+    pub fn close_dialog(&mut self) {
+        if matches!(self.dialog, Dialog::CreateBot | Dialog::BotDetails) {
+            self.dialog = Dialog::Bots;
+        } else if matches!(self.dialog, Dialog::BotComputer | Dialog::BotRoutine) {
+            self.dialog = Dialog::BotDetails;
+        } else if self.dialog == Dialog::Shortcuts && self.shortcuts_from_settings {
+            self.shortcuts_from_settings = false;
+            self.dialog = Dialog::Settings;
+        } else {
+            self.dialog = Dialog::None;
+        }
+    }
+
+    pub fn start_rename(&mut self) {
+        self.rename.replace_text(self.current().title.clone());
+        self.rename.set_selection(0, self.rename.text.len());
+        self.dialog = Dialog::Rename(self.current().id);
+    }
+
+    pub fn commit_rename(&mut self) {
+        let Dialog::Rename(id) = self.dialog else {
+            return;
+        };
+        let title = self.rename.text.trim();
+        if title.is_empty() {
+            return;
+        }
+        if let Some(chat) = self.conversations.iter_mut().find(|chat| chat.id == id) {
+            chat.title = title.chars().take(120).collect();
+            chat.named = true;
+        }
+        self.close_dialog();
+        self.mark_dirty();
+    }
+
+    pub fn request_delete(&mut self) {
+        self.dialog = Dialog::Delete(self.current().id);
+    }
+
+    pub fn confirm_delete(&mut self) {
+        let Dialog::Delete(id) = self.dialog else {
+            return;
+        };
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.chat == id)
+        {
+            self.pending = None;
+        }
+        let bot = self.active_bot_id();
+        self.sync_bot_profile();
+        self.conversations.retain(|chat| chat.id != id);
+        if let Some(index) = self.conversations.iter().position(|c| c.bot_id == bot) {
+            self.active = index;
+        } else {
+            self.active = self.conversations.len();
+            let mut chat = Conversation::new(self.next_id, UNTITLED, Vec::new());
+            chat.bot_id = bot;
+            self.conversations.push(chat);
+            self.next_id += 1;
+        }
+        self.load_active_bot_profile();
+        self.notice = None;
+        self.close_dialog();
+        self.mark_dirty();
+    }
+
+    pub fn send_draft(&mut self) -> bool {
+        let prompt = self.current().draft.text.trim().to_owned();
+        if !self.send(&prompt) {
+            return false;
+        }
+        self.conversations[self.active].draft.replace_text("");
+        true
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn streaming_text(&self) -> Option<&str> {
+        self.pending
+            .as_ref()
+            .filter(|pending| pending.chat == self.current().id)
+            .map(|pending| pending.text.as_str())
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice
+            .as_ref()
+            .filter(|(id, _)| *id == self.current().id)
+            .map(|(_, message)| message.as_str())
+    }
+
+    pub fn send(&mut self, prompt: &str) -> bool {
+        let prompt = prompt.trim();
+        if prompt.is_empty() || self.busy() {
+            return false;
+        }
+        let conversation = &mut self.conversations[self.active];
+        if conversation.messages.is_empty() && !conversation.named {
+            conversation.title = prompt
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(120)
+                .collect();
+        }
+        let mut message = Message::new(Role::User, prompt);
+        message.reply_to = conversation.reply_to.take();
+        conversation.messages.push(message);
+        self.mark_dirty();
+        self.retry();
+        true
+    }
+
+    pub fn retry(&mut self) {
+        let conversation = self.current();
+        if self.busy()
+            || !conversation
+                .messages
+                .last()
+                .is_some_and(|message| message.role == Role::User)
+        {
+            return;
+        }
+        let id = conversation.id;
+        self.notice = None;
+        match self
+            .provider
+            .start(&self.current().messages, self.wake.clone())
+        {
+            Ok(Completion::Immediate(message)) => {
+                self.conversations[self.active].messages.push(message);
+                self.mark_dirty();
+            }
+            Ok(Completion::Streaming(stream)) => {
+                self.pending = Some(Pending {
+                    chat: id,
+                    stream,
+                    text: String::new(),
+                })
+            }
+            Err(error) => self.notice = Some((id, error)),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.finish(Err("Response stopped.".into()));
+    }
+
+    fn finish(&mut self, result: Result<(), String>) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if !pending.text.is_empty() {
+            if let Some(chat) = self
+                .conversations
+                .iter_mut()
+                .find(|chat| chat.id == pending.chat)
+            {
+                chat.messages
+                    .push(Message::new(Role::Assistant, pending.text));
+                self.mark_dirty();
+            }
+        } else if result.is_ok() {
+            self.notice = Some((
+                pending.chat,
+                "The provider returned an empty response.".into(),
+            ));
+            return;
+        }
+        self.notice = result.err().map(|error| (pending.chat, error));
+    }
+}

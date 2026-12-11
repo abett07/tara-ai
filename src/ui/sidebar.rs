@@ -1,0 +1,465 @@
+use crate::{
+    app::{MobilePane, State},
+    theme::ShellLayout,
+    widgets::{self, icon_action},
+    workspace::Section,
+};
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
+
+pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+    let query = state.search.text.trim().to_lowercase();
+    let mut history = col().w_full();
+    for (index, chat) in state.conversations.iter().enumerate().rev() {
+        if chat.bot_id != state.active_bot_id() {
+            continue;
+        }
+        if !chat.title.to_lowercase().contains(&query)
+            && !chat
+                .messages
+                .iter()
+                .any(|m| m.body.to_lowercase().contains(&query))
+        {
+            continue;
+        }
+        if chat.title == "Main chat" || chat.title == "Garden club" {
+            continue;
+        }
+        history = history.child(
+            row()
+                .w_full()
+                .h(37.0)
+                .center_y()
+                .gap(2.0)
+                .child(
+                    Button::new(&chat.title)
+                        .label_with({
+                            let title = chat.title.clone();
+                            move |_, ink| {
+                                text(&title)
+                                    .font(rune::TextStyle::new(13.0, 400.0))
+                                    .color(ink)
+                                    .truncate()
+                            }
+                        })
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| s.open_conversation(index))
+                        .build(kit)
+                        .key(format!("conversation-{index}"))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .justify_start(),
+                )
+                .child(
+                    text(if index == state.active {
+                        "12h"
+                    } else {
+                        "Nov 28"
+                    })
+                    .font(rune::TextStyle::new(11.0, 400.0))
+                    .color(kit.c.text_muted),
+                )
+                .child(
+                    icon_action(&widgets::MORE, "Conversation menu")
+                        .on_press(move |s: &mut State| {
+                            s.open_conversation(index);
+                            s.history_menu = !s.history_menu;
+                        })
+                        .build(kit)
+                        .size(20.0, 26.0),
+                ),
+        );
+    }
+    let heading = |label: &str| {
+        text(label)
+            .font(rune::TextStyle::new(14.0, 400.0))
+            .color(kit.c.text_muted)
+            .px(10.0)
+    };
+    let panel = col()
+        .key("sidebar")
+        .role("navigation")
+        .label("Conversations")
+        .h_full()
+        .padding(12.0)
+        .gap(8.0)
+        .fill(kit.c.page)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    TextInput::new(&state.search)
+                        .label("Search conversations")
+                        .placeholder("Search")
+                        .leading_icon(kit.glyph.search)
+                        .width(None)
+                        .height(36.0)
+                        .on_edit(|s: &mut State| &mut s.search)
+                        .build(kit)
+                        .key("history-search")
+                        .radius(20.0)
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    icon_action(&widgets::MORE, "History menu")
+                        .on_press(|s: &mut State| s.history_menu = !s.history_menu)
+                        .build(kit)
+                        .key("history-menu")
+                        .size(28.0, 28.0),
+                ),
+        )
+        .child(
+            Button::new("Main chat")
+                .label_with(|style, ink| {
+                    row()
+                        .w_full()
+                        .center_y()
+                        .child(text("Main chat").font(style).color(ink).grow(1.0))
+                        .child(
+                            text("12h")
+                                .font(rune::TextStyle::new(11.0, 400.0))
+                                .color(ink),
+                        )
+                })
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.open_named_chat("Main chat"))
+                .build(kit)
+                .key("main-chat")
+                .w_full()
+                .h(36.0)
+                .radius(14.0)
+                .justify_start()
+                .fill(kit.c.layer_01),
+        )
+        .child(heading("Channels"))
+        .child(
+            Button::new("Garden club")
+                .label_with(|style, ink| {
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(rune::icon(&widgets::CHAT, 16.0).color(ink))
+                        .child(text("Garden club").font(style).color(ink).grow(1.0))
+                        .child(
+                            el().size(7.0, 7.0)
+                                .radius(4.0)
+                                .fill(rune::color::hex("#0075e9").unwrap()),
+                        )
+                        .child(
+                            text("Sun")
+                                .font(rune::TextStyle::new(11.0, 400.0))
+                                .color(ink),
+                        )
+                })
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.open_named_chat("Garden club"))
+                .build(kit)
+                .key("channel-garden")
+                .w_full()
+                .h(38.0)
+                .justify_start(),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(heading("Side chats").grow(1.0))
+                .child(
+                    icon_action(&widgets::PLUS, "New conversation")
+                        .on_press(State::new_conversation)
+                        .build(kit)
+                        .key("new-chat")
+                        .size(28.0, 28.0),
+                ),
+        )
+        .child(
+            col()
+                .key("history-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(history)
+                .scroll_bar(kit),
+        );
+    let panel = if state.history_menu {
+        panel.child(
+            col()
+                .pin(Some(12.0), Some(52.0), Some(12.0), None)
+                .padding(8.0)
+                .radius(12.0)
+                .fill(kit.c.bg_base)
+                .border(1.0, kit.c.border_base)
+                .shadow(4.0, 16.0, kit.c.border_base)
+                .child(
+                    Button::new("Rename conversation")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| {
+                            s.history_menu = false;
+                            s.start_rename();
+                        })
+                        .build(kit)
+                        .key("rename-chat"),
+                )
+                .child(
+                    Button::new("Delete conversation")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| {
+                            s.history_menu = false;
+                            s.request_delete();
+                        })
+                        .build(kit)
+                        .key("delete-chat"),
+                ),
+        )
+    } else {
+        panel
+    };
+    if layout.handheld {
+        panel.w_full().grow(1.0).min_h(0.0)
+    } else {
+        panel.w(layout.sidebar_width)
+    }
+}
+
+pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+    let mobile = layout.handheld;
+    let chats = icon_action(&widgets::CHAT, "Conversations")
+        .on_press(move |s: &mut State| {
+            if s.section.take().is_some() {
+                s.mobile_pane = MobilePane::Chat;
+                return;
+            }
+            if mobile {
+                s.mobile_pane = if s.mobile_pane == MobilePane::History {
+                    MobilePane::Chat
+                } else {
+                    MobilePane::History
+                };
+            } else {
+                s.show_history = !s.show_history;
+            }
+        })
+        .build(kit)
+        .key("show-chats")
+        .size(44.0, 44.0)
+        .radius(22.0)
+        .fill(if state.section.is_none() {
+            kit.c.layer_01
+        } else {
+            kit.c.page
+        })
+        .child(
+            el().size(7.0, 7.0)
+                .radius(4.0)
+                .fill(kit.c.bg_accent)
+                .absolute(30.0, 1.0),
+        );
+    let activity = icon_action(&widgets::NOTE, "Activity")
+        .on_press(move |s: &mut State| {
+            s.section = None;
+            if mobile {
+                s.mobile_pane = if s.mobile_pane == MobilePane::Activity {
+                    MobilePane::Chat
+                } else {
+                    MobilePane::Activity
+                };
+            } else {
+                s.show_activity = !s.show_activity;
+            }
+        })
+        .build(kit)
+        .key("show-activity")
+        .size(44.0, 44.0);
+    let settings = icon_action(&widgets::SUN, "Settings and provider")
+        .on_press(State::open_settings)
+        .build(kit)
+        .key("settings")
+        .size(44.0, 44.0);
+    let menu = icon_action(&widgets::MENU, "Application menu")
+        .on_press(|s: &mut State| s.dialog = crate::app::Dialog::AppMenu)
+        .build(kit)
+        .key("app-menu")
+        .size(44.0, 44.0);
+    let new = icon_action(&widgets::PLUS, "New chat")
+        .on_press(State::new_conversation)
+        .build(kit)
+        .key("quick-new")
+        .size(44.0, 44.0);
+    if mobile {
+        row()
+            .key("mobile-nav")
+            .role("navigation")
+            .label("Workspace")
+            .w_full()
+            .h(52.0)
+            .px(12.0)
+            .center_y()
+            .justify_between()
+            .fill(kit.c.page)
+            .child(chats)
+            .child(
+                icon_action(&widgets::NOTE, "Feed")
+                    .on_press(|s: &mut State| s.open_section(Section::Feed))
+                    .build(kit)
+                    .key("feed")
+                    .size(44.0, 44.0)
+                    .radius(22.0)
+                    .fill(if state.section == Some(Section::Feed) {
+                        kit.c.layer_01
+                    } else {
+                        kit.c.page
+                    }),
+            )
+            .child(
+                icon_action(&widgets::BULB, "Ideas")
+                    .on_press(|s: &mut State| s.open_section(Section::Ideas))
+                    .build(kit)
+                    .key("ideas")
+                    .size(44.0, 44.0)
+                    .radius(22.0)
+                    .fill(if state.section == Some(Section::Ideas) {
+                        kit.c.layer_01
+                    } else {
+                        kit.c.page
+                    }),
+            )
+            .child(
+                icon_action(&widgets::CHECK, "Goals")
+                    .on_press(|s: &mut State| s.open_section(Section::Goals))
+                    .build(kit)
+                    .key("goals")
+                    .size(44.0, 44.0)
+                    .radius(22.0)
+                    .fill(if state.section == Some(Section::Goals) {
+                        kit.c.layer_01
+                    } else {
+                        kit.c.page
+                    }),
+            )
+            .child(
+                icon_action(&widgets::SHAPES, "Spaces")
+                    .on_press(|s: &mut State| s.open_section(Section::Spaces))
+                    .build(kit)
+                    .key("spaces")
+                    .size(44.0, 44.0)
+                    .radius(22.0)
+                    .fill(if state.section == Some(Section::Spaces) {
+                        kit.c.layer_01
+                    } else {
+                        kit.c.page
+                    }),
+            )
+            .child(menu)
+    } else {
+        col()
+            .key("desktop-rail")
+            .role("navigation")
+            .label("Workspace")
+            .w(layout.rail_width)
+            .h_full()
+            .items_center()
+            .py(12.0)
+            .fill(kit.c.page)
+            .child(
+                el().size(44.0, 44.0)
+                    .center()
+                    .key("rail-avatar")
+                    .role("button")
+                    .label("Edit profile")
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(State::open_profile)
+                    .child(widgets::profile_avatar(state, 42.0, kit)),
+            )
+            .child(
+                icon_action(&widgets::SHAPES, "Bots")
+                    .on_press(State::open_bots)
+                    .build(kit)
+                    .key("bots")
+                    .size(44.0, 44.0),
+            )
+            .child(col().grow(0.85))
+            .child(
+                col()
+                    .gap(12.0)
+                    .items_center()
+                    .child(chats)
+                    .child(
+                        icon_action(kit.glyph.search, "Global search")
+                            .on_press(|s: &mut State| s.open_section(Section::Search))
+                            .build(kit)
+                            .key("global-search")
+                            .size(44.0, 44.0),
+                    )
+                    .child(
+                        icon_action(&widgets::NOTE, "Feed")
+                            .on_press(|s: &mut State| s.open_section(Section::Feed))
+                            .build(kit)
+                            .key("feed")
+                            .size(44.0, 44.0)
+                            .radius(22.0)
+                            .fill(if state.section == Some(Section::Feed) {
+                                kit.c.layer_01
+                            } else {
+                                kit.c.page
+                            }),
+                    )
+                    .child(
+                        icon_action(&widgets::BULB, "Ideas")
+                            .on_press(|s: &mut State| s.open_section(Section::Ideas))
+                            .build(kit)
+                            .key("ideas")
+                            .size(44.0, 44.0)
+                            .radius(22.0)
+                            .fill(if state.section == Some(Section::Ideas) {
+                                kit.c.layer_01
+                            } else {
+                                kit.c.page
+                            }),
+                    )
+                    .child(
+                        icon_action(&widgets::CHECK, "Goals")
+                            .on_press(|s: &mut State| s.open_section(Section::Goals))
+                            .build(kit)
+                            .key("goals")
+                            .size(44.0, 44.0)
+                            .radius(22.0)
+                            .fill(if state.section == Some(Section::Goals) {
+                                kit.c.layer_01
+                            } else {
+                                kit.c.page
+                            }),
+                    )
+                    .child(
+                        icon_action(&widgets::SHAPES, "Spaces")
+                            .on_press(|s: &mut State| s.open_section(Section::Spaces))
+                            .build(kit)
+                            .key("spaces")
+                            .size(44.0, 44.0)
+                            .radius(22.0)
+                            .fill(if state.section == Some(Section::Spaces) {
+                                kit.c.layer_01
+                            } else {
+                                kit.c.page
+                            }),
+                    )
+                    .child(el().w(28.0).h(1.0).fill(kit.c.border_base))
+                    .child(
+                        icon_action(&widgets::FOLDER, "Open saved collections")
+                            .on_press(|s: &mut State| s.open_section(Section::Collections))
+                            .build(kit)
+                            .key("collections")
+                            .size(44.0, 44.0),
+                    )
+                    .child(settings)
+                    .child(new),
+            )
+            .child(col().grow(1.0))
+            .child(activity)
+            .child(menu)
+    }
+}

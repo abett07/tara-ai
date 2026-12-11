@@ -1,0 +1,18 @@
+# Phase 2 — finish the reusable native Muse-inspired starter
+
+The user requested all four remaining work items. Continue the existing Stillroom project, using Rust, pinned Rune/Rune Kit and the existing authenticated clean-room evidence. No React, Electron or webview. Preserve the current working baseline and use original branding and licensed assets. Do not commit raw private Muse evidence, profile data, tokens or account information.
+
+## 1. Visual fidelity
+Use target/muse-reference/20261211-133719/capture.json and screenshots at 1440, 1024, 390. Match observable pane widths, spacing, font metrics, colors, radii, header/composer placement and control states as closely as permitted. Match 72/240/360 desktop pane dimensions and 52 mobile nav height; preserve accessibility and responsive usable chat. Use licensed font alternatives and original icons. Produce mock-data renders at all widths, element-tree comparisons and documented deviations, not invented pixel-perfect claims.
+
+## 2. Screens and interactions
+Build chat home/new chat, history/search, activity/details, settings, theme switching, chat rename/delete with confirmation, empty/error/loading states, responsive pane switching, and accessible keyboard interactions. For further Muse screens inspect only authorized, observable UI in clean room; request individual approval if needed. Do not send messages, invite people, alter settings or connect accounts in the reference service. Distinguish observed screens from original additions. If inspection approval is blocked, proceed with original implementation of useful states and document what cannot be verified.
+
+## 3. Real AI and persistence
+Implement a provider abstraction with existing offline mock mode and a configurable OpenAI-compatible HTTP provider, async or background-worker streaming without blocking Rune UI. Use configurable base URL, model, and environment-supplied API key (no secrets in source, no reuse of Codex auth or Muse session). Include cancellation, timeout, error handling, and visible mock/live state; default to mock and never send account reference data. Use SQLite for local chats, messages, drafts and nonsecret settings, with migrations, transactional writes and restart tests. Use a temporary DB in tests and an OS-appropriate local data directory in production. Test provider against a local fake server, without external inference charges. Document how the user can enable a real provider; report real inference unverified if no user-approved credentials. Maintain offline demo usability.
+
+## 4. Reusable boilerplate
+Extract standalone theme tokens and reusable Rune UI components into appropriately separated modules or workspace crates; include minimal example, documented theme swapping, component gallery or demo, README, a sample env config without secrets, and a repeatable export script producing a clean standalone starter with pinned dependencies and no personal evidence, target artifacts, session credentials or local DB. Add an export smoke test. Do not overwrite any existing user files or weaken permission settings.
+
+## Acceptance
+Run cargo fmt --check, cargo check, cargo test, rune check/pins, headless PNG/tree comparisons at all 3 widths, interaction tests, persistence restart test, local provider tests, and clean starter export smoke test. Launch the final desktop app if possible with a project-specific Rune inspector socket and verify its tree. Report each pass/fail and exact output locations. Do the work, not just a plan. Continue until all feasible items have been implemented, and state exact blockers and remaining differences honestly.

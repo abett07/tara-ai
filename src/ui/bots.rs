@@ -1,0 +1,394 @@
+use crate::{
+    app::{Dialog, State},
+    widgets::{self, icon_action},
+};
+use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
+fn h(s: &str, k: &Kit) -> El {
+    text(s)
+        .font(TextStyle::new(24.0, 600.0))
+        .color(k.c.text_base)
+        .wrap()
+}
+fn p(s: &str, k: &Kit) -> El {
+    text(s)
+        .font(TextStyle::new(14.0, 400.0).lh(20.0))
+        .color(k.c.text_muted)
+        .wrap()
+}
+fn title(s: &str, k: &Kit) -> El {
+    text(s)
+        .font(TextStyle::new(16.0, 550.0))
+        .color(k.c.text_base)
+        .wrap()
+}
+fn header(name: &str, k: &Kit) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(10.0)
+        .child(
+            icon_action(k.glyph.close, "Back")
+                .on_press(State::close_dialog)
+                .build(k)
+                .key("bot-back")
+                .size(40.0, 40.0)
+                .radius(20.0)
+                .fill(k.c.layer_01),
+        )
+        .child(h(name, k).grow(1.0))
+}
+fn frame(key: &str, body: El, k: &Kit) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .max_w(640.0)
+                .padding(20.0)
+                .gap(18.0)
+                .child(body),
+        )
+        .scroll_bar(k)
+}
+fn avatar(profile: &crate::profile::Profile, size: f32) -> El {
+    let pixels = profile
+        .pixels
+        .as_ref()
+        .unwrap_or_else(|| crate::profile::default_avatar());
+    el().size(size, size)
+        .pixels_fit(pixels, rune::SurfaceFit::Fit)
+        .radius(size / 2.0)
+        .a11y_hidden()
+}
+fn pill(label: &str, k: &Kit) -> El {
+    el().radius(18.0)
+        .px(11.0)
+        .py(7.0)
+        .fill(k.c.layer_02)
+        .child(p(label, k))
+}
+pub fn directory(s: &State, k: &Kit) -> El {
+    let mut body = col()
+        .gap(17.0)
+        .child(
+            header("Bots", k).child(
+                icon_action(&widgets::PLUS, "Create a bot")
+                    .on_press(State::start_bot)
+                    .build(k)
+                    .key("create-bot")
+                    .size(42.0, 42.0)
+                    .radius(21.0)
+                    .fill(k.c.layer_01),
+            ),
+        )
+        .child(
+            TextInput::new(&s.bot_search)
+                .label("Search bots")
+                .placeholder("Search bots")
+                .width(None)
+                .leading_icon(k.glyph.search)
+                .on_edit(|s: &mut State| &mut s.bot_search)
+                .build(k)
+                .key("bot-search"),
+        );
+    let query = s.bot_search.text.trim().to_lowercase();
+    if query.is_empty() {
+        body = body.child(
+            col()
+                .w_full()
+                .items_center()
+                .gap(7.0)
+                .padding(16.0)
+                .child(widgets::profile_avatar(s, 100.0, k))
+                .child(h(&s.profile.name, k))
+                .child(pill("Current bot", k)),
+        );
+    }
+    for bot in s.bots.iter().filter(|b| {
+        b.profile.name.to_lowercase().contains(&query)
+            || b.instructions.to_lowercase().contains(&query)
+    }) {
+        let id = bot.id;
+        let last = s
+            .conversations
+            .iter()
+            .rev()
+            .filter(|c| c.bot_id == id)
+            .find_map(|c| c.messages.last())
+            .map(|m| m.body.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_else(|| {
+                if bot.instructions.is_empty() {
+                    "Start a conversation".into()
+                } else {
+                    bot.instructions.clone()
+                }
+            });
+        body = body.child(
+            row()
+                .key(format!("bot-{id}"))
+                .role("button")
+                .label(&bot.profile.name)
+                .w_full()
+                .center_y()
+                .gap(13.0)
+                .padding(12.0)
+                .radius(16.0)
+                .on_press(move |s: &mut State| s.choose_bot(id))
+                .child(avatar(&bot.profile, 54.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(5.0)
+                        .child(title(&bot.profile.name, k))
+                        .child(text(last).font(k.ty.ui).color(k.c.text_muted).truncate()),
+                )
+                .child(if id == s.active_bot_id() {
+                    el().size(8.0, 8.0).radius(4.0).fill(k.c.bg_accent)
+                } else {
+                    icon(k.glyph.caret_right, 16.0).color(k.c.text_muted)
+                }),
+        );
+    }
+    frame("bot-directory", body, k)
+}
+pub fn create(s: &State, k: &Kit) -> El {
+    frame("bot-create",col().gap(16.0)
+        .child(header("Create a bot",k))
+        .child(col().w_full().items_center().gap(8.0).padding(18.0).child(avatar(&s.profile,85.0)).child(p("Give your new companion a purpose.",k)))
+        .child(title("Name",k))
+        .child(TextInput::new(&s.bot_name).label("Bot name").placeholder("e.g. Research assistant").width(None).height(46.0).on_edit(|s:&mut State|&mut s.bot_name).build(k).key("bot-name"))
+        .child(title("Instructions",k))
+        .child(TextInput::new(&s.bot_instructions).label("Bot instructions").placeholder("What should this bot help with?").width(None).height(48.0).on_edit(|s:&mut State|&mut s.bot_instructions).build(k).key("bot-instructions"))
+        .child(p("Each bot has its own profile and chat history. Instructions are saved locally; autonomous execution is not connected.",k))
+        .child(Button::new("Create bot").variant(ButtonVariant::Submit).disabled(s.bot_name.text.trim().is_empty()).on_press(State::create_bot).build(k).key("save-bot").w_full().h(46.0).radius(24.0)),k)
+}
+pub fn details(s: &State, k: &Kit) -> El {
+    let bot = s.bots.iter().find(|b| b.id == s.active_bot_id());
+    let notified = bot.is_some_and(|b| b.notifications);
+    let routine = bot.map(|b| b.routine.as_str()).unwrap_or("");
+    let mut body = col()
+        .gap(19.0)
+        .child(
+            header("Bot", k).child(
+                icon_action(&widgets::MORE, "Bot settings")
+                    .on_press(State::open_profile)
+                    .build(k)
+                    .key("bot-more")
+                    .size(40.0, 40.0),
+            ),
+        )
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .py(15.0)
+                .child(widgets::profile_avatar(s, 126.0, k))
+                .child(h(&s.profile.name, k))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            Button::new("Edit")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(State::open_profile)
+                                .build(k)
+                                .key("bot-edit")
+                                .h(38.0)
+                                .radius(20.0)
+                                .fill(k.c.layer_01),
+                        )
+                        .child(
+                            Button::new("Open chat")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::open_bot_chat)
+                                .build(k)
+                                .key("bot-chat")
+                                .h(38.0)
+                                .radius(20.0),
+                        ),
+                ),
+        )
+        .child(
+            row().justify_center().gap(6.0).children(
+                ["Activity", "Library"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, label)| {
+                        Button::new(label)
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| s.bot_library = i == 1)
+                            .build(k)
+                            .key(format!("bot-tab-{i}"))
+                            .radius(20.0)
+                            .h(38.0)
+                            .fill(if s.bot_library == (i == 1) {
+                                k.c.layer_01
+                            } else {
+                                k.c.page
+                            })
+                    }),
+            ),
+        );
+    if s.bot_library {
+        body = body.child(
+            col()
+                .gap(10.0)
+                .child(title("Library", k))
+                .child(p("Conversations for this bot", k)),
+        );
+        for (i, c) in s
+            .conversations
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, c)| c.bot_id == s.active_bot_id())
+        {
+            body = body.child(
+                Button::new(&c.title)
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| {
+                        s.open_conversation(i);
+                        s.open_bot_chat();
+                    })
+                    .build(k)
+                    .key(format!("bot-library-{i}"))
+                    .w_full()
+                    .h(42.0)
+                    .justify_start()
+                    .radius(14.0)
+                    .fill(k.c.layer_01),
+            );
+        }
+    } else {
+        body = body.child(computer_card(k)).child(
+            row()
+                .w_full()
+                .center_y()
+                .child(title("Suggested", k).grow(1.0))
+                .child(
+                    Button::new(if s.bot_suggestions { "Hide" } else { "Show" })
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.bot_suggestions = !s.bot_suggestions)
+                        .build(k)
+                        .key("bot-suggestions"),
+                ),
+        );
+        if s.bot_suggestions {
+            body = body.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.0)
+                    .padding(16.0)
+                    .radius(24.0)
+                    .fill(k.c.layer_01)
+                    .on_press(State::start_bot_routine)
+                    .key("bot-routine")
+                    .role("button")
+                    .child(icon(&widgets::LIST, 23.0).color(k.c.icon_muted))
+                    .child(
+                        title(
+                            if routine.is_empty() {
+                                "Create a routine"
+                            } else {
+                                routine
+                            },
+                            k,
+                        )
+                        .grow(1.0),
+                    )
+                    .child(icon(k.glyph.caret_right, 18.0).color(k.c.icon_muted)),
+            );
+        }
+        body = body
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.0)
+                    .padding(16.0)
+                    .radius(24.0)
+                    .fill(k.c.layer_01)
+                    .child(title("Notifications", k).grow(1.0))
+                    .child(
+                        el().size(54.0, 30.0)
+                            .radius(15.0)
+                            .fill(if notified {
+                                k.c.bg_accent
+                            } else {
+                                k.c.layer_02
+                            })
+                            .role("button")
+                            .label(if notified {
+                                "Disable notifications"
+                            } else {
+                                "Enable notifications"
+                            })
+                            .on_press(State::bot_notifications)
+                            .key("bot-notifications")
+                            .child(
+                                el().size(22.0, 22.0)
+                                    .radius(11.0)
+                                    .fill(rune::Color::WHITE)
+                                    .absolute(if notified { 28.0 } else { 4.0 }, 4.0),
+                            ),
+                    ),
+            )
+            .child(p(
+                "Notification preference is stored locally. No delivery service is connected.",
+                k,
+            ));
+    }
+    frame("bot-details", body, k)
+}
+pub fn computer_card(k: &Kit) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(12.0)
+        .padding(14.0)
+        .radius(22.0)
+        .fill(k.c.layer_01)
+        .key("bot-computer-card")
+        .role("button")
+        .label("Bot's computer")
+        .on_press(|s: &mut State| s.dialog = Dialog::BotComputer)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(title("Bot’s computer", k))
+                .child(p("Asleep · not connected", k)),
+        )
+        .child(
+            el().size(72.0, 45.0)
+                .radius(12.0)
+                .fill(k.c.layer_02)
+                .center()
+                .child(icon(&widgets::SHAPES, 25.0).color(k.c.icon_muted)),
+        )
+}
+pub fn computer(s: &State, k: &Kit) -> El {
+    frame("bot-computer",col().gap(16.0).child(header("Bot’s computer",k))
+        .child(col().w_full().radius(22.0).fill(k.c.layer_01).gap(0.0)
+            .child(row().w_full().padding(12.0).gap(7.0).center_y().children(["#f46a65","#e8bb53","#64bc7b"].map(|c|el().size(8.0,8.0).radius(4.0).fill(rune::color::hex(c).unwrap())))
+                .child(p("  Desktop preview",k)))
+            .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
+                .child(widgets::profile_avatar(s,68.0,k)).child(h("Asleep",k)).child(p("No computer session connected",k))))
+        .child(title("Status",k)).child(p("This is the frontend computer viewer. No screen, shell, browser or remote session is attached to this bot.",k))
+        .child(col().padding(14.0).radius(18.0).fill(k.c.layer_01).gap(8.0).child(title("Session activity",k)).child(p("No computer activity yet.",k))),k)
+}
+pub fn routine(s: &State, k: &Kit) -> El {
+    frame("bot-routine-page",col().gap(16.0).child(header("Create a routine",k)).child(p("Save a description of a routine for this bot. Scheduling and execution are not connected yet.",k))
+        .child(TextInput::new(&s.bot_routine).label("Routine").placeholder("e.g. Prepare a morning brief").width(None).height(46.0).on_edit(|s:&mut State|&mut s.bot_routine).build(k).key("routine-input"))
+        .child(Button::new("Save routine").variant(ButtonVariant::Submit).on_press(State::save_bot_routine).build(k).key("routine-save").w_full().h(44.0).radius(22.0)),k)
+}

@@ -1,0 +1,1056 @@
+use rune::{El, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Kit, TextInput, root};
+
+use crate::app::{Dialog, State};
+
+pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
+    let dialog_width = (width - 30.0).clamp(260.0, 460.0);
+    let mut layer = Vec::new();
+    let cancel = || {
+        Button::new("Cancel")
+            .press_on_return(true)
+            .on_press(State::close_dialog)
+            .build(kit)
+            .key("dialog-cancel")
+    };
+    match state.dialog {
+        Dialog::None => return body,
+        Dialog::Bots => return super::bots::directory(state, kit),
+        Dialog::CreateBot => return super::bots::create(state, kit),
+        Dialog::BotDetails => return super::bots::details(state, kit),
+        Dialog::BotComputer => return super::bots::computer(state, kit),
+        Dialog::BotRoutine => return super::bots::routine(state, kit),
+        Dialog::AvatarStudio => return avatar_studio(state, kit, width),
+        Dialog::Settings => return settings_page(state, kit, width),
+        Dialog::AvatarMenu => return body,
+        Dialog::CreateSpace => {
+            KitDialog::new("create-space-dialog", "Create a space")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(
+                    text("Give your new space a name.")
+                        .font(kit.ty.body)
+                        .color(kit.c.text_muted),
+                )
+                .child(
+                    TextInput::new(&state.workspace_input)
+                        .label("Space name")
+                        .placeholder("New space")
+                        .width(None)
+                        .on_edit(|s: &mut State| &mut s.workspace_input)
+                        .on_submit(|s: &mut State, _| s.finish_space())
+                        .build(kit)
+                        .key("space-name"),
+                )
+                .footer(
+                    row().gap(8.0).justify_end().child(cancel()).child(
+                        Button::new("Create")
+                            .on_press(State::finish_space)
+                            .build(kit)
+                            .key("space-save"),
+                    ),
+                )
+                .build(kit, &mut layer);
+        }
+        Dialog::AppMenu => return body,
+        Dialog::Shortcuts => {
+            return col()
+                .w_full()
+                .h_full()
+                .fill(kit.c.page)
+                .items_center()
+                .scroll(rune::ScrollSpec::default())
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(620.0)
+                        .padding(20.0)
+                        .gap(16.0)
+                        .child(shortcut_panel(kit, (width - 40.0).min(580.0))),
+                );
+        }
+        Dialog::EditProfile => {
+            let content = col()
+                .w(300.0_f32.min(width - 32.0))
+                .padding(16.0)
+                .gap(14.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .child(
+                            text("Edit name")
+                                .font(rune::TextStyle::new(18.0, 600.0))
+                                .color(kit.c.text_base)
+                                .grow(1.0),
+                        )
+                        .child(
+                            crate::widgets::icon_action(kit.glyph.close, "Close")
+                                .on_press(State::close_dialog)
+                                .build(kit)
+                                .size(30.0, 30.0),
+                        ),
+                )
+                .child(
+                    TextInput::new(&state.profile_draft)
+                        .label("Display name")
+                        .placeholder("Companion name")
+                        .width(None)
+                        .height(44.0)
+                        .on_edit(|s: &mut State| &mut s.profile_draft)
+                        .on_submit(|s: &mut State, _| s.save_profile_name())
+                        .build(kit)
+                        .key("profile-name-input"),
+                )
+                .child(
+                    row().w_full().justify_end().gap(8.0).child(cancel()).child(
+                        Button::new("Save")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_profile_name)
+                            .build(kit)
+                            .key("profile-name-save")
+                            .radius(20.0),
+                    ),
+                );
+            layer.push(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .on_press(State::close_dialog),
+            );
+            layer.push(rune_kit::popover::anchored(
+                kit,
+                rune_kit::popover::raised(kit, content, 20.0),
+                "edit-avatar",
+                rune_kit::Placement::BottomEnd,
+                8.0,
+            ));
+        }
+        Dialog::VoicePreview | Dialog::EmailPreview => {
+            let (title, message) = if state.dialog == Dialog::VoicePreview {
+                (
+                    "Change voice",
+                    "Voice previews and selection will be available when a voice provider is connected.",
+                )
+            } else {
+                (
+                    "Create an email",
+                    "Your companion does not have an email address yet. Connect an email service to enable inbox functionality.",
+                )
+            };
+            KitDialog::new("integration-preview", title)
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(
+                    text(message)
+                        .font(kit.ty.body)
+                        .color(kit.c.text_muted)
+                        .wrap(),
+                )
+                .footer(row().justify_end().child(cancel()))
+                .build(kit, &mut layer);
+        }
+        Dialog::GoalCategory => {
+            KitDialog::new(
+                "goal-category-dialog",
+                format!("Create a {} goal", state.goal_category),
+            )
+            .open(true)
+            .fit()
+            .width(dialog_width)
+            .on_close(State::close_dialog)
+            .child(
+                text("What would you like to accomplish?")
+                    .font(kit.ty.body)
+                    .color(kit.c.text_muted),
+            )
+            .child(
+                TextInput::new(&state.workspace_input)
+                    .label("Goal")
+                    .placeholder("Tell me what you want to achieve")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.workspace_input)
+                    .on_submit(|s: &mut State, _| s.finish_goal())
+                    .build(kit)
+                    .key("goal-input"),
+            )
+            .footer(
+                row().gap(8.0).justify_end().child(cancel()).child(
+                    Button::new("Create goal")
+                        .on_press(State::finish_goal)
+                        .build(kit)
+                        .key("goal-save"),
+                ),
+            )
+            .build(kit, &mut layer);
+        }
+        Dialog::FeedPrompt => {
+            KitDialog::new("feed-prompt-dialog", "Edit feed prompt")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(
+                    TextInput::new(&state.feed_draft)
+                        .label("Your feed prompt")
+                        .width(None)
+                        .on_edit(|s: &mut State| &mut s.feed_draft)
+                        .on_submit(|s: &mut State, _| s.save_feed_prompt())
+                        .build(kit)
+                        .key("feed-prompt-input"),
+                )
+                .footer(
+                    row().gap(8.0).justify_end().child(cancel()).child(
+                        Button::new("Save")
+                            .on_press(State::save_feed_prompt)
+                            .build(kit)
+                            .key("feed-prompt-save"),
+                    ),
+                )
+                .build(kit, &mut layer);
+        }
+        Dialog::ProviderSettings => {
+            let mut fields = col().w_full().padding(16.0).gap(12.0)
+                .child(text("Provider").font(kit.ty.ui_medium).color(kit.c.text_base))
+                .child(row().gap(8.0)
+                    .child(Button::new("Offline mock")
+                        .pressed(!state.settings.live)
+                        .on_press(|state: &mut State| state.settings.live = false)
+                        .build(kit).key("provider-mock"))
+                    .child(Button::new("OpenAI-compatible")
+                        .pressed(state.settings.live)
+                        .on_press(|state: &mut State| state.settings.live = true)
+                        .build(kit).key("provider-live")))
+                .child(text("Base URL").font(kit.ty.ui_medium).color(kit.c.text_base))
+                .child(TextInput::new(&state.settings.base_url)
+                    .label("Provider base URL").width(None)
+                    .on_edit(|state: &mut State| &mut state.settings.base_url)
+                    .build(kit).key("provider-url"))
+                .child(text("Model ID").font(kit.ty.ui_medium).color(kit.c.text_base))
+                .child(TextInput::new(&state.settings.model)
+                    .label("Provider model ID").width(None)
+                    .placeholder("Model name supplied by your provider")
+                    .on_edit(|state: &mut State| &mut state.settings.model)
+                    .build(kit).key("provider-model"))
+                .child(text("Live requests send the current conversation to that provider. Set STILLROOM_API_KEY before launch.")
+                    .font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
+            if let Some(error) = &state.settings_error {
+                fields = fields.child(
+                    text(error)
+                        .role("alert")
+                        .font(kit.ty.ui)
+                        .color(kit.c.danger.fg)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            KitDialog::new("provider-dialog", "Provider settings")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(fields)
+                .footer(
+                    row().gap(8.0).justify_end().child(cancel()).child(
+                        Button::new("Save settings")
+                            .variant(ButtonVariant::Submit)
+                            .press_on_return(true)
+                            .on_press(State::save_settings)
+                            .build(kit)
+                            .key("save-settings"),
+                    ),
+                )
+                .build(kit, &mut layer);
+        }
+        Dialog::Rename(_) => {
+            KitDialog::new("rename-dialog", "Rename conversation")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(
+                    TextInput::new(&state.rename)
+                        .label("Conversation name")
+                        .width(None)
+                        .on_edit(|state: &mut State| &mut state.rename)
+                        .on_submit(|state: &mut State, _| state.commit_rename())
+                        .build(kit)
+                        .key("rename-input"),
+                )
+                .footer(
+                    row().gap(8.0).justify_end().child(cancel()).child(
+                        Button::new("Rename")
+                            .variant(ButtonVariant::Submit)
+                            .press_on_return(true)
+                            .disabled(state.rename.text.trim().is_empty())
+                            .on_press(State::commit_rename)
+                            .build(kit)
+                            .key("confirm-rename"),
+                    ),
+                )
+                .build(kit, &mut layer);
+        }
+        Dialog::MessageActions(index) => {
+            let Some(message) = state.current().messages.get(index) else {
+                return body;
+            };
+            let content = message.body.clone();
+            let reacted = message.reacted;
+            let menu = col()
+                .w(208.0)
+                .padding(6.0)
+                .gap(2.0)
+                .child(
+                    menu_row("Reply", &crate::widgets::REPLY, kit)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.reply_to_message(index);
+                            tx.focus_when_shown("message-input", true);
+                        })
+                        .build(kit)
+                        .key("message-reply")
+                        .w_full()
+                        .h(38.0)
+                        .justify_start(),
+                )
+                .child(
+                    menu_row("Copy", kit.glyph.copy, kit)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            tx.copy(&content);
+                            s.close_dialog();
+                        })
+                        .build(kit)
+                        .key("message-copy")
+                        .w_full()
+                        .h(38.0)
+                        .justify_start(),
+                )
+                .child(
+                    menu_row(
+                        if reacted { "Remove reaction" } else { "React" },
+                        &crate::widgets::SMILE,
+                        kit,
+                    )
+                    .on_press(move |s: &mut State| {
+                        s.toggle_message_reaction(index);
+                        s.close_dialog();
+                    })
+                    .build(kit)
+                    .key("message-react")
+                    .w_full()
+                    .h(38.0)
+                    .justify_start(),
+                )
+                .child(crate::widgets::horizontal_rule(kit))
+                .child(
+                    menu_row("Save to Collections", &crate::widgets::FOLDER, kit)
+                        .on_press(move |s: &mut State| {
+                            s.collect_message(index, crate::workspace::Section::Collections)
+                        })
+                        .build(kit)
+                        .key("message-collect")
+                        .w_full()
+                        .h(38.0)
+                        .justify_start(),
+                )
+                .child(
+                    menu_row("Create task", &crate::widgets::CHECK, kit)
+                        .on_press(move |s: &mut State| {
+                            s.collect_message(index, crate::workspace::Section::Tasks)
+                        })
+                        .build(kit)
+                        .key("message-task")
+                        .w_full()
+                        .h(38.0)
+                        .justify_start(),
+                );
+            layer.push(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .on_press(State::close_dialog),
+            );
+            layer.push(rune_kit::popover::anchored(
+                kit,
+                rune_kit::popover::raised(kit, menu, 16.0),
+                &format!("message-{index}-more"),
+                rune_kit::Placement::BottomStart,
+                5.0,
+            ));
+        }
+        Dialog::Delete(_) => {
+            KitDialog::new("delete-dialog", "Delete conversation?")
+                .open(true).fit().width(dialog_width).on_close(State::close_dialog)
+                .description("This permanently removes the conversation, messages, and draft from this workspace.")
+                .footer(row().gap(8.0).justify_end()
+                    .child(cancel())
+                    .child(Button::new("Delete conversation").variant(ButtonVariant::Danger)
+                        .press_on_return(true).on_press(State::confirm_delete)
+                        .build(kit).key("confirm-delete")))
+                .build(kit, &mut layer);
+        }
+    }
+    root(body, layer)
+}
+
+pub fn profile_menu(state: &State, kit: &Kit) -> El {
+    let mut controls = col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            Button::new("Change avatar")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_avatar_studio)
+                .build(kit)
+                .key("avatar-change")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Edit name")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::edit_profile)
+                .build(kit)
+                .key("avatar-name")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Change voice")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
+                .build(kit)
+                .key("avatar-voice")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Share avatar")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    if let Some(pixels) = s.profile.pixels.as_ref() {
+                        if let Some((w, h, bytes)) = pixels.to_rgba() {
+                            tx.save_file(
+                                rune::file_dialog::FileDialogOptions {
+                                    title: "Export avatar image".into(),
+                                    file_name: Some("avatar.png".into()),
+                                    filters: vec![("PNG".into(), vec!["png".into()])],
+                                    ..Default::default()
+                                },
+                                move |s: &mut State, res, _| {
+                                    if let Ok(Some(path)) = res {
+                                        if image::save_buffer_with_format(
+                                            path,
+                                            &bytes,
+                                            w,
+                                            h,
+                                            image::ColorType::Rgba8,
+                                            image::ImageFormat::Png,
+                                        )
+                                        .is_ok()
+                                        {
+                                            s.close_dialog();
+                                        } else {
+                                            s.settings_error =
+                                                Some("Could not save avatar image.".into());
+                                        }
+                                    }
+                                },
+                            );
+                        }
+                    } else {
+                        s.settings_error =
+                            Some("Choose your own avatar image before exporting.".into());
+                    }
+                })
+                .build(kit)
+                .key("avatar-share")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Reset avatar")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::reset_avatar)
+                .build(kit)
+                .key("avatar-reset")
+                .justify_start(),
+        );
+    if let Some(err) = &state.settings_error {
+        controls = controls.child(text(err).font(kit.ty.ui).color(kit.c.danger.fg).wrap());
+    }
+    controls
+        .padding(10.0)
+        .radius(18.0)
+        .fill(kit.c.layer_02)
+        .shadow(6.0, 18.0, kit.c.border_base)
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::close_dialog)
+                .build(kit)
+                .key("dialog-cancel")
+                .justify_start(),
+        )
+        .key("avatar-menu-dialog")
+}
+
+pub fn app_menu(state: &State, kit: &Kit) -> El {
+    let menu = col()
+        .gap(3.0)
+        .padding(9.0)
+        .radius(14.0)
+        .fill(kit.c.layer_02)
+        .shadow(5.0, 18.0, kit.c.border_base)
+        .child(
+            Button::new("Bots")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_bots)
+                .build(kit)
+                .key("menu-bots")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Keyboard shortcuts")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_shortcuts)
+                .build(kit)
+                .key("menu-shortcuts")
+                .justify_start(),
+        )
+        .child(
+            Button::new(&format!("Appearance · {}", state.appearance.label()))
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::cycle_theme)
+                .build(kit)
+                .key("menu-appearance")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Settings")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_settings)
+                .build(kit)
+                .key("menu-settings")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Close")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::close_dialog)
+                .build(kit)
+                .key("menu-close")
+                .justify_start(),
+        );
+    menu.key("app-menu-popover")
+}
+
+fn menu_row(label: &str, glyph: &'static rune::Icon, _kit: &Kit) -> Button {
+    let name = label.to_owned();
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .label_with(move |style, ink| {
+            row()
+                .center_y()
+                .gap(11.0)
+                .child(rune::icon(glyph, 17.0).color(ink))
+                .child(text(&name).font(style).color(ink))
+        })
+}
+fn setting_row(title: &str, detail: &str, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(3.0)
+        .child(
+            text(title)
+                .font(rune::TextStyle::new(16.0, 500.0))
+                .color(k.c.text_base),
+        )
+        .child(text(detail).font(k.ty.small).color(k.c.text_muted).wrap())
+}
+fn settings_page(state: &State, k: &Kit, width: f32) -> El {
+    let settings = col()
+        .w_full()
+        .max_w(640.0)
+        .gap(22.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text("Settings")
+                        .font(rune::TextStyle::new(30.0, 600.0))
+                        .color(k.c.text_base)
+                        .grow(1.0),
+                )
+                .child(
+                    crate::widgets::icon_action(k.glyph.close, "Close settings")
+                        .on_press(State::close_dialog)
+                        .build(k)
+                        .key("dialog-cancel")
+                        .size(40.0, 40.0),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(text("PROFILE").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    row()
+                        .w_full()
+                        .padding(16.0)
+                        .radius(18.0)
+                        .fill(k.c.layer_01)
+                        .center_y()
+                        .gap(12.0)
+                        .child(crate::widgets::profile_avatar(state, 56.0, k))
+                        .child(
+                            setting_row(&state.profile.name, "Personalize your companion", k)
+                                .grow(1.0),
+                        )
+                        .child(
+                            Button::new("Edit")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(State::open_profile)
+                                .build(k)
+                                .key("settings-profile")
+                                .radius(20.0),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(text("APPEARANCE").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    row()
+                        .w_full()
+                        .padding(6.0)
+                        .gap(5.0)
+                        .radius(24.0)
+                        .fill(k.c.layer_01)
+                        .children(
+                            [
+                                crate::theme::Appearance::Light,
+                                crate::theme::Appearance::Dark,
+                                crate::theme::Appearance::System,
+                            ]
+                            .into_iter()
+                            .map(|a| {
+                                Button::new(a.label())
+                                    .variant(ButtonVariant::Ghost)
+                                    .pressed(state.appearance == a)
+                                    .on_press(move |s: &mut State| {
+                                        s.appearance = a;
+                                        s.mark_dirty();
+                                    })
+                                    .build(k)
+                                    .key(format!("appearance-{}", a.label().to_lowercase()))
+                                    .grow(1.0)
+                                    .h(42.0)
+                                    .radius(21.0)
+                                    .fill(if state.appearance == a {
+                                        k.c.layer_02
+                                    } else {
+                                        k.c.layer_01
+                                    })
+                            }),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(text("WORKSPACE").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    col()
+                        .w_full()
+                        .padding(8.0)
+                        .radius(18.0)
+                        .fill(k.c.layer_01)
+                        .child(
+                            menu_row("Notes", &crate::widgets::NOTE, k)
+                                .on_press(|s: &mut State| {
+                                    s.close_dialog();
+                                    s.open_section(crate::workspace::Section::Notes);
+                                })
+                                .build(k)
+                                .key("open-notes")
+                                .w_full()
+                                .h(44.0)
+                                .justify_start(),
+                        )
+                        .child(
+                            menu_row("Search", k.glyph.search, k)
+                                .on_press(|s: &mut State| {
+                                    s.close_dialog();
+                                    s.open_section(crate::workspace::Section::Search);
+                                })
+                                .build(k)
+                                .key("open-search")
+                                .w_full()
+                                .h(44.0)
+                                .justify_start(),
+                        )
+                        .child(
+                            menu_row("Keyboard shortcuts", &crate::widgets::LIST, k)
+                                .on_press(State::open_shortcuts)
+                                .build(k)
+                                .key("settings-shortcuts")
+                                .w_full()
+                                .h(44.0)
+                                .justify_start(),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(text("ADVANCED").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    row()
+                        .w_full()
+                        .padding(14.0)
+                        .radius(18.0)
+                        .fill(k.c.layer_01)
+                        .center_y()
+                        .child(setting_row("AI provider", state.provider.label(), k).grow(1.0))
+                        .child(
+                            Button::new("Configure")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.dialog = Dialog::ProviderSettings)
+                                .build(k)
+                                .key("provider-settings")
+                                .radius(20.0),
+                        ),
+                ),
+        );
+    col()
+        .key("settings-page")
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .items_center()
+        .scroll(rune::ScrollSpec::default())
+        .child(settings.padding(if width < 600.0 { 18.0 } else { 36.0 }))
+}
+fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+    let a = &state.avatar_studio;
+    let mut card = col()
+        .w_full()
+        .max_w(580.0)
+        .gap(16.0)
+        .padding(16.0)
+        .radius(24.0)
+        .fill(k.c.layer_01)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(5.0)
+                .children(["Bot", "Generate", "Upload"].into_iter().enumerate().map(
+                    |(i, label)| {
+                        Button::new(label)
+                            .variant(ButtonVariant::Ghost)
+                            .pressed(a.tab == i)
+                            .on_press(move |s: &mut State| s.avatar_studio.tab = i)
+                            .build(k)
+                            .key(format!("avatar-tab-{i}"))
+                            .grow(1.0)
+                            .h(38.0)
+                            .radius(20.0)
+                            .fill(if a.tab == i {
+                                k.c.layer_02
+                            } else {
+                                k.c.layer_01
+                            })
+                    },
+                ))
+                .child(
+                    Button::new("Reset")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| {
+                            s.avatar_studio = crate::profile::AvatarStudio::default()
+                        })
+                        .build(k)
+                        .key("studio-reset")
+                        .h(38.0),
+                ),
+        );
+    if a.tab == 0 {
+        let mut palette = row().w_full().justify_between().gap(4.0);
+        for (i, c) in crate::profile::COLORS.iter().enumerate() {
+            let size = if width < 500.0 { 29.0 } else { 42.0 };
+            palette = palette.child(
+                el().size(size, size)
+                    .radius(size / 2.0)
+                    .center()
+                    .key(format!("avatar-color-{i}"))
+                    .role("button")
+                    .label(format!("Color {}", i + 1))
+                    .border(
+                        if !a.custom && a.color == i { 2.0 } else { 0.0 },
+                        k.c.text_base,
+                    )
+                    .on_press(move |s: &mut State| s.avatar_studio.choose_color(i))
+                    .child(
+                        el().size(size - 8.0, size - 8.0).radius(size / 2.0).fill(
+                            rune::color::hex(&format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
+                                .unwrap(),
+                        ),
+                    ),
+            );
+        }
+        card = card
+            .child(crate::widgets::horizontal_rule(k))
+            .child(palette)
+            .child(crate::widgets::horizontal_rule(k));
+        let mut grid = col().gap(10.0);
+        for group in 0..2 {
+            let mut line = row().w_full().gap(10.0);
+            for i in group * 3..group * 3 + 3 {
+                line = line.child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .padding(8.0)
+                        .radius(18.0)
+                        .fill(k.c.layer_02)
+                        .items_center()
+                        .key(format!("avatar-shape-{i}"))
+                        .role("button")
+                        .label(crate::profile::SHAPES[i])
+                        .border(
+                            if !a.custom && a.shape == i { 2.0 } else { 0.0 },
+                            k.c.bg_accent,
+                        )
+                        .on_press(move |s: &mut State| s.avatar_studio.choose_shape(i))
+                        .child(
+                            el().size(
+                                if width < 500.0 { 75.0 } else { 105.0 },
+                                if width < 500.0 { 75.0 } else { 105.0 },
+                            )
+                            .pixels_fit(&a.presets[i], rune::SurfaceFit::Fit),
+                        )
+                        .child(
+                            text(crate::profile::SHAPES[i])
+                                .font(k.ty.small)
+                                .color(k.c.text_muted),
+                        ),
+                );
+            }
+            grid = grid.child(line);
+        }
+        card = card
+            .child(text("Characters").font(k.ty.ui_medium).color(k.c.text_base))
+            .child(grid);
+    } else if a.tab == 1 {
+        card=card.child(text("Generate a unique character").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
+            .child(text("Create an original shaded character locally. Try a new shape, color and expression.").font(k.ty.body).color(k.c.text_muted).wrap())
+            .child(Button::new("Generate new avatar").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.generate()).build(k).key("avatar-generate").w_full().h(42.0).radius(22.0));
+    } else {
+        card = card
+            .child(
+                text("Upload a custom image")
+                    .font(rune::TextStyle::new(18.0, 600.0))
+                    .color(k.c.text_base),
+            )
+            .child(
+                text("PNG, JPEG or WebP. Your image is cropped locally and stays on this device.")
+                    .font(k.ty.body)
+                    .color(k.c.text_muted)
+                    .wrap(),
+            )
+            .child(
+                Button::new("Choose image")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(|_: &mut State, tx: &mut rune::Tx| {
+                        tx.open_file(
+                            rune::file_dialog::FileDialogOptions {
+                                title: "Choose avatar image".into(),
+                                filters: vec![(
+                                    "Images".into(),
+                                    vec!["png".into(), "jpg".into(), "jpeg".into(), "webp".into()],
+                                )],
+                                ..Default::default()
+                            },
+                            |s: &mut State, r, _| {
+                                if let Ok(Some(path)) = r {
+                                    s.upload_avatar_studio(&path)
+                                }
+                            },
+                        );
+                    })
+                    .build(k)
+                    .key("avatar-upload")
+                    .w_full()
+                    .h(42.0)
+                    .radius(22.0),
+            );
+    }
+    if let Some(err) = &state.settings_error {
+        card = card.child(text(err).font(k.ty.small).color(k.c.danger.fg).wrap());
+    }
+    col()
+        .key("avatar-studio")
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(
+            row()
+                .w_full()
+                .padding(18.0)
+                .center_y()
+                .justify_between()
+                .child(
+                    crate::widgets::icon_action(k.glyph.close, "Cancel avatar editing")
+                        .on_press(State::close_dialog)
+                        .build(k)
+                        .key("avatar-studio-cancel")
+                        .size(44.0, 44.0)
+                        .radius(22.0)
+                        .fill(k.c.layer_01),
+                )
+                .child(
+                    text("Avatar")
+                        .font(rune::TextStyle::new(21.0, 600.0))
+                        .color(k.c.text_base),
+                )
+                .child(
+                    Button::new("Done")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(State::save_avatar_studio)
+                        .build(k)
+                        .key("avatar-studio-done")
+                        .h(44.0)
+                        .radius(24.0),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .items_center()
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(640.0)
+                        .items_center()
+                        .padding(20.0)
+                        .gap(16.0)
+                        .child(
+                            el().size(
+                                if width < 500.0 { 170.0 } else { 200.0 },
+                                if width < 500.0 { 170.0 } else { 200.0 },
+                            )
+                            .pixels_fit(&a.pixels, rune::SurfaceFit::Fit),
+                        )
+                        .child(
+                            text(&state.profile.name)
+                                .font(rune::TextStyle::new(25.0, 600.0))
+                                .color(k.c.text_base),
+                        )
+                        .child(card)
+                        .child(
+                            text("How your companion looks everywhere")
+                                .font(k.ty.small)
+                                .color(k.c.text_muted),
+                        ),
+                ),
+        )
+}
+
+fn shortcut_panel(k: &Kit, width: f32) -> El {
+    let mod_key = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    let keycap = |label: &str| {
+        el().min_w(30.0)
+            .h(30.0)
+            .px(9.0)
+            .radius(8.0)
+            .fill(k.c.layer_02)
+            .border(1.0, k.c.border_base)
+            .center()
+            .child(
+                text(label)
+                    .font(rune::TextStyle::new(12.0, 550.0))
+                    .color(k.c.text_base),
+            )
+    };
+    let mut panel = col()
+        .key("shortcuts-panel")
+        .role("main")
+        .w(width)
+        .padding(18.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("Keyboard shortcuts")
+                        .font(rune::TextStyle::new(19.0, 600.0))
+                        .color(k.c.text_base)
+                        .grow(1.0),
+                )
+                .child(
+                    crate::widgets::icon_action(k.glyph.close, "Close shortcuts")
+                        .on_press(State::close_dialog)
+                        .build(k)
+                        .key("shortcuts-close")
+                        .size(30.0, 30.0)
+                        .radius(15.0),
+                ),
+        )
+        .child(
+            text("Get around faster.")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        )
+        .child(crate::widgets::horizontal_rule(k));
+    for (group, entries) in [
+        (
+            "NAVIGATION",
+            vec![
+                ("New conversation", vec![mod_key, "N"]),
+                ("Search", vec![mod_key, "F"]),
+            ],
+        ),
+        (
+            "CHAT",
+            vec![
+                ("Send message", vec!["Enter"]),
+                ("Dismiss menu or reply", vec!["Esc"]),
+            ],
+        ),
+    ] {
+        panel = panel.child(
+            text(group)
+                .font(rune::TextStyle::new(11.0, 600.0))
+                .color(k.c.text_muted),
+        );
+        for (label, keys) in entries {
+            panel = panel.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.0)
+                    .min_h(36.0)
+                    .child(
+                        text(label)
+                            .font(rune::TextStyle::new(14.0, 450.0))
+                            .color(k.c.text_base)
+                            .wrap()
+                            .grow(1.0),
+                    )
+                    .child(row().gap(5.0).children(keys.into_iter().map(keycap))),
+            );
+        }
+    }
+    panel.radius(24.0).fill(k.c.layer_01)
+}

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 NEW_DIRECTORY" >&2
+    exit 2
+fi
+source_dir="$(cd "$(dirname "$0")/.." && pwd)"
+destination="$1"
+mkdir -p -- "$(dirname -- "$destination")"
+mkdir -- "$destination"
+files=(
+    .env.example .gitignore DESIGN.md
+    examples/theme_gallery.rs
+    src/app.rs src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/storage.rs
+    src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
+    src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs
+)
+for file in "${files[@]}"; do
+    mkdir -p -- "$destination/$(dirname "$file")"
+    cp -- "$source_dir/$file" "$destination/$file"
+done
+sed 's/^name = "muse-inspired"$/name = "stillroom-starter"/' \
+    "$source_dir/Cargo.toml" > "$destination/Cargo.toml"
+printf '\n[lib]\nname = "muse_inspired"\n' >> "$destination/Cargo.toml"
+sed 's/^name = "muse-inspired"$/name = "stillroom-starter"/' \
+    "$source_dir/Cargo.lock" > "$destination/Cargo.lock"
+sed 's/^bin = "muse-inspired"$/bin = "stillroom-starter"/' \
+    "$source_dir/rune.toml" > "$destination/rune.toml"
+cp -- "$source_dir/starter/README.md" "$destination/README.md"
+printf 'Exported Stillroom starter to %s\n' "$destination"

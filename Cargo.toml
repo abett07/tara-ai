@@ -1,0 +1,36 @@
+[package]
+name = "muse-inspired"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+hot = ["rune/hot"]
+
+[dependencies]
+directories = "6"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e", default-features = false }
+
+# Cargo does not inherit [patch.crates-io] from dependencies; keep these on the same URL and rev as `rune`.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a62f7a4f63b86546a8995bb592b8581bbe18a95e" }
+
+[profile.rune-hot]
+inherits = "dev"
+debug = 0
+incremental = true
+
+[profile.rune-hot.package.png]
+opt-level = 3
+
+[profile.rune-hot.package.fdeflate]
+opt-level = 3

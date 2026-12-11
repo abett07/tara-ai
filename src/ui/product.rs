@@ -1,0 +1,785 @@
+use crate::{
+    app::State,
+    widgets::{self, icon_action},
+    workspace::Section,
+};
+use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
+fn h(t: &str, k: &Kit) -> El {
+    text(t)
+        .font(TextStyle::new(31.0, 600.0).lh(40.0))
+        .color(k.c.text_base)
+        .wrap()
+}
+fn p(t: &str, k: &Kit) -> El {
+    text(t)
+        .font(TextStyle::new(15.0, 400.0).lh(22.0))
+        .color(k.c.text_muted)
+        .wrap()
+}
+fn sub(t: &str, k: &Kit) -> El {
+    text(t)
+        .font(TextStyle::new(17.0, 550.0).lh(23.0))
+        .color(k.c.text_base)
+        .wrap()
+}
+fn accent(k: &Kit) -> rune::Color {
+    rune::color::hex(if k.dark { "#168bff" } else { "#0875e9" }).unwrap()
+}
+fn page_frame(key: &str, content: El, k: &Kit) -> El {
+    col()
+        .key(key)
+        .role("main")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .fill(k.c.page)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .px(24.0)
+                .py(36.0)
+                .child(content.w_full().max_w(820.0)),
+        )
+        .scroll_bar(k)
+}
+fn badge_icon(g: &'static rune::Icon, _k: &Kit, color: &str) -> El {
+    el().size(38.0, 38.0)
+        .radius(11.0)
+        .fill(rune::color::hex(color).unwrap())
+        .center()
+        .child(icon(g, 20.0).color(rune::Color::WHITE))
+}
+const FEED: [(&str, &str, &str, &str); 5] = [
+    (
+        "A better way to plan a small garden",
+        "A practical guide to finding light, choosing hardy plants, and keeping a small outdoor space thriving.",
+        "Garden & home",
+        "#477c64",
+    ),
+    (
+        "A new generation of compact creative tools",
+        "A short look at lightweight desktop applications for collecting ideas, making notes and organizing daily work.",
+        "Technology",
+        "#44649b",
+    ),
+    (
+        "Make a weekend project feel manageable",
+        "Start with a single useful outcome, a short list of materials, and a simple plan for the first afternoon.",
+        "Productivity",
+        "#9b6952",
+    ),
+    (
+        "A thoughtful approach to daily reading",
+        "Save a few useful articles, jot down a question, and revisit what matters rather than opening another dozen tabs.",
+        "Learning",
+        "#6d589f",
+    ),
+    (
+        "Small rituals for better focus",
+        "A few realistic ways to protect attention, organize a workspace, and pause between tasks.",
+        "Wellness",
+        "#387b88",
+    ),
+];
+fn preview_image(i: usize, _k: &Kit) -> El {
+    let colors = ["#567f73", "#4b6698", "#ae8165", "#776c9d", "#46828b"];
+    let bg = rune::color::hex(colors[i % 5]).unwrap();
+    col()
+        .w(210.0)
+        .h(118.0)
+        .radius(10.0)
+        .fill(bg)
+        .padding(14.0)
+        .gap(6.0)
+        .child(
+            el().w(65.0)
+                .h(8.0)
+                .radius(4.0)
+                .fill(rune::Color::WHITE.alpha(0.7)),
+        )
+        .child(
+            el().w_full()
+                .grow(1.0)
+                .radius(8.0)
+                .fill(rune::Color::WHITE.alpha(0.2))
+                .center()
+                .child(
+                    icon(
+                        if i % 2 == 0 {
+                            &widgets::BULB
+                        } else {
+                            &widgets::NOTE
+                        },
+                        36.0,
+                    )
+                    .color(rune::Color::WHITE),
+                ),
+        )
+        .child(
+            el().w(120.0)
+                .h(6.0)
+                .radius(3.0)
+                .fill(rune::Color::WHITE.alpha(0.6)),
+        )
+}
+pub fn feed(state: &State, k: &Kit) -> El {
+    let mut body = col().gap(21.0).child(h("Feed", k)).child(
+        col()
+            .w_full()
+            .padding(18.0)
+            .gap(9.0)
+            .radius(22.0)
+            .fill(k.c.layer_02)
+            .child(
+                text("YOUR FEED PROMPT")
+                    .font(TextStyle::new(11.0, 500.0))
+                    .color(k.c.text_muted),
+            )
+            .child(
+                text(&state.feed_prompt.text)
+                    .font(TextStyle::new(15.0, 400.0).lh(22.0))
+                    .color(k.c.text_base)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(8.0)
+                    .child(
+                        Button::new("Edit")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(State::edit_feed_prompt)
+                            .build(k)
+                            .key("feed-edit")
+                            .radius(20.0),
+                    )
+                    .child(
+                        Button::new("Generate")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(|s: &mut State| {
+                                s.feed_generation = s.feed_generation.wrapping_add(1)
+                            })
+                            .build(k)
+                            .key("feed-generate")
+                            .radius(20.0),
+                    ),
+            ),
+    );
+    for offset in 0..FEED.len() {
+        let i = (offset + state.feed_generation as usize) % FEED.len();
+        let (title, description, topic, color) = FEED[i];
+        body = body.child(
+            row()
+                .w_full()
+                .gap(13.0)
+                .child(badge_icon(&widgets::NOTE, k, color))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(8.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .child(sub(title, k).grow(1.0))
+                                .child(text("Today").font(k.ty.small).color(k.c.text_muted))
+                                .child(
+                                    icon_action(&widgets::MORE, "Feed item options")
+                                        .on_press(move |s: &mut State| {
+                                            s.save_workspace_item(
+                                                Section::Collections,
+                                                title.into(),
+                                            )
+                                        })
+                                        .build(k)
+                                        .size(26.0, 26.0),
+                                ),
+                        )
+                        .child(p(description, k))
+                        .child(text(topic).font(k.ty.small).color(accent(k)))
+                        .child(preview_image(i, k))
+                        .child(
+                            row()
+                                .gap(12.0)
+                                .center_y()
+                                .child(
+                                    icon_action(
+                                        &widgets::HEART,
+                                        if state.feed_liked.contains(&i) {
+                                            "Unlike"
+                                        } else {
+                                            "Like"
+                                        },
+                                    )
+                                    .on_press(move |s: &mut State| s.toggle_feed_like(i))
+                                    .build(k)
+                                    .key(format!("feed-like-{i}"))
+                                    .size(32.0, 32.0)
+                                    .radius(16.0)
+                                    .fill(
+                                        if state.feed_liked.contains(&i) {
+                                            k.c.layer_02
+                                        } else {
+                                            k.c.page
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    Button::new("Discuss")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(move |s: &mut State| s.discuss_topic(title))
+                                        .build(k)
+                                        .key(format!("feed-discuss-{i}")),
+                                ),
+                        ),
+                ),
+        );
+    }
+    page_frame("workspace-feed", body, k)
+}
+const IDEAS: [(&str, [(&str, &str); 3]); 5] = [
+    (
+        "For you",
+        [
+            (
+                "I can turn your notes into a practical plan.",
+                "Collect the next steps and turn them into something you can use today.",
+            ),
+            (
+                "Let me build a small reading list for your interests.",
+                "A focused collection, not a long list of links.",
+            ),
+            (
+                "I can help you sketch your next project.",
+                "Describe what you want to make and I'll organize the pieces.",
+            ),
+        ],
+    ),
+    (
+        "Health & Fitness",
+        [
+            (
+                "Name a habit you want to build.",
+                "We can start with one small action and a simple routine.",
+            ),
+            (
+                "Take a picture of your meal.",
+                "Keep a local note about what you enjoyed.",
+            ),
+            (
+                "Plan a gentle daily movement routine.",
+                "Build a schedule that fits your time.",
+            ),
+        ],
+    ),
+    (
+        "Productivity",
+        [
+            (
+                "Turn your day into a morning brief.",
+                "Gather important tasks and ideas in one place.",
+            ),
+            (
+                "Organize a weekly plan.",
+                "Make room for the work that actually matters.",
+            ),
+            (
+                "Capture decisions and next steps.",
+                "Keep a running list so you don't lose the thread.",
+            ),
+        ],
+    ),
+    (
+        "Shopping",
+        [
+            (
+                "Compare the things you are considering.",
+                "Keep options and tradeoffs together.",
+            ),
+            (
+                "Build a thoughtful gift list.",
+                "Save ideas for the people you care about.",
+            ),
+            (
+                "Keep a small project budget.",
+                "Make a list of supplies before you shop.",
+            ),
+        ],
+    ),
+    (
+        "Financial Management",
+        [
+            (
+                "Plan a practical savings goal.",
+                "Choose a target and break it into manageable steps.",
+            ),
+            (
+                "Build a simple spending overview.",
+                "Organize your categories and review what matters.",
+            ),
+            (
+                "Make a list of recurring expenses.",
+                "Keep track of subscriptions and revisit them when you need to.",
+            ),
+        ],
+    ),
+];
+pub fn ideas(state: &State, k: &Kit) -> El {
+    let mut body=col().gap(15.0).child(h("Ideas",k)).child(p("I'm always thinking about new and different ways to help you. I'll surface my favorite ideas here.",k));
+    for (group, items) in IDEAS {
+        body = body.child(sub(group, k).pt(13.0));
+        for (i, (title, detail)) in items.into_iter().enumerate() {
+            body = body.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.0)
+                    .child(badge_icon(
+                        &widgets::BULB,
+                        k,
+                        ["#8e6e52", "#536b8e", "#64846c"][i],
+                    ))
+                    .child(
+                        Button::new(title)
+                            .variant(ButtonVariant::Ghost)
+                            .label_with(move |_, ink| {
+                                col()
+                                    .w_full()
+                                    .gap(4.0)
+                                    .child(
+                                        text(title)
+                                            .font(TextStyle::new(15.0, 550.0))
+                                            .color(ink)
+                                            .wrap(),
+                                    )
+                                    .child(
+                                        text(detail)
+                                            .font(TextStyle::new(13.0, 400.0))
+                                            .color(ink)
+                                            .wrap(),
+                                    )
+                            })
+                            .on_press(move |s: &mut State| s.discuss_topic(title))
+                            .build(k)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .min_h(56.0)
+                            .justify_start(),
+                    )
+                    .child(
+                        icon_action(&widgets::MORE, "Save idea")
+                            .on_press(move |s: &mut State| {
+                                s.save_workspace_item(Section::Ideas, title.into())
+                            })
+                            .build(k)
+                            .size(28.0, 28.0),
+                    ),
+            );
+        }
+    }
+    if state
+        .workspace_items
+        .iter()
+        .any(|i| i.section == Section::Ideas)
+    {
+        body = body.child(sub("Saved ideas", k));
+        for item in state
+            .workspace_items
+            .iter()
+            .filter(|i| i.section == Section::Ideas)
+        {
+            let id = item.id;
+            body = body.child(
+                row()
+                    .gap(8.0)
+                    .w_full()
+                    .child(p(&item.body, k).grow(1.0))
+                    .child(
+                        icon_action(k.glyph.close, "Remove idea")
+                            .on_press(move |s: &mut State| s.remove_workspace_item(id))
+                            .build(k)
+                            .size(24.0, 24.0),
+                    ),
+            );
+        }
+    }
+    page_frame("workspace-ideas", body, k)
+}
+pub fn goals(state: &State, k: &Kit) -> El {
+    let mut body=col().gap(12.0).child(h("Goals",k)).child(p("Pick a category and tell me what you're after, and I'll build a personalized plan that evolves with you.",k)).child(sub("Create a goal",k).pt(18.0));
+    for (i, category) in [
+        "Health",
+        "Relationships",
+        "Finance",
+        "Career",
+        "Interests",
+        "Productivity",
+        "Something else",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let chevron = k.glyph.caret_right;
+        let glyph = match i {
+            0 => &widgets::HEART,
+            1 => &widgets::CHAT,
+            2 => &widgets::NOTE,
+            3 => &widgets::FOLDER,
+            4 => &widgets::BULB,
+            5 => &widgets::LIST,
+            _ => &widgets::CHECK,
+        };
+        body = body.child(
+            Button::new(category)
+                .variant(ButtonVariant::Ghost)
+                .label_with(move |style, ink| {
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(14.0)
+                        .child(icon(glyph, 21.0).color(ink))
+                        .child(text(category).font(style).color(ink).grow(1.0))
+                        .child(icon(chevron, 16.0).color(ink))
+                })
+                .on_press(move |s: &mut State| s.begin_goal(category))
+                .build(k)
+                .key(format!("goal-category-{i}"))
+                .w_full()
+                .h(42.0)
+                .justify_start(),
+        );
+    }
+    if state
+        .workspace_items
+        .iter()
+        .any(|i| i.section == Section::Goals)
+    {
+        body = body.child(sub("Your goals", k).pt(16.0));
+        for item in state
+            .workspace_items
+            .iter()
+            .filter(|i| i.section == Section::Goals)
+        {
+            let id = item.id;
+            body = body.child(
+                row()
+                    .w_full()
+                    .gap(9.0)
+                    .center_y()
+                    .padding(12.0)
+                    .radius(12.0)
+                    .fill(k.c.layer_01)
+                    .child(
+                        Button::new(if item.done { "Done" } else { "In progress" })
+                            .on_press(move |s: &mut State| s.toggle_workspace_item(id))
+                            .build(k),
+                    )
+                    .child(p(&item.body, k).grow(1.0))
+                    .child(
+                        icon_action(k.glyph.close, "Remove goal")
+                            .on_press(move |s: &mut State| s.remove_workspace_item(id))
+                            .build(k)
+                            .size(26.0, 26.0),
+                    ),
+            );
+        }
+    }
+    // Maintain the original local task workflow separately from goal suggestions.
+    body = body.child(
+        Button::new("Open local tasks")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State| s.open_section(Section::Tasks))
+            .build(k)
+            .key("open-local-tasks")
+            .justify_start()
+            .pt(12.0),
+    );
+    page_frame("workspace-goals", body, k)
+}
+fn document_preview(_k: &Kit, blue: bool) -> El {
+    let ink = rune::color::hex("#dde4ea").unwrap();
+    let accent = rune::color::hex(if blue { "#488aa7" } else { "#51936b" }).unwrap();
+    let mut c = col()
+        .w_full()
+        .h(154.0)
+        .padding(12.0)
+        .gap(8.0)
+        .radius(12.0)
+        .fill(rune::Color::WHITE);
+    c = c
+        .child(el().w(92.0).h(8.0).radius(3.0).fill(accent))
+        .child(el().w_full().h(6.0).radius(3.0).fill(ink));
+    c = c.child(row().w_full().gap(5.0).children((0..3).map(|_| {
+        col()
+            .grow(1.0)
+            .h(42.0)
+            .padding(5.0)
+            .gap(4.0)
+            .radius(3.0)
+            .fill(rune::color::hex("#f1f4f6").unwrap())
+            .child(el().w(34.0).h(5.0).fill(accent))
+            .child(el().w_full().h(4.0).fill(ink))
+    })));
+    for w in [0.95, 0.75, 0.86] {
+        c = c.child(el().w_frac(w).h(4.0).radius(2.0).fill(ink));
+    }
+    c
+}
+pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+    let nav = |label: &'static str, i: usize| {
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .pressed(state.space_filter == i)
+            .on_press(move |s: &mut State| s.space_filter = i)
+            .build(k)
+            .key(format!("space-filter-{i}"))
+            .w_full()
+            .justify_start()
+    };
+    let sidebar = col()
+        .w(if handheld { 118.0 } else { 210.0 })
+        .h_full()
+        .padding(14.0)
+        .gap(8.0)
+        .child(
+            TextInput::new(&state.search)
+                .placeholder("Search")
+                .label("Search library")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.search)
+                .build(k),
+        )
+        .child(p("Files", k).pt(10.0))
+        .child(nav("Spaces", 0))
+        .child(nav("Documents", 1))
+        .child(p("Media", k).pt(20.0))
+        .child(nav("Images", 2))
+        .child(nav("Videos", 3))
+        .child(nav("Podcasts", 4))
+        .child(col().grow(1.0))
+        .child(nav("System files", 5));
+    let name = [
+        "Spaces",
+        "Documents",
+        "Images",
+        "Videos",
+        "Podcasts",
+        "System files",
+    ][state.space_filter.min(5)];
+    let mut body = col()
+        .w_full()
+        .gap(20.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(h(name, k).grow(1.0))
+                .child(
+                    Button::new(if handheld { "+" } else { "+ Create a space" })
+                        .variant(ButtonVariant::Submit)
+                        .on_press(|s: &mut State| s.begin_space())
+                        .build(k)
+                        .key("create-space")
+                        .radius(20.0),
+                ),
+        )
+        .child(sub("Recent", k));
+    body = body.child(
+        row()
+            .w_full()
+            .justify_end()
+            .gap(8.0)
+            .child(
+                Button::new(if state.space_select { "Done" } else { "Select" })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(State::toggle_space_select)
+                    .build(k)
+                    .key("space-select")
+                    .radius(20.0),
+            )
+            .child(
+                text(if state.space_select {
+                    format!("{} selected", state.selected_spaces.len())
+                } else {
+                    String::new()
+                })
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+            ),
+    );
+    if state.space_filter < 2 {
+        let mut cards = if handheld {
+            col().gap(14.0)
+        } else {
+            row().gap(14.0)
+        };
+        for (i, title) in ["Garden planning notes", "A weekend project brief"]
+            .into_iter()
+            .enumerate()
+        {
+            if !state.search.text.trim().is_empty()
+                && !title
+                    .to_lowercase()
+                    .contains(&state.search.text.to_lowercase())
+            {
+                continue;
+            }
+            cards = cards.child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .max_w(300.0)
+                    .gap(7.0)
+                    .child(document_preview(k, i == 1))
+                    .child(
+                        Button::new(title)
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| s.open_artifact(title))
+                            .build(k)
+                            .key(format!("artifact-{i}"))
+                            .w_full()
+                            .justify_start(),
+                    )
+                    .child(p("Space · Local preview", k)),
+            );
+        }
+        body = body.child(cards);
+        for item in state
+            .workspace_items
+            .iter()
+            .filter(|i| i.section == Section::Spaces)
+        {
+            let title = item.body.clone();
+            let label = title.clone();
+            body = body.child(
+                Button::new(&label)
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| s.open_artifact(&title))
+                    .build(k)
+                    .w_full()
+                    .justify_start()
+                    .h(44.0)
+                    .radius(12.0),
+            );
+        }
+
+        for item in state
+            .workspace_items
+            .iter()
+            .filter(|i| i.section == Section::Collections)
+        {
+            body = body.child(p(&item.body, k));
+        }
+    } else {
+        body = body.child(p("No local files in this category yet.", k));
+    }
+    row()
+        .key("workspace-spaces")
+        .role("main")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .child(sidebar)
+        .child(el().w(1.0).h_full().fill(k.c.border_base))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .scroll(ScrollSpec::default())
+                .child(body.padding(if handheld { 14.0 } else { 32.0 }))
+                .scroll_bar(k),
+        )
+}
+pub fn artifact(state: &State, k: &Kit) -> El {
+    if state.artifact_title != "Garden planning notes"
+        && state.artifact_title != "A weekend project brief"
+    {
+        return page_frame("workspace-artifact",col().gap(18.0)
+            .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
+                .child(sub("Your space is ready",k)).child(p("This is a local frontend preview. Documents and generated artifacts will be connected later.",k))),k);
+    }
+    let mut body = col()
+        .gap(18.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(h(&state.artifact_title, k).grow(1.0))
+                .child(
+                    Button::new("Back to Spaces")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.open_section(Section::Spaces))
+                        .build(k)
+                        .key("artifact-back"),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .padding(24.0)
+                .gap(12.0)
+                .radius(16.0)
+                .fill(k.c.layer_01)
+                .child(
+                    text("GARDEN / WEEKEND PLAN")
+                        .font(k.ty.small)
+                        .color(accent(k)),
+                )
+                .child(h("A small garden, ready to begin.", k))
+                .child(p(
+                    "Two containers, a sunny corner, and a realistic care routine.",
+                    k,
+                ))
+                .child(row().w_full().gap(8.0).children(
+                    ["2 containers", "3 simple steps", "1 weekend"].map(|v| {
+                        col()
+                            .grow(1.0)
+                            .padding(12.0)
+                            .radius(10.0)
+                            .fill(k.c.layer_02)
+                            .child(sub(v, k))
+                    }),
+                )),
+        );
+    body = body.child(sub("Quick overview", k));
+    for (title, description) in [
+        (
+            "1. Space",
+            "Choose the sunniest spot and keep the walkway clear.",
+        ),
+        ("2. Plants", "Start with basil and leafy greens."),
+        (
+            "3. Care",
+            "Check soil moisture and record how the plants grow.",
+        ),
+        (
+            "4. Next steps",
+            "Gather the materials and prepare the first planting.",
+        ),
+    ] {
+        body = body.child(
+            col()
+                .w_full()
+                .padding(15.0)
+                .radius(12.0)
+                .fill(k.c.layer_01)
+                .gap(5.0)
+                .child(sub(title, k))
+                .child(p(description, k)),
+        );
+    }
+    page_frame("workspace-artifact", body, k)
+}

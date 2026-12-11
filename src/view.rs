@@ -1,0 +1,560 @@
+use rune::{Cx, El, el, row};
+
+use crate::{
+    app::{MobilePane, State},
+    theme::ShellLayout,
+    ui,
+};
+
+pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let kit = state.appearance.kit(cx.system_dark());
+    let layout = ShellLayout::for_width(cx.window_size().0);
+
+    let body = if layout.handheld {
+        let content = if let Some(section) = state
+            .section
+            .filter(|s| *s != crate::workspace::Section::Search)
+        {
+            section_page(state, kit, section, layout.handheld)
+        } else {
+            match state.mobile_pane {
+                MobilePane::Chat => ui::chat::chat(state, kit, &layout),
+                MobilePane::History => rune::el()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .child(ui::chat::chat(state, kit, &layout))
+                    .child(
+                        rune::el()
+                            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                            .fill(rune::Color::BLACK.alpha(0.35))
+                            .on_press(|s: &mut State| s.mobile_pane = MobilePane::Chat),
+                    )
+                    .child(
+                        ui::sidebar::sidebar(state, kit, &layout)
+                            .w_frac(0.82)
+                            .h_full()
+                            .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                            .fill(kit.c.layer_01)
+                            .shadow(4.0, 20.0, kit.c.border_base),
+                    ),
+                MobilePane::Activity => ui::activity::panel(state, kit, &layout),
+            }
+        };
+        rune::col()
+            .key("stillroom")
+            .w_full()
+            .h_full()
+            .fill(kit.c.page)
+            .child(content)
+            .child(crate::widgets::horizontal_rule(kit))
+            .child(ui::sidebar::rail(state, kit, &layout))
+    } else {
+        let rule = || el().w(1.0).h_full().fill(kit.c.border_base).a11y_hidden();
+        let shell = row()
+            .key("stillroom")
+            .w_full()
+            .h_full()
+            .fill(kit.c.page)
+            .child(ui::sidebar::rail(state, kit, &layout))
+            .child(rule());
+        let shell = if state.show_history
+            && (state.section.is_none() || state.section == Some(crate::workspace::Section::Search))
+        {
+            shell
+                .child(ui::sidebar::sidebar(state, kit, &layout))
+                .child(rule())
+        } else {
+            shell
+        }
+        .child(
+            if let Some(section) = state
+                .section
+                .filter(|s| *s != crate::workspace::Section::Search)
+            {
+                section_page(state, kit, section, layout.handheld)
+            } else {
+                ui::chat::chat(state, kit, &layout)
+            },
+        );
+        if state.show_activity
+            && (state.section.is_none() || state.section == Some(crate::workspace::Section::Search))
+        {
+            shell
+                .child(rule())
+                .child(ui::activity::panel(state, kit, &layout))
+        } else {
+            shell
+        }
+    };
+    let body = if state.section == Some(crate::workspace::Section::Search) {
+        let width = (cx.window_size().0 - 32.0).min(580.0);
+        let height = (cx.window_size().1 - 100.0).min(570.0);
+        let left = if layout.handheld { 16.0 } else { 84.0 };
+        rune::el()
+            .w_full()
+            .h_full()
+            .child(body)
+            .child(
+                rune::el()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(rune::Color::BLACK.alpha(0.28))
+                    .on_press(State::show_chat),
+            )
+            .child(
+                ui::workspace::page(state, kit, crate::workspace::Section::Search)
+                    .w(width)
+                    .h(height)
+                    .radius(22.0)
+                    .fill(kit.c.bg_base)
+                    .shadow(6.0, 22.0, kit.c.border_base)
+                    .absolute(left, 70.0),
+            )
+    } else {
+        body
+    };
+    let body = if state.dialog == crate::app::Dialog::AppMenu {
+        let panel = ui::dialogs::app_menu(state, kit).w(226.0);
+        rune::el()
+            .w_full()
+            .h_full()
+            .child(body)
+            .child(
+                rune::el()
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .on_press(State::close_dialog),
+            )
+            .child(if layout.handheld {
+                panel.pin(None, None, Some(12.0), Some(58.0))
+            } else {
+                panel.pin(Some(76.0), None, None, Some(18.0))
+            })
+    } else {
+        body
+    };
+    ui::dialogs::overlays(body, state, kit, cx.window_size().0)
+}
+
+fn section_page(
+    state: &State,
+    kit: &rune_kit::Kit,
+    section: crate::workspace::Section,
+    handheld: bool,
+) -> El {
+    use crate::workspace::Section;
+    match section {
+        Section::Feed => ui::product::feed(state, kit),
+        Section::Ideas => ui::product::ideas(state, kit),
+        Section::Goals => ui::product::goals(state, kit),
+        Section::Spaces => ui::product::spaces(state, kit, handheld),
+        Section::Artifact => ui::product::artifact(state, kit),
+        _ => ui::workspace::page(state, kit, section),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    use super::{State, view};
+    use crate::{services::Role, theme::Appearance};
+
+    fn click(runtime: &mut Runtime<State>, key: &str) {
+        let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        runtime.pointer_move(x, y);
+        runtime.frame(1.0 / 60.0);
+        runtime.pointer_down(x, y);
+        runtime.pointer_up(x, y);
+        runtime.frame(1.0 / 60.0);
+    }
+
+    fn key(runtime: &mut Runtime<State>, key: Key) {
+        runtime.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        runtime.frame(0.0);
+    }
+
+    #[test]
+    fn chat_routes_keyboard_and_button_submissions_to_the_selected_conversation() {
+        let env = Env {
+            system_dark: false,
+            scale: 1.0,
+        };
+        let mut runtime = Runtime::new(State::default(), view, (1040.0, 720.0), env);
+        runtime.frame(0.0);
+
+        let original = runtime.state.active;
+        let original_message_count = runtime.state.current().messages.len();
+        click(&mut runtime, "show-chats");
+        assert!(runtime.find("sidebar").is_none());
+        click(&mut runtime, "show-chats");
+        assert!(runtime.find("sidebar").is_some());
+        click(&mut runtime, "hide-activity");
+        assert!(runtime.find("activity").is_none());
+        click(&mut runtime, "show-activity");
+        assert!(runtime.find("activity").is_some());
+        click(&mut runtime, "new-chat");
+        let active = runtime.state.active;
+        assert_ne!(active, original);
+        click(&mut runtime, "message-input");
+        assert!(runtime.state.current().draft.focused);
+        key(&mut runtime, Key::Text("   ".into()));
+        assert_eq!(runtime.state.current().draft.text, "   ");
+        key(&mut runtime, Key::Enter);
+        assert!(runtime.state.current().messages.is_empty());
+
+        key(&mut runtime, Key::Text("draft an update".into()));
+        assert_eq!(runtime.state.current().draft.text, "   draft an update");
+        click(&mut runtime, &format!("conversation-{original}"));
+        assert_eq!(runtime.state.active, original);
+        assert!(runtime.state.current().draft.text.is_empty());
+        click(&mut runtime, &format!("conversation-{active}"));
+        assert_eq!(runtime.state.active, active);
+        assert_eq!(runtime.state.current().draft.text, "   draft an update");
+
+        click(&mut runtime, "message-input");
+        key(&mut runtime, Key::Enter);
+        let conversation = runtime.state.current();
+        assert!(conversation.draft.text.is_empty());
+        assert_eq!(conversation.title, "draft an update");
+        assert_eq!(conversation.messages.len(), 2);
+        assert_eq!(conversation.messages[1].role, Role::Assistant);
+        assert!(conversation.messages[1].body.contains("first draft"));
+        assert_eq!(
+            runtime.state.conversations[original].messages.len(),
+            original_message_count
+        );
+
+        click(&mut runtime, "message-input");
+        key(&mut runtime, Key::Text("explore an idea".into()));
+        click(&mut runtime, "send");
+        assert_eq!(runtime.state.current().messages.len(), 4);
+        assert!(runtime.state.current().draft.text.is_empty());
+    }
+
+    #[test]
+    fn starter_prompt_and_appearance_use_the_normal_controls() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut runtime = Runtime::new(State::default(), view, (640.0, 900.0), env);
+        runtime.frame(0.0);
+        click(&mut runtime, "app-menu");
+        click(&mut runtime, "menu-settings");
+        click(&mut runtime, "appearance-dark");
+        assert_eq!(runtime.state.appearance, Appearance::Dark);
+        click(&mut runtime, "appearance-system");
+        assert_eq!(runtime.state.appearance, Appearance::System);
+        click(&mut runtime, "dialog-cancel");
+        click(&mut runtime, "show-chats");
+        assert!(runtime.find("history-search").is_some());
+        click(&mut runtime, "show-chats");
+        click(&mut runtime, "mobile-profile");
+        assert!(runtime.find("activity").is_some());
+        click(&mut runtime, "show-chats");
+        click(&mut runtime, "new-chat");
+        click(&mut runtime, "starter-0");
+        assert_eq!(runtime.state.current().messages[0].role, Role::User);
+        assert!(
+            runtime.state.current().messages[1]
+                .body
+                .contains("three-part outline")
+        );
+    }
+
+    #[test]
+    fn history_search_rename_delete_confirmation_and_settings_work() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1024.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "history-search");
+        key(&mut runtime, Key::Text("update".into()));
+        assert!(runtime.find("conversation-2").is_none());
+        click(&mut runtime, "conversation-1");
+
+        click(&mut runtime, "history-menu");
+        click(&mut runtime, "rename-chat");
+        click(&mut runtime, "rename-input");
+        key(&mut runtime, Key::End);
+        key(&mut runtime, Key::Text(" revision".into()));
+        key(&mut runtime, Key::Enter);
+        assert_eq!(
+            runtime.state.current().title,
+            "Draft a project update revision"
+        );
+
+        let count = runtime.state.conversations.len();
+        click(&mut runtime, "history-menu");
+        click(&mut runtime, "delete-chat");
+        click(&mut runtime, "dialog-cancel");
+        assert_eq!(runtime.state.conversations.len(), count);
+        click(&mut runtime, "history-menu");
+        click(&mut runtime, "delete-chat");
+        click(&mut runtime, "confirm-delete");
+        assert_eq!(runtime.state.conversations.len(), count - 1);
+
+        click(&mut runtime, "settings");
+        click(&mut runtime, "provider-settings");
+        click(&mut runtime, "provider-live");
+        click(&mut runtime, "save-settings");
+        assert!(runtime.state.settings_error.is_some());
+        click(&mut runtime, "provider-model");
+        key(&mut runtime, Key::Text("test-model".into()));
+        click(&mut runtime, "save-settings");
+        assert!(runtime.state.provider.live);
+        assert_eq!(runtime.state.provider.model, "test-model");
+    }
+    #[test]
+    fn workspace_tasks_and_content_search_work_through_native_controls() {
+        use crate::workspace::Section;
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "goals");
+        click(&mut runtime, "open-local-tasks");
+        assert_eq!(runtime.state.section, Some(Section::Tasks));
+        click(&mut runtime, "workspace-input");
+        key(&mut runtime, Key::Text("Water basil".into()));
+        click(&mut runtime, "workspace-add");
+        assert_eq!(runtime.state.workspace_items[0].body, "Water basil");
+        click(&mut runtime, "workspace-toggle-1");
+        assert!(runtime.state.workspace_items[0].done);
+        click(&mut runtime, "workspace-delete-1");
+        assert!(runtime.state.workspace_items.is_empty());
+        click(&mut runtime, "global-search");
+        click(&mut runtime, "global-search-input");
+        key(&mut runtime, Key::Text("keep the walkway clear".into()));
+        assert!(runtime.find("search-result-2").is_some());
+        click(&mut runtime, "search-result-2");
+        assert_eq!(runtime.state.active, 2);
+        assert!(runtime.state.section.is_none());
+        click(&mut runtime, "main-chat");
+        assert_eq!(runtime.state.current().title, "Main chat");
+        click(&mut runtime, "channel-garden");
+        assert_eq!(runtime.state.current().title, "Garden club");
+    }
+    #[test]
+    fn message_actions_and_attachment_draft_are_local_and_functional() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "message-3-reaction");
+        assert!(runtime.state.current().messages[3].reacted);
+        click(&mut runtime, "message-3-more");
+        assert!(runtime.find("message-collect").is_some());
+        click(&mut runtime, "message-collect");
+        assert_eq!(runtime.state.workspace_items.len(), 1);
+        click(&mut runtime, "message-3-reply");
+        assert_eq!(runtime.state.current().reply_to, Some(3));
+        assert!(runtime.find("reply-preview").is_some());
+        key(&mut runtime, Key::Text("Thanks".into()));
+        assert_eq!(runtime.state.current().draft.text, "Thanks");
+        let path =
+            std::env::temp_dir().join(format!("stillroom-attach-{}.txt", std::process::id()));
+        std::fs::write(&path, "Local text fixture").unwrap();
+        let chat = runtime.state.current().id;
+        runtime.state.attach_text_file(chat, &path);
+        std::fs::remove_file(path).unwrap();
+        assert!(
+            runtime
+                .state
+                .current()
+                .draft
+                .text
+                .contains("Local text fixture")
+        );
+        assert_eq!(runtime.state.current().messages.len(), 4);
+    }
+    #[test]
+    fn reference_pages_profile_and_goal_flows_are_reachable() {
+        use crate::workspace::Section;
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "feed");
+        assert_eq!(runtime.state.section, Some(Section::Feed));
+        assert!(runtime.find("feed-generate").is_some());
+        click(&mut runtime, "feed-generate");
+        assert_eq!(runtime.state.feed_generation, 1);
+        click(&mut runtime, "ideas");
+        assert!(runtime.find("workspace-ideas").is_some());
+        click(&mut runtime, "goals");
+        click(&mut runtime, "goal-category-0");
+        click(&mut runtime, "goal-input");
+        key(&mut runtime, Key::Text("Walk each morning".into()));
+        click(&mut runtime, "goal-save");
+        assert!(
+            runtime
+                .state
+                .workspace_items
+                .iter()
+                .any(|i| i.section == Section::Goals && i.body.contains("Walk each morning"))
+        );
+        click(&mut runtime, "spaces");
+        click(&mut runtime, "artifact-0");
+        assert_eq!(runtime.state.section, Some(Section::Artifact));
+        click(&mut runtime, "artifact-back");
+        assert_eq!(runtime.state.section, Some(Section::Spaces));
+        click(&mut runtime, "rail-avatar");
+        click(&mut runtime, "avatar-name");
+        click(&mut runtime, "profile-name-input");
+        key(&mut runtime, Key::Home);
+        key(&mut runtime, Key::Text("My ".into()));
+        click(&mut runtime, "profile-name-save");
+        assert!(runtime.state.profile.name.contains("My "));
+        click(&mut runtime, "activity-tab-3");
+        assert!(runtime.find("create-email").is_some());
+    }
+    #[test]
+    fn reply_is_sent_with_original_reference_and_avatar_studio_saves() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "message-3-reply");
+        assert_eq!(runtime.state.current().reply_to, Some(3));
+        runtime.frame(0.25);
+        click(&mut runtime, "cancel-reply");
+        assert_eq!(runtime.state.current().reply_to, None);
+        click(&mut runtime, "message-3-more");
+        click(&mut runtime, "message-reply");
+        key(&mut runtime, Key::Text("That sounds good".into()));
+        key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.state.current().messages[4].body, "That sounds good");
+        assert_eq!(runtime.state.current().messages[4].reply_to, Some(3));
+        assert_eq!(runtime.state.current().reply_to, None);
+        click(&mut runtime, "rail-avatar");
+        click(&mut runtime, "avatar-change");
+        click(&mut runtime, "avatar-shape-4");
+        click(&mut runtime, "avatar-color-5");
+        let first = runtime.state.avatar_studio.bytes.clone();
+        click(&mut runtime, "avatar-tab-1");
+        click(&mut runtime, "avatar-generate");
+        assert_ne!(runtime.state.avatar_studio.bytes, first);
+        click(&mut runtime, "avatar-studio-done");
+        assert_eq!(
+            runtime.state.profile.bytes.len(),
+            crate::profile::AVATAR_BYTES
+        );
+    }
+    #[test]
+    fn shortcuts_panel_opens_from_menu_and_settings_and_dismisses() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "app-menu");
+        click(&mut runtime, "menu-shortcuts");
+        assert!(runtime.find("shortcuts-panel").is_some());
+        click(&mut runtime, "shortcuts-close");
+        assert!(runtime.state.dialog == crate::app::Dialog::None);
+        click(&mut runtime, "settings");
+        click(&mut runtime, "settings-shortcuts");
+        assert!(runtime.find("shortcuts-panel").is_some());
+        click(&mut runtime, "shortcuts-close");
+        assert!(runtime.find("settings-page").is_some());
+    }
+    #[test]
+    fn shortcut_keys_route_to_search_new_chat_send_and_escape() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.on_key = Some(State::on_key);
+        runtime.frame(0.0);
+        let count = runtime.state.conversations.len();
+        runtime.key(KeyEvent {
+            key: Key::Command('f'),
+            mods: Mods::CMD,
+        });
+        runtime.frame(0.0);
+        assert!(runtime.find("global-search-input").is_some());
+        key(&mut runtime, Key::Text("garden".into()));
+        assert_eq!(runtime.state.search.text, "garden");
+        key(&mut runtime, Key::Escape);
+        assert!(runtime.state.section.is_none());
+        runtime.key(KeyEvent {
+            key: Key::Command('n'),
+            mods: Mods::CMD,
+        });
+        runtime.frame(0.0);
+        assert_eq!(runtime.state.conversations.len(), count + 1);
+        key(&mut runtime, Key::Text("Hello".into()));
+        key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.state.current().messages[0].body, "Hello");
+        runtime.state.open_shortcuts();
+        runtime.frame(0.0);
+        key(&mut runtime, Key::Escape);
+        assert!(runtime.state.dialog == crate::app::Dialog::None);
+    }
+    #[test]
+    fn bots_create_switch_computer_and_separate_chats() {
+        use crate::app::Dialog;
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "bots");
+        assert!(runtime.find("bot-directory").is_some());
+        click(&mut runtime, "create-bot");
+        click(&mut runtime, "bot-name");
+        key(&mut runtime, Key::Text("Research bot".into()));
+        click(&mut runtime, "bot-instructions");
+        key(&mut runtime, Key::Text("Collect useful reading".into()));
+        click(&mut runtime, "save-bot");
+        assert_eq!(runtime.state.active_bot_id(), 1);
+        assert_eq!(runtime.state.profile.name, "Research bot");
+        click(&mut runtime, "bot-computer-card");
+        assert!(runtime.find("bot-computer").is_some());
+        click(&mut runtime, "bot-back");
+        assert!(runtime.state.dialog == Dialog::BotDetails);
+        click(&mut runtime, "bot-notifications");
+        assert!(runtime.state.bots[1].notifications);
+        click(&mut runtime, "bot-routine");
+        click(&mut runtime, "routine-input");
+        key(&mut runtime, Key::Text("Morning reading".into()));
+        click(&mut runtime, "routine-save");
+        assert_eq!(runtime.state.bots[1].routine, "Morning reading");
+        click(&mut runtime, "bot-chat");
+        assert_eq!(runtime.state.current().bot_id, 1);
+        assert!(runtime.state.current().messages.is_empty());
+        assert!(runtime.find("conversation-2").is_none());
+        click(&mut runtime, "bots");
+        click(&mut runtime, "bot-0");
+        assert_eq!(runtime.state.active_bot_id(), 0);
+        assert_eq!(runtime.state.profile.name, "Stillroom");
+        click(&mut runtime, "bot-back");
+        click(&mut runtime, "bot-1");
+        assert_eq!(runtime.state.profile.name, "Research bot");
+    }
+}
