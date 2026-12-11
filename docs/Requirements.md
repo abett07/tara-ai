@@ -1,0 +1,266 @@
+# Product requirements — source register
+
+Source: ai_agent_features_and_functions.md, user-provided. Original wording and attributions preserved. IDs are assigned in source order. Status is not asserted by this register; use [[Progress]] and evidence in Git. Job Buddy has an additional [[JOB_BUDDY_PARITY|34-point parity register]].
+
+- [ ] SR-001 — Always-on personal AI assistance — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-002 — Autonomous multi-step task execution — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-003 — Background task processing between conversations — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-004 — Cloud-based work while the user is offline — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-005 — Persistent agent identity across supported devices — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-006 — Persistent memory of relevant user information — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-007 — Learning user preferences and working styles — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-008 — Remembering projects, responsibilities and goals — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-009 — Personalized recommendations and suggestions — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-010 — Custom agent names — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-011 — Custom agent instructions and behavior — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-012 — Custom avatars and appearance — ChatGPT Dots, Muse AI.
+- [ ] SR-013 — Custom voice preferences — Muse AI.
+- [ ] SR-014 — Integration with existing ChatGPT Memory — ChatGPT Dots.
+- [ ] SR-015 — Proactive research and discovery of relevant information — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-016 — Proactive identification of tasks needing attention — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-017 — Long-term goal planning and progress tracking — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-018 — Breaking complex goals into actionable steps — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-019 — Coordinating ongoing responsibilities across conversations — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-020 — Connected-application context awareness — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-021 — Multiple specialized named AI agents — Grok Bot.
+- [ ] SR-022 — Primary agent acting as a central coordinator — Grok Bot.
+- [ ] SR-023 — Configurable agent roles and expertise — Grok Bot.
+- [ ] SR-024 — Individual agent memories — Grok Bot.
+- [ ] SR-025 — Sharing selected user facts between agents — Grok Bot.
+- [ ] SR-026 — Group conversations with multiple agents — Grok Bot.
+- [ ] SR-027 — Agent-to-agent communication and collaboration — Grok Bot.
+- [ ] SR-028 — Task handoffs between specialist agents — Grok Bot.
+- [ ] SR-029 — Parallel execution by multiple specialist agents — Grok Bot.
+- [ ] SR-030 — Shared team agents — Grok Bot.
+- [ ] SR-031 — Creating, importing and sharing agent templates — Grok Bot.
+- [ ] SR-032 — Discovering preconfigured specialist agents — Grok Bot.
+- [ ] SR-033 — Hiding unused agents without deleting them — Grok Bot.
+- [ ] SR-034 — Transferring eligible team-agent ownership — Grok Bot.
+- [ ] SR-035 — Delegation to ChatGPT Work for professional tasks — ChatGPT Dots.
+- [ ] SR-036 — Delegation to Codex for software engineering — ChatGPT Dots.
+- [ ] SR-037 — Coordination of specialist Work and Codex tasks — ChatGPT Dots.
+- [ ] SR-038 — Dedicated or persistent cloud computing environment — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-039 — Shared persistent computer among personal agents — Grok Bot.
+- [ ] SR-040 — Isolated secure virtual machine — Muse AI.
+- [ ] SR-041 — Confidential virtual machine option — Muse AI.
+- [ ] SR-042 — Persistent cloud file storage — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-043 — Cloud browser for online work — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-044 — Website navigation and interaction — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-045 — Automated clicking, typing, scrolling and form filling — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-046 — Online searches and information extraction — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-047 — Downloading and uploading files through supported websites — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-048 — Persistent authenticated browser sessions — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-049 — Browser takeover by the user and resuming agent control — ChatGPT Dots, Muse AI.
+- [ ] SR-050 — Live browser activity preview — ChatGPT Dots.
+- [ ] SR-051 — Terminal, command-line or code execution in supported environments — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-052 — Local computer access with authorization — Grok Bot, ChatGPT Dots, Muse AI (macOS).
+- [ ] SR-053 — Local file and folder access with authorization — Grok Bot, ChatGPT Dots, Muse AI (macOS).
+- [ ] SR-054 — Local browser use when cloud browsing is unsuitable — ChatGPT Dots.
+- [ ] SR-055 — Use of installed local skills — ChatGPT Dots.
+- [ ] SR-056 — Authorized mobile application interaction — Grok Bot (supported configurations).
+- [ ] SR-057 — Chrome browser extension — Muse AI (supported configurations).
+- [ ] SR-058 — Configured cloud software-development environments — ChatGPT Dots via Codex.
+- [ ] SR-059 — Private networking through supported tools such as Tailscale — Grok Bot.
+- [ ] SR-060 — Creating, reading, editing, renaming and organizing files — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-061 — One-time scheduled tasks — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-062 — Recurring automated workflows — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-063 — Time-based triggers — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-064 — Interval-based routines — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-065 — Event-triggered automation — Grok Bot, ChatGPT Dots, Muse AI (supported events and integrations).
+- [ ] SR-066 — External webhook triggers — Grok Bot.
+- [ ] SR-067 — Slack activity triggers — Grok Bot.
+- [ ] SR-068 — GitHub repository event triggers — Grok Bot.
+- [ ] SR-069 — Routine testing before deployment — Grok Bot.
+- [ ] SR-070 — Reusable automation skills and workflows — Grok Bot, ChatGPT Dots, Muse AI (different implementations).
+- [ ] SR-071 — Built-in skills for common tasks — Muse AI.
+- [ ] SR-072 — Custom tools and workflow development — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-073 — API-based integrations — Grok Bot, ChatGPT Dots, Muse AI (supported connectors).
+- [ ] SR-074 — Model Context Protocol (MCP) integrations — Grok Bot, ChatGPT Dots (via supported plugins).
+- [ ] SR-075 — Custom connectors for external software — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-076 — Connecting authorized third-party applications — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-077 — Reading and updating permitted application data — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-078 — Daily personalized briefings — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-079 — Recurring reminders and notifications — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-080 — Monitoring deadlines and upcoming responsibilities — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-081 — Following up on unresolved commitments — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-082 — Monitoring project progress — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-083 — Monitoring relevant business opportunities — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-084 — Tracking news and industry developments — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-085 — Preparing drafts and research ahead of planned tasks — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-086 — Push notifications about work and important updates — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-087 — Activity and task history — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-088 — Viewing scheduled and upcoming tasks — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-089 — Separate side conversations — Muse AI.
+- [ ] SR-090 — Ideas and workflow discovery interface — Muse AI.
+- [ ] SR-091 — Library for generated artifacts and files — Muse AI.
+- [ ] SR-092 — Web and desktop communication interfaces — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-093 — Native macOS application — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-094 — Native Windows application — Grok Bot, ChatGPT Dots.
+- [ ] SR-095 — Android and iOS applications — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-096 — Voice conversations with the agent — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-097 — Voice notes as task instructions — Grok Bot.
+- [ ] SR-098 — Siri Shortcuts — Grok Bot.
+- [ ] SR-099 — Native X interactions and X Chat messaging — Grok Bot.
+- [ ] SR-100 — Slack communication and workflows — Grok Bot, ChatGPT Dots.
+- [ ] SR-101 — Microsoft Teams communication and workflows — Grok Bot, ChatGPT Dots (supported integrations).
+- [ ] SR-102 — iMessage communication — ChatGPT Dots (limited beta).
+- [ ] SR-103 — RCS messaging — ChatGPT Dots (limited beta).
+- [ ] SR-104 — WhatsApp communication — Muse AI.
+- [ ] SR-105 — Dedicated agent email address — ChatGPT Dots (Dotmail rollout), Muse AI (Muse Mail).
+- [ ] SR-106 — Receiving forwarded emails and attachments through agent email — ChatGPT Dots, Muse AI.
+- [ ] SR-107 — Sending instructions through a verified email account — ChatGPT Dots, Muse AI.
+- [ ] SR-108 — Including the agent in email threads — ChatGPT Dots, Muse AI (supported configurations).
+- [ ] SR-109 — Making approved outbound telephone calls to eligible US businesses — Grok Bot, Muse AI.
+- [ ] SR-110 — Scheduling outbound telephone calls — Muse AI.
+- [ ] SR-111 — Telephone call summaries and transcripts — Muse AI.
+- [ ] SR-112 — Joining supported online meetings — Grok Bot.
+- [ ] SR-113 — Participating in supported meeting chats — Grok Bot.
+- [ ] SR-114 — Meeting notes, transcripts and action-item reports — Grok Bot.
+- [ ] SR-115 — Email inbox monitoring and prioritization — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-116 — Email summarization and organization — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-117 — Drafting email replies and follow-ups — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-118 — Sending authorized emails through supported accounts — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-119 — Gmail integration — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-120 — Outlook integration — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-121 — Calendar monitoring and management — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-122 — Scheduling appointments and events — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-123 — Identifying calendar conflicts — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-124 — Google Calendar integration — Grok Bot, ChatGPT Dots.
+- [ ] SR-125 — Microsoft calendar integration — ChatGPT Dots.
+- [ ] SR-126 — Comprehensive online research — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-127 — Research across multiple sources and connected applications — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-128 — Compiling research findings into reports — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-129 — Fact-checking and comparing available information — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-130 — Market and competitor research — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-131 — Monitoring industry news and market changes — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-132 — Business strategy development — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-133 — Business plans and proposals — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-134 — Professional document creation and editing — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-135 — PDF report creation — Grok Bot, ChatGPT Dots, Muse AI (supported tools).
+- [ ] SR-136 — Spreadsheet creation and editing — Grok Bot, ChatGPT Dots, Muse AI (supported tools).
+- [ ] SR-137 — Budget and operational model creation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-138 — Presentation and pitch-deck creation — Grok Bot, ChatGPT Dots, Muse AI (supported tools).
+- [ ] SR-139 — Data collection, cleaning and analysis — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-140 — Data visualization, charts and reports — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-141 — Interactive reports and dashboards — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-142 — Interactive Pages and living reports — Grok Bot.
+- [ ] SR-143 — Custom artifacts, planners and trackers — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-144 — Creating personalized dashboard interfaces — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-145 — Creating habit trackers — Muse AI (documented example).
+- [ ] SR-146 — Creating expense trackers — Muse AI (documented example).
+- [ ] SR-147 — Creating fitness trackers — Muse AI (documented example).
+- [ ] SR-148 — Creating meal planners — Muse AI (documented example).
+- [ ] SR-149 — Creating travel planners — Muse AI (documented example).
+- [ ] SR-150 — Creating mood boards — Muse AI.
+- [ ] SR-151 — Creating custom calculators and task-specific interfaces — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-152 — Creating study planners and learning trackers — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-153 — Creating inventory and business-metric dashboards — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-154 — Writing articles, scripts, reports and promotional copy — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-155 — Editing, rewriting and repurposing content — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-156 — Creating branded materials and visual assets through supported tools — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-157 — Image and video generation via the related Grok Imagine ecosystem — Grok Bot (separate product capabilities and limits).
+- [ ] SR-158 — Website and landing-page creation — Grok Bot, ChatGPT Dots, Muse AI (supported coding tools).
+- [ ] SR-159 — Custom application and software prototype creation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-160 — Writing and modifying code — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-161 — Debugging and testing software — Grok Bot, ChatGPT Dots, Muse AI (supported environments).
+- [ ] SR-162 — Software engineering through Grok Build — Grok Bot (related product).
+- [ ] SR-163 — Software engineering through Codex — ChatGPT Dots.
+- [ ] SR-164 — GitHub integration — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-165 — Marketing campaign research and planning — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-166 — Advertising performance analysis — Grok Bot, ChatGPT Dots, Muse AI (authorized data).
+- [ ] SR-167 — Content calendar creation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-168 — Social media content preparation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-169 — X content research and interaction — Grok Bot.
+- [ ] SR-170 — Instagram saved-content workflows — Muse AI.
+- [ ] SR-171 — Instagram professional-account analytics — Muse AI.
+- [ ] SR-172 — Facebook account and content workflows — Muse AI.
+- [ ] SR-173 — Facebook Page management assistance — Muse AI.
+- [ ] SR-174 — Threads account-context workflows — Muse AI.
+- [ ] SR-175 — Meta Ads analysis and campaign preparation — Muse AI.
+- [ ] SR-176 — Using connected Meta Accounts Center information — Muse AI (subject to permissions).
+- [ ] SR-177 — Sales lead and prospect research — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-178 — Preparing personalized sales proposals and outreach drafts — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-179 — Customer relationship management workflows — Grok Bot, ChatGPT Dots, Muse AI (supported tools).
+- [ ] SR-180 — Customer-service response preparation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-181 — Sales trend and performance reporting — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-182 — E-commerce storefront workflows — Grok Bot, ChatGPT Dots, Muse AI (supported services).
+- [ ] SR-183 — Financial organization and expense reporting — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-184 — Invoice and financial report preparation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-185 — Monitoring bills and identifying unexpected increases — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-186 — Identifying potential cost savings — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-187 — Business administration and operational reporting — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-188 — Project management and task coordination — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-189 — Product discovery and shopping research — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-190 — Product price and specification comparisons — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-191 — Personalized product recommendations — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-192 — Price monitoring and deal alerts — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-193 — Product availability and restock monitoring — Grok Bot, ChatGPT Dots, Muse AI (supported workflows).
+- [ ] SR-194 — Preparing online shopping carts — Grok Bot, Muse AI.
+- [ ] SR-195 — Approved checkout and purchasing — Grok Bot, Muse AI (eligible merchants and permissions).
+- [ ] SR-196 — Automatic purchasing within authorized limits — Grok Bot (supported workflows).
+- [ ] SR-197 — Order and delivery tracking — Grok Bot, ChatGPT Dots, Muse AI (authorized information).
+- [ ] SR-198 — Refund and return assistance — Grok Bot, ChatGPT Dots, Muse AI (supported workflows).
+- [ ] SR-199 — Secure shopping and payment credential handling — Grok Bot, Muse AI.
+- [ ] SR-200 — Shopify and Shop Pay integration — Grok Bot, Muse AI (supported commerce workflows).
+- [ ] SR-201 — Stripe Link and PayPal commerce integrations — Muse AI (eligible flows).
+- [ ] SR-202 — Walmart, Best Buy, Instacart, Wayfair, Sephora and Ulta commerce workflows — Muse AI (announced or supported partner integrations; availability varies).
+- [ ] SR-203 — Grocery list and shopping cart preparation — Grok Bot, ChatGPT Dots, Muse AI (supported shopping workflows).
+- [ ] SR-204 — Meal planning and recipe organization — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-205 — Converting saved Instagram recipes into grocery lists — Muse AI.
+- [ ] SR-206 — Personal and household responsibility management — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-207 — Fitness goal planning and tracking — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-208 — Wellness and healthcare appointment organization — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-209 — Travel destination, flight and hotel research — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-210 — Travel itinerary creation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-211 — Reservation and booking assistance — Grok Bot, ChatGPT Dots, Muse AI (eligible services).
+- [ ] SR-212 — Event planning, invitations and logistics — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-213 — Insurance research and information organization — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-214 — Job opportunity research and application preparation — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-215 — Gift planning and occasion reminders — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-216 — Education and personalized learning plans — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-217 — Google Drive and Google Docs workflows — Grok Bot, ChatGPT Dots (supported integrations).
+- [ ] SR-218 — Google Sheets workflows — Grok Bot, ChatGPT Dots (supported integrations).
+- [ ] SR-219 — OneDrive and SharePoint integrations — ChatGPT Dots.
+- [ ] SR-220 — Box cloud storage integration — ChatGPT Dots, Muse AI.
+- [ ] SR-221 — Notion integration — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-222 — Asana and Linear integrations — Grok Bot.
+- [ ] SR-223 — Canva design integration — ChatGPT Dots, Muse AI.
+- [ ] SR-224 — Salesforce CRM integration — ChatGPT Dots.
+- [ ] SR-225 — Power BI and BigQuery integrations — Grok Bot.
+- [ ] SR-226 — Databricks Genie integration — Grok Bot.
+- [ ] SR-227 — Vanta integration — Grok Bot.
+- [ ] SR-228 — Granola meeting integration — Muse AI.
+- [ ] SR-229 — Custom database and enterprise application integrations — Grok Bot, ChatGPT Dots, Muse AI (supported APIs and connectors).
+- [ ] SR-230 — Secure credentials vault — Grok Bot.
+- [ ] SR-231 — 1Password integration for supported website sign-ins — ChatGPT Dots.
+- [ ] SR-232 — Secure Credentials Store — Muse AI.
+- [ ] SR-233 — Authentication flows that protect supported passwords from direct model access — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-234 — User approval for sensitive or consequential actions — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-235 — Configurable action approval boundaries — Grok Bot, ChatGPT Dots, Muse AI (supported settings).
+- [ ] SR-236 — Independent auto-review of certain planned actions — ChatGPT Dots.
+- [ ] SR-237 — Separate security agent reviewing sensitive actions — Muse AI.
+- [ ] SR-238 — Custom safety rules — ChatGPT Dots.
+- [ ] SR-239 — Restricting and revoking connected application access — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-240 — Revoking authorized local computer access — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-241 — Pausing or stopping agent activity — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-242 — Agent deletion and applicable stored-context controls — Grok Bot, ChatGPT Dots, Muse AI.
+- [ ] SR-243 — Memory review and management — Grok Bot, ChatGPT Dots, Muse AI (supported controls).
+- [ ] SR-244 — AI training preference controls — Grok Bot, ChatGPT Dots, Muse AI (applicable account settings).
+- [ ] SR-245 — Enterprise identity management and authentication — Grok Bot, ChatGPT Dots (eligible workspaces).
+- [ ] SR-246 — Organization-level connector and permission policies — Grok Bot, ChatGPT Dots (eligible workspaces).
+- [ ] SR-247 — Team-agent access and group permissions — Grok Bot.
+- [ ] SR-248 — Shared team knowledge — Grok Bot.
+- [ ] SR-249 — Enterprise activity and audit logs — Grok Bot, ChatGPT Dots (eligible configurations).
+- [ ] SR-250 — Enterprise network and deployment controls — Grok Bot.
+- [ ] SR-251 — Private inference configurations and inference hooks — Grok Bot (eligible enterprise configurations).
+- [ ] SR-252 — Workspace administration and usage management — Grok Bot, ChatGPT Dots.
+- [ ] SR-253 — Enterprise Key Management — ChatGPT Dots (eligible configurations).
+- [ ] SR-254 — Enterprise data residency — ChatGPT Dots (eligible configurations).
+- [ ] SR-255 — Support for eligible HIPAA configurations under applicable agreements — ChatGPT Dots.
+- [ ] SR-256 — Dedicated portable Muse Charm hardware access — Muse AI.
+- [ ] SR-257 — Voice and camera-based interaction through Muse Charm — Muse AI.
+- [ ] SR-258 — Muse Charm cellular, Wi-Fi and Bluetooth connectivity — Muse AI.
+- [ ] SR-259 — Muse Charm fingerprint authentication — Muse AI.
+- [ ] SR-260 — Meta AI glasses integration — Muse AI (announced; availability varies).
+- [ ] SR-261 — Real-time voice technology — Muse AI.
+- [ ] SR-262 — Real-time animated avatar technology — Muse AI (announced).

@@ -1,0 +1,31 @@
+# Napkin — curated engineering runbook
+
+Read and curate at session start. Keep recurring high-value rules, maximum ten per category. Record chronological milestones in [[Progress]], not here.
+
+## Execution and validation
+1. **[2026-12-11] Renders do not prove interactions.**  
+   Do instead: exercise actual pointer/keyboard and semantic actions; report each evidence type separately.
+2. **[2026-12-11] Inspector revision races during animation.**  
+   Do instead: wait for idle, refresh the tree, retry only revision races and assert the actual destination.
+3. **[2026-12-11] Rune Kit internal input keys repeat.**  
+   Do instead: identify controls by public component paths.
+4. **[2026-12-11] Theme flags can disagree with state.**  
+   Do instead: assert rendered canvas pixels and explicit CLI appearance.
+5. **[2026-12-11] Mutation survivors reveal weak tests.**  
+   Do instead: add targeted assertions for startup storage errors and provider model persistence, then rerun the same sample.
+
+## State and persistence
+1. **[2026-12-11] Concurrent migration edits conflicted.**  
+   Do instead: assign one migration owner, back up the database and test upgrade/restart.
+2. **[2026-12-11] Reply text is not reply state.**  
+   Do instead: use structured references, test send/cancel/restart.
+3. **[2026-12-11] Uncertain submissions are not known failures.**  
+   Do instead: reconcile authoritative receipts; do not blindly retry.
+
+## User directives and safety
+1. **[2026-12-11] One native cohesive application.**  
+   Do instead: share service boundaries; do not introduce React/Electron/WebViews or standalone clones.
+2. **[2026-12-11] Agent templates do not grant privileges.**  
+   Do instead: review imported data, use explicit permissions and approvals.
+3. **[2026-12-11] Documentation and code move together.**  
+   Do instead: update relevant vault notes and Git in the same milestone; never claim untested functionality.

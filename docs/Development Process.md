@@ -1,0 +1,11 @@
+# Development process
+
+1. Read AGENTS.md, [[Master Spec]], relevant requirements, [[Napkin]], and current Git status.
+2. Define one small testable slice, assumptions and acceptance evidence. Avoid speculative abstractions or unrelated edits.
+3. Create or use the relevant Git branch/worktree; do not modify the stable QA worktree for platform changes.
+4. Add failing tests for bug fixes or invariant tests for new functionality, then implement the smallest correct change.
+5. Run formatting, compile, targeted tests, full suite, Clippy, Rune Inspector/Runtime and visual renders as relevant. Use coverage and sampled mutation testing to identify weak tests, not as proof of correctness. For critical state machines, enumerate invalid transitions and test approval/receipt boundaries.
+6. Review the diff, update requirement status/evidence, record reusable lessons in [[Napkin]] and append progress to [[Progress]]. Commit code and docs together; report untested boundaries, failures and blockers.
+7. Do not auto-push or merge; use explicit review and protect user data. No raw resumes, keys, private captures, DB files, or runtime artifacts in Git.
+
+The vault lives in the project docs folder. Updating these Markdown files updates Obsidian directly after the folder is opened as a vault. A separate progress service is unnecessary.

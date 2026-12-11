@@ -9,3 +9,7 @@
 /exports/
 /references/stillroom/
 *.runecap
+
+# Obsidian local UI state (never commit)
+/docs/.obsidian/
+/docs/.trash/

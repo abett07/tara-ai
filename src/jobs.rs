@@ -392,4 +392,115 @@ mod tests {
         a.failed(false).unwrap();
         assert_eq!(a.status(), Status::Failed);
     }
+    #[test]
+    fn lifecycle_transition_matrix_rejects_disallowed_actions() {
+        use Status::*;
+        let states = [
+            Queued,
+            Detecting,
+            MissingProfileInfo,
+            AwaitingReview,
+            Approved,
+            InProgress,
+            Submitted,
+            Failed,
+            OutcomeUnknown,
+            Cancelled,
+        ];
+        // Construct each reachable state independently before each action.
+        fn fixture(target: Status) -> Application {
+            if matches!(target, Queued | Detecting) {
+                let mut a = Application::new(
+                    "Example",
+                    "Engineer",
+                    "https://example.invalid/jobs/1",
+                    "resume-v1",
+                )
+                .unwrap();
+                if target == Detecting {
+                    a.start_detection().unwrap();
+                }
+                return a;
+            }
+            if target == MissingProfileInfo {
+                return app();
+            }
+            let mut a = ready();
+            if target == AwaitingReview {
+                return a;
+            }
+            if target == Cancelled {
+                a.cancel().unwrap();
+                return a;
+            }
+            let review = a.review().unwrap();
+            a.approve(&review).unwrap();
+            if target == Approved {
+                return a;
+            }
+            a.begin_submission(&review).unwrap();
+            match target {
+                InProgress => (),
+                Submitted => a.submitted("fixture-receipt").unwrap(),
+                Failed => a.failed(true).unwrap(),
+                OutcomeUnknown => a.failed(false).unwrap(),
+                _ => unreachable!(),
+            }
+            a
+        }
+        // Independent expected transition table for the seven lifecycle actions.
+        for state in states {
+            for action in 0..7 {
+                let mut a = fixture(state);
+                assert_eq!(a.status(), state);
+                let expected = match (state, action) {
+                    (Queued, 0) => Some(Detecting),
+                    (Approved, 1) => Some(InProgress),
+                    (InProgress | OutcomeUnknown, 2) => Some(Submitted),
+                    (Detecting | InProgress, 3) => Some(Failed),
+                    (Detecting, 4) => Some(Failed),
+                    (InProgress, 4) => Some(OutcomeUnknown),
+                    (Failed, 5) => Some(Queued),
+                    (
+                        Queued | Detecting | MissingProfileInfo | AwaitingReview | Approved
+                        | Failed,
+                        6,
+                    ) => Some(Cancelled),
+                    _ => None,
+                };
+                let result = match action {
+                    0 => a.start_detection(),
+                    1 => {
+                        let review = a
+                            .approval
+                            .clone()
+                            .unwrap_or_else(|| ready().review().unwrap());
+                        a.begin_submission(&review).map(|_| ())
+                    }
+                    2 => a.submitted("fixture-receipt"),
+                    3 => a.failed(true),
+                    4 => a.failed(false),
+                    5 => a.retry(),
+                    6 => a.cancel(),
+                    _ => unreachable!(),
+                };
+                match expected {
+                    Some(status) => {
+                        assert!(result.is_ok(), "{state:?} action {action}");
+                        assert_eq!(a.status(), status);
+                    }
+                    None => {
+                        assert_eq!(result, Err(Error::WrongState), "{state:?} action {action}");
+                        assert_eq!(a.status(), state);
+                    }
+                }
+                if a.status() == Submitted {
+                    assert!(a.receipt().is_some());
+                }
+                if a.status() != Approved {
+                    assert!(a.approval.is_none());
+                }
+            }
+        }
+    }
 }
