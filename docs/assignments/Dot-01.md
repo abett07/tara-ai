@@ -1,0 +1,6 @@
+# DOT-01 — Safe local Library rename (SR-060, SR-091)
+Worktree: /run/media/gypsy/frr/tara-build/dot-library-rename
+Base: dd45443. Own only src/library.rs. Implement, not audit.
+Read AGENTS.md and the relevant Master Spec / Requirements / Napkin notes.
+Add pub fn rename(tx: &Transaction<'_>, bot: i64, id: i64, expected_name: &str, new_name: &str) -> rusqlite::Result<()>.
+Validate trimmed nonempty name, <=120 characters and <=480 UTF-8 bytes; reject controls, slash, backslash, "." and ".."; reject stale name and wrong owner. Preserve content, identity, original filename, hashes and all other columns. If a library entry is referenced by any job_resume_versions row, refuse rename (the current resume version includes name); do not change historical pins. Same name may be a no-op only after ownership/stale/reference validation. No file system writes, no new schema or dependency. Add 2–4 focused SQLite tests for ordinary rename, wrong owner/stale, bad name and pinned resume. If test fixture lacks job_resume_versions, create minimal equivalent fixture table rather than bypassing the guard. Leave patch uncommitted or make one local commit in this worktree only. Do not run full suite, review others, push or merge. Return changed file, SHA if committed and test result. Lead will wire Store and native UI.

@@ -5,7 +5,7 @@ use crate::{
     widgets::{self, icon_action},
 };
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
 
 pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let handheld = layout.handheld;
@@ -225,6 +225,74 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 );
             }
             if matches!(schedule.status.as_str(), "pending" | "paused") {
+                let snapshot = schedule.clone();
+                card = card.child(
+                    Button::new("Edit future schedule")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(!state.live_allowed())
+                        .on_press(move |s: &mut State| s.start_schedule_edit(&snapshot))
+                        .build(kit)
+                        .key(format!("schedule-{id}-edit")),
+                );
+                if state
+                    .schedule_edit
+                    .as_ref()
+                    .is_some_and(|e| e.id == id && e.bot == schedule.bot)
+                {
+                    let preview = crate::schedule::preview(
+                        &state.schedule_edit_text.text,
+                        crate::runs::unix_now(),
+                        state.schedule_edit_recurring,
+                    );
+                    let label=match &preview{
+                        Ok(p)=>format!("Dry run only: {} in {} seconds after save. {}. No task or approval created. Payload: {}",p.operation.label(),p.due.saturating_sub(crate::runs::unix_now()),p.interval.map_or_else(||"One time".into(),|n|format!("Repeat every {n} seconds")),p.payload),
+                        Err(_)=>"Use seconds followed by note:, checklist: or reason:. Recurring minimum 60 seconds.".into()
+                    };
+                    let unchanged = state.schedule_edit.as_ref() == Some(schedule);
+                    card = card
+                        .child(
+                            TextInput::new(&state.schedule_edit_text)
+                                .label("Delay and proposal text")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.schedule_edit_text)
+                                .build(kit)
+                                .key(format!("schedule-{id}-edit-text")),
+                        )
+                        .child(
+                            Button::new(if state.schedule_edit_recurring {
+                                "Recurring · change to one time"
+                            } else {
+                                "One time · change to recurring"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| {
+                                s.schedule_edit_recurring = !s.schedule_edit_recurring
+                            })
+                            .build(kit)
+                            .key(format!("schedule-{id}-edit-repeat")),
+                        )
+                        .child(
+                            text(label)
+                                .font(kit.ty.small)
+                                .color(kit.c.text_base)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            Button::new("Save future schedule")
+                                .variant(ButtonVariant::Submit)
+                                .disabled(preview.is_err() || !unchanged || !state.live_allowed())
+                                .on_press(State::save_schedule_edit)
+                                .build(kit)
+                                .key(format!("schedule-{id}-edit-save")),
+                        )
+                        .child(
+                            Button::new("Discard edit")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(State::discard_schedule_edit)
+                                .build(kit)
+                                .key(format!("schedule-{id}-edit-discard")),
+                        );
+                }
                 let pause = schedule.status == "pending";
                 card = card.child(
                     Button::new(if pause {

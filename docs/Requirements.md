@@ -327,3 +327,5 @@ JB02–JB06 gain partial local implementation evidence for original and extracte
 JB10 gains partial durable cache/refresh evidence. Independent release acceptance remains HOLD; see [[Smart Job Discovery]].
 
 JB12/JB11 gain partial evidence for reversible saved-job visibility and local filters. Full independent acceptance deferred during owner-directed build phase. See [[Saved Job Controls]].
+
+SR-061–064 and SR-069 gain additional local implementation evidence: pure schedule preview and exact-snapshot future edits, wired into Activity. SR-046/SR-214 gain Workable adapter integration. Preserve all original requirements and acceptance checkboxes; no full closure claim. See [[Historical Partial Closure]].

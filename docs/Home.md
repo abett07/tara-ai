@@ -69,3 +69,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build Phase and Research Tools]] — owner build-first sequencing and upstream evaluation
 - [[Saved Job Controls]] — reversible unsave/restore and local filtering
+
+- [[Historical Partial Closure]] — exact 108 historical partial IDs, seven workstreams and parallel build assignments

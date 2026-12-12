@@ -197,3 +197,7 @@ Implemented bounded, per-agent, exact-query six-hour approved cache reuse and ex
 Owner paused independent Dot/Muse work and requested parallel Codex implementation. Saved-job visibility, restore, local location and title-skill filters implemented; all-target offline check and one focused test pass. Full suite/native QA deferred. Workable delegated to Codex in separate secondary-drive worktree. See [[Saved Job Controls]] and [[Build Phase and Research Tools]].
 
 Codex implementation checkpoint: 0e72f9b on feat/workable-public-adapter. Four focused Workable tests and all-target offline compile passed under lead verification; separate branch, not integrated or live-tested.
+
+## Historical partial closure wave 1
+
+Recovered all 108 historical partial IDs from four Muse analysis slices. Owner directs ChatGPT and Codex to share larger implementation work, with Dot and Muse assigned smaller coding tasks. Integrated Workable dd45443 and Codex schedule preview/edit 29a7d68; native Activity editor and Store wiring implemented. All-target check and 13 focused schedule/Workable tests passed; 155 not selected. Dot-01 and Muse-01 worktrees/assignments prepared, not dispatched. Full review/native QA deferred; release HOLD. See [[Historical Partial Closure]].

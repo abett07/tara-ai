@@ -485,6 +485,20 @@ impl Store {
             Ok(())
         })
     }
+    pub fn edit_schedule(
+        &mut self,
+        bot: i64,
+        expected: &crate::schedule::Schedule,
+        raw: &str,
+        recurring: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::schedule::edit(tx, bot, expected, raw, crate::runs::unix_now(), recurring)
+        })
+    }
     pub fn cancel_schedule(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
         let tx = self
             .0

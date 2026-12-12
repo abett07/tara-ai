@@ -92,3 +92,5 @@ isolated Playwright remain authoritative. JobSpy is secondary, not a
 replacement for public employer feeds. No live ATS submissions or inferred
 eligibility. This is a documented assignment proposal, not a dispatched
 Codex run or a completed integration. Dot/Muse remain paused.
+
+Owner follow-up supersedes paused coding role: Dot and Muse now receive small implementation assignments, while comprehensive independent testing remains deferred. Workable integrated at dd45443. See [[Historical Partial Closure]].

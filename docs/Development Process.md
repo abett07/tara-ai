@@ -13,3 +13,7 @@ The vault lives in the project docs folder. Updating these Markdown files update
 ## Temporary owner-directed build phase
 
 2026-12-12: prioritize feature implementation with Codex; defer full review, broad regression/visual QA and independent Dot/Muse acceptance to stabilization. Continue compilation, focused invariants, commits and evidence. No release PASS, no weakened runtime approval or isolation. See [[Build Phase and Research Tools]].
+
+## Four-contributor build phase
+
+Owner updated build-first sequencing: Dot and Muse may now implement narrow isolated modules, in addition to Codex and lead engineering. Explicit file ownership and small assignments; no shared-worktree edits. Lead integrates, checks compilation and focused invariants. Later independent reviewers must not certify their own authored code. See [[Historical Partial Closure]].

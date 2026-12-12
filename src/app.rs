@@ -214,6 +214,9 @@ pub struct State {
     pub runs: Vec<crate::runs::Run>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
+    pub schedule_edit: Option<crate::schedule::Schedule>,
+    pub schedule_edit_text: TextEdit,
+    pub schedule_edit_recurring: bool,
     pub unreadable_schedules: Vec<i64>,
     schedule_clock: std::sync::Arc<()>,
     schedule_poll_at: Option<Instant>,
@@ -322,6 +325,9 @@ impl Default for State {
             runs: Vec::new(),
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
+            schedule_edit: None,
+            schedule_edit_text: TextEdit::default(),
+            schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
             schedule_clock: std::sync::Arc::new(()),
             schedule_poll_at: None,
@@ -1871,6 +1877,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.discard_schedule_edit();
         if self.section == Some(Section::Search) {
             self.search.replace_text("");
         }
@@ -2536,6 +2543,58 @@ impl State {
         });
         self.refresh_runs();
         result.is_ok()
+    }
+    pub fn start_schedule_edit(&mut self, expected: &crate::schedule::Schedule) {
+        if !self.live_allowed()
+            || self.active_bot_id() != expected.bot
+            || !matches!(expected.status.as_str(), "pending" | "paused")
+        {
+            return;
+        }
+        let op = match expected.operation {
+            crate::runs::Operation::DraftNote => "note",
+            crate::runs::Operation::DraftChecklist => "checklist",
+            crate::runs::Operation::Reason => "reason",
+            _ => return,
+        };
+        let delay = expected
+            .interval
+            .unwrap_or_else(|| expected.due.saturating_sub(crate::runs::unix_now()).max(1));
+        self.schedule_edit_text
+            .replace_text(format!("{delay} {op}: {}", expected.payload));
+        self.schedule_edit_recurring = expected.interval.is_some();
+        self.schedule_edit = Some(expected.clone());
+        self.run_error = None;
+    }
+    pub fn discard_schedule_edit(&mut self) {
+        self.schedule_edit = None;
+        self.schedule_edit_text.replace_text("");
+    }
+    pub fn save_schedule_edit(&mut self) {
+        let Some(expected) = self.schedule_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed() || self.active_bot_id() != expected.bot {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().edit_schedule(
+            expected.bot,
+            &expected,
+            &self.schedule_edit_text.text,
+            self.schedule_edit_recurring,
+        );
+        if result.is_ok() {
+            self.discard_schedule_edit();
+        }
+        self.run_error = result.err().map(|_| {
+            "Schedule changed, is due, or is unavailable. Reopen the schedule before editing."
+                .into()
+        });
+        self.refresh_runs();
     }
     pub fn cancel_schedule(&mut self, id: i64) {
         let bot = self.active_bot_id();
