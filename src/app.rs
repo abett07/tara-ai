@@ -125,6 +125,13 @@ pub struct CandidateEdit {
     pub fields: [TextEdit; crate::job_store::LABELS.len()],
 }
 
+pub struct JobFieldEdit {
+    pub draft_id: i64,
+    pub key: TextEdit,
+    pub required: bool,
+    pub answer_key: Option<String>,
+    pub answer: TextEdit,
+}
 pub struct State {
     pub intelligence: crate::intelligence_app::IntelligenceUi,
     pub conversations: Vec<Conversation>,
@@ -136,6 +143,7 @@ pub struct State {
     pub source_records: Vec<crate::records::Record>,
     pub job_data: crate::job_store::Snapshot,
     pub job_edit: Option<CandidateEdit>,
+    pub job_field_edit: Option<JobFieldEdit>,
     pub job_notice: Option<String>,
     pub job_cancel_confirm: Option<i64>,
     pub saved_sources: Vec<i64>,
@@ -236,6 +244,7 @@ impl Default for State {
             source_records: Vec::new(),
             job_data: crate::job_store::Snapshot::default(),
             job_edit: None,
+            job_field_edit: None,
             job_notice: None,
             job_cancel_confirm: None,
             saved_sources: Vec::new(),
@@ -1227,6 +1236,7 @@ impl State {
 
     pub fn open_library(&mut self) {
         self.job_edit = None;
+        self.job_field_edit = None;
         self.job_notice = None;
         self.job_cancel_confirm = None;
         self.dialog = Dialog::None;
@@ -1357,12 +1367,149 @@ impl State {
             "Could not create draft: record, candidate or resume changed, a draft already exists, or the limit was reached.".into()
         });
     }
+    pub fn open_job_fields(&mut self, bot: i64, id: i64) {
+        if self.section != Some(Section::Library)
+            || self.library_media
+            || self.active_bot_id() != bot
+            || !self
+                .job_data
+                .drafts
+                .iter()
+                .any(|d| d.bot == bot && d.id == id && d.status == crate::jobs::Status::Queued)
+        {
+            return;
+        }
+        self.job_field_edit = Some(JobFieldEdit {
+            draft_id: id,
+            key: TextEdit::default(),
+            required: true,
+            answer_key: None,
+            answer: TextEdit::default(),
+        });
+        self.job_notice = None;
+    }
+    pub fn job_field_input(&mut self, answer: bool) -> &mut TextEdit {
+        if let Some(edit) = &mut self.job_field_edit {
+            if answer {
+                &mut edit.answer
+            } else {
+                &mut edit.key
+            }
+        } else {
+            &mut self.detached_edit
+        }
+    }
+    pub fn edit_job_answer(&mut self, bot: i64, id: i64, key: &str) {
+        if self.active_bot_id() != bot
+            || self.section != Some(Section::Library)
+            || self.library_media
+        {
+            return;
+        }
+        let Some(edit) = self.job_field_edit.as_mut().filter(|e| e.draft_id == id) else {
+            return;
+        };
+        let Some(field) = self
+            .job_data
+            .drafts
+            .iter()
+            .find(|d| d.bot == bot && d.id == id)
+            .and_then(|d| d.field_review.fields.iter().find(|f| f.key == key))
+        else {
+            return;
+        };
+        edit.answer_key = Some(key.into());
+        edit.answer
+            .replace_text(field.answer.as_deref().unwrap_or(""));
+    }
+    pub fn add_job_field(&mut self, bot: i64, draft: &crate::job_store::Draft) {
+        let Some(edit) = self
+            .job_field_edit
+            .as_ref()
+            .filter(|e| e.draft_id == draft.id)
+        else {
+            return;
+        };
+        let action = crate::job_store::FieldAction::Add {
+            key: edit.key.text.clone(),
+            required: edit.required,
+        };
+        self.change_job_fields(bot, draft, action);
+    }
+    pub fn save_job_answer(&mut self, bot: i64, draft: &crate::job_store::Draft) {
+        let Some(edit) = self
+            .job_field_edit
+            .as_ref()
+            .filter(|e| e.draft_id == draft.id)
+        else {
+            return;
+        };
+        let Some(key) = edit.answer_key.clone() else {
+            return;
+        };
+        let action = crate::job_store::FieldAction::Answer {
+            key,
+            answer: edit.answer.text.clone(),
+        };
+        self.change_job_fields(bot, draft, action);
+    }
+    pub fn change_job_fields(
+        &mut self,
+        bot: i64,
+        draft: &crate::job_store::Draft,
+        action: crate::job_store::FieldAction,
+    ) {
+        use crate::job_store::FieldAction;
+        if !self
+            .job_field_edit
+            .as_ref()
+            .is_some_and(|e| e.draft_id == draft.id)
+            || !self.job_write_ready(bot)
+        {
+            return;
+        }
+        let add = matches!(&action, FieldAction::Add { .. });
+        let answer = matches!(
+            &action,
+            FieldAction::Answer { .. } | FieldAction::Remove { .. }
+        );
+        let review = matches!(&action, FieldAction::Review);
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .change_job_fields(bot, draft, action);
+        self.refresh_library();
+        if result.is_ok() {
+            if let Some(edit) = &mut self.job_field_edit {
+                if add {
+                    edit.key.replace_text("");
+                }
+                if answer {
+                    edit.answer_key = None;
+                    edit.answer.replace_text("");
+                }
+            }
+            self.job_notice = Some(if review {
+                "Local answer review recorded. This is not permission to submit or share data."
+                    .into()
+            } else {
+                "Local application fields saved. Confirm answers and review again after changes."
+                    .into()
+            });
+        } else {
+            self.job_notice=Some("Could not save: field invalid, draft changed, inputs outdated, or review incomplete. Check current details; no external action occurred.".into());
+        }
+    }
     pub fn cancel_job(&mut self, bot: i64, draft: &crate::job_store::Draft) {
         if self.job_cancel_confirm != Some(draft.id) || !self.job_write_ready(bot) {
             return;
         }
         let result = self.store.as_mut().unwrap().cancel_job(bot, draft);
         self.job_cancel_confirm = None;
+        if result.is_ok() {
+            self.job_field_edit = None;
+        }
         self.refresh_library();
         self.job_notice = Some(if result.is_ok() {
             "Local application draft cancelled. No external action occurred.".into()
@@ -1673,6 +1820,7 @@ impl State {
 
     pub fn open_conversation(&mut self, index: usize) {
         self.job_edit = None;
+        self.job_field_edit = None;
         self.job_data = crate::job_store::Snapshot::default();
         self.job_notice = None;
         self.job_cancel_confirm = None;

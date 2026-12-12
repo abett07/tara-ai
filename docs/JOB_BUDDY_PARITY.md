@@ -64,3 +64,5 @@ JB07–JB08: partial public Greenhouse/Lever (including EU endpoint) board retri
 ## Local preparation slice evidence
 
 JB03, JB05–JB06, JB13–JB14 and JB22: partial local implementation with private versioned candidate facts, agent-scoped text-resume references, completeness count, exact saved source snapshot, persistent queued/cancelled drafts and restart/cancellation. Not PDF/DOCX onboarding, AI extraction, complete profile tabs, detected fields, approved answers, external ATS execution, full lifecycle, or profile/history deletion. See [[Job Preparation]]. Original gates unchanged.
+
+JB14/JB16/JB19/JB22 gain partial evidence for durable manual text field missing-information review and explicit answer confirmation, restart and stale-input checks. This is not ATS detection, model autofill or submission authorization; original acceptance gates unchanged. See [[Job Field Review]].

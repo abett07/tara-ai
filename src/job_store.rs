@@ -40,6 +40,12 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(bot_id,record_id),
             FOREIGN KEY(record_id,source_run) REFERENCES source_observations(record_id,run_id)
+         );
+         CREATE TABLE IF NOT EXISTS job_field_reviews(
+            draft_id INTEGER PRIMARY KEY REFERENCES job_application_drafts(id),
+            revision INTEGER NOT NULL CHECK(revision>0),
+            fields TEXT NOT NULL CHECK(length(fields)<=262144),
+            reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1))
          );",
     )
 }
@@ -176,6 +182,7 @@ pub struct Draft {
     pub title: String,
     pub destination: String,
     pub status: jobs::Status,
+    pub field_review: FieldReview,
 }
 fn read_draft(r: &rusqlite::Row<'_>) -> rusqlite::Result<Draft> {
     let status = match r.get::<_, String>(9)?.as_str() {
@@ -194,12 +201,19 @@ fn read_draft(r: &rusqlite::Row<'_>) -> rusqlite::Result<Draft> {
         title: r.get(7)?,
         destination: r.get(8)?,
         status,
+        field_review: FieldReview::default(),
     })
 }
 const SELECT_DRAFT: &str = "SELECT id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status FROM job_application_drafts";
 pub fn drafts(conn: &Connection, bot: i64) -> rusqlite::Result<Vec<Draft>> {
     let mut q = conn.prepare(&format!("{SELECT_DRAFT} WHERE bot_id=? ORDER BY id DESC"))?;
-    q.query_map([bot], read_draft)?.collect()
+    let mut drafts = q
+        .query_map([bot], read_draft)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for draft in &mut drafts {
+        draft.field_review = read_field_review(conn, draft.id)?;
+    }
+    Ok(drafts)
 }
 pub fn prepare(
     tx: &Transaction<'_>,
@@ -239,11 +253,7 @@ pub fn prepare(
     Ok(())
 }
 pub fn cancel(tx: &Transaction<'_>, bot: i64, snapshot: &Draft) -> rusqlite::Result<()> {
-    let current = tx.query_row(
-        &format!("{SELECT_DRAFT} WHERE bot_id=? AND id=?"),
-        params![bot, snapshot.id],
-        read_draft,
-    )?;
+    let current = current_draft(tx, bot, snapshot.id)?;
     if current != *snapshot || current.status != jobs::Status::Queued {
         return Err(invalid());
     }
@@ -259,6 +269,243 @@ pub fn cancel(tx: &Transaction<'_>, bot: i64, snapshot: &Draft) -> rusqlite::Res
         return Err(invalid());
     }
     if tx.execute("UPDATE job_application_drafts SET status='cancelled' WHERE bot_id=? AND id=? AND status='queued'",params![bot,current.id])? != 1 { return Err(invalid()); }
+    Ok(())
+}
+
+// Manual form preparation is deliberately distinct from detected ATS fields or
+// submission approval. A local review cannot dispatch any external operation.
+const MAX_FIELDS: usize = 32;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldReview {
+    pub revision: i64,
+    pub fields: Vec<jobs::Field>,
+    pub reviewed: bool,
+}
+impl FieldReview {
+    pub fn missing(&self) -> usize {
+        self.fields
+            .iter()
+            .filter(|f| f.required && (!f.confirmed || f.answer.is_none()))
+            .count()
+    }
+    pub fn ready(&self) -> bool {
+        !self.fields.is_empty()
+            && self
+                .fields
+                .iter()
+                .all(|f| (!f.required && f.answer.is_none()) || (f.confirmed && f.answer.is_some()))
+    }
+}
+#[derive(Clone, Debug)]
+pub enum FieldAction {
+    Add { key: String, required: bool },
+    Remove { key: String },
+    Answer { key: String, answer: String },
+    Confirm { key: String },
+    Review,
+}
+fn valid_text(v: &str, max: usize) -> bool {
+    v.len() <= max && v.trim() == v && !v.chars().any(char::is_control)
+}
+fn valid_fields(fields: &[jobs::Field]) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    fields.len() <= MAX_FIELDS
+        && fields.iter().all(|f| {
+            !f.key.is_empty()
+                && valid_text(&f.key, 128)
+                && keys.insert(f.key.to_lowercase())
+                && f.origin == jobs::Origin::User
+                && f.answer
+                    .as_ref()
+                    .is_none_or(|a| !a.is_empty() && valid_text(a, 2048))
+                && (!f.confirmed || f.answer.is_some())
+        })
+}
+fn encode(fields: &[jobs::Field]) -> String {
+    serde_json::Value::Array(
+        fields
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "key":f.key, "required":f.required, "answer":f.answer, "confirmed":f.confirmed
+                })
+            })
+            .collect(),
+    )
+    .to_string()
+}
+fn read_field_review(conn: &Connection, id: i64) -> rusqlite::Result<FieldReview> {
+    let row: Option<(i64,String,bool)> = conn.query_row(
+        "SELECT revision,fields,reviewed FROM job_field_reviews WHERE draft_id=? AND length(CAST(fields AS BLOB))<=262144",
+        [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+    ).optional()?;
+    let Some((revision, raw, reviewed)) = row else {
+        // Oversized/corrupt persisted rows must not be interpreted as empty.
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM job_field_reviews WHERE draft_id=?)",
+            [id],
+            |r| r.get(0),
+        )?;
+        return if exists {
+            Err(invalid())
+        } else {
+            Ok(FieldReview::default())
+        };
+    };
+    let values: Vec<serde_json::Value> = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    if values.len() > MAX_FIELDS || revision <= 0 {
+        return Err(invalid());
+    }
+    let fields: Vec<_> = values
+        .iter()
+        .map(|v| {
+            let object = v.as_object().ok_or_else(invalid)?;
+            if object.len() != 4 {
+                return Err(invalid());
+            }
+            let answer = match object.get("answer").ok_or_else(invalid)? {
+                serde_json::Value::Null => None,
+                v => Some(v.as_str().ok_or_else(invalid)?.to_owned()),
+            };
+            Ok(jobs::Field {
+                key: object
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(invalid)?
+                    .to_owned(),
+                required: object
+                    .get("required")
+                    .and_then(|v| v.as_bool())
+                    .ok_or_else(invalid)?,
+                confirmed: object
+                    .get("confirmed")
+                    .and_then(|v| v.as_bool())
+                    .ok_or_else(invalid)?,
+                answer,
+                origin: jobs::Origin::User,
+            })
+        })
+        .collect::<rusqlite::Result<_>>()?;
+    let review = FieldReview {
+        revision,
+        fields,
+        reviewed,
+    };
+    if !valid_fields(&review.fields) || (reviewed && !review.ready()) {
+        return Err(invalid());
+    }
+    Ok(review)
+}
+fn current_draft(conn: &Connection, bot: i64, id: i64) -> rusqlite::Result<Draft> {
+    let mut draft = conn.query_row(
+        &format!("{SELECT_DRAFT} WHERE bot_id=? AND id=?"),
+        params![bot, id],
+        read_draft,
+    )?;
+    draft.field_review = read_field_review(conn, id)?;
+    Ok(draft)
+}
+fn form_lifecycle(draft: &Draft, fields: Vec<jobs::Field>) -> rusqlite::Result<jobs::Application> {
+    let mut lifecycle = jobs::Application::new(
+        &draft.board,
+        &draft.title,
+        &draft.destination,
+        &draft.resume_version.to_string(),
+    )
+    .map_err(|_| invalid())?;
+    lifecycle.start_detection().map_err(|_| invalid())?;
+    lifecycle.detected(fields).map_err(|_| invalid())?;
+    Ok(lifecycle)
+}
+pub fn pinned_inputs_match(
+    draft: &Draft,
+    candidate: Option<&Candidate>,
+    resume: Option<&Resume>,
+    sources: &[records::Record],
+) -> bool {
+    candidate.is_some_and(|c| c.id == draft.candidate_version)
+        && resume.is_some_and(|r| r.id == draft.resume_version && r.bot == draft.bot && r.available)
+        && sources.iter().any(|r| {
+            r.bot == draft.bot
+                && r.id == draft.record_id
+                && r.run == draft.source_run
+                && r.board == draft.board
+                && r.title == draft.title
+                && r.url == draft.destination
+        })
+}
+pub fn change_fields(
+    tx: &Transaction<'_>,
+    bot: i64,
+    snapshot: &Draft,
+    action: FieldAction,
+) -> rusqlite::Result<()> {
+    let current = current_draft(tx, bot, snapshot.id)?;
+    if current != *snapshot || current.status != jobs::Status::Queued {
+        return Err(invalid());
+    }
+    let mut fields = current.field_review.fields.clone();
+    let reviewed = match action {
+        FieldAction::Add { key, required } => {
+            fields.push(jobs::Field::new(key.trim(), required));
+            false
+        }
+        FieldAction::Remove { key } => {
+            let old = fields.len();
+            fields.retain(|f| f.key != key);
+            if fields.len() == old {
+                return Err(invalid());
+            }
+            false
+        }
+        FieldAction::Answer { key, answer } => {
+            let mut lifecycle = form_lifecycle(&current, fields)?;
+            lifecycle
+                .set_answer(&key, answer.trim(), jobs::Origin::User)
+                .map_err(|_| invalid())?;
+            fields = lifecycle.fields().to_vec();
+            false
+        }
+        FieldAction::Confirm { key } => {
+            if fields.iter().any(|f| f.key == key && f.confirmed) {
+                return Err(invalid());
+            }
+            let mut lifecycle = form_lifecycle(&current, fields)?;
+            lifecycle.confirm_answer(&key).map_err(|_| invalid())?;
+            fields = lifecycle.fields().to_vec();
+            false
+        }
+        FieldAction::Review => {
+            if current.field_review.reviewed
+                || !current.field_review.ready()
+                || !pinned_inputs_match(
+                    &current,
+                    candidate(tx)?.as_ref(),
+                    resume_row(tx, bot)?.as_ref(),
+                    &records::list(tx, bot)?,
+                )
+            {
+                return Err(invalid());
+            }
+            form_lifecycle(&current, fields.clone())?
+                .review()
+                .map_err(|_| invalid())?;
+            true
+        }
+    };
+    if !valid_fields(&fields) {
+        return Err(invalid());
+    }
+    let encoded = encode(&fields);
+    if encoded.len() > 262144 {
+        return Err(invalid());
+    }
+    let revision = current
+        .field_review
+        .revision
+        .checked_add(1)
+        .ok_or_else(invalid)?;
+    tx.execute("INSERT INTO job_field_reviews(draft_id,revision,fields,reviewed) VALUES(?,?,?,?) ON CONFLICT(draft_id) DO UPDATE SET revision=excluded.revision,fields=excluded.fields,reviewed=excluded.reviewed",params![current.id,revision,encoded,reviewed])?;
     Ok(())
 }
 

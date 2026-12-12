@@ -311,3 +311,7 @@ JB07–JB08 and related research/record requirements gain bounded reviewed Green
 ## 2026-12-12 — local Job Buddy preparation
 
 JB03/JB05–06/JB13–14/JB22 gain partial local evidence: user-authored candidate versions, selected text-resume reference, pinned source observation and persistent queued/cancelled draft. No full requirement closure or parity claim. See [[Job Preparation]].
+
+## 2026-12-12 — durable manual fields
+
+JB14/JB16/JB19/JB22 gain partial local preparation and review evidence; no full requirement closure. Owner six-product chapter notes preserved in [[Six Product References]]. See [[Job Field Review]].

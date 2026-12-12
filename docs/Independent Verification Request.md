@@ -46,3 +46,7 @@ Independently review committed tip of feat/source-records including AT-04 from f
 ## Local job preparation follow-up
 
 Review the committed feat/job-preparation tip based on 21e86f4. Check profile revision/stale write handling, exact owner/source/resume binding, removed file, duplicate draft/cancel replay, additive migration, no provider/worker dispatch and native accessibility. scripts/qa-job-preparation.py uses a disposable copy of the synthetic qa-records database; do not use the owner workspace. Preserve HOLD until all earlier and new independent gates have actual evidence. See [[Job Preparation]].
+
+## Manual application field review
+
+Review the feat/job-field-review tip for bounded field validation, stale snapshots, scope, missing/optional unconfirmed answers, revision/confirmation invalidation, changed pinned inputs, restart, migration, and no dispatch. Run scripts/qa-job-preparation.py --field-review against disposable synthetic QA data. Native browser/ATS and all prior independent gates remain HOLD. See [[Job Field Review]].

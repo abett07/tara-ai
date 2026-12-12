@@ -146,3 +146,7 @@ Implemented reviewed Greenhouse/Lever JSON reads, atomic explicit save, agent-ow
 ## Local Job Buddy preparation — 2026-12-12
 
 Reconciled transcript with actual clean 21e86f4 source-records tip, including completed Codex and native evidence. New feat/job-preparation implements owner-authored candidate versions, explicit scoped text-resume references, source-pinned queued/cancelled application drafts and native Library controls. 145/145 offline Nextest tests (two live skipped), strict Clippy, check/fmt, isolated exported native build, synthetic native profile/resume/draft/restart/cancel journey and settled mobile screenshots passed. Codex read-only review reported no actionable findings. See [[Job Preparation]]. No owner data opened, external action, push, merge, or independent acceptance. Release HOLD; full ATS lifecycle and remaining roadmap still open.
+
+## Manual Job Buddy field review and six-product reference — 2026-12-12
+
+On feat/job-field-review from 5719a1f, added durable manual fields, missing/confirmed answer review, snapshot/owner checks and stale pinned-input rejection. 146 offline regressions passed (two live skipped), strict Clippy/fmt, isolated native build and synthetic 390x900 native review/restart/cancel passed. No new Codex or independent acceptance; release HOLD. Owner chapter prompts summarized in [[Six Product References]]. Separate [[Local Infrastructure]] Compose stack prepared on laptop, Docker administrator approval and runtime smoke pending. No actual external action or user workspace opened. See [[Job Field Review]].

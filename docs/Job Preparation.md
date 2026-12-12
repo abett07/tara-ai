@@ -25,3 +25,5 @@ Additive v11 component tables: job_candidate_versions, job_resume_versions, job_
 ## Next gate
 
 Continue durable manual field/missing-data review, approved answer snapshots, resume PDF/DOCX import/extraction and local data rights before adding real ATS interaction. Match scoring, refresh/cache, saved-record removal, Scout adapters, adaptive planning, widgets/documents, browser isolation, multi-agent evaluation and voice remain open. No automatic application, account authorization, external spend, push or merge. Release HOLD for independent acceptance of the exact repaired integration and outstanding runtime checks.
+
+Follow-up: [[Job Field Review]] adds durable local manual fields and confirmation while preserving queued/cancelled status and all external execution gates.

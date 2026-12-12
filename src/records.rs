@@ -403,6 +403,10 @@ mod tests {
         store.remove_library(0, file).unwrap();
         assert!(!store.job_snapshot(0).unwrap().resume.unwrap().available);
         drop(state);
+        // Simulate a populated 5719a1f workspace before the additive field migration.
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE job_field_reviews;").unwrap();
+        drop(db);
         let mut state =
             crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
         let store = state.store.as_mut().unwrap();
@@ -433,6 +437,189 @@ mod tests {
     }
 
     #[test]
+    fn durable_manual_fields_require_confirmations_and_reject_stale_snapshots() {
+        use crate::job_store::FieldAction as A;
+        let (path, mut state) = fixture("job-fields");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let source = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; crate::job_store::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let candidate = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap().id;
+        store.prepare_job(0, &source, candidate, resume).unwrap();
+        let draft = |store: &crate::storage::Store| store.job_snapshot(0).unwrap().drafts.remove(0);
+        let original = draft(store);
+        let inputs = store.job_snapshot(0).unwrap();
+        let profile = inputs.candidate.unwrap();
+        let resume_snapshot = inputs.resume.unwrap();
+        use crate::job_store::pinned_inputs_match;
+        assert!(pinned_inputs_match(
+            &original,
+            Some(&profile),
+            Some(&resume_snapshot),
+            std::slice::from_ref(&source)
+        ));
+        let mut changed_profile = profile.clone();
+        changed_profile.id += 1;
+        assert!(!pinned_inputs_match(
+            &original,
+            Some(&changed_profile),
+            Some(&resume_snapshot),
+            std::slice::from_ref(&source)
+        ));
+        let mut unavailable_resume = resume_snapshot.clone();
+        unavailable_resume.available = false;
+        assert!(!pinned_inputs_match(
+            &original,
+            Some(&profile),
+            Some(&unavailable_resume),
+            std::slice::from_ref(&source)
+        ));
+        let mut new_source = source.clone();
+        new_source.run += 1;
+        assert!(!pinned_inputs_match(
+            &original,
+            Some(&profile),
+            Some(&resume_snapshot),
+            &[new_source]
+        ));
+        assert!(store.change_job_fields(0, &original, A::Review).is_err());
+        let add = |key: &str, required| A::Add {
+            key: key.into(),
+            required,
+        };
+        assert!(
+            store
+                .change_job_fields(1, &original, add("Experience", true))
+                .is_err()
+        );
+        assert!(
+            store
+                .change_job_fields(0, &original, add("", true))
+                .is_err()
+        );
+        store
+            .change_job_fields(0, &original, add("Experience", true))
+            .unwrap();
+        let first = draft(store);
+        assert_eq!(first.field_review.missing(), 1);
+        assert!(
+            store
+                .change_job_fields(0, &original, add("Stale", true))
+                .is_err()
+        );
+        assert!(
+            store
+                .change_job_fields(0, &first, add("experience", false))
+                .is_err()
+        );
+        assert!(store.change_job_fields(0, &first, A::Review).is_err());
+        let confirm = |key: &str| A::Confirm { key: key.into() };
+        let answer = |key: &str, value: &str| A::Answer {
+            key: key.into(),
+            answer: value.into(),
+        };
+        assert!(
+            store
+                .change_job_fields(0, &first, confirm("Experience"))
+                .is_err()
+        );
+        assert!(
+            store
+                .change_job_fields(0, &first, answer("Experience", &"x".repeat(2049)))
+                .is_err()
+        );
+        store
+            .change_job_fields(0, &first, answer("Experience", "Three years"))
+            .unwrap();
+        let unconfirmed = draft(store);
+        assert_eq!(unconfirmed.field_review.missing(), 1);
+        assert!(store.change_job_fields(0, &unconfirmed, A::Review).is_err());
+        store
+            .change_job_fields(0, &unconfirmed, confirm("Experience"))
+            .unwrap();
+        let confirmed = draft(store);
+        assert!(confirmed.field_review.ready());
+        store
+            .change_job_fields(0, &confirmed, add("Portfolio", false))
+            .unwrap();
+        let optional = draft(store);
+        assert!(optional.field_review.ready());
+        store
+            .change_job_fields(0, &optional, answer("Portfolio", "https://example.invalid"))
+            .unwrap();
+        let optional_answer = draft(store);
+        assert!(!optional_answer.field_review.ready());
+        assert!(
+            store
+                .change_job_fields(0, &optional_answer, A::Review)
+                .is_err()
+        );
+        store
+            .change_job_fields(0, &optional_answer, confirm("Portfolio"))
+            .unwrap();
+        let ready = draft(store);
+        store.change_job_fields(0, &ready, A::Review).unwrap();
+        let reviewed = draft(store);
+        assert!(reviewed.field_review.reviewed);
+        assert!(store.change_job_fields(0, &reviewed, A::Review).is_err());
+        assert!(
+            store
+                .change_job_fields(0, &reviewed, confirm("Portfolio"))
+                .is_err()
+        );
+        assert!(store.cancel_job(0, &ready).is_err());
+        assert!(store.job_snapshot(1).unwrap().drafts.is_empty());
+        drop(state);
+        let mut state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.as_mut().unwrap();
+        assert_eq!(draft(store), reviewed);
+        store
+            .change_job_fields(0, &reviewed, answer("Experience", "Four years"))
+            .unwrap();
+        let changed = draft(store);
+        assert!(!changed.field_review.reviewed);
+        assert_eq!(changed.field_review.missing(), 1);
+        store
+            .change_job_fields(0, &changed, confirm("Experience"))
+            .unwrap();
+        let ready_again = draft(store);
+        // A new candidate revision prevents a final local review of pinned old inputs.
+        facts[2] = "New skills".into();
+        store.save_candidate(Some(candidate), facts).unwrap();
+        assert!(store.change_job_fields(0, &ready_again, A::Review).is_err());
+        store.remove_library(0, file).unwrap();
+        assert!(store.change_job_fields(0, &ready_again, A::Review).is_err());
+        store.cancel_job(0, &ready_again).unwrap();
+        let cancelled = draft(store);
+        assert_eq!(cancelled.status, crate::jobs::Status::Cancelled);
+        assert!(
+            store
+                .change_job_fields(0, &cancelled, add("Extra", true))
+                .is_err()
+        );
+        assert_eq!(store.runs().unwrap().len(), 1);
+        drop(state);
+        let _ = std::fs::remove_file(&resume_path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn job_storage_additive_migration_preserves_existing_source_observations() {
         let (path, mut state) = fixture("job-migration");
         let run = completed_fixture(
@@ -444,7 +631,7 @@ mod tests {
         let records = state.store.as_ref().unwrap().source_records(0).unwrap();
         drop(state);
         let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE job_application_drafts; DROP TABLE job_resume_versions; DROP TABLE job_candidate_versions;").unwrap();
+        db.execute_batch("DROP TABLE job_field_reviews; DROP TABLE job_application_drafts; DROP TABLE job_resume_versions; DROP TABLE job_candidate_versions;").unwrap();
         drop(db);
         let state =
             crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();

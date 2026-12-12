@@ -431,6 +431,7 @@ fn job_panel(s: &State, k: &Kit) -> El {
                 if draft.status==crate::jobs::Status::Queued {"Queued locally — not submitted"} else {"Cancelled locally"},
                 draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
         if draft.status == crate::jobs::Status::Queued {
+            card = card.child(job_fields(s, k, draft));
             let id = draft.id;
             if s.job_cancel_confirm == Some(id) {
                 let draft = draft.clone();
@@ -462,6 +463,191 @@ fn job_panel(s: &State, k: &Kit) -> El {
     }
     panel
 }
+fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
+    use crate::job_store::{FieldAction, pinned_inputs_match};
+    let bot = draft.bot;
+    let id = draft.id;
+    let review = &draft.field_review;
+    let current = pinned_inputs_match(
+        draft,
+        s.job_data.candidate.as_ref(),
+        s.job_data.resume.as_ref(),
+        &s.source_records,
+    );
+    let status = if review.fields.is_empty() {
+        "No manual fields yet".to_owned()
+    } else if review.reviewed && current {
+        "Local answers reviewed — not submission approval".into()
+    } else if review.reviewed {
+        "Prior review is outdated — pinned inputs changed".into()
+    } else if review.missing() > 0 {
+        format!(
+            "Missing information · {} required answers need confirmation",
+            review.missing()
+        )
+    } else if review.ready() {
+        "Ready for local answer review".into()
+    } else {
+        "Confirm remaining entered answers".into()
+    };
+    let mut panel = col().w_full().gap(6.).child(detail(&status, k));
+    if !current {
+        panel = panel.child(detail(
+            "Pinned listing, candidate or resume is no longer current. Final review is blocked.",
+            k,
+        ));
+    }
+    let Some(edit) = s.job_field_edit.as_ref().filter(|e| e.draft_id == id) else {
+        return panel.child(
+            Button::new("Review application fields")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.open_job_fields(bot, id))
+                .build(k)
+                .key(format!("job-fields-{id}")),
+        );
+    };
+    panel=panel.child(detail("Enter fields from a form you reviewed. This is manual preparation, not ATS detection. No answers are inferred or sent.",k));
+    for (i, field) in review.fields.iter().enumerate() {
+        let key = field.key.clone();
+        let mut item = col()
+            .gap(5.)
+            .padding(8.)
+            .radius(8.)
+            .fill(k.c.layer_01)
+            .child(
+                text(&field.key)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .wrap(),
+            )
+            .child(detail(
+                if field.required {
+                    "Required"
+                } else {
+                    "Optional"
+                },
+                k,
+            ))
+            .child(detail(
+                &format!(
+                    "{} · {}",
+                    field.answer.as_deref().unwrap_or("No answer"),
+                    if field.confirmed {
+                        "Confirmed by you"
+                    } else {
+                        "Not confirmed"
+                    }
+                ),
+                k,
+            ));
+        if edit.answer_key.as_deref() == Some(field.key.as_str()) {
+            let snap = draft.clone();
+            item = item
+                .child(
+                    TextInput::new(&edit.answer)
+                        .label("Answer")
+                        .placeholder("Your answer")
+                        .width(None)
+                        .on_edit(|s: &mut State| s.job_field_input(true))
+                        .build(k)
+                        .key(format!("job-answer-input-{id}-{i}")),
+                )
+                .child(
+                    Button::new("Save answer (unconfirmed)")
+                        .on_press(move |s: &mut State| s.save_job_answer(bot, &snap))
+                        .build(k)
+                        .key(format!("job-answer-save-{id}-{i}")),
+                );
+        } else {
+            item = item.child(
+                Button::new("Edit answer")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.edit_job_answer(bot, id, &key))
+                    .build(k)
+                    .key(format!("job-answer-edit-{id}-{i}")),
+            );
+        }
+        let key = field.key.clone();
+        let snap = draft.clone();
+        item = item.child(
+            Button::new("Confirm this answer")
+                .disabled(field.confirmed || field.answer.is_none() || edit.answer_key.is_some())
+                .on_press(move |s: &mut State| {
+                    s.change_job_fields(bot, &snap, FieldAction::Confirm { key: key.clone() })
+                })
+                .build(k)
+                .key(format!("job-answer-confirm-{id}-{i}")),
+        );
+        let key = field.key.clone();
+        let snap = draft.clone();
+        item = item.child(
+            Button::new("Remove manual field")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut State| {
+                    s.change_job_fields(bot, &snap, FieldAction::Remove { key: key.clone() })
+                })
+                .build(k)
+                .key(format!("job-field-remove-{id}-{i}")),
+        );
+        panel = panel.child(item.key(format!("job-field-{id}-{i}")));
+    }
+    let snap = draft.clone();
+    panel = panel
+        .child(
+            TextInput::new(&edit.key)
+                .label("Field label")
+                .placeholder("Add a manual field")
+                .width(None)
+                .on_edit(|s: &mut State| s.job_field_input(false))
+                .build(k)
+                .key(format!("job-field-label-{id}")),
+        )
+        .child(
+            Button::new(if edit.required {
+                "Required · change to optional"
+            } else {
+                "Optional · change to required"
+            })
+            .variant(ButtonVariant::Outline)
+            .on_press(move |s: &mut State| {
+                if let Some(e) = s.job_field_edit.as_mut().filter(|e| e.draft_id == id) {
+                    e.required = !e.required;
+                }
+            })
+            .build(k)
+            .key(format!("job-field-required-{id}")),
+        )
+        .child(
+            Button::new("Add manual field")
+                .disabled(edit.key.text.trim().is_empty())
+                .on_press(move |s: &mut State| s.add_job_field(bot, &snap))
+                .build(k)
+                .key(format!("job-field-add-{id}")),
+        );
+    let snap = draft.clone();
+    panel
+        .child(
+            Button::new("Record local answer review")
+                .disabled(
+                    !review.ready()
+                        || review.reviewed
+                        || !current
+                        || edit.answer_key.is_some()
+                        || !edit.key.text.trim().is_empty(),
+                )
+                .on_press(move |s: &mut State| s.change_job_fields(bot, &snap, FieldAction::Review))
+                .build(k)
+                .key(format!("job-field-review-{id}")),
+        )
+        .child(
+            Button::new("Close field review")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.job_field_edit = None)
+                .build(k)
+                .key(format!("job-field-close-{id}")),
+        )
+}
+
 pub fn connectors(s: &State, k: &Kit) -> El {
     let query = s.connector_query.text.trim().to_lowercase();
     let mut body = col()

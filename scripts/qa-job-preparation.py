@@ -19,6 +19,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--fixture", type=Path, required=True)
 parser.add_argument("--out", type=Path, required=True)
+parser.add_argument("--field-review", action="store_true", help="exercise durable manual application fields")
 args = parser.parse_args()
 binary, fixture, out = args.binary.resolve(), args.fixture.resolve(), args.out.resolve()
 if fixture.name != "synthetic.sqlite3":
@@ -141,10 +142,40 @@ with app("prepare") as sock:
     time.sleep(1.2)  # capture after insertion/layout animation settles
     inspect(sock,"snap",str(out/"prepared.png"))
     print("PASS native profile edit, explicit resume selection and queued draft",flush=True)
+    if args.field_review:
+        click(sock,f"job-fields-{draft_id}")
+        type_text(sock,f"job-field-label-{draft_id}","Experience")
+        click(sock,f"job-field-add-{draft_id}")
+        def read_fields():
+            rows=sql("SELECT revision,fields,reviewed FROM job_field_reviews WHERE draft_id=?",(draft_id,))
+            return (rows[0][0],json.loads(rows[0][1]),rows[0][2]) if rows else None
+        rev, fields, reviewed=until(read_fields)
+        assert fields==[{"key":"Experience","required":True,"answer":None,"confirmed":False}] and not reviewed
+        until(lambda: "Missing information" in tree(sock))
+        click(sock,f"job-answer-edit-{draft_id}-0")
+        type_text(sock,f"job-answer-input-{draft_id}-0","Three years")
+        click(sock,f"job-answer-save-{draft_id}-0")
+        _, fields, reviewed=until(lambda: (r if (r:=read_fields()) and r[1][0]["answer"]=="Three years" else None))
+        assert not fields[0]["confirmed"] and not reviewed
+        click(sock,f"job-answer-confirm-{draft_id}-0")
+        until(lambda:read_fields()[1][0]["confirmed"])
+        click(sock,f"job-field-review-{draft_id}")
+        until(lambda:read_fields()[2]==1)
+        until(lambda:"Local answers reviewed" in tree(sock))
+        time.sleep(1.2)
+        inspect(sock,"snap",str(out/"field-review.png"))
+        print("PASS native required field, missing answer, save, confirmation and local review",flush=True)
 with app("restart") as sock:
     go_library(sock)
     until(lambda:f"job-cancel-{draft_id}" in keys(sock))
     assert "Queued locally" in tree(sock)
+    if args.field_review:
+        until(lambda:"Local answers reviewed" in tree(sock))
+        assert sql("SELECT reviewed FROM job_field_reviews WHERE draft_id=?",(draft_id,))==[(1,)]
+        click(sock,f"job-fields-{draft_id}")
+        until(lambda:"Three years" in tree(sock) and "Confirmed by you" in tree(sock))
+        click(sock,f"job-field-close-{draft_id}")
+        print("PASS native field review persistence after restart",flush=True)
     click(sock,f"job-cancel-{draft_id}")
     click(sock,f"job-cancel-confirm-{draft_id}")
     until(lambda:sql("SELECT status FROM job_application_drafts")==[("cancelled",)])

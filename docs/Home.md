@@ -51,3 +51,8 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Public Source Records]] — reviewed Greenhouse/Lever ingestion, durable provenance and completion-order deduplication
 
 - [[Job Preparation]] — private candidate revisions, explicit resume reference and durable local application drafts
+
+- [[Six Product References]] — owner-supplied chapter workflow specifications
+- [[Local Infrastructure]] — separate prepared local service stack and installation gates
+
+- [[Job Field Review]] — durable local missing-information and confirmation workflow
