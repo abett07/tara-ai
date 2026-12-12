@@ -44,6 +44,8 @@ pub enum Dialog {
     InvitePreview,
     EmailPreview,
     GoalCategory,
+    PersonalEdit,
+    PlanEdit,
     FeedPrompt,
     CreateSpace,
     AppMenu,
@@ -139,6 +141,11 @@ pub struct State {
     pub feed_liked: Vec<usize>,
     pub feed_generation: u32,
     pub goal_category: String,
+    pub personal: Vec<crate::personal::Record>,
+    pub plans: Vec<crate::plans::Plan>,
+    pub personal_error: Option<String>,
+    pub personal_edit: Option<crate::personal::Record>,
+    pub personal_input: TextEdit,
     pub space_filter: usize,
     pub space_select: bool,
     pub selected_spaces: Vec<String>,
@@ -207,6 +214,11 @@ impl Default for State {
             feed_liked: Vec::new(),
             feed_generation: 0,
             goal_category: String::new(),
+            personal: Vec::new(),
+            plans: Vec::new(),
+            personal_error: None,
+            personal_edit: None,
+            personal_input: TextEdit::default(),
             space_filter: 0,
             space_select: false,
             selected_spaces: Vec::new(),
@@ -414,6 +426,8 @@ impl State {
             state.load_active_bot_profile();
         }
         state.runs = store.runs().map_err(|e| e.to_string())?;
+        state.personal = store.personal().map_err(|e| e.to_string())?;
+        state.plans = store.plans().map_err(|e| e.to_string())?;
         // Prevent reusing a conversation ID retained in durable run history.
         state.next_id = state.next_id.max(
             state
@@ -540,6 +554,8 @@ impl State {
         let error = match result {
             Ok(()) => {
                 self.dirty = false;
+                // A deleted conversation may cancel pending plan steps during the save.
+                self.refresh_runs();
                 None
             }
             Err(SaveError::Busy) => {
@@ -962,6 +978,7 @@ impl State {
         self.selected_spaces.clear();
     }
     pub fn begin_goal(&mut self, category: &str) {
+        self.personal_error = None;
         self.goal_category = category.into();
         self.workspace_input.replace_text("");
         self.dialog = Dialog::GoalCategory;
@@ -971,12 +988,148 @@ impl State {
         if goal.is_empty() {
             return;
         }
-        self.save_workspace_item(Section::Goals, format!("{} · {}", self.goal_category, goal));
+        if let Some(store) = &mut self.store {
+            if store
+                .create_personal(
+                    crate::context_access::Kind::Goal,
+                    &self.goal_category,
+                    &goal,
+                )
+                .is_err()
+            {
+                self.personal_error = Some(
+                    "Could not save goal. Try again with nonempty text up to 4096 bytes.".into(),
+                );
+                return;
+            }
+            self.refresh_personal();
+        } else if self.is_demo() {
+            self.save_workspace_item(Section::Goals, format!("{} · {}", self.goal_category, goal));
+        } else {
+            self.personal_error = Some("A saved workspace is required.".into());
+            return;
+        }
         self.workspace_input.replace_text("");
         self.close_dialog();
     }
 
+    pub fn refresh_personal(&mut self) {
+        if let Some(store) = &self.store {
+            match (store.personal(), store.plans()) {
+                (Ok(records), Ok(plans)) => {
+                    self.personal = records;
+                    self.plans = plans;
+                    self.personal_error = None;
+                }
+                _ => self.personal_error = Some("Could not refresh personal context.".into()),
+            }
+        }
+    }
+    pub fn begin_preference(&mut self) {
+        self.personal_error = None;
+        self.personal_edit = None;
+        self.personal_input.replace_text("");
+        self.dialog = Dialog::PersonalEdit;
+    }
+    pub fn edit_personal(&mut self, record: &crate::personal::Record) {
+        self.personal_error = None;
+        self.personal_edit = Some(record.clone());
+        self.personal_input.replace_text(&record.body);
+        self.dialog = Dialog::PersonalEdit;
+    }
+    pub fn save_personal(&mut self) {
+        let body = self.personal_input.text.trim().to_owned();
+        let result = self.store.as_mut().ok_or(()).and_then(|s| {
+            if let Some(record) = &self.personal_edit {
+                s.change_personal(record, crate::personal::Change::Edit(&body))
+            } else {
+                s.create_personal(
+                    crate::context_access::Kind::Preference,
+                    "Personal preference",
+                    &body,
+                )
+            }
+            .map_err(|_| ())
+        });
+        if result.is_ok() {
+            self.refresh_runs();
+            self.personal_edit = None;
+            self.close_dialog();
+        } else {
+            self.personal_error =
+                Some("Could not save; check text, storage or stale revision.".into());
+        }
+    }
+    pub fn change_personal(
+        &mut self,
+        record: &crate::personal::Record,
+        change: crate::personal::Change<'_>,
+    ) {
+        self.checkpoint();
+        let result = if self.dirty || self.storage_blocked {
+            Err(())
+        } else {
+            self.store
+                .as_mut()
+                .ok_or(())
+                .and_then(|s| s.change_personal(record, change).map_err(|_| ()))
+        };
+        self.refresh_runs();
+        if result.is_err() {
+            self.personal_error =
+                Some("Change rejected; refresh and review the current record.".into());
+        }
+    }
+    pub fn begin_plan(&mut self, goal: &crate::personal::Record) {
+        self.personal_error = None;
+        self.personal_edit = Some(goal.clone());
+        self.personal_input.replace_text("");
+        self.dialog = Dialog::PlanEdit;
+    }
+    pub fn save_plan(&mut self) {
+        let Some(goal) = self.personal_edit.clone() else {
+            return;
+        };
+        self.checkpoint();
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = if self.dirty || self.storage_blocked {
+            Err(())
+        } else {
+            self.store.as_mut().ok_or(()).and_then(|s| {
+                s.create_plan(&goal, bot, chat, &self.personal_input.text)
+                    .map_err(|_| ())
+            })
+        };
+        if result.is_ok() {
+            self.refresh_runs();
+            self.personal_edit = None;
+            self.close_dialog();
+            self.show_chat();
+            self.show_activity = true;
+            self.activity_tab = 1;
+            self.mobile_pane = MobilePane::Activity;
+        } else {
+            self.personal_error=Some("Plan rejected. Share the current goal with this agent, then enter up to 12 valid typed steps.".into());
+        }
+    }
+    pub fn cancel_plan(&mut self, plan: &crate::plans::Plan) {
+        let bot = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .ok_or(())
+            .and_then(|s| s.cancel_plan(plan, bot).map_err(|_| ()));
+        self.refresh_runs();
+        if result.is_err() {
+            self.personal_error = Some("Plan changed; review its current status.".into());
+        }
+    }
+
     pub fn open_section(&mut self, section: Section) {
+        if section == Section::Goals {
+            self.refresh_personal();
+        }
         if section == Section::Spaces && self.section != Some(Section::Artifact) {
             self.search.replace_text("");
             self.space_select = false;
@@ -1399,6 +1552,7 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.refresh_personal();
         if let Some(store) = &self.store {
             match store.runs() {
                 Ok(runs) => self.runs = runs,
@@ -1572,7 +1726,10 @@ impl State {
             }
             Some(Ok(crate::runs::Execution::Reason { run, claim })) => {
                 let context = run.context.as_ref().expect("validated reasoning context");
-                let history = [Message::new(Role::User, &run.payload)];
+                let history = [Message::new(
+                    Role::User,
+                    crate::personal::contextual_prompt(&context.personal_data, &run.payload),
+                )];
                 let completion =
                     context
                         .provider
@@ -1669,6 +1826,39 @@ impl State {
                 self.notice = Some((id, error));
                 return;
             }
+        };
+        let data = match &self.store {
+            Some(store) => match store.personal_context(self.current().bot_id) {
+                Ok(data) => data,
+                Err(_) => {
+                    self.notice =
+                        Some((id, "Could not verify personal context permissions.".into()));
+                    return;
+                }
+            },
+            None => String::new(),
+        };
+        // Transient data only: do not mutate or persist the conversation with injected context.
+        let mut contextual = Vec::new();
+        if !data.is_empty() {
+            for (index, message) in history.iter().enumerate() {
+                let role = if message.role == Role::User {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                let body = if index + 1 == history.len() {
+                    crate::personal::contextual_prompt(&data, &message.body)
+                } else {
+                    message.body.clone()
+                };
+                contextual.push(Message::new(role, body));
+            }
+        }
+        let history = if contextual.is_empty() {
+            history
+        } else {
+            &contextual
         };
         match self
             .provider

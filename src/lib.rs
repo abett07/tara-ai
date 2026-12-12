@@ -2,7 +2,10 @@
 
 mod app;
 mod catalog;
+pub mod context_access;
 pub mod jobs;
+mod personal;
+mod plans;
 mod profile;
 mod runs;
 mod services;

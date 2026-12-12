@@ -264,3 +264,6 @@ Source: ai_agent_features_and_functions.md, user-provided. Original wording and 
 - [ ] SR-260 — Meta AI glasses integration — Muse AI (announced; availability varies).
 - [ ] SR-261 — Real-time voice technology — Muse AI.
 - [ ] SR-262 — Real-time animated avatar technology — Muse AI (announced).
+
+## Personal goals/planning implementation evidence
+SR-007, SR-008, SR-017, SR-018, SR-019 and SR-002: user-authored goal/preference management and ordered, individually reviewed durable steps are implemented on feat/persistent-goals-planning. They do not establish automatic learning, complete cross-conversation memory, autonomous planning or always-on execution. Keep the broader requirements open until integrated acceptance. See [[Personal Goals and Planning]].

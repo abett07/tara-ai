@@ -172,6 +172,66 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 .footer(row().justify_end().child(cancel()))
                 .build(kit, &mut layer);
         }
+        Dialog::PersonalEdit | Dialog::PlanEdit => {
+            let plan = state.dialog == Dialog::PlanEdit;
+            let title = if plan {
+                "Create ordered plan"
+            } else if state.personal_edit.is_some() {
+                "Edit personal context"
+            } else {
+                "Add personal preference"
+            };
+            let mut fields = col().w_full().gap(10.0);
+            if plan {
+                if let Some(goal) = &state.personal_edit {
+                    fields = fields.child(text(&goal.body).font(kit.ty.ui_medium).wrap());
+                }
+                fields=fields.child(text("Enter ordered steps separated by |. Use note: text, checklist: item; item, or reason: prompt. Each step requires separate approval.").font(kit.ty.small).color(kit.c.text_muted).wrap());
+            } else {
+                fields = fields.child(
+                    text("Private by default. Editing invalidates existing sharing grants.")
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted)
+                        .wrap(),
+                );
+            }
+            fields = fields.child(
+                TextInput::new(&state.personal_input)
+                    .label(if plan {
+                        "Plan steps"
+                    } else {
+                        "Personal context"
+                    })
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.personal_input)
+                    .build(kit)
+                    .key("personal-input"),
+            );
+            if let Some(error) = &state.personal_error {
+                fields = fields.child(text(error).color(kit.c.danger.fg).wrap());
+            }
+            KitDialog::new("personal-dialog", title)
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(fields)
+                .footer(
+                    row().gap(8.0).justify_end().child(cancel()).child(
+                        Button::new("Save")
+                            .on_press(move |s: &mut State| {
+                                if plan {
+                                    s.save_plan()
+                                } else {
+                                    s.save_personal()
+                                }
+                            })
+                            .build(kit)
+                            .key("personal-save"),
+                    ),
+                )
+                .build(kit, &mut layer);
+        }
         Dialog::GoalCategory => {
             KitDialog::new(
                 "goal-category-dialog",
@@ -195,6 +255,12 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .on_submit(|s: &mut State, _| s.finish_goal())
                     .build(kit)
                     .key("goal-input"),
+            )
+            .child(
+                text(state.personal_error.as_deref().unwrap_or(""))
+                    .font(kit.ty.small)
+                    .color(kit.c.danger.fg)
+                    .wrap(),
             )
             .footer(
                 row().gap(8.0).justify_end().child(cancel()).child(

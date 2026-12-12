@@ -20,3 +20,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Independent Verification]] — prior independent QA evidence
 - [[Independent Verification Request]] — current acceptance checklist for the Dot
+
+- [[Memory Access Contract]] — shared authorization contract and merge coordination
+- [[Personal Goals and Planning]] — implementation and acceptance scope

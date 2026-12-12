@@ -26,3 +26,6 @@ Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identi
 
 ## Delivery order
 Stabilize integration and permissions; native agent catalog and teams; Jobs profile/search and durable applications; memory and scoped context; computer/browser workers; scheduling; connector hub; artifact and domain packs; optional hosted features. Preserve the QA branch until validated integration.
+
+## Personal context and ordered planning
+Private-by-default user goals/preferences, stable revisions, explicit per-agent read grants, and a durable ordered plan use the existing Goals and Activity surfaces. Every plan step requires review and an exact contextual snapshot. See [[Memory Access Contract]] and [[Personal Goals and Planning]]. The separate Soul/memory implementation must integrate this same policy and revalidate memory and goal/preference context before dispatch.

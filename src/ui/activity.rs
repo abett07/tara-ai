@@ -210,6 +210,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .color(kit.c.text_muted),
                 );
             if let Some(context) = &run.context {
+                if !context.personal_data.is_empty() {
+                    card = card
+                        .child(
+                            text("Exact approved personal context:")
+                                .font(kit.ty.small)
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        )
+                        .child(text(&context.personal_data).font(kit.ty.ui).wrap());
+                }
                 card = card
                     .child(
                         text(context.destination())

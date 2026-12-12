@@ -24,6 +24,10 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
    Do instead: use structured references, test send/cancel/restart.
 3. **[2026-12-11] Uncertain submissions are not known failures.**  
    Do instead: reconcile authoritative receipts; do not blindly retry.
+4. **[2026-12-11] Regranting identical content is a new authorization.**
+   Do instead: bind approvals and plans to immutable grant IDs and content revisions; never revive revoked approvals.
+5. **[2026-12-11] Terminal events can replay.**
+   Do instead: verify the current run and durable terminal status before proposing the next step.
 
 ## User directives and safety
 1. **[2026-12-11] One native cohesive application.**  

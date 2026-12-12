@@ -30,7 +30,7 @@ pub enum Status {
     OutcomeUnknown,
 }
 impl Status {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::AwaitingApproval => "awaiting",
             Self::Approved => "approved",
@@ -43,7 +43,7 @@ impl Status {
             Self::OutcomeUnknown => "unknown",
         }
     }
-    fn parse(value: &str) -> rusqlite::Result<Self> {
+    pub(crate) fn parse(value: &str) -> rusqlite::Result<Self> {
         match value {
             "awaiting" => Ok(Self::AwaitingApproval),
             "approved" => Ok(Self::Approved),
@@ -84,14 +84,14 @@ pub enum Operation {
     Reason,
 }
 impl Operation {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::DraftChecklist => "draft_checklist",
             Self::DraftNote => "draft_note",
             Self::Reason => "reason",
         }
     }
-    fn parse(value: &str) -> rusqlite::Result<Self> {
+    pub(crate) fn parse(value: &str) -> rusqlite::Result<Self> {
         match value {
             "draft_checklist" => Ok(Self::DraftChecklist),
             "draft_note" => Ok(Self::DraftNote),
@@ -113,6 +113,13 @@ impl Operation {
             Self::Reason => "selected text provider",
         }
     }
+    pub(crate) fn valid_payload(self, payload: &str) -> bool {
+        if self == Self::Reason {
+            !payload.trim().is_empty() && payload.len() <= MAX_PAYLOAD
+        } else {
+            self.execute(payload).is_some()
+        }
+    }
     fn execute(self, payload: &str) -> Option<String> {
         if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD {
             return None;
@@ -128,6 +135,7 @@ impl Operation {
 pub struct ReasonContext {
     pub provider: ProviderConfig,
     pub instructions: String,
+    pub personal_data: String,
 }
 impl ReasonContext {
     pub fn destination(&self) -> String {
@@ -143,7 +151,7 @@ impl ReasonContext {
         format!("{} · model {}", self.provider.base_url, self.provider.model)
     }
     fn encode(&self) -> String {
-        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions}).to_string()
+        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"personal_data":self.personal_data}).to_string()
     }
     fn decode(value: &str) -> rusqlite::Result<Self> {
         let v: Value = serde_json::from_str(value).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -165,12 +173,13 @@ impl ReasonContext {
                 },
             },
             instructions: field("instructions")?,
+            personal_data: v["personal_data"].as_str().unwrap_or("").into(),
         };
         context.validate()?;
         Ok(context)
     }
     fn validate(&self) -> rusqlite::Result<()> {
-        if self.instructions.len() > 64 * 1024 {
+        if self.instructions.len() > 64 * 1024 || self.personal_data.len() > 8192 {
             return Err(rusqlite::Error::InvalidQuery);
         }
         if self.provider.live {
@@ -209,6 +218,7 @@ fn reason_context(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<ReasonCont
     let ctx = ReasonContext {
         provider,
         instructions,
+        personal_data: crate::personal::context(tx, bot)?,
     };
     ctx.validate()?;
     Ok(ctx)
@@ -278,10 +288,10 @@ fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
     )
     .optional()
 }
-fn owner_exists(tx: &Transaction<'_>, bot: i64, chat: i64) -> rusqlite::Result<bool> {
+pub(crate) fn owner_exists(tx: &Transaction<'_>, bot: i64, chat: i64) -> rusqlite::Result<bool> {
     tx.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=? AND bots.id=?)",params![chat,bot],|r|r.get(0))
 }
-fn event(tx: &Transaction<'_>, id: i64, kind: &str) -> rusqlite::Result<()> {
+pub(crate) fn event(tx: &Transaction<'_>, id: i64, kind: &str) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO agent_run_events(run_id,event) VALUES (?,?)",
         params![id, kind],
@@ -358,6 +368,7 @@ pub fn decide(
     if &current != snapshot
         || current.bot != active_bot
         || !owner_exists(&tx, current.bot, current.chat)?
+        || (matches!(decision, Decision::Approve) && !crate::plans::can_dispatch(&tx, current.id)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -372,6 +383,9 @@ pub fn decide(
         params![next.key(), current.id],
     )?;
     event(&tx, current.id, next.key())?;
+    if matches!(next, Status::Denied | Status::Revoked) {
+        crate::plans::terminal(&tx, current.id, next)?;
+    }
     tx.commit()
 }
 // Local operations commit result and execution atomically. Reasoning claims
@@ -387,6 +401,7 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
     for id in &expired {
         tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
         event(&tx, *id, "unknown")?;
+        crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
     }
     let id: Option<i64> = tx
         .query_row(
@@ -404,13 +419,15 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
         });
     };
     let run = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
-    if !owner_exists(&tx, run.bot, run.chat)? {
+    if !owner_exists(&tx, run.bot, run.chat)? || !crate::plans::can_dispatch(&tx, id)? {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
+        crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if run.operation == Operation::Reason {
         if run.context.as_ref() != reason_context(&tx, run.bot).ok().as_ref() {
             tx.execute("UPDATE agent_runs SET status='cancelled',error='Provider or agent instructions changed; propose and review again.' WHERE id=?",[id])?;
             event(&tx, id, "cancelled")?;
+            crate::plans::terminal(&tx, id, Status::Cancelled)?;
         } else {
             let claim: String =
                 tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
@@ -437,6 +454,7 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
             params![result, id],
         )?;
         event(&tx, id, "completed")?;
+        crate::plans::terminal(&tx, id, Status::Completed)?;
     }
     tx.commit()?;
     Ok(Execution::Changed)
@@ -463,6 +481,7 @@ pub fn finish_reason(
     let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation='reason' AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
     if updated == 1 {
         event(&tx, id, status)?;
+        crate::plans::terminal(&tx, id, Status::parse(status)?)?;
     }
     tx.commit()?;
     Ok(updated == 1)
@@ -473,13 +492,15 @@ mod tests {
     use super::*;
     fn fixture(path: &std::path::Path) -> Connection {
         let mut c = Connection::open(path).unwrap();
-        c.execute_batch("CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
+        c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items(id INTEGER,section TEXT,body TEXT,done INTEGER); CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
         if c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap()
             == 0
         {
             let t = c.transaction().unwrap();
             migrate(&t).unwrap();
+            crate::personal::migrate(&t).unwrap();
+            crate::plans::migrate(&t).unwrap();
             t.commit().unwrap();
         }
         c
