@@ -779,6 +779,94 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 body = body.child(p(label, k));
             }
             if proc.kind == "skill" {
+                use crate::skill_selection::Action;
+                let current = state.skill_selections.get(&proc.name);
+                let preferred = current.is_some_and(|s| s.active && s.procedure == proc.id);
+                body = body.child(p(
+                    if preferred {
+                        "Preferred revision · explicit reuse only"
+                    } else {
+                        "Saved skill reference · not preferred"
+                    },
+                    k,
+                ));
+                if preferred || state.promoted_skills.contains(&proc.id) {
+                    let snapshot = proc.clone();
+                    let expected = current.cloned();
+                    body = body.child(
+                        Button::new(if preferred {
+                            "Deactivate preferred revision"
+                        } else {
+                            "Restore previously promoted revision"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.change_preferred_skill(
+                                &snapshot,
+                                expected.as_ref(),
+                                if preferred {
+                                    Action::Deactivate
+                                } else {
+                                    Action::Restore
+                                },
+                            )
+                        })
+                        .build(k)
+                        .key(format!("preferred-skill-{}", proc.id)),
+                    );
+                }
+                if !preferred && state.skill_evidence.contains_key(&proc.id) {
+                    let snapshot = proc.clone();
+                    body = body.child(
+                        Button::new("Review promotion eligibility")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.begin_skill_promotion(&snapshot))
+                            .build(k)
+                            .key(format!("promote-skill-{}", proc.id)),
+                    );
+                }
+                if let Some((p0, _, e)) = &state.promotion_edit
+                    && p0 == proc
+                {
+                    body=body.child(p(&format!("Evidence #{} · owner-scored comparison, not independently verified. Adjust suggested thresholds before selecting this revision.",e.id),k))
+                        .child(TextInput::new(&state.promotion_policy).label("Promotion thresholds (JSON)").width(None).height(70.).on_edit(|s:&mut State|&mut s.promotion_policy).build(k).key("skill-promotion-policy"));
+                    let result = serde_json::from_str::<crate::skill_selection::Policy>(
+                        &state.promotion_policy.text,
+                    )
+                    .ok()
+                    .and_then(|p| crate::skill_selection::eligibility(e, &p).ok());
+                    if let Some(v) = &result {
+                        body = body.child(p(
+                            &format!(
+                                "{} complete pairs · {}",
+                                v.complete_pairs,
+                                if v.is_eligible() {
+                                    "Meets selected thresholds".into()
+                                } else {
+                                    format!("{:?}", v.reasons)
+                                }
+                            ),
+                            k,
+                        ));
+                    }
+                    body = body
+                        .child(
+                            Button::new("Select preferred revision")
+                                .variant(ButtonVariant::Submit)
+                                .disabled(!result.is_some_and(|v| v.is_eligible()))
+                                .on_press(State::save_skill_promotion)
+                                .build(k)
+                                .key("skill-promotion-save"),
+                        )
+                        .child(
+                            Button::new("Discard promotion review")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.promotion_edit = None)
+                                .build(k),
+                        );
+                }
+            }
+            if proc.kind == "skill" {
                 let snapshot = proc.clone();
                 body = body.child(
                     Button::new("Record paired skill evaluation")
@@ -1119,6 +1207,204 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         if let Some(notice) = &state.table_notice {
             body = body.child(p(notice, k));
         }
+        if state.space_filter == 0 {
+            use crate::dashboard_store::{Kind, Size};
+            body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. If the table changes, edit and save the card to refresh it. No external service or automatic refresh.",k));
+            if let Some((old, source)) = state
+                .dashboard_edit
+                .as_ref()
+                .filter(|(_, t)| t.bot == state.active_bot_id())
+            {
+                body = body
+                    .child(sub(
+                        &format!("Configure card · {} v{}", source.title, source.revision),
+                        k,
+                    ))
+                    .child(
+                        TextInput::new(&state.dashboard_title)
+                            .label("Card title")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.dashboard_title)
+                            .build(k)
+                            .key("dashboard-title"),
+                    );
+                for kind in [Kind::Table, Kind::Metric, Kind::Bar, Kind::Tracker] {
+                    body = body.child(
+                        Button::new(format!("{kind:?}"))
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_kind == kind)
+                            .on_press(move |s: &mut State| s.dashboard_kind = kind)
+                            .build(k)
+                            .key(format!("dashboard-kind-{kind:?}")),
+                    );
+                }
+                for size in [Size::S, Size::M, Size::L] {
+                    body = body.child(
+                        Button::new(format!("{size:?}"))
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_size == size)
+                            .on_press(move |s: &mut State| s.dashboard_size = size)
+                            .build(k)
+                            .key(format!("dashboard-size-{size:?}")),
+                    );
+                }
+                for (i, name) in source.data.columns.iter().enumerate() {
+                    body = body.child(
+                        Button::new(format!("Column: {name}"))
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_column == i)
+                            .on_press(move |s: &mut State| s.dashboard_column = i)
+                            .build(k)
+                            .key(format!("dashboard-column-{i}")),
+                    );
+                }
+                body = body
+                    .child(
+                        Button::new(if old.is_some() {
+                            "Save card and refresh source"
+                        } else {
+                            "Create dashboard card"
+                        })
+                        .variant(ButtonVariant::Submit)
+                        .on_press(State::save_dashboard_widget)
+                        .build(k)
+                        .key("dashboard-save"),
+                    )
+                    .child(
+                        Button::new("Discard card edit")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.dashboard_edit = None)
+                            .build(k),
+                    );
+            }
+            for w in state
+                .dashboard_widgets
+                .iter()
+                .filter(|w| w.bot == state.active_bot_id())
+            {
+                let mut card = col()
+                    .w_full()
+                    .gap(7.)
+                    .padding(12.)
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .child(sub(&w.config.title, k))
+                    .child(p(
+                        &format!(
+                            "{:?} · {:?} · table #{} revision {}",
+                            w.config.kind, w.config.size, w.source, w.source_revision
+                        ),
+                        k,
+                    ));
+                if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
+                    let limit = match w.config.size {
+                        Size::S => 3,
+                        Size::M => 6,
+                        Size::L => 12,
+                    };
+                    let c = w.config.column;
+                    match w.config.kind {
+                        Kind::Table => {
+                            card = card.child(p(
+                                &format!("{} rows · {}", t.data.rows.len(), t.data.columns[c]),
+                                k,
+                            ));
+                            for r in t.data.rows.iter().take(limit) {
+                                card = card.child(
+                                    text(&r[c])
+                                        .font(k.ty.small)
+                                        .color(k.c.text_base)
+                                        .wrap_anywhere(),
+                                );
+                            }
+                        }
+                        Kind::Metric | Kind::Bar => {
+                            let values = t
+                                .data
+                                .rows
+                                .iter()
+                                .map(|r| vec![r[c].clone()])
+                                .collect::<Vec<_>>();
+                            match crate::grid_range_summary::summarize_range(&values) {
+                                Ok(v) => {
+                                    card=card.child(p(&format!("{} · numeric {} · blank {} · text {} · sum {:?} · mean {:?}",t.data.columns[c],v.numeric,v.missing,v.text,v.sum,v.mean),k));
+                                    if w.config.kind == Kind::Bar {
+                                        let scale = v
+                                            .min
+                                            .unwrap_or(0.)
+                                            .abs()
+                                            .max(v.max.unwrap_or(0.).abs())
+                                            .max(1.);
+                                        for (i, r) in t.data.rows.iter().take(limit).enumerate() {
+                                            if let Ok(n) = r[c].trim().parse::<f64>()
+                                                && n.is_finite()
+                                            {
+                                                card = card
+                                                    .child(p(&format!("Row {}: {n}", i + 1), k))
+                                                    .child(
+                                                        el().w(120. * (n.abs() / scale) as f32)
+                                                            .h(8.)
+                                                            .radius(4.)
+                                                            .fill(k.c.text_base),
+                                                    );
+                                            }
+                                        }
+                                        card = card.child(p(
+                                            "Magnitude bars; signed values shown above.",
+                                            k,
+                                        ));
+                                    }
+                                }
+                                Err(e) => card = card.child(p(e, k)),
+                            }
+                        }
+                        Kind::Tracker => match crate::dashboard_store::tracker(t, c) {
+                            Ok(v) => {
+                                card = card.child(p(
+                                    &format!(
+                                        "{} done / {} · {} in progress · {} blocked · {} todo",
+                                        v.done, v.total, v.in_progress, v.blocked, v.todo
+                                    ),
+                                    k,
+                                ));
+                                if let Some(n) = v.done_percent {
+                                    card = card.child(p(&format!("{n}% complete"), k));
+                                }
+                            }
+                            Err(e) => card = card.child(p(&e, k)),
+                        },
+                    }
+                } else {
+                    card=card.child(p("Source revision changed or is unavailable. No current values displayed until reviewed refresh.",k));
+                }
+                if let Some(t) = state
+                    .tables
+                    .iter()
+                    .find(|t| t.bot == w.bot && t.id == w.source)
+                {
+                    let snapshot = w.clone();
+                    let source = t.clone();
+                    card = card.child(
+                        Button::new("Edit / refresh card")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.begin_dashboard_widget(&source, Some(&snapshot))
+                            })
+                            .build(k)
+                            .key(format!("dashboard-edit-{}", w.id)),
+                    );
+                }
+                let snapshot = w.clone();
+                card = card.child(
+                    Button::new("Remove dashboard card")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| s.remove_dashboard_widget(&snapshot))
+                        .build(k)
+                        .key(format!("dashboard-remove-{}", w.id)),
+                );
+                body = body.child(card.key(format!("dashboard-card-{}", w.id)));
+            }
+        }
         for table in state.tables.iter().filter(|t| {
             t.bot == state.active_bot_id()
                 && t.title
@@ -1127,6 +1413,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         }) {
             let edit = table.clone();
             let export = table.clone();
+            let widget_source = table.clone();
             body = body.child(
                 col()
                     .w_full()
@@ -1155,6 +1442,15 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .on_press(move |s: &mut State| s.begin_table(Some(&edit)))
                             .build(k)
                             .key(format!("table-open-{}", table.id)),
+                    )
+                    .child(
+                        Button::new("Add dashboard card")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.begin_dashboard_widget(&widget_source, None)
+                            })
+                            .build(k)
+                            .key(format!("dashboard-add-{}", table.id)),
                     )
                     .child(
                         Button::new("Export CSV")
@@ -1314,6 +1610,54 @@ pub fn artifact(state: &State, k: &Kit) -> El {
                     .child(TextInput::new(&state.table_csv).label("Paste CSV to import").width(None).height(90.).on_edit(|s:&mut State|&mut s.table_csv).build(k).key("table-csv"))
                     .child(Button::new("Replace draft from CSV").variant(ButtonVariant::Outline).disabled(state.table_csv.text.is_empty()).on_press(State::import_table_csv).build(k).key("table-import-csv"))
                     .child(Button::new("Add empty row").variant(ButtonVariant::Outline).disabled(t.rows.len()>=200).on_press(State::append_table_row).build(k).key("table-add-row"));
+                body=body.child(sub("Cell range tools",k)).child(p("A1 references are based on data rows, excluding headers. Select a rectangle to summarize or paste text into existing cells.",k))
+                    .child(TextInput::new(&state.range_first).label("First cell").width(None).on_edit(|s:&mut State|&mut s.range_first).build(k).key("range-first"))
+                    .child(TextInput::new(&state.range_last).label("Last cell").width(None).on_edit(|s:&mut State|&mut s.range_last).build(k).key("range-last"));
+                match crate::table_range::summary(&t,&state.range_first.text,&state.range_last.text){
+                    Ok(v)=>body=body.child(p(&format!("{} cells · {} blank · {} numeric · {} text · sum {:?} · mean {:?} · min {:?} · max {:?}",v.count,v.missing,v.numeric,v.text,v.sum,v.mean,v.min,v.max),k)),
+                    Err(e)=>body=body.child(p(&e,k)),
+                }
+                body = body
+                    .child(
+                        TextInput::new(&state.range_paste)
+                            .label("Paste tab-separated text")
+                            .width(None)
+                            .height(90.)
+                            .on_edit(|s: &mut State| &mut s.range_paste)
+                            .build(k)
+                            .key("range-paste"),
+                    )
+                    .child(
+                        Button::new("Preview range paste")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(State::preview_range_paste)
+                            .build(k)
+                            .key("range-preview"),
+                    );
+                if let Some(preview) = &state.range_preview {
+                    body=body.child(p(&format!("Replace cells {}–{} ({} rows × {} columns) using the reviewed text below. Draft only.",preview.first,preview.last,preview.values.len(),preview.values[0].len()),k));
+                    let raw = serde_json::to_string(&preview.values).unwrap_or_default();
+                    body = body
+                        .child(
+                            text(raw)
+                                .font(k.ty.small)
+                                .color(k.c.text_base)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            Button::new("Apply reviewed range paste")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::apply_range_paste)
+                                .build(k)
+                                .key("range-apply"),
+                        )
+                        .child(
+                            Button::new("Discard paste preview")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.range_preview = None)
+                                .build(k),
+                        );
+                }
                 let selected = state.table_column.min(t.columns.len() - 1);
                 for (i, header) in t.columns.iter().enumerate() {
                     let old = header.clone();
@@ -1443,13 +1787,15 @@ pub fn artifact(state: &State, k: &Kit) -> El {
                             for (c, (header, cell)) in t.columns.iter().zip(r).enumerate() {
                                 let old = cell.clone();
                                 entry = entry.child(p(header, k)).child(
-                                    Button::new(if cell.is_empty() { "(empty)" } else { cell })
-                                        .variant(ButtonVariant::Outline)
-                                        .on_press(move |s: &mut State| {
-                                            s.edit_table_cell(i, c, &old)
-                                        })
-                                        .build(k)
-                                        .key(format!("cell-{i}-{c}")),
+                                    Button::new(format!(
+                                        "{}: {}",
+                                        crate::table_range::address(i, c),
+                                        if cell.is_empty() { "(empty)" } else { cell }
+                                    ))
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| s.edit_table_cell(i, c, &old))
+                                    .build(k)
+                                    .key(format!("cell-{i}-{c}")),
                                 );
                             }
                             let expected = r.clone();

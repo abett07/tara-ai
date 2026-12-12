@@ -196,3 +196,16 @@ mod table_summary;
 mod artifact_export_name;
 mod handoff_excerpt;
 mod specialist_match;
+
+mod skill_promotion_check;
+mod skill_selection;
+
+mod grid_cell_reference;
+mod grid_paste_preview;
+mod grid_range_summary;
+mod grid_selection;
+mod table_range;
+
+mod dashboard_store;
+mod dashboard_widget_meta;
+mod tracker_completion;

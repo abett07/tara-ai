@@ -1,0 +1,231 @@
+//! Agent-scoped local dashboard cards; a changed table needs explicit refresh.
+use crate::{
+    dashboard_widget_meta as meta,
+    table_store::{self, Table},
+};
+use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Table,
+    Metric,
+    Bar,
+    Tracker,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Size {
+    S,
+    M,
+    L,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub title: String,
+    pub kind: Kind,
+    pub size: Size,
+    pub column: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Widget {
+    pub id: i64,
+    pub bot: i64,
+    pub revision: i64,
+    pub source: i64,
+    pub source_revision: i64,
+    pub config: Config,
+}
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_dashboard_widgets(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL CHECK(revision>0),source_id INTEGER NOT NULL REFERENCES local_table_artifacts(id),
+    source_revision INTEGER NOT NULL CHECK(source_revision>0),config TEXT NOT NULL CHECK(length(config)<=2048));")
+}
+fn validate(w: &Widget) -> rusqlite::Result<()> {
+    if w.revision <= 0 || w.config.column >= 16 || w.config.title.trim() != w.config.title {
+        return Err(invalid());
+    }
+    meta::validate_widget(&meta::WidgetMetadata {
+        id: w.id,
+        title: &w.config.title,
+        kind: match w.config.kind {
+            Kind::Table => meta::WidgetKind::Table,
+            Kind::Metric => meta::WidgetKind::Metric,
+            Kind::Bar => meta::WidgetKind::Bar,
+            Kind::Tracker => meta::WidgetKind::Tracker,
+        },
+        size: match w.config.size {
+            Size::S => meta::WidgetSize::S,
+            Size::M => meta::WidgetSize::M,
+            Size::L => meta::WidgetSize::L,
+        },
+        source_id: Some(w.source),
+        source_revision: Some(w.source_revision),
+    })
+    .map_err(|_| invalid())
+}
+pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Widget>> {
+    let mut q=c.prepare("SELECT id,bot_id,revision,source_id,source_revision,config FROM local_dashboard_widgets WHERE bot_id=? ORDER BY id LIMIT 25")?;
+    let rows = q
+        .query_map([bot], |r| {
+            let raw: String = r.get(5)?;
+            if raw.len() > 2048 {
+                return Err(invalid());
+            }
+            let w = Widget {
+                id: r.get(0)?,
+                bot: r.get(1)?,
+                revision: r.get(2)?,
+                source: r.get(3)?,
+                source_revision: r.get(4)?,
+                config: serde_json::from_str(&raw).map_err(|_| invalid())?,
+            };
+            validate(&w)?;
+            Ok(w)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 24 {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+pub fn save(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: Option<&Widget>,
+    source: &Table,
+    config: &Config,
+) -> rusqlite::Result<()> {
+    if !crate::runs::owner_exists(tx, bot, chat)?
+        || source.bot != bot
+        || !table_store::list(tx, bot)?.contains(source)
+        || config.column >= source.data.columns.len()
+    {
+        return Err(invalid());
+    }
+    let w = Widget {
+        id: expected.map_or(1, |w| w.id),
+        bot,
+        revision: expected.map_or(1, |w| w.revision),
+        source: source.id,
+        source_revision: source.revision,
+        config: config.clone(),
+    };
+    validate(&w)?;
+    let raw = serde_json::to_string(config).map_err(|_| invalid())?;
+    if raw.len() > 2048 {
+        return Err(invalid());
+    }
+    let widgets = list(tx, bot)?;
+    if let Some(old) = expected {
+        if old.bot != bot || !widgets.contains(old) || old.source != source.id {
+            return Err(invalid());
+        }
+        let next = old.revision.checked_add(1).ok_or_else(invalid)?;
+        if tx.execute("UPDATE local_dashboard_widgets SET revision=?,source_revision=?,config=? WHERE id=? AND bot_id=? AND revision=?",params![next,source.revision,raw,old.id,bot,old.revision])?!=1{return Err(invalid());}
+    } else {
+        if widgets.len() >= 24 {
+            return Err(invalid());
+        }
+        tx.execute("INSERT INTO local_dashboard_widgets(bot_id,revision,source_id,source_revision,config) VALUES(?,1,?,?,?)",params![bot,source.id,source.revision,raw])?;
+    }
+    Ok(())
+}
+pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite::Result<()> {
+    if w.bot != bot || !crate::runs::owner_exists(tx, bot, chat)? || !list(tx, bot)?.contains(w) {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "DELETE FROM local_dashboard_widgets WHERE id=? AND bot_id=? AND revision=?",
+        params![w.id, bot, w.revision],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+pub fn source<'a>(w: &Widget, tables: &'a [Table]) -> Option<&'a Table> {
+    tables.iter().find(|t| {
+        t.bot == w.bot
+            && t.id == w.source
+            && t.revision == w.source_revision
+            && w.config.column < t.data.columns.len()
+    })
+}
+pub fn tracker(
+    t: &Table,
+    column: usize,
+) -> Result<crate::tracker_completion::TrackerSummary, String> {
+    use crate::tracker_completion::{TrackerEntry, TrackerState, summarize_tracker};
+    let entries =
+        t.data
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let state =
+                    match r
+                        .get(column)
+                        .map(|v| v.trim().to_ascii_lowercase())
+                        .as_deref()
+                    {
+                        Some("todo") => TrackerState::Todo,
+                        Some("in progress") => TrackerState::InProgress,
+                        Some("done") => TrackerState::Done,
+                        Some("blocked") => TrackerState::Blocked,
+                        _ => return Err(
+                            "Tracker requires Todo, In progress, Done or Blocked for every row."
+                                .to_owned(),
+                        ),
+                    };
+                Ok(TrackerEntry {
+                    id: (i + 1) as i64,
+                    state,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+    summarize_tracker(&entries).map_err(str::to_owned)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn widget_source_revision_and_owner_are_explicit() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO bots VALUES(0),(1); INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        let tx = c.transaction().unwrap();
+        table_store::migrate(&tx).unwrap();
+        migrate(&tx).unwrap();
+        let data =
+            table_store::parse(r#"{"columns":["Status"],"rows":[["Done"],["Todo"]]}"#).unwrap();
+        table_store::save(&tx, 0, 10, None, "Tracker", &data).unwrap();
+        let t = table_store::list(&tx, 0).unwrap().remove(0);
+        let config = Config {
+            title: "Project".into(),
+            kind: Kind::Tracker,
+            size: Size::M,
+            column: 0,
+        };
+        assert!(save(&tx, 1, 11, None, &t, &config).is_err());
+        save(&tx, 0, 10, None, &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        assert_eq!(tracker(&t, 0).unwrap().done_percent, Some(50));
+        assert!(source(&w, std::slice::from_ref(&t)).is_some());
+        table_store::save(&tx, 0, 10, Some(&t), "Updated", &data).unwrap();
+        let updated = table_store::list(&tx, 0).unwrap().remove(0);
+        assert!(source(&w, std::slice::from_ref(&updated)).is_none());
+        assert!(save(&tx, 0, 10, Some(&w), &t, &config).is_err());
+        save(&tx, 0, 10, Some(&w), &updated, &config).unwrap();
+        assert!(remove(&tx, 0, 10, &w).is_err());
+        let current = list(&tx, 0).unwrap().remove(0);
+        assert!(source(&current, &[updated]).is_some());
+        assert!(list(&tx, 1).unwrap().is_empty());
+        remove(&tx, 0, 10, &current).unwrap();
+        assert!(list(&tx, 0).unwrap().is_empty());
+        tx.commit().unwrap();
+    }
+}

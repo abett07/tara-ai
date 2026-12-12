@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=47 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=49 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -196,8 +196,10 @@ impl Store {
         crate::search::migrate(&tx)?;
         crate::job_saved::migrate(&tx)?;
         crate::table_store::migrate(&tx)?;
+        crate::dashboard_store::migrate(&tx)?;
         crate::coordinator::migrate(&tx)?;
         crate::team_registry::migrate(&tx)?;
+        crate::skill_selection::migrate(&tx)?;
         crate::team_batches::migrate(&tx)?;
         crate::team_ai::migrate(&tx)?;
         tx.commit()?;
@@ -415,6 +417,40 @@ impl Store {
         }
         self.intelligence_write(|tx| crate::team_batches::propose_ready(tx, bot, b))
     }
+    pub fn skill_selections(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<String, crate::skill_selection::Selection>>
+    {
+        crate::skill_selection::current(&self.0, bot)
+    }
+    pub fn skill_evidence(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<i64, crate::skill_selection::Evidence>> {
+        crate::skill_selection::evidence(&self.0, bot)
+    }
+    pub fn promoted_skills(&self, bot: i64) -> rusqlite::Result<Vec<i64>> {
+        crate::skill_selection::promoted(&self.0, bot)
+    }
+    pub fn change_skill_selection(
+        &mut self,
+        bot: i64,
+        p: &crate::team_registry::Procedure,
+        expected: Option<&crate::skill_selection::Selection>,
+        action: crate::skill_selection::Action,
+        review: Option<(
+            &crate::skill_selection::Evidence,
+            &crate::skill_selection::Policy,
+        )>,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::skill_selection::change(tx, bot, p, expected, action, review)
+        })
+    }
     pub fn skill_evaluations(
         &self,
         bot: i64,
@@ -531,6 +567,38 @@ impl Store {
     }
     pub fn source_records(&self, bot: i64) -> rusqlite::Result<Vec<crate::records::Record>> {
         crate::records::list(&self.0, bot)
+    }
+    pub fn dashboard_widgets(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<Vec<crate::dashboard_store::Widget>> {
+        crate::dashboard_store::list(&self.0, bot)
+    }
+    pub fn save_dashboard_widget(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        old: Option<&crate::dashboard_store::Widget>,
+        source: &crate::table_store::Table,
+        config: &crate::dashboard_store::Config,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::dashboard_store::save(tx, bot, chat, old, source, config)
+        })
+    }
+    pub fn remove_dashboard_widget(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        w: &crate::dashboard_store::Widget,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::dashboard_store::remove(tx, bot, chat, w))
     }
     pub fn tables(&self, bot: i64) -> rusqlite::Result<Vec<crate::table_store::Table>> {
         crate::table_store::list(&self.0, bot)

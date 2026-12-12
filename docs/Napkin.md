@@ -56,3 +56,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Separate bounded frame data from session status messages so slow rendering cannot discard takeover acknowledgements.
 - Treat agent-to-agent result sharing and AI synthesis as separate explicit data transfers; only selected shared text enters the synthesis prompt.
 - Label user-scored skill comparisons separately from controlled empirical evaluation.
+
+- A range paste preview must bind the entire table draft, not only destination indices; changed data requires review again.
+- Dashboard source revisions are explicit; suppress values from a changed source until reviewed refresh.
+- Skill preference and promotion eligibility are not execution authorization or scientific validation.

@@ -240,3 +240,7 @@ claimed. Root disk remains constrained; use secondary-drive evidence.
 ## Reviewed team planning
 
 Implemented editable AI-generated team dependency plans with candidate/graph validation, exact completed-run review, one-use source lineage and manual-mode batch creation. All-target offline check and 5 focused tests passed; 238 not selected. Codex browser auth draft produced in isolated worktree before timeout; syntax passes, tests not created. Lead integration command blocked by tool safety checks, no bypass or integration. Existing browser transport unchanged. See [[Reviewed Team Plans]].
+
+## Skill selection, range editing and local dashboards
+
+Both Batch 04 sets (20 modules) retained, seven helpers wired. Implemented exact-evidence preferred skill selection with owner-defined thresholds, revision restoration/deactivation and durable event history; A1 range summaries and snapshot-checked TSV paste; persistent table/metric/bar/tracker cards with S/M/L preview size, explicit source revision and reviewed refresh. 22/22 focused tests passed, 240 not selected; final two UI-only changes recompiled/formatted. Codex backend now handled directly by owner; its worktree unchanged. Full controlled benchmarks, native grid/layout, scheduled refresh, live/native/independent verification open. See [[Skill Selection and Local Dashboards]].

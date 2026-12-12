@@ -205,6 +205,15 @@ pub struct State {
     pub procedures: Vec<crate::team_registry::Procedure>,
     pub skill_evaluations: std::collections::HashMap<i64, String>,
     pub evaluation_edit: Option<crate::team_registry::Procedure>,
+    pub skill_selections: std::collections::HashMap<String, crate::skill_selection::Selection>,
+    pub skill_evidence: std::collections::HashMap<i64, crate::skill_selection::Evidence>,
+    pub promoted_skills: Vec<i64>,
+    pub promotion_edit: Option<(
+        crate::team_registry::Procedure,
+        Option<crate::skill_selection::Selection>,
+        crate::skill_selection::Evidence,
+    )>,
+    pub promotion_policy: TextEdit,
     pub evaluation_cases: TextEdit,
     pub shared_results: Vec<crate::team_registry::Shared>,
     pub skill_edit: Option<crate::runs::Run>,
@@ -222,6 +231,15 @@ pub struct State {
     pub selected_spaces: Vec<String>,
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
+    pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
+    pub dashboard_edit: Option<(
+        Option<crate::dashboard_store::Widget>,
+        crate::table_store::Table,
+    )>,
+    pub dashboard_title: TextEdit,
+    pub dashboard_kind: crate::dashboard_store::Kind,
+    pub dashboard_size: crate::dashboard_store::Size,
+    pub dashboard_column: usize,
     pub table_title: TextEdit,
     pub table_offset: usize,
     pub table_column: usize,
@@ -232,6 +250,10 @@ pub struct State {
     pub table_header: Option<(usize, String)>,
     pub table_header_text: TextEdit,
     pub table_csv: TextEdit,
+    pub range_first: TextEdit,
+    pub range_last: TextEdit,
+    pub range_paste: TextEdit,
+    pub range_preview: Option<crate::table_range::Paste>,
     pub table_data: TextEdit,
     pub table_edit: Option<(i64, Option<crate::table_store::Table>)>,
     pub table_notice: Option<String>,
@@ -354,6 +376,11 @@ impl Default for State {
             procedures: Vec::new(),
             skill_evaluations: Default::default(),
             evaluation_edit: None,
+            skill_selections: Default::default(),
+            skill_evidence: Default::default(),
+            promoted_skills: Vec::new(),
+            promotion_edit: None,
+            promotion_policy: TextEdit::default(),
             evaluation_cases: TextEdit::default(),
             shared_results: Vec::new(),
             skill_edit: None,
@@ -371,6 +398,12 @@ impl Default for State {
             selected_spaces: Vec::new(),
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
+            dashboard_widgets: Vec::new(),
+            dashboard_edit: None,
+            dashboard_title: TextEdit::default(),
+            dashboard_kind: crate::dashboard_store::Kind::Table,
+            dashboard_size: crate::dashboard_store::Size::M,
+            dashboard_column: 0,
             table_title: TextEdit::default(),
             table_offset: 0,
             table_column: 0,
@@ -381,6 +414,10 @@ impl Default for State {
             table_header: None,
             table_header_text: TextEdit::default(),
             table_csv: TextEdit::default(),
+            range_first: TextEdit::default(),
+            range_last: TextEdit::default(),
+            range_paste: TextEdit::default(),
+            range_preview: None,
             table_data: TextEdit::default(),
             table_edit: None,
             table_notice: None,
@@ -1349,14 +1386,111 @@ impl State {
     }
     pub fn refresh_tables(&mut self) {
         self.tables.clear();
+        self.dashboard_widgets.clear();
         if let Some(store) = &self.store {
+            if let Ok(v) = store.dashboard_widgets(self.active_bot_id()) {
+                self.dashboard_widgets = v;
+            }
             match store.tables(self.active_bot_id()) {
                 Ok(t) => self.tables = t,
                 Err(_) => self.table_notice = Some("Unable to read local tables.".into()),
             }
         }
     }
+    pub fn begin_dashboard_widget(
+        &mut self,
+        source: &crate::table_store::Table,
+        old: Option<&crate::dashboard_store::Widget>,
+    ) {
+        use crate::dashboard_store::{Kind, Size};
+        if !self.live_allowed()
+            || source.bot != self.active_bot_id()
+            || !self.tables.contains(source)
+            || old.is_some_and(|w| {
+                w.bot != source.bot || w.source != source.id || !self.dashboard_widgets.contains(w)
+            })
+        {
+            return;
+        }
+        self.dashboard_title.replace_text(&old.map_or_else(
+            || format!("Table #{} card", source.id),
+            |w| w.config.title.clone(),
+        ));
+        self.dashboard_kind = old.map_or(Kind::Table, |w| w.config.kind);
+        self.dashboard_size = old.map_or(Size::M, |w| w.config.size);
+        self.dashboard_column =
+            old.map_or(0, |w| w.config.column.min(source.data.columns.len() - 1));
+        self.dashboard_edit = Some((old.cloned(), source.clone()));
+        self.space_filter = 0;
+    }
+    pub fn save_dashboard_widget(&mut self) {
+        let Some((old, source)) = self.dashboard_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || source.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let config = crate::dashboard_store::Config {
+            title: self.dashboard_title.text.trim().to_owned(),
+            kind: self.dashboard_kind,
+            size: self.dashboard_size,
+            column: self.dashboard_column,
+        };
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .save_dashboard_widget(source.bot, chat, old.as_ref(), &source, &config)
+                .is_ok()
+            {
+                self.dashboard_edit = None;
+                "Local dashboard card saved against exact table revision."
+            } else {
+                "Card save rejected: stale source, invalid settings or capacity."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    pub fn remove_dashboard_widget(&mut self, w: &crate::dashboard_store::Widget) {
+        if !self.live_allowed()
+            || w.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .remove_dashboard_widget(w.bot, chat, w)
+                .is_ok()
+            {
+                "Dashboard card removed; source table unchanged."
+            } else {
+                "Card changed; reopen Spaces."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.dashboard_edit = None;
         self.table_offset = 0;
         self.table_column = 0;
         self.table_cell = None;
@@ -1364,6 +1498,10 @@ impl State {
         self.table_filter_text.replace_text("");
         self.table_filter_exact = false;
         self.table_csv.replace_text("");
+        self.range_first.replace_text("A1");
+        self.range_last.replace_text("A1");
+        self.range_paste.replace_text("");
+        self.range_preview = None;
         if !self.live_allowed() || table.is_some_and(|t| t.bot != self.active_bot_id()) {
             return;
         }
@@ -1403,6 +1541,38 @@ impl State {
             }
             Err(e) => self.table_notice = Some(e),
         }
+    }
+    pub fn preview_range_paste(&mut self) {
+        match self.table_draft().and_then(|t| {
+            crate::table_range::Paste::prepare(
+                &t,
+                &self.range_first.text,
+                &self.range_last.text,
+                &self.range_paste.text,
+            )
+        }) {
+            Ok(p) => {
+                self.range_preview = Some(p);
+                self.table_notice =
+                    Some("Review exact paste values and destination before applying.".into());
+            }
+            Err(e) => {
+                self.range_preview = None;
+                self.table_notice = Some(e);
+            }
+        }
+    }
+    pub fn apply_range_paste(&mut self) {
+        let Some(preview) = self.range_preview.clone() else {
+            return;
+        };
+        if self.table_cell.is_some() || self.table_header.is_some() {
+            self.table_notice = Some("Apply or discard individual edits first.".into());
+            return;
+        }
+        let result = self.table_draft().and_then(|t| preview.apply(&t));
+        self.range_preview = None;
+        self.replace_table_draft(result);
     }
     pub fn import_table_csv(&mut self) {
         if self.table_draft().is_err() {
@@ -1510,9 +1680,10 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn save_table(&mut self) {
-        if self.table_cell.is_some() || self.table_header.is_some() {
+        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        {
             self.table_notice =
-                Some("Apply or discard the pending cell or header edit first.".into());
+                Some("Apply or discard the pending cell, header or range paste edit first.".into());
             return;
         }
         let Some((bot, expected)) = self.table_edit.clone() else {
@@ -2213,6 +2384,9 @@ impl State {
         self.team_assists.clear();
         self.procedures.clear();
         self.skill_evaluations.clear();
+        self.skill_selections.clear();
+        self.skill_evidence.clear();
+        self.promoted_skills.clear();
         self.shared_results.clear();
         let bot = self.active_bot_id();
         if let Some(s) = &self.store {
@@ -2221,6 +2395,15 @@ impl State {
             }
             if let Ok(v) = s.team_batches(bot) {
                 self.team_batches = v;
+            }
+            if let Ok(v) = s.skill_selections(bot) {
+                self.skill_selections = v;
+            }
+            if let Ok(v) = s.skill_evidence(bot) {
+                self.skill_evidence = v;
+            }
+            if let Ok(v) = s.promoted_skills(bot) {
+                self.promoted_skills = v;
             }
             if let Ok(v) = s.skill_evaluations(bot) {
                 self.skill_evaluations = v;
@@ -2481,6 +2664,95 @@ impl State {
             }
             Err(e) => self.personal_error = Some(e),
         }
+    }
+    pub fn begin_skill_promotion(&mut self, p: &crate::team_registry::Procedure) {
+        if !self.live_allowed()
+            || p.bot != self.active_bot_id()
+            || !self.procedures.contains(p)
+            || p.kind != "skill"
+        {
+            return;
+        }
+        if let Some(e) = self.skill_evidence.get(&p.id) {
+            self.promotion_edit = Some((
+                p.clone(),
+                self.skill_selections.get(&p.name).cloned(),
+                e.clone(),
+            ));
+            self.promotion_policy.replace_text(
+                r#"{"minimum_complete_pairs":3,"minimum_mean_improvement":5,"maximum_losses":1}"#,
+            );
+        }
+    }
+    pub fn save_skill_promotion(&mut self) {
+        let Some((p, expected, e)) = self.promotion_edit.clone() else {
+            return;
+        };
+        let Ok(policy) =
+            serde_json::from_str::<crate::skill_selection::Policy>(&self.promotion_policy.text)
+        else {
+            return;
+        };
+        if !self.live_allowed() || p.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .change_skill_selection(
+                p.bot,
+                &p,
+                expected.as_ref(),
+                crate::skill_selection::Action::Promote,
+                Some((&e, &policy)),
+            )
+            .is_ok()
+        {
+            self.promotion_edit = None;
+            self.personal_error = Some(
+                "Preferred skill revision selected. Reuse still requires explicit action.".into(),
+            );
+        } else {
+            self.personal_error = Some(
+                "Promotion rejected: evidence, selection or policy changed or does not qualify."
+                    .into(),
+            );
+        }
+        self.refresh_registry();
+    }
+    pub fn change_preferred_skill(
+        &mut self,
+        p: &crate::team_registry::Procedure,
+        expected: Option<&crate::skill_selection::Selection>,
+        action: crate::skill_selection::Action,
+    ) {
+        if !self.live_allowed() || p.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.personal_error = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .change_skill_selection(p.bot, p, expected, action, None)
+                .is_ok()
+            {
+                "Preferred revision updated; history retained."
+            } else {
+                "Selection changed or revision was not previously promoted."
+            }
+            .into(),
+        );
+        self.refresh_registry();
     }
     pub fn begin_skill_evaluation(&mut self, p: &crate::team_registry::Procedure) {
         if !self.live_allowed()
@@ -2874,6 +3146,10 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.dashboard_edit = None;
+        self.dashboard_widgets.clear();
+        self.range_preview = None;
+        self.promotion_edit = None;
         self.discard_team_plan();
         self.share_edit = None;
         self.evaluation_edit = None;
