@@ -145,6 +145,19 @@ impl Preview {
         Ok(self.result.clone())
     }
 }
+/// Re-evaluate only already reviewed definitions, with no implicit write.
+pub fn recalculate(table: &ArtifactTable, raw: &str) -> Result<(ArtifactTable, usize), String> {
+    let preview = Preview::prepare(table, raw)?;
+    let next = preview.apply(table, raw)?;
+    let changes = table
+        .rows
+        .iter()
+        .zip(&next.rows)
+        .flat_map(|(a, b)| a.iter().zip(b))
+        .filter(|(a, b)| a != b)
+        .count();
+    Ok((next, changes))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +167,22 @@ mod tests {
             vec![vec!["2".into(), "".into(), "".into()]],
         )
         .unwrap()
+    }
+    #[test]
+    fn automatic_recalculation_is_atomic_and_counts_changed_results() {
+        let original = table();
+        let raw = r#"[{"cell":"B1","expression":"A1*3"},{"cell":"C1","expression":"B1+A1"}]"#;
+        let (mut next, n) = recalculate(&original, raw).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(next.rows[0], ["2", "6", "8"]);
+        next.rows[0][0] = "4".into();
+        let (changed, n) = recalculate(&next, raw).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(changed.rows[0], ["4", "12", "16"]);
+        next.rows[0][0] = "bad".into();
+        assert!(recalculate(&next, raw).is_err());
+        assert_eq!(next.rows[0][1], "6");
+        assert_eq!(recalculate(&changed, raw).unwrap().1, 0);
     }
     #[test]
     fn dependency_order_and_explicit_review() {

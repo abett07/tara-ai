@@ -353,3 +353,5 @@ SR-074–076, SR-079–082, SR-086, SR-133–135, SR-141, SR-144 and SR-239 gain
 SR-136–137 and SR-151 gain partial evidence for bounded local arithmetic formula batches, dependency validation and reviewed static-value application. Persistent formula definitions, automated recalculation and workbook support remain open. See [[Reviewed Formula Batches]].
 
 SR-061–064, SR-078–079, SR-133–137, SR-140–141, SR-143–144, SR-074 and SR-151 gain partial evidence for fixed-offset calendar dates, persistent local briefings, structured document and slide editing, actual PDF/ODP exports, persistent reviewed formulas, 2D rectangle layout and reviewed public GitHub retrieval. No full closure; see [[Structured Artifacts and Calendar Workflows]].
+
+SR-133–137, SR-140–141, SR-143–144 and SR-151 gain partial evidence for native structural document editing, actual DOCX/XLSX/slides-only PPTX, saved-table DOCX report, opt-in reviewed formula recalculation and durable local dashboard refresh. No full closure; Unicode PDF, rich formatting, full grid rendering, named-zone recurrence and external integrations remain open. See [[Office Exports and Scheduled Dashboard Refresh]].

@@ -40,6 +40,7 @@ pub struct Widget {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     crate::dashboard_history::migrate(tx)?;
+    crate::dashboard_refresh::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS local_dashboard_widgets(
     id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,
     revision INTEGER NOT NULL CHECK(revision>0),source_id INTEGER NOT NULL REFERENCES local_table_artifacts(id),
@@ -132,6 +133,10 @@ pub fn save(
         }
         let next = old.revision.checked_add(1).ok_or_else(invalid)?;
         if tx.execute("UPDATE local_dashboard_widgets SET revision=?,source_revision=?,config=? WHERE id=? AND bot_id=? AND revision=?",params![next,source.revision,raw,old.id,bot,old.revision])?!=1{return Err(invalid());}
+        tx.execute(
+            "UPDATE local_dashboard_refresh SET active=0 WHERE widget_id=? AND bot_id=?",
+            params![old.id, bot],
+        )?;
         crate::dashboard_history::event(
             tx,
             bot,
@@ -195,6 +200,10 @@ pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite
         return Err(invalid());
     }
     let ids = list(tx, bot)?.iter().map(|w| w.id).collect::<Vec<_>>();
+    tx.execute(
+        "DELETE FROM local_dashboard_refresh WHERE widget_id=? AND bot_id=?",
+        params![w.id, bot],
+    )?;
     if tx.execute(
         "DELETE FROM local_dashboard_widgets WHERE id=? AND bot_id=? AND revision=?",
         params![w.id, bot, w.revision],

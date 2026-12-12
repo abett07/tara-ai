@@ -29,7 +29,7 @@ fn u32le(v: &mut Vec<u8>, n: u32) {
     v.extend(n.to_le_bytes());
 }
 // Only fixed internal names, stored entries, no ZIP64, no compression or external files.
-fn zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+pub(crate) fn zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in entries {

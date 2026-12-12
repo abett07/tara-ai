@@ -11,6 +11,15 @@ pub enum Content {
     Document(blocks::Document),
     Presentation(slides::SlideDeck),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureEdit {
+    AddBlock(blocks::BlockKind),
+    RemoveBlock(i64),
+    MoveBlock(i64, bool),
+    ChangeBlockKind(i64, blocks::BlockKind),
+    AddSlide,
+    RemoveSlide(i64),
+}
 impl Content {
     pub fn title(&self) -> &str {
         match self {
@@ -58,6 +67,88 @@ impl Content {
                 }],
             })
         }
+    }
+    pub fn edit_structure(&self, edit: StructureEdit) -> Result<Self, String> {
+        self.validate()?;
+        let mut next = self.clone();
+        match (&mut next, edit) {
+            (Self::Document(d), StructureEdit::AddBlock(kind)) => {
+                let id = d
+                    .blocks
+                    .iter()
+                    .map(|b| b.id)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or("Block ID exhausted.")?;
+                d.blocks.push(blocks::DocumentBlock {
+                    id,
+                    kind,
+                    text: match kind {
+                        blocks::BlockKind::Heading => "New heading",
+                        blocks::BlockKind::Paragraph => "New paragraph",
+                        blocks::BlockKind::Bullet => "New bullet",
+                    }
+                    .into(),
+                });
+            }
+            (Self::Document(d), StructureEdit::RemoveBlock(id)) => {
+                let i = d
+                    .blocks
+                    .iter()
+                    .position(|b| b.id == id)
+                    .ok_or("Block missing.")?;
+                d.blocks.remove(i);
+            }
+            (Self::Document(d), StructureEdit::MoveBlock(id, earlier)) => {
+                let i = d
+                    .blocks
+                    .iter()
+                    .position(|b| b.id == id)
+                    .ok_or("Block missing.")?;
+                let j = if earlier {
+                    i.checked_sub(1)
+                } else {
+                    i.checked_add(1).filter(|j| *j < d.blocks.len())
+                }
+                .ok_or("Block already at edge.")?;
+                d.blocks.swap(i, j);
+            }
+            (Self::Document(d), StructureEdit::ChangeBlockKind(id, kind)) => {
+                d.blocks
+                    .iter_mut()
+                    .find(|b| b.id == id)
+                    .ok_or("Block missing.")?
+                    .kind = kind;
+            }
+            (Self::Presentation(d), StructureEdit::AddSlide) => {
+                let id = d
+                    .slides
+                    .iter()
+                    .map(|s| s.id)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or("Slide ID exhausted.")?;
+                d.slides.push(slides::Slide {
+                    id,
+                    title: "New slide".into(),
+                    bullets: vec![],
+                    speaker_notes: None,
+                });
+            }
+            (Self::Presentation(d), StructureEdit::RemoveSlide(id)) => {
+                let i = d
+                    .slides
+                    .iter()
+                    .position(|s| s.id == id)
+                    .ok_or("Slide missing.")?;
+                d.slides.remove(i);
+            }
+            _ => return Err("Wrong artifact type.".into()),
+        }
+        next.validate()?;
+        Ok(next)
     }
     pub fn move_slide(
         &self,
@@ -171,6 +262,32 @@ pub fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_structure_edits_validate_and_preserve_unrelated_content() {
+        let d = Content::starter(false);
+        let next = d
+            .edit_structure(StructureEdit::AddBlock(blocks::BlockKind::Paragraph))
+            .unwrap();
+        let moved = next
+            .edit_structure(StructureEdit::MoveBlock(2, true))
+            .unwrap();
+        let Content::Document(doc) = &moved else {
+            panic!()
+        };
+        assert_eq!(doc.blocks[0].id, 2);
+        assert_eq!(doc.blocks[1].id, 1);
+        assert_eq!(
+            moved.edit_structure(StructureEdit::RemoveBlock(2)).unwrap(),
+            d
+        );
+        let deck = Content::starter(true);
+        assert!(deck.edit_structure(StructureEdit::RemoveSlide(1)).is_err());
+        let added = deck.edit_structure(StructureEdit::AddSlide).unwrap();
+        assert_eq!(
+            added.edit_structure(StructureEdit::RemoveSlide(2)).unwrap(),
+            deck
+        );
+    }
     #[test]
     fn structured_revision_and_scope() {
         let mut c = Connection::open_in_memory().unwrap();

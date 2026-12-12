@@ -226,6 +226,7 @@ pub struct State {
     pub formula_input: TextEdit,
     pub formula_preview: Option<crate::table_formula::Preview>,
     pub formula_applied: Option<String>,
+    pub formula_auto: bool,
     pub plans: Vec<crate::plans::Plan>,
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
@@ -284,6 +285,13 @@ pub struct State {
     pub document_remove: Option<crate::document_store::Document>,
     pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
     pub dashboard_events: Vec<crate::dashboard_history::Event>,
+    pub dashboard_refresh_policies: Vec<crate::dashboard_refresh::Policy>,
+    pub dashboard_refresh_review: Option<(
+        crate::dashboard_store::Widget,
+        Option<crate::dashboard_refresh::Policy>,
+    )>,
+    pub dashboard_refresh_interval: TextEdit,
+    dashboard_refresh_poll_at: Option<Instant>,
     pub dashboard_layout: Option<crate::dashboard_layout_store::Layout>,
     pub dashboard_rect_edit: Option<(
         crate::dashboard_layout_store::Layout,
@@ -466,6 +474,7 @@ impl Default for State {
             formula_input: TextEdit::default(),
             formula_preview: None,
             formula_applied: None,
+            formula_auto: false,
             plans: Vec::new(),
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
@@ -516,6 +525,10 @@ impl Default for State {
             document_remove: None,
             dashboard_widgets: Vec::new(),
             dashboard_events: Vec::new(),
+            dashboard_refresh_policies: Vec::new(),
+            dashboard_refresh_review: None,
+            dashboard_refresh_interval: TextEdit::default(),
+            dashboard_refresh_poll_at: None,
             dashboard_layout: None,
             dashboard_rect_edit: None,
             dashboard_rect_input: TextEdit::default(),
@@ -929,6 +942,7 @@ impl State {
             | self.poll_schedules()
             | self.poll_deadlines()
             | self.poll_briefings()
+            | self.poll_dashboard_refresh()
             | self.poll_runs()
     }
 
@@ -1528,6 +1542,7 @@ impl State {
         self.structured_artifacts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
+        self.dashboard_refresh_policies.clear();
         self.dashboard_layout = None;
         if let Some(store) = &self.store {
             if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
@@ -1539,6 +1554,9 @@ impl State {
                 self.documents = v;
             } else {
                 self.table_notice = Some("Unable to load documents.".into());
+            }
+            if let Ok(v) = store.dashboard_refresh_policies(self.active_bot_id()) {
+                self.dashboard_refresh_policies = v;
             }
             if let Ok(v) = store.dashboard_events(self.active_bot_id()) {
                 self.dashboard_events = v;
@@ -1614,6 +1632,37 @@ impl State {
             .into(),
         );
         self.refresh_tables();
+    }
+    pub fn edit_structured_sequence(
+        &mut self,
+        expected: &crate::structured_store::Content,
+        edit: crate::structured_store::StructureEdit,
+    ) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self
+                .structured_edit
+                .as_ref()
+                .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+            || self.block_edit.is_some()
+            || self.slide_edit.is_some()
+        {
+            return;
+        }
+        let result =
+            crate::structured_store::Content::parse(&self.structured_input.text).and_then(|c| {
+                if &c != expected {
+                    return Err("Draft changed; review current content.".into());
+                }
+                c.edit_structure(edit)
+            });
+        match result {
+            Ok(c) => {
+                self.structured_input.replace_text(&c.encode());
+                self.table_notice = Some("Draft structure updated. Save explicitly.".into());
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
     }
     pub fn begin_block_edit(&mut self, b: &crate::document_block_model::DocumentBlock) {
         if self
@@ -1752,6 +1801,8 @@ impl State {
             return;
         }
         let bytes = match (format, &r.content) {
+            ("docx", Content::Document(d)) => crate::office_export::docx(d),
+            ("pptx", Content::Presentation(d)) => crate::office_export::pptx(d),
             ("pdf", c) => crate::artifact_pdf::render(c),
             ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
             ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
@@ -1949,6 +2000,125 @@ impl State {
         );
         self.refresh_tables();
     }
+    pub fn review_dashboard_refresh(&mut self, w: &crate::dashboard_store::Widget) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || w.bot != self.active_bot_id()
+            || !self.dashboard_widgets.contains(w)
+            || crate::dashboard_store::source(w, &self.tables).is_none()
+        {
+            return;
+        }
+        let old = self
+            .dashboard_refresh_policies
+            .iter()
+            .find(|p| p.widget == w.id)
+            .cloned();
+        self.dashboard_refresh_interval
+            .replace_text(&old.as_ref().map_or(300, |p| p.interval).to_string());
+        self.dashboard_refresh_review = Some((w.clone(), old));
+    }
+    pub fn save_dashboard_refresh(&mut self) {
+        let Some((w, old)) = self.dashboard_refresh_review.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || w.bot != self.active_bot_id()
+        {
+            return;
+        }
+        let Ok(interval) = self.dashboard_refresh_interval.text.trim().parse::<i64>() else {
+            self.table_notice = Some("Enter 60–86400 seconds.".into());
+            return;
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .configure_dashboard_refresh(
+                    w.bot,
+                    chat,
+                    &w,
+                    old.as_ref(),
+                    interval,
+                    crate::runs::unix_now() as i64,
+                )
+                .is_ok()
+            {
+                self.dashboard_refresh_review = None;
+                "Local scheduled refresh enabled."
+            } else {
+                "Refresh policy rejected; reopen current card/source."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    pub fn stop_dashboard_refresh(&mut self, p: &crate::dashboard_refresh::Policy) {
+        if !self.live_allowed()
+            || p.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .stop_dashboard_refresh(p.bot, p)
+                .is_ok()
+            {
+                "Scheduled refresh disabled."
+            } else {
+                "Refresh policy changed."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    fn poll_dashboard_refresh(&mut self) -> bool {
+        if !self.live_allowed()
+            || self.dirty
+            || self.storage_blocked
+            || self
+                .dashboard_refresh_poll_at
+                .is_some_and(|t| Instant::now() < t)
+        {
+            return false;
+        }
+        self.dashboard_refresh_poll_at = Some(Instant::now() + Duration::from_secs(60));
+        let bot = self.active_bot_id();
+        match self
+            .store
+            .as_mut()
+            .unwrap()
+            .tick_dashboard_refresh(bot, crate::runs::unix_now() as i64)
+        {
+            Ok(true) => {
+                if self.section == Some(Section::Spaces) {
+                    self.refresh_tables();
+                }
+                true
+            }
+            Ok(false) => false,
+            Err(_) => {
+                self.table_notice = Some("Scheduled local refresh could not be processed.".into());
+                true
+            }
+        }
+    }
     pub fn begin_dashboard_rect(&mut self, r: crate::dashboard_grid_layout::WidgetRect) {
         let Some(layout) = self
             .dashboard_layout
@@ -2142,6 +2312,7 @@ impl State {
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
         self.formula_preview = None;
+        self.formula_auto = false;
         self.formula_applied = table.and_then(|t| t.formulas.clone());
         self.formula_input
             .replace_text(self.formula_applied.as_deref().unwrap_or("[]"));
@@ -2190,20 +2361,63 @@ impl State {
         }
         crate::table_store::parse(&self.table_data.text)
     }
+    fn write_table_draft(&mut self, t: &crate::artifact_table::ArtifactTable) {
+        self.table_data.replace_text(&crate::table_store::encode(t));
+        self.table_cell = None;
+        self.table_header = None;
+        self.table_offset = 0;
+        self.table_notice = Some("Local draft changed. Save table to persist.".into());
+    }
     fn replace_table_draft(&mut self, t: Result<crate::artifact_table::ArtifactTable, String>) {
-        match t.and_then(|t| {
+        let result=t.and_then(|t|{
             t.validate()?;
-            Ok(t)
-        }) {
-            Ok(t) => {
-                self.table_data
-                    .replace_text(&crate::table_store::encode(&t));
-                self.table_cell = None;
-                self.table_header = None;
-                self.table_offset = 0;
-                self.table_notice = Some("Local draft changed. Save table to persist.".into());
+            if self.formula_auto{
+                let raw=self.formula_applied.as_deref().ok_or("No reviewed definitions.")?;
+                if self.formula_input.text!=raw||self.formula_preview.is_some(){return Err("Formula definitions changed or preview pending; review before automatic recalculation.".into());}
+                crate::table_formula::recalculate(&t,raw)
+            }else{Ok((t,0))}
+        });
+        match result {
+            Ok((t, n)) => {
+                self.write_table_draft(&t);
+                if self.formula_auto {
+                    self.calc_notice = Some(format!(
+                        "Automatically recalculated {n} changed formula cells in draft."
+                    ));
+                }
             }
             Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn toggle_formula_auto(&mut self) {
+        if self.formula_auto {
+            self.formula_auto = false;
+            return;
+        }
+        let result = self.table_draft().and_then(|t| {
+            let raw = self
+                .formula_applied
+                .as_deref()
+                .ok_or("Review and apply formulas first.")?;
+            if self.formula_input.text != raw
+                || self.formula_preview.is_some()
+                || self.table_cell.is_some()
+                || self.table_header.is_some()
+                || self.range_preview.is_some()
+            {
+                return Err("Finish pending edits before enabling recalculation.".into());
+            }
+            crate::table_formula::recalculate(&t, raw)
+        });
+        match result {
+            Ok((t, n)) => {
+                self.formula_auto = true;
+                self.write_table_draft(&t);
+                self.calc_notice = Some(format!(
+                    "Automatic recalculation enabled for this draft; {n} results updated."
+                ));
+            }
+            Err(e) => self.calc_notice = Some(e),
         }
     }
     pub fn preview_formula_batch(&mut self) {
@@ -2241,7 +2455,7 @@ impl State {
         {
             Ok(t) => {
                 self.formula_preview = None;
-                self.replace_table_draft(Ok(t));
+                self.write_table_draft(&t);
                 self.formula_applied = Some(self.formula_input.text.clone());
                 self.calc_notice = Some(
                     "Reviewed definitions and values applied to draft. Save to persist.".into(),
@@ -2257,6 +2471,7 @@ impl State {
         if self.table_draft().is_err() {
             return;
         }
+        self.formula_auto = false;
         self.formula_applied = None;
         self.formula_preview = None;
         self.formula_input.replace_text("[]");
@@ -2345,6 +2560,10 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn import_table_csv(&mut self) {
+        if self.formula_auto {
+            self.table_notice=Some("Disable automatic recalculation and review fixed cell addresses before structural changes.".into());
+            return;
+        }
         if self.table_draft().is_err() {
             return;
         }
@@ -2419,6 +2638,10 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn remove_table_row(&mut self, r: usize, expected: &[String]) {
+        if self.formula_auto {
+            self.table_notice=Some("Disable automatic recalculation and review fixed cell addresses before structural changes.".into());
+            return;
+        }
         let result = self.table_draft().and_then(|mut t| {
             t.rows = crate::table_row_edit::remove_row(&t.rows, t.columns.len(), r, expected)
                 .map_err(str::to_owned)?;
@@ -2427,6 +2650,10 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn sort_table(&mut self, numeric: bool, descending: bool) {
+        if self.formula_auto {
+            self.table_notice=Some("Disable automatic recalculation and review fixed cell addresses before structural changes.".into());
+            return;
+        }
         use crate::table_sort::{Direction, SortMode};
         let result = self.table_draft().and_then(|mut t| {
             let indices = crate::table_sort::sorted_row_indices(
@@ -2467,7 +2694,7 @@ impl State {
         if bot != self.active_bot_id() || !self.live_allowed() {
             return;
         }
-        let data = match crate::table_store::parse(&self.table_data.text) {
+        let mut data = match crate::table_store::parse(&self.table_data.text) {
             Ok(d) => d,
             Err(e) => {
                 self.table_notice = Some(e);
@@ -2479,12 +2706,17 @@ impl State {
             return;
         }
         if let Some(raw) = &self.formula_applied {
-            if !crate::table_formula::Preview::prepare(&data, raw)
-                .and_then(|p| p.apply(&data, raw))
-                .is_ok_and(|t| t == data)
-            {
-                self.table_notice=Some("Formula outputs are stale or invalid. Review and apply recalculation before saving.".into());
-                return;
+            match crate::table_formula::recalculate(&data, raw) {
+                Ok((next, 0)) => data = next,
+                Ok((next, n)) if self.formula_auto => {
+                    data = next;
+                    self.calc_notice = Some(format!("Recalculated {n} results for explicit save."));
+                }
+                _ => {
+                    self.table_notice =
+                        Some("Formula outputs stale or invalid; recalculate before save.".into());
+                    return;
+                }
             }
         }
         self.checkpoint();
@@ -2510,6 +2742,37 @@ impl State {
             self.table_notice =
                 Some("Table changed, is invalid or exceeds the workspace limit.".into());
         }
+    }
+    pub fn export_office_table(
+        &mut self,
+        snapshot: &crate::table_store::Table,
+        format: &str,
+        path: &std::path::Path,
+    ) {
+        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
+            return;
+        }
+        if !self
+            .store
+            .as_ref()
+            .unwrap()
+            .tables(snapshot.bot)
+            .is_ok_and(|v| v.contains(snapshot))
+        {
+            self.table_notice = Some("Table changed; reopen before export.".into());
+            return;
+        }
+        let bytes = match format {
+            "xlsx" => crate::office_export::xlsx(snapshot),
+            "docx" => crate::office_export::table_report(snapshot),
+            _ => Err("Unsupported export.".into()),
+        };
+        self.table_notice = Some(
+            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
+                Ok(()) => format!("New {format} file exported."),
+                Err(e) => e,
+            },
+        );
     }
     pub fn export_table(&mut self, snapshot: &crate::table_store::Table, path: &std::path::Path) {
         if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
@@ -4372,6 +4635,9 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_policies.clear();
+        self.dashboard_refresh_poll_at = None;
         self.calendar_preview = None;
         self.calendar_dates.replace_text("");
         self.calendar_task.replace_text("");
@@ -4390,6 +4656,7 @@ impl State {
         self.block_text.replace_text("");
         self.formula_preview = None;
         self.formula_applied = None;
+        self.formula_auto = false;
         self.formula_input.replace_text("");
         self.connector_policy = None;
         self.connector_policy_review = None;

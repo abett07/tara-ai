@@ -5,7 +5,10 @@ const MAX_NAME_BYTES: usize = 120;
 /// Allowlisted lower-case extensions are passed without a leading dot.
 /// Rejects dot traversal components before replacing unsafe filename characters.
 pub fn suggest_export_name(title: &str, extension: &str) -> Result<String, &'static str> {
-    if !matches!(extension, "csv" | "txt" | "json" | "md" | "pdf" | "odp") {
+    if !matches!(
+        extension,
+        "csv" | "txt" | "json" | "md" | "pdf" | "odp" | "docx" | "xlsx" | "pptx"
+    ) {
         return Err("unsupported extension");
     }
     if title.len() > 1024 {
@@ -99,6 +102,7 @@ mod tests {
             assert!(suggest_export_name(title, "csv").is_err(), "{title:?}");
         }
         assert!(suggest_export_name("Plan", "../txt").is_err());
-        assert!(suggest_export_name("Plan", "xlsx").is_err());
+        assert_eq!(suggest_export_name("Plan", "xlsx"), Ok("Plan.xlsx".into()));
+        assert!(suggest_export_name("Plan", "exe").is_err());
     }
 }

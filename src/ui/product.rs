@@ -1638,7 +1638,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         }
         if state.space_filter == 1 {
             use crate::structured_store::Content;
-            body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, PDF export (Latin-1 standard fonts) and editable ODP presentations. Speaker notes are included in ODP, not PDF.",k));
+            body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, DOCX, basic Latin-1 PDF, editable ODP and slides-only PPTX. Speaker notes are included in ODP, not PDF/PPTX.",k));
             for deck in [false, true] {
                 body = body.child(
                     Button::new(if deck {
@@ -1669,7 +1669,22 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 let content = Content::parse(&state.structured_input.text);
                 match &content {
                     Ok(Content::Document(d)) => {
-                        for b in &d.blocks {
+                        use crate::document_block_model::BlockKind as K;
+                        use crate::structured_store::StructureEdit as E;
+                        let snapshot = std::sync::Arc::new(Content::Document(d.clone()));
+                        for kind in [K::Heading, K::Paragraph, K::Bullet] {
+                            let snap = snapshot.clone();
+                            body = body.child(
+                                Button::new(format!("Add {kind:?}"))
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.edit_structured_sequence(&snap, E::AddBlock(kind))
+                                    })
+                                    .build(k)
+                                    .key(format!("block-add-{kind:?}")),
+                            );
+                        }
+                        for (index, b) in d.blocks.iter().enumerate() {
                             let snap = b.clone();
                             body = body
                                 .child(p(&format!("{:?} #{} · {}", b.kind, b.id, b.text), k))
@@ -1680,9 +1695,71 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                         .build(k)
                                         .key(format!("structured-block-{}", b.id)),
                                 );
+                            let id = b.id;
+                            for (earlier, label) in
+                                [(true, "Move block earlier"), (false, "Move block later")]
+                            {
+                                let snap = snapshot.clone();
+                                body = body.child(
+                                    Button::new(label)
+                                        .variant(ButtonVariant::Outline)
+                                        .disabled(if earlier {
+                                            index == 0
+                                        } else {
+                                            index + 1 == d.blocks.len()
+                                        })
+                                        .on_press(move |s: &mut State| {
+                                            s.edit_structured_sequence(
+                                                &snap,
+                                                E::MoveBlock(id, earlier),
+                                            )
+                                        })
+                                        .build(k)
+                                        .key(format!("block-move-{id}-{earlier}")),
+                                );
+                            }
+                            for kind in [K::Heading, K::Paragraph, K::Bullet] {
+                                if kind != b.kind {
+                                    let snap = snapshot.clone();
+                                    body = body.child(
+                                        Button::new(format!("Change to {kind:?}"))
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_press(move |s: &mut State| {
+                                                s.edit_structured_sequence(
+                                                    &snap,
+                                                    E::ChangeBlockKind(id, kind),
+                                                )
+                                            })
+                                            .build(k)
+                                            .key(format!("block-kind-{id}-{kind:?}")),
+                                    );
+                                }
+                            }
+                            let snap = snapshot.clone();
+                            body = body.child(
+                                Button::new("Remove block from draft")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| {
+                                        s.edit_structured_sequence(&snap, E::RemoveBlock(id))
+                                    })
+                                    .build(k)
+                                    .key(format!("block-delete-{id}")),
+                            );
                         }
                     }
                     Ok(Content::Presentation(d)) => {
+                        use crate::structured_store::StructureEdit as E;
+                        let snapshot = std::sync::Arc::new(Content::Presentation(d.clone()));
+                        let snap = snapshot.clone();
+                        body = body.child(
+                            Button::new("Add slide")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.edit_structured_sequence(&snap, E::AddSlide)
+                                })
+                                .build(k)
+                                .key("slide-add"),
+                        );
                         for (i, slide) in d.slides.iter().enumerate() {
                             body =
                                 body.child(sub(&format!("Slide {} · {}", i + 1, slide.title), k));
@@ -1693,6 +1770,18 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                     .on_press(move |s: &mut State| s.begin_slide_edit(i, &edit))
                                     .build(k)
                                     .key(format!("slide-edit-{}", slide.id)),
+                            );
+                            let snap = snapshot.clone();
+                            let id = slide.id;
+                            body = body.child(
+                                Button::new("Remove slide from draft")
+                                    .variant(ButtonVariant::Ghost)
+                                    .disabled(d.slides.len() == 1)
+                                    .on_press(move |s: &mut State| {
+                                        s.edit_structured_sequence(&snap, E::RemoveSlide(id))
+                                    })
+                                    .build(k)
+                                    .key(format!("slide-delete-{id}")),
                             );
                             for b in &slide.bullets {
                                 body = body.child(p(b, k));
@@ -1834,36 +1923,44 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("structured-open-{}", r.id)),
                     );
-                for format in if deck { ["pdf", "odp"] } else { ["pdf", "txt"] } {
+                for &format in if deck {
+                    &["pdf", "odp", "pptx"][..]
+                } else {
+                    &["pdf", "txt", "docx"][..]
+                } {
                     let snap = r.clone();
                     body = body.child(
-                        Button::new(format!("Export {}", format.to_uppercase()))
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                                let snap = snap.clone();
-                                tx.save_file(
-                                    rune::file_dialog::FileDialogOptions {
-                                        title: format!("Export new {format} file"),
-                                        file_name: Some(
-                                            crate::artifact_export_name::suggest_export_name(
-                                                snap.content.title(),
-                                                format,
-                                            )
-                                            .unwrap_or_else(|_| format!("artifact.{format}")),
-                                        ),
-                                        ..Default::default()
-                                    },
-                                    move |s: &mut State, result, _| match result {
-                                        Ok(Some(path)) => s.export_structured(&snap, format, &path),
-                                        Ok(None) => {}
-                                        Err(_) => {
-                                            s.table_notice = Some("Save dialog unavailable.".into())
-                                        }
-                                    },
-                                );
-                            })
-                            .build(k)
-                            .key(format!("structured-export-{}-{format}", r.id)),
+                        Button::new(if format == "pptx" {
+                            "Export PPTX (slides only)".to_owned()
+                        } else {
+                            format!("Export {}", format.to_uppercase())
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                            let snap = snap.clone();
+                            tx.save_file(
+                                rune::file_dialog::FileDialogOptions {
+                                    title: format!("Export new {format} file"),
+                                    file_name: Some(
+                                        crate::artifact_export_name::suggest_export_name(
+                                            snap.content.title(),
+                                            format,
+                                        )
+                                        .unwrap_or_else(|_| format!("artifact.{}", format)),
+                                    ),
+                                    ..Default::default()
+                                },
+                                move |s: &mut State, result, _| match result {
+                                    Ok(Some(path)) => s.export_structured(&snap, format, &path),
+                                    Ok(None) => {}
+                                    Err(_) => {
+                                        s.table_notice = Some("Save dialog unavailable.".into())
+                                    }
+                                },
+                            );
+                        })
+                        .build(k)
+                        .key(format!("structured-export-{}-{format}", r.id)),
                     );
                 }
             }
@@ -2135,8 +2232,8 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .as_ref()
                 .filter(|l| l.bot == state.active_bot_id())
             {
-                body=body.child(sub("Two-dimensional layout",k)).child(p("12 columns × 60 rows. Select a card rectangle to move/resize. The diagram shows positions; detailed data cards remain below.",k));
-                let unit = if handheld { 12.0 } else { 24.0 };
+                body=body.child(sub("Two-dimensional layout",k)).child(p("12 columns × 60 rows. Select a card rectangle to move/resize. Compact live values use saved rectangles; full card details and controls remain below.",k));
+                let unit = if handheld { 22.0 } else { 40.0 };
                 let rows = layout
                     .rects
                     .iter()
@@ -2150,8 +2247,50 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .radius(6.);
                 for rect in &layout.rects {
                     let snap = *rect;
+                    let Some(w) = state.dashboard_widgets.iter().find(|w| w.id == rect.id) else {
+                        continue;
+                    };
+                    let title = if rect.width >= 3 {
+                        w.config
+                            .title
+                            .chars()
+                            .take(rect.width * 4)
+                            .collect::<String>()
+                    } else {
+                        format!("#{}", rect.id)
+                    };
+                    let summary = if let Some(t) = crate::dashboard_store::source(w, &state.tables)
+                    {
+                        let c = w.config.column;
+                        match w.config.kind {
+                            Kind::Table => format!("{} rows", t.data.rows.len()),
+                            Kind::Tracker => crate::dashboard_store::tracker(t, c)
+                                .map(|v| format!("{}/{} done", v.done, v.total))
+                                .unwrap_or("Invalid".into()),
+                            Kind::Metric | Kind::Bar => {
+                                let cells = t
+                                    .data
+                                    .rows
+                                    .iter()
+                                    .map(|r| vec![r[c].clone()])
+                                    .collect::<Vec<_>>();
+                                crate::grid_range_summary::summarize_range(&cells)
+                                    .ok()
+                                    .and_then(|v| v.sum)
+                                    .map(|n| format!("Sum {n:.3}"))
+                                    .unwrap_or("No numeric sum".into())
+                            }
+                        }
+                    } else {
+                        "Stale source".into()
+                    };
+                    let label = if rect.height >= 2 && rect.width >= 3 {
+                        format!("{title}\n{summary}")
+                    } else {
+                        title
+                    };
                     canvas = canvas.child(
-                        Button::new(format!("#{}", rect.id))
+                        Button::new(label)
                             .variant(ButtonVariant::Outline)
                             .on_press(move |s: &mut State| s.begin_dashboard_rect(snap))
                             .build(k)
@@ -2305,6 +2444,50 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("dashboard-down-{}", w.id)),
                     );
+                let policy = state
+                    .dashboard_refresh_policies
+                    .iter()
+                    .find(|p| p.widget == w.id);
+                if let Some(p0) = policy {
+                    card = card.child(p(
+                        &format!(
+                            "Local scheduled refresh · {} · {} seconds · next UTC epoch {}",
+                            if p0.active { "Enabled" } else { "Disabled" },
+                            p0.interval,
+                            p0.next_due
+                        ),
+                        k,
+                    ));
+                    if p0.active {
+                        let snap = p0.clone();
+                        card = card.child(
+                            Button::new("Disable scheduled refresh")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.stop_dashboard_refresh(&snap))
+                                .build(k)
+                                .key(format!("refresh-stop-{}", w.id)),
+                        );
+                    }
+                }
+                let snap = w.clone();
+                card = card.child(
+                    Button::new("Review local refresh schedule")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(crate::dashboard_store::source(w, &state.tables).is_none())
+                        .on_press(move |s: &mut State| s.review_dashboard_refresh(&snap))
+                        .build(k)
+                        .key(format!("refresh-review-{}", w.id)),
+                );
+                if state
+                    .dashboard_refresh_review
+                    .as_ref()
+                    .is_some_and(|(snap, _)| snap == w)
+                {
+                    card=card.child(p("Allow future versions of this exact local table and named column. No network; selected-agent app polling only. Manual card edits disable this policy.",k))
+                        .child(TextInput::new(&state.dashboard_refresh_interval).label("Interval seconds (60–86400)").width(None).on_edit(|s:&mut State|&mut s.dashboard_refresh_interval).build(k).key("refresh-interval"))
+                        .child(Button::new("Enable reviewed local refresh").variant(ButtonVariant::Submit).on_press(State::save_dashboard_refresh).build(k).key("refresh-enable"))
+                        .child(Button::new("Discard refresh review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.dashboard_refresh_review=None).build(k));
+                }
                 let duplicate = w.clone();
                 card = card.child(
                     Button::new("Duplicate card")
@@ -2347,6 +2530,40 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .contains(&state.search.text.trim().to_lowercase())
         }) {
             let edit = table.clone();
+            for format in ["xlsx", "docx"] {
+                let snap = table.clone();
+                body = body.child(
+                    Button::new(if format == "xlsx" {
+                        "Export XLSX"
+                    } else {
+                        "Export table report DOCX"
+                    })
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                        let snap = snap.clone();
+                        tx.save_file(
+                            rune::file_dialog::FileDialogOptions {
+                                title: format!("Export new {format} file"),
+                                file_name: Some(
+                                    crate::artifact_export_name::suggest_export_name(
+                                        &snap.title,
+                                        format,
+                                    )
+                                    .unwrap_or_else(|_| format!("table.{format}")),
+                                ),
+                                ..Default::default()
+                            },
+                            move |s: &mut State, result, _| match result {
+                                Ok(Some(path)) => s.export_office_table(&snap, format, &path),
+                                Ok(None) => {}
+                                Err(_) => s.table_notice = Some("Save dialog unavailable.".into()),
+                            },
+                        );
+                    })
+                    .build(k)
+                    .key(format!("table-office-{}-{format}", table.id)),
+                );
+            }
             let export = table.clone();
             let widget_source = table.clone();
             body = body.child(
@@ -2571,6 +2788,8 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                     .child(TextInput::new(&state.formula_input).label("Formula batch JSON").width(None).height(110.).on_edit(|s:&mut State|&mut s.formula_input).build(k).key("formula-input"))
                     .child(Button::new("Preview formula calculation").variant(ButtonVariant::Outline).on_press(State::preview_formula_batch).build(k).key("formula-preview"));
                 if state.formula_applied.is_some() {
+                    body=body.child(Button::new(if state.formula_auto{"Disable automatic recalculation"}else{"Enable automatic recalculation for this draft"}).variant(ButtonVariant::Outline).on_press(State::toggle_formula_auto).build(k).key("formula-auto"))
+                        .child(p("Opt-in: recalculates only already reviewed definitions after valid grid edits and on explicit save. Invalid calculations reject the edit. Structural row changes require manual mode.",k));
                     body=body.child(p("Formula definitions are attached to this draft. Changes to inputs require reviewed recalculation before save; cell addresses stay fixed.",k))
                         .child(Button::new("Remove formula definitions (keep values)").variant(ButtonVariant::Ghost).on_press(State::clear_formula_definitions).build(k).key("formula-remove"));
                 }

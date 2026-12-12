@@ -76,3 +76,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Persist formula definitions with the same table revision and verify numeric results transactionally; explicit removal retains values.
 - PDF/ODP file validity and native editor/office-suite visual acceptance are separate gates.
 - Fixed-offset calendar date review must not imply DST or external calendar synchronization.
+
+- Do not weaken forbid(unsafe_code) to integrate a PDF renderer. Verify safe binding availability and glyph coverage before claiming Unicode support.
+- XLSX only exports validated arithmetic ASTs as formulas; ordinary input remains inline string. Header-row offset must be applied to references.
+- Scheduled local dashboard refresh binds widget revision and exact table/column; manual edit disables prior policy.
