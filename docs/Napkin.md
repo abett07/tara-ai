@@ -101,3 +101,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Early schema v10 may still have the nine-column local-only run table. Normalize exact known layout before receipt migration; cancel unreceipted legacy approvals. Rehearse on private backup first.
 - Preserve interrupted contributor work as a checkpoint, port only nonoverlapping reviewed changes. Do not duplicate production schedulers or widen worker authority.
 - Gmail header preview is temporary; persist only scoped count/digest and never equate standalone grant with agent permission.
+
+- Select existing workspace explicitly, verify private backup and row preservation before activation. A running proposal worker is not autonomous provider dispatch.
+- One-time Gmail grant move must share standalone lock, bind exact source revision and selected owner, avoid duplicate tokens; cross-store crash gaps fail closed.
+- Offline marker restoration is not real website login. Quarantine downloads by exact bytes/hash; export only after user chooses new file. Pause revision changes invalidate pending receipts.

@@ -65,7 +65,12 @@ async fn request(client: &reqwest::Client, key: &str, body: Value) -> Result<Val
     verify_receipt(&result, &id, &action, agent)?;
     Ok(result)
 }
-fn verify_receipt(result: &Value, request_id: &str, action: &str, agent: i64) -> Result<(), ()> {
+pub(crate) fn verify_receipt(
+    result: &Value,
+    request_id: &str,
+    action: &str,
+    agent: i64,
+) -> Result<(), ()> {
     let receipt = &result["receipt"];
     let hex = |v: &str| {
         v.len() == 32

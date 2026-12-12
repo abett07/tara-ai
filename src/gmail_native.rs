@@ -37,6 +37,7 @@ pub struct Panel {
     pub review: Option<(i64, c::Review)>,
     pub notice: String,
     pub inbox: Option<(c::Grant, g::InboxPreview)>,
+    adoption: Option<Adoption>,
     pending: Option<Pending>,
 }
 impl Drop for Panel {
@@ -105,9 +106,65 @@ fn launch(
         stop,
     })
 }
+struct Adoption {
+    owner: i64,
+    revision: String,
+}
+fn adoption_preview(source: &std::path::Path, owner: i64) -> Result<Adoption, ()> {
+    if owner < 0 {
+        return Err(());
+    }
+    let _lock = g::grant_lock(source)?;
+    let revision = g::standalone_revision(source)?;
+    let session = g::Session::load(source)?;
+    if !session.authorized() {
+        return Err(());
+    }
+    Ok(Adoption { owner, revision })
+}
+fn adopt_standalone(
+    store: &mut crate::storage::Store,
+    source: &std::path::Path,
+    review: &Adoption,
+    owner: i64,
+) -> Result<c::Grant, ()> {
+    if review.owner != owner {
+        return Err(());
+    }
+    let _lock = g::grant_lock(source)?;
+    if g::standalone_revision(source)? != review.revision {
+        return Err(());
+    }
+    let session = g::Session::load(source)?;
+    store
+        .intelligence_write(|tx| {
+            if crate::dispatch_pause::get(tx)?.paused {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            let grant = c::register_gmail(tx, owner, &session)?;
+            let destination = source
+                .parent()
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .join(format!("gmail-{}-{}.json", grant.owner, grant.binding));
+            let _dest_lock =
+                g::grant_lock(&destination).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            g::move_standalone(&session, source, &destination, &review.revision)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            Ok(grant)
+        })
+        .map_err(|_| ())
+}
 impl State {
     pub fn refresh_gmail(&mut self) {
         let owner = self.active_bot_id();
+        if self
+            .gmail
+            .adoption
+            .as_ref()
+            .is_some_and(|a| a.owner != owner)
+        {
+            self.gmail.adoption = None;
+        }
         if self
             .gmail
             .inbox
@@ -145,12 +202,43 @@ impl State {
         self.checkpoint();
         self.backend_snapshot_ready()
     }
+    pub fn review_gmail_adoption(&mut self) {
+        if !self.gmail_ready() {
+            return;
+        }
+        self.gmail.review = None;
+        self.gmail.inbox = None;
+        self.gmail.adoption = vault()
+            .and_then(|v| adoption_preview(&v.join("gmail-profile.json"), self.active_bot_id()))
+            .ok();
+        self.gmail.notice=if self.gmail.adoption.is_some(){"Existing standalone metadata grant found. Review the one-time move to this agent. No Google request made."}else{"No available standalone grant, or it is busy. Use normal Google consent instead."}.into();
+    }
+    pub fn approve_gmail_adoption(&mut self) {
+        if !self.gmail_ready() {
+            return;
+        }
+        let Some(review) = self.gmail.adoption.take() else {
+            return;
+        };
+        let owner = self.active_bot_id();
+        let result = vault().and_then(|v| {
+            adopt_standalone(
+                self.store.as_mut().ok_or(())?,
+                &v.join("gmail-profile.json"),
+                &review,
+                owner,
+            )
+        });
+        self.gmail.notice=if result.is_ok(){"Standalone grant moved to the selected agent. Separate live profile or inbox review required. Standalone CLI grant no longer available."}else{"Move rejected or outcome uncertain. No automatic retry. Inspect local grant state or use normal Google consent."}.into();
+        self.refresh_gmail();
+    }
     pub fn authorize_gmail(&mut self) {
         if !self.gmail_ready() {
             return;
         }
         let owner = self.active_bot_id();
         self.gmail.review = None;
+        self.gmail.adoption = None;
         let result = launch("authorize", owner, self.wake.clone(), move |stop| {
             let result = (|| {
                 let config = g::Config::load(&root()?.join("google-oauth-client.json"))?;
@@ -370,9 +458,11 @@ impl State {
         }
         self.gmail.review = None;
         self.gmail.inbox = None;
+        self.gmail.adoption = None;
     }
     pub fn clear_gmail_inbox(&mut self) {
         self.gmail.inbox = None;
+        self.gmail.adoption = None;
     }
     pub(crate) fn poll_gmail(&mut self) -> bool {
         let Some(p) = &self.gmail.pending else {
@@ -440,6 +530,25 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 .build(k)
                 .key("gmail-authorize"),
         );
+    }
+    if !s.gmail.busy() {
+        card = card.child(
+            Button::new("Review existing standalone Gmail grant")
+                .variant(ButtonVariant::Outline)
+                .on_press(State::review_gmail_adoption)
+                .build(k)
+                .key("gmail-adopt-review"),
+        );
+        if let Some(a) = s
+            .gmail
+            .adoption
+            .as_ref()
+            .filter(|a| a.owner == s.active_bot_id())
+        {
+            card=card.child(text(format!("Move existing metadata-only grant to agent #{}? This removes standalone CLI use. No new scope or mailbox request. Verify separately after moving.",a.owner)).font(k.ty.small).wrap_anywhere())
+                .child(Button::new("Approve one-time local grant move").on_press(State::approve_gmail_adoption).build(k).key("gmail-adopt-approve"))
+                .child(Button::new("Cancel grant move").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.gmail.adoption=None).build(k));
+        }
     }
     for grant in s
         .gmail
@@ -533,6 +642,31 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         .as_ref()
         .filter(|(g, _)| g.owner == s.active_bot_id() && s.gmail.grants.contains(g))
     {
+        let rows = inbox
+            .items
+            .iter()
+            .map(|v| crate::gmail_message_preview::MessagePreview {
+                sender: v.sender.as_deref(),
+                subject: v.subject.as_deref(),
+                received_at: v.received_at,
+                snippet: None,
+                unread: v.unread,
+            })
+            .collect::<Vec<_>>();
+        if crate::gmail_inbox_batch_preview::inbox_batch(
+            s.active_bot_id(),
+            grant.owner,
+            &rows,
+            if inbox.more {
+                crate::gmail_inbox_batch_preview::Remainder::MoreNotFetched
+            } else {
+                crate::gmail_inbox_batch_preview::Remainder::NoneReported
+            },
+        )
+        .is_err()
+        {
+            return card.child(text("Inbox projection rejected."));
+        }
         card = card.child(
             text(format!(
                 "{} inbox header(s) · grant #{}{}",
@@ -588,6 +722,41 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+    #[test]
+    fn standalone_grant_moves_once_only_after_exact_owner_revision_review() {
+        use std::os::unix::fs::DirBuilderExt;
+        let root = std::env::temp_dir().join(format!(
+            "tara-grant-move-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        let source = root.join("gmail-profile.json");
+        let db = root.join("workspace.sqlite3");
+        let state = State::from_store(crate::storage::Store::open(&db).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let a = g::Session::synthetic();
+        a.save(&source).unwrap();
+        let old = adoption_preview(&source, 0).unwrap();
+        assert!(adopt_standalone(&mut store, &source, &old, 1).is_err());
+        g::Session::synthetic().save(&source).unwrap();
+        assert!(adopt_standalone(&mut store, &source, &old, 0).is_err());
+        let current = adoption_preview(&source, 0).unwrap();
+        let grant = adopt_standalone(&mut store, &source, &current, 0).unwrap();
+        assert!(!source.exists());
+        assert_eq!(
+            g::Session::load(&root.join(format!("gmail-0-{}.json", grant.binding)))
+                .unwrap()
+                .binding(),
+            grant.binding
+        );
+        assert!(adopt_standalone(&mut store, &source, &current, 0).is_err());
+        assert_eq!(store.connector_grants(0).unwrap().len(), 1);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn native_profile_review_creates_exact_pending_read_without_network_or_auto_approval() {
         let file = std::env::temp_dir().join(format!(

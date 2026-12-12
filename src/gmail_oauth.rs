@@ -78,10 +78,12 @@ pub fn grant_lock(path: &Path) -> Result<File, ()> {
     if m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o7777 != 0o700 {
         return Err(());
     }
-    let name = format!(
-        "{}.lock",
-        path.file_name().and_then(|n| n.to_str()).ok_or(())?
-    );
+    let basename = path.file_name().and_then(|n| n.to_str()).ok_or(())?;
+    let name = if basename == "gmail-profile.json" {
+        "gmail-profile.lock".into()
+    } else {
+        format!("{basename}.lock")
+    };
     let f = File::from(
         openat(
             &dir,
@@ -101,6 +103,51 @@ pub fn grant_lock(path: &Path) -> Result<File, ()> {
     }
     flock(&f, FlockOperation::NonBlockingLockExclusive).map_err(|_| ())?;
     Ok(f)
+}
+/// Private fingerprint is used only for a foreground review of the exact
+/// standalone credential revision. Never displayed or persisted.
+pub(crate) fn standalone_revision(path: &Path) -> Result<String, ()> {
+    if path.file_name().and_then(|n| n.to_str()) != Some("gmail-profile.json") {
+        return Err(());
+    }
+    Ok(crate::library::digest(&private_read(path, 16384)?))
+}
+/// Move a normalized credential into an owner-bound filename. Caller holds
+/// the standalone lock and an immediate DB transaction. Never overwrite
+/// a destination; a crash between rename and commit is fail-closed.
+pub(crate) fn move_standalone(
+    session: &Session,
+    source: &Path,
+    dest: &Path,
+    revision: &str,
+) -> Result<(), ()> {
+    use rustix::fs::{Mode, OFlags, RenameFlags, open, renameat_with};
+    if source.parent() != dest.parent()
+        || standalone_revision(source)? != revision
+        || source == dest
+    {
+        return Err(());
+    }
+    let dir = File::from(
+        open(
+            source.parent().ok_or(())?,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| ())?,
+    );
+    // Normalize legacy missing binding before moving. The source stays
+    // usable if the rename fails; no second credential copy is created.
+    session.save(source)?;
+    renameat_with(
+        &dir,
+        source.file_name().ok_or(())?,
+        &dir,
+        dest.file_name().ok_or(())?,
+        RenameFlags::NOREPLACE,
+    )
+    .map_err(|_| ())?;
+    dir.sync_all().map_err(|_| ())
 }
 pub struct Config {
     id: Zeroizing<String>,
@@ -426,15 +473,17 @@ impl Session {
         if !consent || self.needs_refresh() {
             return Err(());
         }
+        use crate::gmail_metadata_request_contract as plan;
+        let listing = plan::Request {
+            method: "GET",
+            message_id: None,
+            parameters: plan::LIST,
+        };
+        plan::validate_inbox_plan(&[plan::GRANT], listing, &[], &[]).map_err(|_| ())?;
         let http = client()?;
         let raw = bounded(
             http.get(INBOX_LIST)
-                .query(&[
-                    ("labelIds", "INBOX"),
-                    ("maxResults", "5"),
-                    ("includeSpamTrash", "false"),
-                    ("fields", "messages(id),nextPageToken"),
-                ])
+                .query(plan::LIST)
                 .bearer_auth(self.access.as_str())
                 .send()
                 .await
@@ -442,26 +491,28 @@ impl Session {
         )
         .await?;
         let (ids, more) = parse_inbox_ids(&raw)?;
+        let id_refs = ids.iter().map(String::as_str).collect::<Vec<_>>();
+        let requests = id_refs
+            .iter()
+            .map(|id| plan::Request {
+                method: "GET",
+                message_id: Some(*id),
+                parameters: plan::ITEM,
+            })
+            .collect::<Vec<_>>();
+        plan::validate_inbox_plan(&[plan::GRANT], listing, &id_refs, &requests).map_err(|_| ())?;
         let mut items = Vec::new();
-        for id in ids {
+        for id in &ids {
             let raw = bounded(
                 http.get(format!("{INBOX_LIST}/{id}"))
-                    .query(&[
-                        ("format", "metadata"),
-                        ("metadataHeaders", "From"),
-                        ("metadataHeaders", "Subject"),
-                        (
-                            "fields",
-                            "id,labelIds,internalDate,payload(headers(name,value))",
-                        ),
-                    ])
+                    .query(plan::ITEM)
                     .bearer_auth(self.access.as_str())
                     .send()
                     .await
                     .map_err(|_| ())?,
             )
             .await?;
-            items.push(parse_inbox_item(&raw, &id, now())?);
+            items.push(parse_inbox_item(&raw, id, now())?);
         }
         Ok(InboxPreview { items, more })
     }

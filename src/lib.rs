@@ -377,7 +377,6 @@ mod browser_destination;
 #[cfg(test)]
 #[allow(dead_code)]
 mod browser_observation_card;
-#[cfg(test)]
 #[allow(dead_code)]
 mod browser_observation_revision;
 #[cfg(test)]
@@ -389,7 +388,6 @@ mod connector_connection_status;
 #[cfg(test)]
 #[allow(dead_code)]
 mod connector_permission_card;
-#[cfg(test)]
 #[allow(dead_code)]
 mod connector_response_provenance;
 #[cfg(test)]
@@ -402,7 +400,6 @@ mod external_dependency_review;
 #[allow(dead_code)]
 mod fixture_action_manifest;
 mod gmail_message_preview;
-#[cfg(test)]
 #[allow(dead_code)]
 mod gmail_read_projection;
 #[cfg(test)]
@@ -456,3 +453,72 @@ mod browser_transfer_card;
 
 #[allow(dead_code)]
 mod browser_transfer_meta;
+
+// Batch 10: retain/test independent evidence contracts; runtime use only where authoritative.
+#[cfg(test)]
+#[allow(dead_code)]
+mod application_receipt_record;
+#[cfg(test)]
+#[allow(dead_code)]
+mod application_review_snapshot;
+#[cfg(test)]
+#[allow(dead_code)]
+mod ats_candidate_source_rows;
+#[cfg(test)]
+#[allow(dead_code)]
+mod ats_dual_approval_timeline;
+#[cfg(test)]
+#[allow(dead_code)]
+mod benchmark_independence_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_boundary_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_boundary_status_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_cleanup_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_receipt_state;
+#[cfg(test)]
+#[allow(dead_code)]
+mod controlled_skill_comparison_card;
+#[allow(dead_code)]
+mod download_quarantine_receipt;
+#[allow(dead_code)]
+mod download_review_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_grant_adoption_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_grant_adoption_review;
+#[allow(dead_code)]
+mod gmail_inbox_batch_preview;
+#[allow(dead_code)]
+mod gmail_metadata_request_contract;
+#[cfg(test)]
+#[allow(dead_code)]
+mod local_ats_intent_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_wire_projection_diff;
+#[cfg(test)]
+#[allow(dead_code)]
+mod persistent_profile_selector;
+#[cfg(test)]
+#[allow(dead_code)]
+mod profile_storage_generation;
+#[cfg(test)]
+#[allow(dead_code)]
+mod recurring_briefing_snapshot_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod workspace_migration_review_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod workspace_upgrade_evidence;
+
+mod profile_fixture;

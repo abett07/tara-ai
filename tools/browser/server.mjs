@@ -8,6 +8,7 @@ import { createSessionManager } from './sessions.mjs';
 import { loadNativeAuth } from './native-auth.mjs';
 import { createNativeTransport } from './native-transport.mjs';
 import { createLocalATS } from './local-ats.mjs';
+import { createProfileFixture } from './profile-fixture.mjs';
 const host='127.0.0.1',port=Number(process.env.TARA_BROWSER_PORT||8767),version='2025-11-25';
 if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid loopback port');
 const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
@@ -79,7 +80,7 @@ async function manager(){
 setInterval(()=>{if(atsExecutor)atsExecutor.expire().catch(()=>{});if(sessionManager)sessionManager.expire().catch(()=>{});},1000).unref();
 // Native authentication is explicitly configured and independent of the Playwright token.
 // Missing configuration disables the native viewer. Never fall back to the old marker header.
-let nativeTransport, atsExecutor;
+let nativeTransport, atsExecutor, profileFixture;
 let atsQueue=Promise.resolve();
 async function localATS(q,rid){if(process.env.TARA_LOCAL_ATS_ENABLED!=='1')throw Error('Local ATS disabled');if(!atsExecutor){await manager();atsExecutor=createLocalATS({browser:sessionBrowser});}return atsExecutor.dispatch(q,rid);}
 function native() {
@@ -91,18 +92,23 @@ function native() {
 }
 const server=http.createServer(async(req,res)=>{
   const reply=(status,data)=>{const out=data===undefined?'':JSON.stringify(data);res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(out),'Connection':'close'});res.end(out);};
-  if(req.method!=='POST'||!['/mcp','/session','/ats'].includes(req.url)||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
+  if(req.method!=='POST'||!['/mcp','/session','/ats','/profile-fixture'].includes(req.url)||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||req.headers['transfer-encoding']){reply(415);return;}
-  if(req.url==='/ats') {
+  if(req.url==='/ats'||req.url==='/profile-fixture') {
     try {
       const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE,{excludedCredential:token()});
       const allowed=['host','authorization','content-type','content-length','connection','accept','x-tara-request-id'];
       if(req.rawHeaders.length>64||Object.keys(req.headers).some(k=>!allowed.includes(k))||!auth.verifyBearerCredential(req.headers.authorization,req.rawHeaders)||!/^([a-f0-9]{32})$/.test(req.headers['x-tara-request-id']||'')||req.headers.connection!=='close')throw Error('Denied');
-      const n=Number(req.headers['content-length']);if(!/^[1-9][0-9]{0,7}$/.test(req.headers['content-length']||'')||n>8*1024*1024)throw Error('Body bound');
+      const n=Number(req.headers['content-length']);if(!/^[1-9][0-9]{0,7}$/.test(req.headers['content-length']||'')||n>(req.url==='/ats'?8*1024*1024:8192))throw Error('Body bound');
       const chunks=[];let count=0;for await(const chunk of req){count+=chunk.length;if(count>n)throw Error('Body bound');chunks.push(chunk);}if(count!==n)throw Error('Length mismatch');
       const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      const result=await (atsQueue=atsQueue.catch(()=>{}).then(()=>localATS(q,req.headers['x-tara-request-id'])));reply(200,result);
-    }catch{reply(409,{error:'Local ATS unavailable or outcome unknown; do not retry submission.'});}return;
+      const result=await (atsQueue=atsQueue.catch(()=>{}).then(async()=>{
+        if(req.url==='/ats')return localATS(q,req.headers['x-tara-request-id']);
+        if(process.env.TARA_LOCAL_PROFILE_ENABLED!=='1')throw Error('Profile fixture disabled');
+        if(!profileFixture){await manager();profileFixture=createProfileFixture({browser:sessionBrowser});}
+        return profileFixture.dispatch(q,req.headers['x-tara-request-id']);
+      }));reply(200,result);
+    }catch{reply(409,{error:'Local fixture unavailable or outcome unknown; do not retry a consumed action.'});}return;
   }
   try{
     const length=Number(req.headers['content-length']);if(!Number.isSafeInteger(length)||length<1||length>8192){reply(413);return;}
@@ -143,6 +149,7 @@ async function shutdown() {
   server.close();
   try {
     if(nativeTransport)await nativeTransport.shutdown();
+    await atsQueue.catch(()=>{});
     if(atsExecutor)await atsExecutor.shutdown();
     if(sessionManager)await sessionManager.shutdown();
     if(sessionBrowser)await sessionBrowser.close();

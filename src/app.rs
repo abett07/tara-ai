@@ -191,6 +191,7 @@ pub struct State {
     pub bot_library: bool,
     pub computer_from_details: bool,
     pub computer_notice: Option<String>,
+    pub profile_fixture: crate::profile_fixture::Panel,
     pub computer_preview: Option<(i64, i64, rune::Pixels)>,
     pub computer_live: Option<crate::desktop_live::Viewer>,
     pub bot_suggestions: bool,
@@ -463,6 +464,7 @@ impl Default for State {
             bot_library: false,
             computer_from_details: false,
             computer_notice: None,
+            profile_fixture: Default::default(),
             computer_preview: None,
             computer_live: None,
             bot_suggestions: true,
@@ -989,6 +991,7 @@ impl State {
             | self.checkpoint()
             | self.poll_run_stream()
             | self.poll_computer_live()
+            | self.poll_profile_fixture()
             | self.poll_local_ats()
             | self.poll_gmail()
             | self.poll_schedules()
@@ -1295,6 +1298,7 @@ impl State {
         self.computer_notice = None;
         self.computer_from_details = self.dialog == Dialog::BotDetails;
         self.dialog = Dialog::BotComputer;
+        self.refresh_profile_fixture();
     }
     pub fn start_computer_live(&mut self) {
         if self.dialog != Dialog::BotComputer
@@ -6059,6 +6063,7 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.stop_gmail_local();
+        self.hold_profile_fixture();
         self.hold_local_ats_on_pause();
         self.stop();
         if self.computer_live.is_some() {

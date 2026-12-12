@@ -6,17 +6,17 @@ use crate::connector_scope_review::{Scope, review_scopes};
 use crate::gmail_read_projection::{Message, ReadEvidence, validate_gmail_projection};
 use std::collections::BTreeSet;
 
-const GRANT: Scope<'_> = Scope {
+pub const GRANT: Scope<'_> = Scope {
     id: "https://www.googleapis.com/auth/gmail.metadata",
     access: CapabilityAccess::Read,
 };
-const LIST: &[(&str, &str)] = &[
+pub const LIST: &[(&str, &str)] = &[
     ("labelIds", "INBOX"),
     ("maxResults", "5"),
     ("includeSpamTrash", "false"),
     ("fields", "messages(id),nextPageToken"),
 ];
-const ITEM: &[(&str, &str)] = &[
+pub const ITEM: &[(&str, &str)] = &[
     ("format", "metadata"),
     ("metadataHeaders", "From"),
     ("metadataHeaders", "Subject"),

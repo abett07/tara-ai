@@ -503,6 +503,7 @@ pub fn computer(s: &State, k: &Kit) -> El {
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
         .child(live)
+        .child(crate::profile_fixture::card(s,k))
         .child(preview)
         .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview"))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
