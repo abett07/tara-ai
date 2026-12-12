@@ -110,6 +110,7 @@ pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
                             | "jobs.lever.co"
                             | "jobs.eu.lever.co"
                             | "apply.workable.com"
+                            | "jobs.ashbyhq.com"
                             | "wellfound.com"
                     ))
                 || url.port_or_known_default() != Some(443)
@@ -172,6 +173,36 @@ fn board_command(url: &reqwest::Url) -> Option<String> {
             return None;
         }
         let source = crate::records::Source::command(&format!("workable {board}"))?;
+        return Some(format!("/jobs {} {}", source.adapter, source.board));
+    }
+    if url.host_str()? == "jobs.ashbyhq.com" {
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+            || url.fragment().is_some()
+            || url.query().is_some()
+        {
+            return None;
+        }
+        let parts: Vec<_> = url
+            .path()
+            .strip_prefix('/')?
+            .trim_end_matches('/')
+            .split('/')
+            .collect();
+        if !(1..=2).contains(&parts.len())
+            || parts.iter().any(|part| {
+                part.is_empty()
+                    || part.len() > 80
+                    || !part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+        {
+            return None;
+        }
+        let source = crate::records::Source::command(&format!("ashby {}", parts[0]))?;
         return Some(format!("/jobs {} {}", source.adapter, source.board));
     }
     let adapter = match url.host_str()? {
@@ -357,6 +388,28 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn ashby_discovery_is_an_inert_exact_board_handoff() {
+        for url in [
+            "https://jobs.ashbyhq.com/synthetic",
+            "https://jobs.ashbyhq.com/synthetic/job-1",
+        ] {
+            assert_eq!(
+                board_command(&reqwest::Url::parse(url).unwrap()).as_deref(),
+                Some("/jobs ashby synthetic")
+            );
+        }
+        for url in [
+            "https://jobs.ashbyhq.com.evil.invalid/synthetic",
+            "https://user@jobs.ashbyhq.com/synthetic",
+            "https://jobs.ashbyhq.com/synthetic/job/apply",
+            "https://jobs.ashbyhq.com/synthetic?redirect=x",
+            "https://jobs.ashbyhq.com/synthetic/a%2Fb",
+        ] {
+            assert!(board_command(&reqwest::Url::parse(url).unwrap()).is_none());
+        }
+    }
+
     #[test]
     fn search_proposal_pins_scope_and_definition() {
         let raw = proposal("jobs", " Rust engineer ").unwrap();

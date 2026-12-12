@@ -240,3 +240,15 @@ claimed. Root disk remains constrained; use secondary-drive evidence.
 ## Reviewed team planning
 
 Implemented editable AI-generated team dependency plans with candidate/graph validation, exact completed-run review, one-use source lineage and manual-mode batch creation. All-target offline check and 5 focused tests passed; 238 not selected. Codex browser auth draft produced in isolated worktree before timeout; syntax passes, tests not created. Lead integration command blocked by tool safety checks, no bypass or integration. Existing browser transport unchanged. See [[Reviewed Team Plans]].
+
+## Official Ashby adapter and upstream assessment
+
+Added canonical public Ashby board retrieval/parsing through the existing reviewed
+FetchWebsite and source-record pipeline, plus inert Ashby search-to-board handoff.
+Three focused tests pass with synthetic data; log on secondary SSD at
+tara-build/evidence/backend-20261212/ashby-tests.log. Exact board approval, agent ownership,
+completed receipts, duplicate-save refusal and existing cache behavior are retained.
+No live board fetch or application submission. Four upstream projects were read-only
+assessed at pinned commits and licenses; no packages installed. See [[Ashby Public Adapter]]
+and [[Upstream Job Extraction Assessment]]. Lead help/worker integration and independent
+acceptance remain open. No full requirement closure or push/merge.
