@@ -236,3 +236,14 @@ summary/operations, widget metadata/layout/refresh, tracker and budget
 variance. Lead/Codex split in [[assignments/Lead-and-Codex-Next]].
 Assignments prepared, not dispatched; no implementation or acceptance
 claimed. Root disk remains constrained; use secondary-drive evidence.
+
+## Backend native fixture authentication checkpoint
+
+Implemented dedicated local bearer loading, strict raw request validation, bounded
+one-use request receipts, fail-closed /session integration and owned-session shutdown
+on feat/browser-local-auth. 14/14 focused Node behavioral tests pass; server syntax
+passes. See [[Native Fixture Authentication]] for client changes, file ownership and
+the still-unresolved integration boundary. Evidence is on the secondary SSD under
+tara-build/evidence/backend-20261212/browser-tests.log. Native viewer integration,
+actual sandbox/egress acceptance and real website navigation remain open. No release
+claim, lead checkout change, provider authorization change, merge or push.

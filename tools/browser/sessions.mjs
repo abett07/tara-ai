@@ -36,6 +36,7 @@ export function createSessionManager({ browser, clock = Date.now, ttlMs = 60_000
   const sessions = new Map();
   const agents = new Set();
   let lastNow = -1;
+  let stopped = false;
   function now() {
     const value = clock();
     if (!Number.isSafeInteger(value) || value < 0 || value < lastNow) fail('Invalid clock');
@@ -103,6 +104,7 @@ export function createSessionManager({ browser, clock = Date.now, ttlMs = 60_000
   return Object.freeze({
     async start(id) {
       agentId(id);
+      if (stopped) fail('Session manager stopped');
       const time = now();
       if (agents.has(id) || sessions.size >= 2) fail('Session capacity unavailable');
       if (!Number.isSafeInteger(time + ttlMs)) fail('Invalid expiry');
@@ -157,6 +159,11 @@ export function createSessionManager({ browser, clock = Date.now, ttlMs = 60_000
         { button: 'left', clickCount: 1 }));
     },
     close(id, handle) { return dispose(owned(id, handle)); },
+    async shutdown() {
+      stopped = true;
+      const results = await Promise.allSettled([...sessions.values()].map(dispose));
+      if (results.some(r => r.status === 'rejected')) fail('Shutdown cleanup outcome unknown');
+    },
     async expire() {
       const time = now();
       const expired = [...sessions.values()].filter((s) => time >= s.expiresAt);

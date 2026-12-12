@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { createSessionManager } from './sessions.mjs';
+import { loadNativeAuth } from './native-auth.mjs';
+import { createNativeTransport } from './native-transport.mjs';
 const host='127.0.0.1',port=8767,version='2025-11-25';
 const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
 const previewDefinition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-preview-definition.json',import.meta.url),'utf8'));
@@ -72,27 +74,15 @@ async function manager(){
   return sessionConnection;
 }
 setInterval(()=>{if(sessionManager)sessionManager.expire().catch(()=>{});},1000).unref();
-async function nativeSession(q){
-  if(!q||typeof q!=='object'||Array.isArray(q)||!Number.isSafeInteger(q.agent)||q.agent<0)throw Error('invalid session request');
-  const keys=Object.keys(q).sort().join(',');
-  if(q.action==='start'&&keys==='action,agent'){
-    const m=await manager();
-    return await m.start(q.agent);
+// Native authentication is explicitly configured and independent of the Playwright token.
+// Missing configuration disables the native viewer. Never fall back to the old marker header.
+let nativeTransport;
+function native() {
+  if (!nativeTransport) {
+    const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE);
+    nativeTransport=createNativeTransport({auth,manager});
   }
-  if(!sessionManager||typeof q.handle!=='string'||!(/^[a-f0-9]{64}$/).test(q.handle))throw Error('invalid session handle');
-  const m=sessionManager;
-  if(q.action==='capture'&&keys==='action,actor,agent,handle'){
-    if(q.actor!=='agent'&&q.actor!=='human')throw Error('invalid actor');
-    const r=await m.capture(q.agent,q.handle,q.actor);
-    return {frame:r.frame,png:r.png.toString('base64')};
-  }
-  if(keys!=='action,agent,handle')throw Error('invalid session fields');
-  if(q.action==='takeover')await m.enterHumanControl(q.agent,q.handle);
-  else if(q.action==='release')await m.exitHumanControl(q.agent,q.handle);
-  else if(q.action==='click')await m.click(q.agent,q.handle,{x:100,y:84},'human');
-  else if(q.action==='close')await m.close(q.agent,q.handle);
-  else throw Error('invalid session action');
-  return {ok:true};
+  return nativeTransport;
 }
 const server=http.createServer(async(req,res)=>{
   const reply=(status,data)=>{const out=data===undefined?'':JSON.stringify(data);res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(out),'Connection':'close'});res.end(out);};
@@ -105,8 +95,12 @@ const server=http.createServer(async(req,res)=>{
     if(count!==length)throw Error('size');
     const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(req.url==='/session'){
-      if(req.headers['x-tara-native-session']!=='1'){reply(403);return;}
-      try{reply(200,await nativeSession(q));}catch{reply(409,{error:'Session unavailable; no verified result. Close or inspect worker.'});}
+      try{
+        const result=await native().dispatch({
+          method:req.method,url:req.url,headers:req.headers,rawHeaders:req.rawHeaders,body:q
+        },host+':'+port,req.headers['x-tara-request-id']);
+        reply(200,result);
+      }catch{reply(409,{error:'Session unavailable; no verified result. Close or inspect worker.'});}
       return;
     }
     if(q.jsonrpc!=='2.0')throw Error('protocol');
@@ -124,3 +118,17 @@ const server=http.createServer(async(req,res)=>{
 server.requestTimeout=10000;
 server.headersTimeout=5000;
 server.listen(port,host,()=>console.log('Trusted fixture-only browser MCP listening on 127.0.0.1:8767/mcp'));
+
+// Termination stops new requests, drains reserved actions, and closes owned contexts.
+let closing=false;
+async function shutdown() {
+  if(closing)return;
+  closing=true;
+  server.close();
+  try {
+    if(nativeTransport)await nativeTransport.shutdown();
+    else if(sessionManager)await sessionManager.shutdown();
+  } catch { process.exitCode=1; }
+}
+process.once('SIGINT',shutdown);
+process.once('SIGTERM',shutdown);
