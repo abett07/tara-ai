@@ -84,3 +84,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Reviewed Team Assistance]] — automatic dependency proposals, reviewed specialist selection, synthesis and skill extraction
 - [[Live Fixture Viewer and Native Tables]] — synthetic session stream/takeover, spreadsheet controls, evaluated skills and contributor integration
+
+- [[assignments/Dot-Batch-04]] and [[assignments/Muse-Batch-04]] — twenty small browser, coordinator, grid and dashboard helpers
+- [[assignments/Lead-and-Codex-Next]] — next native and backend implementation split
