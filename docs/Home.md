@@ -37,3 +37,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Integrated Acceptance]] — merged core, reliability evidence and owner-attended live acceptance
 
 - [[Authorized Tools and Scheduling]] — registered operations, schedule worker, delegation and workflow starter acceptance
+
+- [[Parallel Development Handoff]] — lead engineer, Dot QA, and Muse requirements/workflow ownership
