@@ -65,3 +65,20 @@ The development branch incorporated this patch as 7436cf8 and implemented the tw
 
 ## 2026-12-11 follow-up
 Implemented and locally tested identity/vault, shared registered operations, durable approvals/claims and demo separation. Independent Codex review findings were addressed. The current final checkpoint has not yet been independently accepted by the Dot. See [[Independent Verification Request]] for the exact acceptance procedure and [[Progress]] for local evidence.
+
+## Persistent intelligence independent review
+
+Feature implementation 28b5bbe, based on 174ffd4. Independent read-only agent reviewed
+Soul/memory/storage/provider/native integration, then reran targeted tests (19 and 20
+passed). Final direct current compiled test-binary execution: 22 passed, 0 failed;
+the parallel Cargo wrapper was terminated while waiting on shared locks. Report these
+as distinct evidence, not a final successful Cargo invocation by that reviewer.
+
+Review findings drove regressions for baseline history, new-input validation,
+profile/identity projection, serialized budgets including temporary sessions, source
+aliases/in-flight suppression, unrelated draft preservation, future-schema rejection,
+durable context binding and exact revalidation inside normal preparation transactions.
+Final source review found no remaining blocker. Review did not test an actual live
+ChatGPT account and does not assert complete application security or feature parity.
+See [[Persistent Intelligence Verification]] for primary-agent full/native/coverage/
+mutation/starter results and explicit external limitations.
