@@ -199,7 +199,7 @@ impl ReasonContext {
         }
         format!("{} · model {}", self.provider.base_url, self.provider.model)
     }
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         let mut v = json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"memory_data":self.memory_data,"memory_trace":self.memory_trace,"personal_data":self.personal_data});
         if let Some(text) = &self.resume_data {
             v["resume_data"] = json!(text);

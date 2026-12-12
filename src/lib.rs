@@ -3,6 +3,8 @@
 mod app;
 #[allow(dead_code)]
 mod backend_worker;
+#[allow(dead_code)]
+mod benchmark_store;
 mod catalog;
 mod context_access;
 mod coordinator;
@@ -29,6 +31,8 @@ mod runs;
 mod schedule;
 mod search;
 mod services;
+#[allow(dead_code)]
+mod skill_benchmark;
 mod skill_metadata;
 mod storage;
 mod suggestions;
