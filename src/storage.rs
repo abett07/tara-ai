@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=39 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=43 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -197,6 +197,8 @@ impl Store {
         crate::job_saved::migrate(&tx)?;
         crate::table_store::migrate(&tx)?;
         crate::coordinator::migrate(&tx)?;
+        crate::team_registry::migrate(&tx)?;
+        crate::team_batches::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -308,6 +310,60 @@ impl Store {
         tx.commit()
     }
 
+    pub fn team_batches(&self, bot: i64) -> rusqlite::Result<Vec<crate::team_batches::Batch>> {
+        crate::team_batches::list(&self.0, bot)
+    }
+    pub fn create_team_batch(&mut self, bot: i64, chat: i64, raw: &str) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_batches::create(tx, bot, chat, raw))
+    }
+    pub fn propose_ready_tasks(
+        &mut self,
+        bot: i64,
+        b: &crate::team_batches::Batch,
+    ) -> rusqlite::Result<usize> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_batches::propose_ready(tx, bot, b))
+    }
+    pub fn procedures(&self, bot: i64) -> rusqlite::Result<Vec<crate::team_registry::Procedure>> {
+        crate::team_registry::list(&self.0, bot)
+    }
+    pub fn shared_results(&self, bot: i64) -> rusqlite::Result<Vec<crate::team_registry::Shared>> {
+        crate::team_registry::shares(&self.0, bot)
+    }
+    pub fn save_workflow(&mut self, bot: i64, p: &crate::plans::Plan) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_registry::save_workflow(tx, bot, p))
+    }
+    pub fn save_skill(
+        &mut self,
+        bot: i64,
+        r: &crate::runs::Run,
+        name: &str,
+        body: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_registry::save_skill(tx, bot, r, name, body))
+    }
+    pub fn share_handoff(
+        &mut self,
+        bot: i64,
+        r: &crate::runs::Run,
+        body: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_registry::share(tx, bot, r, body))
+    }
     pub fn coordinator_handoffs(&self) -> rusqlite::Result<Vec<crate::coordinator::Handoff>> {
         crate::coordinator::handoffs(&self.0)
     }
@@ -659,6 +715,15 @@ impl Store {
     ) -> rusqlite::Result<()> {
         crate::runs::decide(&mut self.0, bot, run, decision)
     }
+    pub fn execute_parallel_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
+        crate::runs::execute_with_capacity(
+            &mut self.0,
+            crate::runs::unix_now(),
+            self.2,
+            if self.2 { 2 } else { 1 },
+        )
+    }
+    #[cfg(test)]
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
         crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
     }

@@ -409,12 +409,36 @@ pub fn computer_card(k: &Kit) -> El {
         )
 }
 pub fn computer(s: &State, k: &Kit) -> El {
+    let preview = if let Some((bot, run, pixels)) = &s.computer_preview {
+        if *bot == s.active_bot_id() {
+            col()
+                .gap(6.)
+                .child(
+                    el().w_full()
+                        .h(235.)
+                        .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                )
+                .child(p(
+                    &format!("Recorded synthetic fixture still · run #{run} · not a live desktop"),
+                    k,
+                ))
+        } else {
+            col().child(p("No recorded fixture image for this agent.", k))
+        }
+    } else {
+        col().child(p(
+            "No recorded fixture image. Prepare and approve a capture first.",
+            k,
+        ))
+    };
     frame("bot-computer",col().gap(16.0).child(header("Bot’s computer",k))
         .child(col().w_full().radius(22.0).fill(k.c.layer_01).gap(0.0)
             .child(row().w_full().padding(12.0).gap(7.0).center_y().children(["#f46a65","#e8bb53","#64bc7b"].map(|c|el().size(8.0,8.0).radius(4.0).fill(rune::color::hex(c).unwrap())))
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
+        .child(preview)
+        .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview"))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
         .child(Button::new("Open local fixture desktop").disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(State::open_fixture_desktop).build(k).key("computer-open-fixture"))
         .child(p(s.computer_notice.as_deref().unwrap_or("Enter the noVNC password in the browser. No provider credential is shared."),k))

@@ -559,6 +559,50 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 }
             }
+            if run.operation == crate::runs::Operation::Reason
+                && run.status == crate::runs::Status::Completed
+                && run.chat == state.current().id
+            {
+                let snapshot = run.clone();
+                card = card.child(
+                    Button::new("Draft reusable skill from experience")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_skill(&snapshot))
+                        .build(kit)
+                        .key(format!("skill-draft-{}", run.id)),
+                );
+                if state.skill_edit.as_ref() == Some(run) {
+                    card = card
+                        .child(
+                            TextInput::new(&state.skill_name)
+                                .label("Skill name")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.skill_name)
+                                .build(kit),
+                        )
+                        .child(
+                            TextInput::new(&state.skill_text)
+                                .label("Reviewed instruction lines")
+                                .width(None)
+                                .height(100.)
+                                .on_edit(|s: &mut State| &mut s.skill_text)
+                                .build(kit),
+                        )
+                        .child(
+                            Button::new("Save local skill")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::save_skill)
+                                .build(kit),
+                        );
+                }
+                if state.coordinator_handoffs.iter().any(|h| h.child == run.id)
+                    && run.result.as_ref().is_some_and(|v| v.len() <= 2000)
+                {
+                    let snapshot = run.clone();
+                    card=card.child(text("Share the entire result above with the originating coordinator. This retains a separate local copy.").font(kit.ty.small).wrap_anywhere())
+                        .child(Button::new("Share exact result with coordinator").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.share_handoff_excerpt(&snapshot)).build(kit).key(format!("share-handoff-{}",run.id)));
+                }
+            }
             if run.status == crate::runs::Status::Completed
                 && state.pending_suggestions.contains(&run.id)
             {

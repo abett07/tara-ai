@@ -6,6 +6,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 const host='127.0.0.1',port=8767,version='2025-11-25';
 const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
+const previewDefinition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-preview-definition.json',import.meta.url),'utf8'));
 function token(){
   const dir=path.join(os.homedir(),'Documents/Projects/tara-local-infra/.private');
   const d=fs.lstatSync(dir);
@@ -20,18 +21,23 @@ function token(){
   } finally {fs.closeSync(file);}
 }
 let active=false;
-async function exercise(args){
+async function exercise(args,preview=false){
   if(!args||typeof args!=='object'||Object.keys(args).length!==1||args.fixture!=='job-application-v1'||active)throw Error('invalid or busy fixture');
   active=true;
   let browser,context;
   try {
     browser=await chromium.connect('ws://127.0.0.1:9223/'+token(),{timeout:4000});
-    context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
+    context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false,...(preview?{viewport:{width:640,height:360},deviceScaleFactor:1}:{})});
     context.setDefaultTimeout(3000);
     // No browser requests to any network. Test page is only in-memory markup.
     await context.route('**/*',route=>route.abort());
     const page=await context.newPage();
     await page.setContent('<form id="fixture"><label>Name <input name="name" required></label><label>Experience <select name="experience" required><option value="">Select</option><option value="three">Three years</option></select></label><label><input type="checkbox" name="reviewed" required> Reviewed fixture</label><button type="button" id="check">Validate fixture</button><output id="receipt"></output></form>');
+    if(preview){
+      const png=await page.screenshot({type:'png',timeout:3000});
+      if(png.length>96*1024)throw Error('preview bound');
+      return {content:[{type:'text',text:'Still capture of synthetic fixture only; context closed after capture.'}],structuredContent:{fixture:'job-application-v1',kind:'fixture-still',external_submission:false,png:png.toString('base64')}};
+    }
     const schema=await page.locator('form input,form select').evaluateAll(nodes=>nodes.map(n=>({name:n.name,kind:n.tagName==='SELECT'?'select':n.type,required:n.required})));
     const expected=[{name:'name',kind:'text',required:true},{name:'experience',kind:'select',required:true},{name:'reviewed',kind:'checkbox',required:true}];
     if(JSON.stringify(schema)!==JSON.stringify(expected))throw Error('fixture schema changed');
@@ -65,9 +71,9 @@ const server=http.createServer(async(req,res)=>{
     if(!Number.isSafeInteger(q.id)||q.id<0)throw Error('id');
     let result;
     if(q.method==='initialize'&&q.params?.protocolVersion===version)result={protocolVersion:version,capabilities:{tools:{}},serverInfo:{name:'tara-fixture-browser',version:'1'}};
-    else if(q.method==='tools/list')result={tools:[definition]};
-    else if(q.method==='tools/call'&&q.params?.name===definition.name){
-      try{result=await exercise(q.params.arguments);}catch{result={isError:true,content:[{type:'text',text:'Fixture failed or unavailable. No verified fixture receipt; inspect the local worker.'}]};}
+    else if(q.method==='tools/list')result={tools:[definition,previewDefinition]};
+    else if(q.method==='tools/call'&&[definition.name,previewDefinition.name].includes(q.params?.name)){
+      try{result=await exercise(q.params.arguments,q.params.name===previewDefinition.name);}catch{result={isError:true,content:[{type:'text',text:'Fixture failed or unavailable. No verified fixture receipt; inspect the local worker.'}]};}
     }else throw Error('method');
     reply(200,{jsonrpc:'2.0',id:q.id,result});
   }catch{if(!res.headersSent)reply(400);else res.end();}

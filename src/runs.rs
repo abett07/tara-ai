@@ -606,11 +606,25 @@ pub fn decide(
 pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution> {
     execute_one_scoped(conn, at, true)
 }
+#[cfg(test)]
 pub fn execute_one_scoped(
     conn: &mut Connection,
     at: u64,
     tools_allowed: bool,
 ) -> rusqlite::Result<Execution> {
+    execute_with_capacity(conn, at, tools_allowed, 1)
+}
+/// A second slot is for independently approved reasoning by a different
+/// agent only. External and local tool operations never overlap a live run.
+pub fn execute_with_capacity(
+    conn: &mut Connection,
+    at: u64,
+    tools_allowed: bool,
+    capacity: usize,
+) -> rusqlite::Result<Execution> {
+    if !(1..=2).contains(&capacity) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let expired: Vec<i64> = {
         let mut q =
@@ -623,13 +637,23 @@ pub fn execute_one_scoped(
         event(&tx, *id, "unknown")?;
         crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
     }
-    let id: Option<i64> = tx
-        .query_row(
+    let running: i64 = tx.query_row(
+        "SELECT count(*) FROM agent_runs WHERE status='running'",
+        [],
+        |r| r.get(0),
+    )?;
+    let id: Option<i64> = if running == 0 {
+        tx.query_row(
             "SELECT id FROM agent_runs WHERE status='approved' ORDER BY id LIMIT 1",
             [],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()?
+    } else if running < (capacity as i64) {
+        tx.query_row("SELECT a.id FROM agent_runs a WHERE a.status='approved' AND a.operation='reason' AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE r.status='running' AND (r.operation!='reason' OR r.bot_id=a.bot_id)) ORDER BY a.id LIMIT 1",[],|r|r.get(0)).optional()?
+    } else {
+        None
+    };
     let Some(id) = id else {
         tx.commit()?;
         return Ok(if expired.is_empty() {
@@ -1136,6 +1160,63 @@ mod intelligence_tests {
         assert_eq!(list(&c).unwrap()[0].status, Status::OutcomeUnknown);
         assert!(matches!(
             execute_one(&mut c, 1003).unwrap(),
+            Execution::Idle
+        ));
+    }
+    #[test]
+    fn independent_reasoning_claims_are_bounded_and_tools_wait() {
+        let mut c = super::tests::fixture(std::path::Path::new(":memory:"));
+        let first = propose(&mut c, 0, 10, Operation::Reason, "First").unwrap();
+        let same = propose(&mut c, 0, 10, Operation::Reason, "Same agent").unwrap();
+        let tool = propose(&mut c, 0, 10, Operation::OpenApp, "calculator").unwrap();
+        let other = propose(&mut c, 1, 11, Operation::Reason, "Other").unwrap();
+        for r in [&first, &same, &tool, &other] {
+            decide(&mut c, r.bot, r, Decision::Approve).unwrap();
+        }
+        let Execution::Reason { run, claim } =
+            execute_with_capacity(&mut c, 1000, true, 2).unwrap()
+        else {
+            panic!("first claim")
+        };
+        assert_eq!(run.id, first.id);
+        let first_claim = claim;
+        let Execution::Reason { run, claim } =
+            execute_with_capacity(&mut c, 1001, true, 2).unwrap()
+        else {
+            panic!("second claim")
+        };
+        assert_eq!(run.id, other.id);
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1002, true, 2).unwrap(),
+            Execution::Idle
+        ));
+        assert!(
+            finish_reason(
+                &mut c,
+                first.id,
+                &first_claim,
+                &Ok("first complete".into()),
+                1003,
+                false
+            )
+            .unwrap()
+        );
+        assert!(
+            finish_reason(
+                &mut c,
+                other.id,
+                &claim,
+                &Ok("other complete".into()),
+                1004,
+                false
+            )
+            .unwrap()
+        );
+        assert!(
+            matches!(execute_with_capacity(&mut c,1005,true,2).unwrap(),Execution::Reason{run,..} if run.id==same.id)
+        );
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1006, true, 2).unwrap(),
             Execution::Idle
         ));
     }

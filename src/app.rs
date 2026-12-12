@@ -179,6 +179,7 @@ pub struct State {
     pub bot_library: bool,
     pub computer_from_details: bool,
     pub computer_notice: Option<String>,
+    pub computer_preview: Option<(i64, i64, rune::Pixels)>,
     pub bot_suggestions: bool,
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
@@ -193,6 +194,13 @@ pub struct State {
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
     pub specialist_task: TextEdit,
+    pub team_batches: Vec<crate::team_batches::Batch>,
+    pub team_spec: TextEdit,
+    pub procedures: Vec<crate::team_registry::Procedure>,
+    pub shared_results: Vec<crate::team_registry::Shared>,
+    pub skill_edit: Option<crate::runs::Run>,
+    pub skill_name: TextEdit,
+    pub skill_text: TextEdit,
     pub coordinator_edit: Option<crate::runs::Run>,
     pub coordinator_text: TextEdit,
     pub personal_error: Option<String>,
@@ -236,7 +244,7 @@ pub struct State {
     pub storage_error: Option<String>,
     pub settings_error: Option<String>,
     pending: Option<Pending>,
-    pending_run: Option<PendingRun>,
+    pending_runs: Vec<PendingRun>,
     pub(crate) wake: Option<Waker>,
     next_id: i64,
     pub(crate) store: Option<Store>,
@@ -298,6 +306,7 @@ impl Default for State {
             bot_library: false,
             computer_from_details: false,
             computer_notice: None,
+            computer_preview: None,
             bot_suggestions: true,
             return_to_bot: false,
             profile_draft: TextEdit::default(),
@@ -314,6 +323,13 @@ impl Default for State {
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
             specialist_task: TextEdit::default(),
+            team_batches: Vec::new(),
+            team_spec: TextEdit::default(),
+            procedures: Vec::new(),
+            shared_results: Vec::new(),
+            skill_edit: None,
+            skill_name: TextEdit::default(),
+            skill_text: TextEdit::default(),
             coordinator_edit: None,
             coordinator_text: TextEdit::default(),
             personal_error: None,
@@ -357,7 +373,7 @@ impl Default for State {
             storage_error: None,
             settings_error: None,
             pending: None,
-            pending_run: None,
+            pending_runs: Vec::new(),
             wake: None,
             next_id: 1,
             store: None,
@@ -984,6 +1000,17 @@ impl State {
         }
     }
     pub fn open_computer(&mut self) {
+        self.computer_preview = None;
+        let bot = self.active_bot_id();
+        if let Some(r) = self.runs.iter().find(|r| {
+            r.bot == bot
+                && crate::desktop::is_preview(r)
+                && r.status == crate::runs::Status::Completed
+        }) {
+            if let Some(pixels) = crate::desktop::preview_pixels(r) {
+                self.computer_preview = Some((bot, r.id, pixels));
+            }
+        }
         self.computer_notice = None;
         self.computer_from_details = self.dialog == Dialog::BotDetails;
         self.dialog = Dialog::BotComputer;
@@ -1903,6 +1930,225 @@ impl State {
                 Some("Change rejected; refresh and review the current record.".into());
         }
     }
+    pub fn refresh_registry(&mut self) {
+        self.team_batches.clear();
+        self.procedures.clear();
+        self.shared_results.clear();
+        let bot = self.active_bot_id();
+        if let Some(s) = &self.store {
+            if let Ok(v) = s.team_batches(bot) {
+                self.team_batches = v;
+            }
+            if let Ok(v) = s.procedures(bot) {
+                self.procedures = v;
+            }
+            if let Ok(v) = s.shared_results(bot) {
+                self.shared_results = v;
+            }
+        }
+    }
+    pub fn create_team_batch(&mut self) {
+        if !self.live_allowed() || self.current().archived {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        self.personal_error = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .create_team_batch(bot, chat, &self.team_spec.text)
+                .is_ok()
+            {
+                self.team_spec.replace_text("");
+                "Team batch saved. Queue ready tasks for review."
+            } else {
+                "Invalid batch, cycle, recipient or capacity."
+            }
+            .into(),
+        );
+        self.refresh_registry();
+    }
+    pub fn queue_team_batch(&mut self, b: &crate::team_batches::Batch) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() || b.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        match self.store.as_mut().unwrap().propose_ready_tasks(b.bot, b) {
+            Ok(n) => {
+                self.personal_error =
+                    Some(format!("{n} source handoffs await individual approval."));
+                self.show_chat();
+                self.show_activity = true;
+                self.activity_tab = 1;
+                self.mobile_pane = MobilePane::Activity;
+            }
+            Err(_) => self.personal_error = Some("Batch changed or no tasks ready.".into()),
+        }
+        self.refresh_runs();
+    }
+    pub fn aggregate_shared_results(&mut self) {
+        if !self.live_allowed() || self.table_edit.is_some() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let Ok(shares) = self.store.as_ref().unwrap().shared_results(bot) else {
+            return;
+        };
+        let rows = shares
+            .iter()
+            .take(20)
+            .map(|r| {
+                let mut body = r.body.as_str();
+                if body.len() > 1000 {
+                    let mut end = 1000;
+                    while !body.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    body = &body[..end];
+                }
+                vec![
+                    r.parent.to_string(),
+                    r.child.to_string(),
+                    body.to_owned(),
+                    if body.len() < r.body.len() {
+                        "Excerpt"
+                    } else {
+                        "Full result"
+                    }
+                    .into(),
+                ]
+            })
+            .collect();
+        match crate::artifact_table::ArtifactTable::new(
+            vec![
+                "Handoff".into(),
+                "Recipient run".into(),
+                "Shared result".into(),
+                "Coverage".into(),
+            ],
+            rows,
+        ) {
+            Ok(table) => {
+                self.begin_table(None);
+                self.table_title.replace_text("Shared specialist results");
+                self.table_data
+                    .replace_text(&crate::table_store::encode(&table));
+                self.table_notice=Some("Latest 20 explicitly shared results; longer values shown as bounded excerpts. Review and save locally.".into());
+            }
+            Err(e) => self.personal_error = Some(e),
+        }
+    }
+    pub fn save_workflow_template(&mut self, p: &crate::plans::Plan) {
+        if !self.live_allowed() || p.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.personal_error = Some(
+            if self.store.as_mut().unwrap().save_workflow(p.bot, p).is_ok() {
+                "Workflow template saved; no execution authorized."
+            } else {
+                "Only completed local drafting/reasoning plans can be saved."
+            }
+            .into(),
+        );
+        self.refresh_registry();
+    }
+    pub fn begin_skill(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        self.skill_edit = Some(r.clone());
+        self.skill_name.replace_text("");
+        self.skill_text.replace_text("");
+    }
+    pub fn save_skill(&mut self) {
+        let Some(r) = self.skill_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .save_skill(
+                r.bot,
+                &r,
+                self.skill_name.text.trim(),
+                &self.skill_text.text,
+            )
+            .is_ok()
+        {
+            self.skill_edit = None;
+            self.run_error = None;
+        } else {
+            self.run_error = Some(
+                "Skill rejected; use a name and 1–12 short reviewed instruction lines.".into(),
+            );
+        }
+        self.refresh_registry();
+    }
+    pub fn reuse_procedure(&mut self, p: &crate::team_registry::Procedure) {
+        if !self.live_allowed() || p.bot != self.active_bot_id() || !self.procedures.contains(p) {
+            return;
+        }
+        if !self.current().draft.text.trim().is_empty() {
+            self.personal_error = Some("Existing draft kept.".into());
+            return;
+        }
+        // Copy inert text, never send or execute automatically.
+        self.show_chat();
+        self.conversations[self.active].draft.replace_text(&format!(
+            "Reviewed {} reference (not authorization):\n{}",
+            p.kind, p.body
+        ));
+        self.mark_dirty();
+    }
+    pub fn share_handoff_excerpt(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let Some(body) = r.result.as_deref() else {
+            return;
+        };
+        // Button is shown only for a complete short result; no hidden clipping.
+        if body.len() > 2000 {
+            return;
+        }
+        self.run_error = if self
+            .store
+            .as_mut()
+            .unwrap()
+            .share_handoff(r.bot, r, body)
+            .is_ok()
+        {
+            None
+        } else {
+            Some("Result already shared or no longer eligible.".into())
+        };
+        self.refresh_registry();
+    }
     pub fn prepare_specialist_handoff(&mut self, bot: i64, chat: i64) {
         if !self.live_allowed()
             || bot == self.active_bot_id()
@@ -2123,6 +2369,7 @@ impl State {
             self.refresh_tables();
         }
         if section == Section::Goals {
+            self.refresh_registry();
             self.refresh_personal();
         }
         if section == Section::Spaces && self.section != Some(Section::Artifact) {
@@ -2138,6 +2385,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.team_spec.replace_text("");
+        self.skill_edit = None;
         self.specialist_task.replace_text("");
         self.discard_coordinator_edit();
         self.table_edit = None;
@@ -2625,6 +2874,13 @@ impl State {
             }
             return done;
         }
+        if prompt == "/browser preview" {
+            return self.propose_run(
+                crate::runs::Operation::McpCall,
+                &crate::desktop::preview_proposal(),
+                &prompt,
+            );
+        }
         if prompt == "/browser fixture" {
             return self.propose_run(
                 crate::runs::Operation::McpCall,
@@ -2717,7 +2973,7 @@ impl State {
     }
 
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.pending_run.is_some()
+        self.pending.is_some() || !self.pending_runs.is_empty()
     }
 
     pub fn busy_current(&self) -> bool {
@@ -2741,6 +2997,7 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.refresh_registry();
         self.refresh_personal();
         let bot = self.active_bot_id();
         self.saved_sources.clear();
@@ -3057,18 +3314,19 @@ impl State {
         }
     }
     pub fn can_stop_run(&self, id: i64) -> bool {
-        self.pending_run
-            .as_ref()
-            .is_some_and(|p| p.id == id && p.stream.is_some())
+        self.pending_runs
+            .iter()
+            .any(|p| p.id == id && p.stream.is_some())
     }
     pub fn stop_run(&mut self, id: i64) {
         if self
             .runs
             .iter()
             .any(|r| r.id == id && r.bot == self.active_bot_id())
-            && let Some(p) = &mut self.pending_run
-            && p.id == id
-            && p.stream.is_some()
+            && let Some(p) = self
+                .pending_runs
+                .iter_mut()
+                .find(|p| p.id == id && p.stream.is_some())
         {
             p.stream.take();
             p.uncertain = true;
@@ -3081,62 +3339,79 @@ impl State {
         }
     }
     fn poll_run_stream(&mut self) -> bool {
-        let Some(p) = &mut self.pending_run else {
-            return false;
-        };
-        if let Some(stream) = &p.stream {
-            loop {
-                match stream.events.try_recv() {
-                    Ok(Event::Delta(text)) => p.text.push_str(&text),
-                    Ok(Event::Done(result)) => {
-                        p.uncertain = result.is_err() && stream.uncertain_failure();
-                        p.outcome = Some(result.map(|_| std::mem::take(&mut p.text)));
-                        break;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        p.uncertain = stream.may_have_dispatched();
-                        p.outcome = Some(Err(
-                            "Execution worker stopped unexpectedly; external outcome is unknown."
-                                .into(),
-                        ));
-                        break;
+        let mut changed = false;
+        // Drain every independent stream, even while storage is locked.
+        for p in &mut self.pending_runs {
+            if p.outcome.is_some() {
+                continue;
+            }
+            if let Some(stream) = &p.stream {
+                loop {
+                    match stream.events.try_recv() {
+                        Ok(Event::Delta(text)) => {
+                            if p.text.len().saturating_add(text.len()) > 2 * 1024 * 1024 {
+                                p.uncertain = stream.may_have_dispatched();
+                                p.outcome = Some(Err("Run output exceeded local bound.".into()));
+                                break;
+                            }
+                            p.text.push_str(&text);
+                        }
+                        Ok(Event::Done(result)) => {
+                            p.uncertain = result.is_err() && stream.uncertain_failure();
+                            p.outcome = Some(result.map(|_| std::mem::take(&mut p.text)));
+                            break;
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            p.uncertain = stream.may_have_dispatched();
+                            p.outcome=Some(Err("Execution worker stopped unexpectedly; external outcome is unknown.".into()));
+                            break;
+                        }
                     }
                 }
             }
+            if p.outcome.is_some() {
+                p.stream.take();
+            }
         }
-        if p.outcome.is_none() {
-            return false;
-        }
-        p.stream.take();
         if self.run_retry_at.is_some_and(|at| Instant::now() < at) {
             return false;
         }
-        let result = self
-            .store
-            .as_mut()
-            .map(|s| s.finish_run(p.id, &p.claim, p.outcome.as_ref().unwrap(), p.uncertain));
-        match result {
-            Some(Ok(saved)) => {
-                self.pending_run.take();
-                self.run_retry_at = None;
-                self.refresh_runs();
-                self.run_error = if saved {
-                    None
-                } else {
-                    Some("Run ownership expired; late result was not saved.".into())
-                };
-                if let Some(wake) = &self.wake {
-                    wake();
+        let mut i = 0;
+        while i < self.pending_runs.len() {
+            let p = &self.pending_runs[i];
+            let Some(outcome) = &p.outcome else {
+                i += 1;
+                continue;
+            };
+            match self
+                .store
+                .as_mut()
+                .map(|s| s.finish_run(p.id, &p.claim, outcome, p.uncertain))
+            {
+                Some(Ok(saved)) => {
+                    self.pending_runs.remove(i);
+                    self.run_retry_at = None;
+                    if !saved {
+                        self.run_error =
+                            Some("Run ownership expired; late result was not saved.".into());
+                    }
+                    changed = true;
                 }
-                true
-            }
-            _ => {
-                self.run_error = Some("Execution result is unsaved; retrying storage.".into());
-                self.run_wake_after(Duration::from_millis(750));
-                true
+                _ => {
+                    self.run_error = Some("Execution result is unsaved; retrying storage.".into());
+                    self.run_wake_after(Duration::from_millis(750));
+                    break;
+                }
             }
         }
+        if changed {
+            self.refresh_runs();
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+        changed
     }
     fn poll_runs(&mut self) -> bool {
         if !self.runs.iter().any(|r| {
@@ -3146,14 +3421,15 @@ impl State {
             )
         }) || self.dirty
             || self.storage_blocked
-            || self.busy()
+            || self.pending.is_some()
+            || self.pending_runs.len() >= 2
             || self.auth_busy()
             || self.run_retry_at.is_some_and(|at| Instant::now() < at)
         {
             return false;
         }
         self.run_retry_at = None;
-        let result = self.store.as_mut().map(|s| s.execute_run());
+        let result = self.store.as_mut().map(|s| s.execute_parallel_run());
         match result {
             Some(Ok(crate::runs::Execution::Changed)) => {
                 self.run_error = None;
@@ -3172,7 +3448,7 @@ impl State {
                     Ok(stream) => (Some(stream), None),
                     Err(e) => (None, Some(Err(e))),
                 };
-                self.pending_run = Some(PendingRun {
+                self.pending_runs.push(PendingRun {
                     id: run.id,
                     claim,
                     stream,
@@ -3211,7 +3487,7 @@ impl State {
                     Ok(Completion::Streaming(s)) => (Some(s), None),
                     Err(e) => (None, Some(Err(e))),
                 };
-                self.pending_run = Some(PendingRun {
+                self.pending_runs.push(PendingRun {
                     id: run.id,
                     claim,
                     stream,

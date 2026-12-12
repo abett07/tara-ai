@@ -647,12 +647,23 @@ pub fn goals(state: &State, k: &Kit) -> El {
         }
         body=body.child(sub("Specialist handoff",k)).child(p("Choose an existing specialist conversation and enter the exact task to transfer. No private goal or memory is copied automatically; both source and recipient require review.",k))
             .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
-        for chat in state
+        let mut choices = state
             .conversations
             .iter()
             .filter(|c| c.bot_id != state.active_bot_id() && !c.archived)
-            .take(20)
-        {
+            .map(|c| {
+                let score = state.bots.iter().find(|b| b.id == c.bot_id).map_or(0, |b| {
+                    crate::team_registry::rank(
+                        &state.specialist_task.text,
+                        &b.profile.name,
+                        &b.instructions,
+                    )
+                });
+                (score, c)
+            })
+            .collect::<Vec<_>>();
+        choices.sort_by_key(|(score, c)| (std::cmp::Reverse(*score), c.id));
+        for (score, chat) in choices.into_iter().take(20) {
             let bot = chat.bot_id;
             let id = chat.id;
             let name = state
@@ -662,13 +673,154 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .map(|b| b.profile.name.as_str())
                 .unwrap_or("Agent");
             body = body.child(
-                Button::new(format!("Prepare for {name} · conversation #{id}"))
-                    .variant(ButtonVariant::Outline)
-                    .disabled(state.specialist_task.text.trim().is_empty() || !state.live_allowed())
-                    .on_press(move |s: &mut State| s.prepare_specialist_handoff(bot, id))
-                    .build(k)
-                    .key(format!("specialist-handoff-{id}")),
+                Button::new(format!(
+                    "Prepare for {name} · chat #{id} · {score} matching terms"
+                ))
+                .variant(ButtonVariant::Outline)
+                .disabled(state.specialist_task.text.trim().is_empty() || !state.live_allowed())
+                .on_press(move |s: &mut State| s.prepare_specialist_handoff(bot, id))
+                .build(k)
+                .key(format!("specialist-handoff-{id}")),
             );
+        }
+        body=body.child(sub("Dependency batches",k))
+            .child(p("Create a bounded team task list as JSON. Each object needs id, bot, chat, dependencies (task ID array), and task (explicit text). Independent ready tasks can be queued together; recipient completion is required before a dependent task becomes ready.",k))
+            .child(TextInput::new(&state.team_spec).label("Team task JSON").width(None).height(100.).on_edit(|s:&mut State|&mut s.team_spec).build(k).key("team-spec"))
+            .child(Button::new("Save dependency batch").variant(ButtonVariant::Outline).disabled(crate::team_batches::parse(&state.team_spec.text).is_err()||!state.live_allowed()).on_press(State::create_team_batch).build(k).key("team-create"));
+        for b in state
+            .team_batches
+            .iter()
+            .filter(|b| b.bot == state.active_bot_id())
+        {
+            body = body.child(sub(
+                &format!(
+                    "Team #{} · {}/{} complete",
+                    b.id,
+                    b.ready.completed_count,
+                    b.tasks.len()
+                ),
+                k,
+            ));
+            for (t, n) in b.tasks.iter().zip(&b.nodes) {
+                body = body.child(p(
+                    &format!(
+                        "Task {} · agent #{}/chat #{} · {:?} · dependencies {:?} · {}",
+                        t.id, t.bot, t.chat, n.state, t.dependencies, t.task
+                    ),
+                    k,
+                ));
+            }
+            let snapshot = b.clone();
+            body = body.child(
+                Button::new(format!(
+                    "Queue {} ready handoffs for review",
+                    b.ready.ready_ids.len()
+                ))
+                .variant(ButtonVariant::Outline)
+                .disabled(
+                    b.ready.ready_ids.is_empty()
+                        || b.chat != state.current().id
+                        || !state.live_allowed(),
+                )
+                .on_press(move |s: &mut State| s.queue_team_batch(&snapshot))
+                .build(k)
+                .key(format!("team-queue-{}", b.id)),
+            );
+        }
+        body=body.child(sub("Reusable procedures",k)).child(p("Local, owner-reviewed workflow and skill references. Reuse copies text to chat; it does not execute or grant tools.",k));
+        for proc in state
+            .procedures
+            .iter()
+            .filter(|p| p.bot == state.active_bot_id())
+            .take(30)
+        {
+            let snapshot = proc.clone();
+            body = body.child(
+                Button::new(format!(
+                    "Reuse {} · {} v{}",
+                    proc.kind, proc.name, proc.revision
+                ))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.reuse_procedure(&snapshot))
+                .build(k)
+                .key(format!("procedure-{}", proc.id)),
+            );
+        }
+        let tasks = state
+            .coordinator_handoffs
+            .iter()
+            .filter(|h| {
+                state
+                    .runs
+                    .iter()
+                    .any(|r| r.id == h.parent && r.bot == state.active_bot_id())
+            })
+            .map(|h| crate::responsibility_summary::TaskResponsibility {
+                task_id: h.child,
+                agent_id: h.recipient,
+                state: match h.status {
+                    crate::runs::Status::Completed => {
+                        crate::responsibility_summary::ResponsibilityState::Done
+                    }
+                    crate::runs::Status::AwaitingApproval | crate::runs::Status::Approved => {
+                        crate::responsibility_summary::ResponsibilityState::Pending
+                    }
+                    crate::runs::Status::Running => {
+                        crate::responsibility_summary::ResponsibilityState::Active
+                    }
+                    _ => crate::responsibility_summary::ResponsibilityState::Blocked,
+                },
+            })
+            .take(200)
+            .collect::<Vec<_>>();
+        if let Ok(groups) = crate::responsibility_summary::summarize_responsibilities(&tasks) {
+            body = body.child(sub("Specialist responsibilities (latest 200)", k));
+            for g in groups {
+                body = body.child(p(
+                    &format!(
+                        "Agent #{} · {} assigned · {} open · {} done · {} blocked",
+                        g.agent_id, g.assigned, g.open, g.done, g.blocked
+                    ),
+                    k,
+                ));
+            }
+        }
+        if state.shared_results.iter().any(|s| {
+            state
+                .runs
+                .iter()
+                .any(|r| r.id == s.parent && r.bot == state.active_bot_id())
+        }) {
+            body = body.child(
+                Button::new("Aggregate shared results in Spaces")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(State::aggregate_shared_results)
+                    .build(k)
+                    .key("aggregate-shared-results"),
+            );
+        }
+        for shared in state
+            .shared_results
+            .iter()
+            .filter(|s| {
+                state
+                    .runs
+                    .iter()
+                    .any(|r| r.id == s.parent && r.bot == state.active_bot_id())
+            })
+            .take(20)
+        {
+            body = body
+                .child(sub(
+                    &format!("Shared result · handoff #{}", shared.parent),
+                    k,
+                ))
+                .child(
+                    text(&shared.body)
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .wrap_anywhere(),
+                );
         }
         body = body.child(sub("Durable plans", k));
         for plan in state
@@ -729,6 +881,16 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     .build(k)
                     .key(format!("plan-tracker-{id}")),
             );
+            if plan.status == "completed" {
+                let snapshot = plan.clone();
+                card = card.child(
+                    Button::new("Save reusable workflow")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.save_workflow_template(&snapshot))
+                        .build(k)
+                        .key(format!("workflow-save-{id}")),
+                );
+            }
             if plan.status == "active" {
                 let snapshot = plan.clone();
                 card = card.child(
