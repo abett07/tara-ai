@@ -84,6 +84,7 @@ impl Memory {
 pub struct Context {
     pub instructions: String,
     pub data: String,
+    pub personal_data: String,
     pub trace: Vec<Value>,
 }
 
@@ -671,7 +672,7 @@ pub fn record_preparation(
     if owner != bot {
         return Err(invalid());
     }
-    if assemble(tx, bot, query, 2048)? != *expected {
+    if assemble_combined(tx, bot, query, 2048)? != *expected {
         return Err(invalid());
     }
     let trace = serde_json::to_string(&expected.trace).map_err(|_| invalid())?;
@@ -697,8 +698,27 @@ pub fn assemble(c: &Connection, bot: i64, query: &str, budget: usize) -> rusqlit
     Ok(Context {
         instructions,
         data,
+        personal_data: String::new(),
         trace,
     })
+}
+/// Single application context boundary. Exact metadata and bytes are rechecked before dispatch.
+pub fn assemble_combined(
+    c: &Connection,
+    bot: i64,
+    query: &str,
+    budget: usize,
+) -> rusqlite::Result<Context> {
+    let mut context = assemble(c, bot, query, budget)?;
+    context.personal_data = crate::personal::context(c, bot)?;
+    if !context.personal_data.is_empty() {
+        let rows: Vec<Value> =
+            serde_json::from_str(&context.personal_data).map_err(|_| invalid())?;
+        for row in rows {
+            context.trace.push(json!({"personal_kind":row["kind"],"id":row["id"],"revision":row["revision"],"grant":row["grant"]}));
+        }
+    }
+    Ok(context)
 }
 
 #[cfg(test)]
@@ -706,9 +726,11 @@ mod tests {
     use super::*;
     fn db() -> Connection {
         let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY,name TEXT,instructions TEXT); INSERT INTO bots VALUES(0,'TARA','Primary only'),(1,'Research','Specialist only'),(2,'Writer','Writing only'); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO chats VALUES(1,0),(2,1); CREATE TABLE profile(id INTEGER PRIMARY KEY,name TEXT);INSERT INTO profile VALUES(1,'TARA');").unwrap();
+        c.execute_batch("CREATE TABLE workspace_items(id INTEGER,section TEXT,body TEXT,done INTEGER); CREATE TABLE bots(id INTEGER PRIMARY KEY,name TEXT,instructions TEXT); INSERT INTO bots VALUES(0,'TARA','Primary only'),(1,'Research','Specialist only'),(2,'Writer','Writing only'); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO chats VALUES(1,0),(2,1); CREATE TABLE profile(id INTEGER PRIMARY KEY,name TEXT);INSERT INTO profile VALUES(1,'TARA');").unwrap();
         let t = c.transaction().unwrap();
         migrate(&t).unwrap();
+        crate::personal::migrate(&t).unwrap();
+        crate::plans::migrate(&t).unwrap();
         t.commit().unwrap();
         c
     }

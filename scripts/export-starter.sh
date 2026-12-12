@@ -14,6 +14,7 @@ files=(
     examples/theme_gallery.rs
     src/app.rs src/catalog.rs src/library.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
     "docs/Persistent Intelligence Contract.md" "docs/Persistent Intelligence Verification.md" examples/intelligence_native.rs scripts/qa-intelligence.py src/context_access.rs src/intelligence.rs src/intelligence_app.rs src/ui/intelligence.rs
+    scripts/qa-personal.py src/personal.rs src/plans.rs "docs/Memory Access Contract.md" "docs/Personal Goals and Planning.md"
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
     src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs src/ui/catalog.rs src/ui/library.rs
 )

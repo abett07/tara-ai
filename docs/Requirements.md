@@ -279,3 +279,6 @@ These statuses refine the source register; they do not assert whole-product pari
 | SR-014 | No claim | Existing ChatGPT Memory import is not connected |
 
 See [[Persistent Intelligence Verification]] for actual test evidence and open gates.
+
+## Personal goals/planning implementation evidence
+SR-007, SR-008, SR-017, SR-018, SR-019 and SR-002: user-authored goal/preference management and ordered, individually reviewed durable steps are implemented on feat/persistent-goals-planning. They do not establish automatic learning, complete cross-conversation memory, autonomous planning or always-on execution. Keep the broader requirements open until integrated acceptance. See [[Personal Goals and Planning]].

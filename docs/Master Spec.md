@@ -39,3 +39,6 @@ private to its owner. Pending AI suggestions cannot enter reasoning. Both provid
 adapters consume scoped JSON data and a trace. Durable approval is invalidated by
 changed content or grants before the claim boundary. External services, cross-device
 sync and imported ChatGPT Memory remain separate, unverified capabilities.
+
+## Personal context and ordered planning
+Private-by-default user goals/preferences, stable revisions, explicit per-agent read grants, and a durable ordered plan use the existing Goals and Activity surfaces. Every plan step requires review and an exact contextual snapshot. See [[Memory Access Contract]] and [[Personal Goals and Planning]]. The separate Soul/memory implementation must integrate this same policy and revalidate memory and goal/preference context before dispatch.

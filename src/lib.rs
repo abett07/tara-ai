@@ -7,6 +7,8 @@ mod intelligence;
 mod intelligence_app;
 pub mod jobs;
 mod library;
+mod personal;
+mod plans;
 mod profile;
 mod runs;
 mod services;

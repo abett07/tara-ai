@@ -27,6 +27,8 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | OpenAI-compatible provider | API-key streaming, error handling and cancellation implemented |
 | Job application capability | Tested in-memory application lifecycle; resume parsing, discovery and submission not connected |
 | Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; live consent/exchange/inference not yet verified |
+| Personal goals and preferences | Editable, persistent, private by default; exact revision-specific sharing |
+| Ordered task plans | User-authored steps, per-step review, durable progression and restart protection |
 | Shared approvals and durable execution | Typed checklist, note and reasoning commands; persisted review, deny, revoke, stop, restart and expired-claim recovery |
 | Persistent intelligence | Versioned Soul, scoped memory CRUD/review/retrieval and provider context; see verification below |
 | Agent coordination, browser/computer execution, tools and scheduled automation | Planned or incomplete |
@@ -99,6 +101,14 @@ Enter a command in the existing chat composer of a saved workspace:
 
 Review the exact operation, conversation, payload, and (for reasoning) provider and instructions under **Activity → Approvals**. Approve or deny; revoke queued approvals and stop a running local request. The result and event history survive restart. A reasoning claim whose lease expires is marked outcome unknown, never automatically resent. A stop may not undo provider usage. Local mock responses are scripted; network tests use a synthetic loopback provider. Model output cannot authorize or dispatch commands. Unregistered tools and external actions remain unavailable; there is no always-on daemon or hosted execution yet.
 
+## Personal context and planning
+
+Open the existing **Goals** surface to create, edit, complete or remove goals and add personal preferences. The selected agent has no access until explicitly shared. Revoking access, editing, or completing a goal invalidates the previous grant; a new grant does not revive an old approval. Shared context is bounded, transient user data in chat requests. It does not grant tools.
+
+Share a goal with the selected agent and choose **Create ordered plan**. Enter up to twelve typed steps separated by `|`, for example `note: gather sources | checklist: draft; review | reason: summarize progress`. Each step must be approved in Activity before execution. A successful step transaction creates the next reviewable proposal. Failure, denial, uncertain outcome, changed goal or revoked access prevents progression. A reasoning step can include an abbreviated preceding result and the exact approved personal-context snapshot. Cancel remaining steps without claiming to undo already-dispatched requests. Plans are user-authored; AI memory extraction and Soul integration are being built on a separate branch. No always-on worker or new external tools are implied.
+
+Existing saved goals migrate to private records without losing text or completion status. Personal preferences, goal IDs, revisions, grants, plans and results persist locally. Previously sent context and completed run history are not erased by revocation.
+
 ## Development and testing
 
 ```sh
@@ -115,9 +125,11 @@ rune doctor
 rune check --pins-only
 ```
 
+Native personal-context test: `python3 scripts/qa-personal.py --binary target/debug/muse-inspired --out target/qa-personal-new`. Uses disposable SQLite and a synthetic loopback provider.
+
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-Separate checkpoints passed 85 reliability tests and 92 intelligence tests; combined acceptance results are tracked in Progress.
+Individual checkpoints passed 85 reliability, 92 intelligence and 76 goals/planning tests. See Progress for integrated acceptance.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 

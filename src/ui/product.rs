@@ -424,7 +424,7 @@ pub fn ideas(state: &State, k: &Kit) -> El {
     page_frame("workspace-ideas", body, k)
 }
 pub fn goals(state: &State, k: &Kit) -> El {
-    let mut body=col().gap(12.0).child(h("Goals",k)).child(p("Pick a category and tell me what you're after, and I'll build a personalized plan that evolves with you.",k)).child(sub("Create a goal",k).pt(18.0));
+    let mut body=col().gap(12.0).child(h("Goals",k)).child(p("Create goals, choose what to share with your agents, and build ordered, individually approved plans.",k)).child(sub("Create a goal",k).pt(18.0));
     for (i, category) in [
         "Health",
         "Relationships",
@@ -502,6 +502,182 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .size(26.0, 26.0),
                     ),
             );
+        }
+    }
+    if let Some(error) = &state.personal_error {
+        body = body.child(p(error, k));
+    }
+    if !state.is_demo() {
+        use crate::{context_access::Kind, personal::Change};
+        body=body.child(sub("Personal goals and preferences",k))
+            .child(p("Private by default. Share an exact revision with the selected agent; editing or completing revokes sharing.",k))
+            .child(Button::new("Add preference").on_press(State::begin_preference).build(k).key("preference-add"));
+        for record in &state.personal {
+            let active = state.active_bot_id();
+            let shared = record.shared.contains(&active);
+            let id = record.id;
+            let mut card = col()
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .radius(12.0)
+                .fill(k.c.layer_01)
+                .child(sub(
+                    &format!(
+                        "{} · {}",
+                        if record.kind == Kind::Goal {
+                            "Goal"
+                        } else {
+                            "Preference"
+                        },
+                        record.category
+                    ),
+                    k,
+                ))
+                .child(p(&record.body, k))
+                .child(p(
+                    &format!(
+                        "Revision {} · {}",
+                        record.revision,
+                        if record.shared.is_empty() {
+                            "Private".into()
+                        } else {
+                            format!(
+                                "Shared with {}",
+                                record
+                                    .shared
+                                    .iter()
+                                    .filter_map(|id| state
+                                        .bots
+                                        .iter()
+                                        .find(|b| b.id == *id)
+                                        .map(|b| b.profile.name.as_str()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        }
+                    ),
+                    k,
+                ));
+            let edit = record.clone();
+            let remove = record.clone();
+            let grant = record.clone();
+            card = card.child(
+                row()
+                    .gap(5.0)
+                    .child(
+                        Button::new("Edit")
+                            .on_press(move |s: &mut State| s.edit_personal(&edit))
+                            .build(k)
+                            .key(format!("personal-edit-{id}")),
+                    )
+                    .child(
+                        Button::new("Remove")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| {
+                                s.change_personal(&remove, Change::Remove)
+                            })
+                            .build(k)
+                            .key(format!("personal-remove-{id}")),
+                    ),
+            );
+            card = card.child(
+                Button::new(format!(
+                    "{} {}",
+                    if shared { "Revoke" } else { "Share with" },
+                    state.profile.name
+                ))
+                .on_press(move |s: &mut State| {
+                    s.change_personal(&grant, Change::Share(active, !shared))
+                })
+                .build(k)
+                .key(format!("personal-share-{id}")),
+            );
+            for bot in record.shared.iter().copied().filter(|b| *b != active) {
+                let revoke = record.clone();
+                card = card.child(
+                    Button::new(format!(
+                        "Revoke {}",
+                        state
+                            .bots
+                            .iter()
+                            .find(|b| b.id == bot)
+                            .map(|b| b.profile.name.as_str())
+                            .unwrap_or("agent")
+                    ))
+                    .on_press(move |s: &mut State| {
+                        s.change_personal(&revoke, Change::Share(bot, false))
+                    })
+                    .build(k)
+                    .key(format!("personal-revoke-{id}-{bot}")),
+                );
+            }
+            if record.kind == Kind::Goal {
+                let toggle = record.clone();
+                card = card.child(
+                    Button::new(if record.done {
+                        "Completed · reopen"
+                    } else {
+                        "Mark completed"
+                    })
+                    .on_press(move |s: &mut State| s.change_personal(&toggle, Change::Toggle))
+                    .build(k)
+                    .key(format!("personal-toggle-{id}")),
+                );
+                if shared && !record.done {
+                    let goal = record.clone();
+                    card = card.child(
+                        Button::new("Create ordered plan")
+                            .on_press(move |s: &mut State| s.begin_plan(&goal))
+                            .build(k)
+                            .key(format!("goal-plan-{id}")),
+                    );
+                }
+            }
+            body = body.child(card);
+        }
+        body = body.child(sub("Durable plans", k));
+        for plan in state
+            .plans
+            .iter()
+            .filter(|p| p.bot == state.active_bot_id())
+        {
+            let id = plan.id;
+            let mut card = col()
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .radius(12.0)
+                .fill(k.c.layer_01)
+                .child(sub(&format!("Plan #{} · {}", id, plan.status), k))
+                .child(p(&plan.goal_text, k));
+            for (i, step) in plan.steps.iter().enumerate() {
+                let status = step
+                    .run
+                    .and_then(|id| state.runs.iter().find(|r| r.id == id))
+                    .map(|r| r.status.label())
+                    .unwrap_or("Not yet proposed");
+                card = card.child(p(
+                    &format!(
+                        "{}. {} — {} · {}",
+                        i + 1,
+                        step.operation.label(),
+                        step.payload,
+                        status
+                    ),
+                    k,
+                ));
+            }
+            if plan.status == "active" {
+                let snapshot = plan.clone();
+                card = card.child(
+                    Button::new("Cancel remaining steps")
+                        .on_press(move |s: &mut State| s.cancel_plan(&snapshot))
+                        .build(k)
+                        .key(format!("plan-cancel-{id}")),
+                );
+            }
+            body = body.child(card);
         }
     }
     // Maintain the original local task workflow separately from goal suggestions.

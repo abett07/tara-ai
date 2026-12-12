@@ -87,9 +87,14 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=16 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=20 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 10 && components {
-            return Ok(());
+            let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
+            return if ok {
+                Ok(())
+            } else {
+                Err(rusqlite::Error::InvalidQuery)
+            };
         }
         let tx = self
             .0
@@ -168,6 +173,9 @@ impl Store {
             tx.execute("INSERT INTO core_reliability_migrations VALUES(1)", [])?;
         }
         crate::intelligence::migrate(&tx)?;
+        crate::personal::migrate(&tx)?;
+        crate::plans::migrate(&tx)?;
+        crate::plans::reconcile(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -233,6 +241,63 @@ impl Store {
     }
     pub fn runs_checked(&self) -> rusqlite::Result<crate::runs::RunList> {
         crate::runs::list_checked(&self.0)
+    }
+    pub fn personal(&self) -> rusqlite::Result<Vec<crate::personal::Record>> {
+        crate::personal::list(&self.0)
+    }
+    #[cfg(test)]
+    pub fn personal_context(&self, bot: i64) -> rusqlite::Result<String> {
+        let tx = self.0.unchecked_transaction()?;
+        let data = crate::personal::context(&tx, bot)?;
+        tx.commit()?;
+        Ok(data)
+    }
+    pub fn create_personal(
+        &mut self,
+        kind: crate::context_access::Kind,
+        category: &str,
+        body: &str,
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::personal::create(&tx, kind, category, body)?;
+        tx.commit()
+    }
+    pub fn change_personal(
+        &mut self,
+        record: &crate::personal::Record,
+        change: crate::personal::Change<'_>,
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::personal::change(&tx, record, change)?;
+        tx.commit()
+    }
+
+    pub fn plans(&self) -> rusqlite::Result<Vec<crate::plans::Plan>> {
+        crate::plans::list(&self.0)
+    }
+    pub fn create_plan(
+        &mut self,
+        goal: &crate::personal::Record,
+        bot: i64,
+        chat: i64,
+        text: &str,
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::plans::create(&tx, goal, bot, chat, text)?;
+        tx.commit()
+    }
+    pub fn cancel_plan(&mut self, plan: &crate::plans::Plan, bot: i64) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::plans::cancel(&tx, plan, bot)?;
+        tx.commit()
     }
     #[cfg(test)]
     pub fn runs(&self) -> rusqlite::Result<Vec<crate::runs::Run>> {
@@ -540,6 +605,7 @@ impl Store {
         }
         crate::runs::cancel_orphans(&tx)?;
         crate::intelligence::sync_souls(&tx, bots)?;
+        crate::plans::reconcile(&tx)?;
         tx.commit()?;
         self.1 = Some(next_revision);
         Ok(())
@@ -1010,6 +1076,286 @@ mod tests {
         drop(lock);
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn personal_permissions_and_ordered_plan_survive_restart() {
+        use crate::{
+            context_access::Kind,
+            personal::Change,
+            runs::{Decision, Execution, Status},
+        };
+        let path = std::env::temp_dir().join(format!("tara-plan-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        state.begin_goal("Career");
+        state
+            .workspace_input
+            .replace_text("Build a fixture portfolio");
+        state.finish_goal();
+        let goal = state.personal[0].clone();
+        assert!(goal.shared.is_empty());
+        state.change_personal(&goal, Change::Share(0, true));
+        state.begin_preference();
+        state.personal_input.replace_text("Short and actionable");
+        state.save_personal();
+        let pref = state
+            .personal
+            .iter()
+            .find(|p| p.kind == Kind::Preference)
+            .unwrap()
+            .clone();
+        state.change_personal(&pref, Change::Share(0, true));
+        let goal = state
+            .personal
+            .iter()
+            .find(|p| p.kind == Kind::Goal)
+            .unwrap()
+            .clone();
+        state.begin_plan(&goal);
+        state.personal_input.replace_text(
+            "note: gather sources | checklist: draft; review | reason: summarize progress",
+        );
+        state.save_plan();
+        assert_eq!(state.plans.len(), 1);
+        assert_eq!(state.runs.len(), 1);
+        assert_eq!(state.runs[0].status, Status::AwaitingApproval);
+        assert_eq!(state.runs[0].chat, chat);
+        assert!(state.plans[0].steps[1].run.is_none());
+        let first = state.runs[0].clone();
+        state.decide_run(&first, Decision::Approve);
+        drop(state);
+        let mut store = Store::open(&path).unwrap();
+        assert!(
+            store
+                .personal_context(0)
+                .unwrap()
+                .contains("Short and actionable")
+        );
+        assert_eq!(store.personal_context(99).unwrap(), "");
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        let plan = store.plans().unwrap().pop().unwrap();
+        assert!(plan.steps[1].run.is_some());
+        assert!(plan.steps[2].run.is_none());
+        let second = store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| Some(r.id) == plan.steps[1].run)
+            .unwrap();
+        assert_eq!(second.status, Status::AwaitingApproval);
+        store.decide_run(0, &second, Decision::Approve).unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        let reason = store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.operation == crate::runs::Operation::Reason)
+            .unwrap();
+        assert!(reason.payload.contains("draft"));
+        assert!(
+            reason
+                .context
+                .as_ref()
+                .unwrap()
+                .personal_data
+                .contains("Short and actionable")
+        );
+        store.decide_run(0, &reason, Decision::Approve).unwrap();
+        let pref = store
+            .personal()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.kind == Kind::Preference)
+            .unwrap();
+        store
+            .change_personal(&pref, Change::Share(0, false))
+            .unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        let runs = store.runs().unwrap();
+        assert_eq!(
+            runs.iter().find(|r| r.id == reason.id).unwrap().status,
+            Status::Cancelled
+        );
+        assert_eq!(store.plans().unwrap()[0].status, "blocked");
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        drop(store);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.plans[0].steps.len(), 3);
+        assert_eq!(state.plans[0].status, "blocked");
+        assert_eq!(state.runs.len(), 3);
+        assert!(
+            !state
+                .personal
+                .iter()
+                .find(|p| p.kind == Kind::Preference)
+                .unwrap()
+                .shared
+                .contains(&0)
+        );
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn revoking_goal_cancels_queued_plan_and_no_stale_approval() {
+        use crate::{
+            context_access::Kind,
+            personal::Change,
+            runs::{Decision, Execution, Status},
+        };
+        let path =
+            std::env::temp_dir().join(format!("tara-plan-revoke-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        drop(state);
+        let mut store = Store::open(&path).unwrap();
+        store
+            .create_personal(Kind::Goal, "Career", "Fixture goal")
+            .unwrap();
+        let goal = store.personal().unwrap().pop().unwrap();
+        assert!(
+            store
+                .create_plan(&goal, 0, chat, "note: a | reason: b")
+                .is_err()
+        );
+        store
+            .change_personal(&goal, Change::Share(0, true))
+            .unwrap();
+        let goal = store.personal().unwrap().pop().unwrap();
+        assert!(store.create_plan(&goal, 0, chat, "shell: unsafe").is_err());
+        store
+            .create_plan(&goal, 0, chat, "note: a | reason: b")
+            .unwrap();
+        let run = store.runs().unwrap().pop().unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        store
+            .change_personal(&goal, Change::Share(0, false))
+            .unwrap();
+        assert!(store.decide_run(0, &run, Decision::Approve).is_err());
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        assert_eq!(store.plans().unwrap()[0].status, "blocked");
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn revoke_then_regrant_never_revives_approved_context() {
+        use crate::{
+            context_access::Kind,
+            personal::Change,
+            runs::{Decision, Execution, Status},
+        };
+        let path =
+            std::env::temp_dir().join(format!("tara-regrant-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        state.begin_preference();
+        state.personal_input.replace_text("Synthetic preference");
+        state.save_personal();
+        let pref = state.personal[0].clone();
+        assert_eq!(pref.kind, Kind::Preference);
+        state.change_personal(&pref, Change::Share(0, true));
+        let chat = state.current().id;
+        state.draft_for(chat).replace_text("/reason verify context");
+        assert!(state.send_draft());
+        let run = state.runs[0].clone();
+        state.decide_run(&run, Decision::Approve);
+        drop(state);
+        let mut store = Store::open(&path).unwrap();
+        let before = store.personal_context(0).unwrap();
+        let pref = store.personal().unwrap().pop().unwrap();
+        store
+            .change_personal(&pref, Change::Share(0, false))
+            .unwrap();
+        let pref = store.personal().unwrap().pop().unwrap();
+        store
+            .change_personal(&pref, Change::Share(0, true))
+            .unwrap();
+        assert_ne!(before, store.personal_context(0).unwrap());
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn memory_grant_policy_survives_restart_without_cross_agent_leak() {
+        use crate::context_access::{self, Kind, Owner, Resource};
+        let path =
+            std::env::temp_dir().join(format!("tara-memory-policy-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // Synthetic authoritative descriptors exercise the shared policy, not
+        // the separate memory service's CRUD or retrieval implementation.
+        let user = Resource {
+            kind: Kind::Memory,
+            id: 1,
+            revision: 1,
+            owner: Owner::User,
+        };
+        let private = Resource {
+            kind: Kind::Memory,
+            id: 2,
+            revision: 1,
+            owner: Owner::Agent(1),
+        };
+        let grant;
+        {
+            let mut db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1),(2);",
+            )
+            .unwrap();
+            let tx = db.transaction().unwrap();
+            context_access::migrate(&tx).unwrap();
+            assert!(!context_access::permits(&tx, &user, 0).unwrap());
+            assert!(context_access::permits(&tx, &private, 1).unwrap());
+            assert!(!context_access::permits(&tx, &private, 0).unwrap());
+            context_access::set_grant(&tx, &user, 0, true).unwrap();
+            grant = context_access::grant_id(&tx, &user, 0).unwrap().unwrap();
+            tx.commit().unwrap();
+        }
+        {
+            let mut db = Connection::open(&path).unwrap();
+            let tx = db.transaction().unwrap();
+            assert_eq!(
+                context_access::grant_id(&tx, &user, 0).unwrap(),
+                Some(grant)
+            );
+            assert!(!context_access::permits(&tx, &user, 1).unwrap());
+            assert!(!context_access::permits(&tx, &user, 2).unwrap());
+            assert!(context_access::permits(&tx, &private, 1).unwrap());
+            assert!(!context_access::permits(&tx, &private, 0).unwrap());
+            assert!(
+                !context_access::permits(
+                    &tx,
+                    &Resource {
+                        kind: Kind::Preference,
+                        ..user
+                    },
+                    0
+                )
+                .unwrap()
+            );
+            context_access::set_grant(&tx, &user, 0, false).unwrap();
+            tx.commit().unwrap();
+        }
+        let db = Connection::open(&path).unwrap();
+        assert!(!context_access::permits(&db, &user, 0).unwrap());
+        assert!(
+            !context_access::permits(
+                &db,
+                &Resource {
+                    revision: 2,
+                    ..user
+                },
+                0
+            )
+            .unwrap()
+        );
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -1035,7 +1381,7 @@ mod intelligence_tests {
         drop(state);
         // Simulate a v10 workspace with the other component's permission table already installed.
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE intelligence_migrations;DROP TABLE agent_souls;DROP TABLE soul_versions;DROP TABLE memories;DROP TABLE memory_versions;DROP TABLE memory_fingerprints;DROP TABLE memory_sources;DROP TABLE memory_suppressed_sources; CREATE TABLE personal_context_migrations(version INTEGER PRIMARY KEY);INSERT INTO personal_context_migrations VALUES(1); PRAGMA user_version=10;").unwrap();
+        db.execute_batch("DROP TABLE intelligence_migrations;DROP TABLE agent_souls;DROP TABLE soul_versions;DROP TABLE memories;DROP TABLE memory_versions;DROP TABLE memory_fingerprints;DROP TABLE memory_sources;DROP TABLE memory_suppressed_sources; CREATE TABLE IF NOT EXISTS personal_context_migrations(version INTEGER PRIMARY KEY);INSERT OR IGNORE INTO personal_context_migrations VALUES(1); PRAGMA user_version=10;").unwrap();
         drop(db);
         let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(state.current().messages[0].body, "existing user transcript");
@@ -1117,6 +1463,67 @@ mod intelligence_tests {
         assert!(original.contains("Original legacy instructions"));
         assert!(!original.contains("First post-upgrade edit"));
         drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn combined_context_binds_memory_and_personal_grants_to_same_approval() {
+        use crate::{
+            context_access::Kind,
+            personal::Change,
+            runs::{Decision, Execution, Operation, Status},
+        };
+        let path = path("combined-context");
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let store = state.store.as_mut().unwrap();
+        let id = store
+            .intelligence_write(|tx| {
+                let id =
+                    intelligence::create(tx, Owner::User, "garden", "Garden memory fixture", None)?;
+                intelligence::set_share(tx, id, 1, 0, true)?;
+                Ok(id)
+            })
+            .unwrap();
+        store
+            .create_personal(Kind::Goal, "Home", "Garden goal fixture")
+            .unwrap();
+        let goal = store.personal().unwrap().pop().unwrap();
+        store
+            .change_personal(&goal, Change::Share(0, true))
+            .unwrap();
+        let context =
+            intelligence::assemble_combined(store.connection(), 0, "garden", 2048).unwrap();
+        assert!(context.data.contains("Garden memory fixture"));
+        assert!(context.personal_data.contains("Garden goal fixture"));
+        assert!(
+            context
+                .trace
+                .iter()
+                .any(|row| row["personal_kind"] == "goal")
+        );
+        state.draft_for(chat).replace_text("/reason garden plan");
+        assert!(state.send_draft());
+        let run = state.runs[0].clone();
+        assert_eq!(run.operation, Operation::Reason);
+        let snapshot = run.context.as_ref().unwrap();
+        assert!(
+            snapshot.memory_data.contains("Garden memory fixture")
+                && snapshot.personal_data.contains("Garden goal fixture")
+        );
+        state.decide_run(&run, Decision::Approve);
+        let store = state.store.as_mut().unwrap();
+        store
+            .intelligence_write(|tx| intelligence::set_share(tx, id, 1, 0, false))
+            .unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        drop(state);
+        let store = Store::open(&path).unwrap();
+        let context =
+            intelligence::assemble_combined(store.connection(), 0, "garden", 2048).unwrap();
+        assert!(context.data.is_empty());
+        assert!(context.personal_data.contains("Garden goal fixture"));
+        drop(store);
         std::fs::remove_file(path).unwrap();
     }
     #[test]

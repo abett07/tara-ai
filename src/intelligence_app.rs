@@ -241,7 +241,7 @@ impl State {
                 .connection()
                 .unchecked_transaction()
                 .map_err(|_| "Context unavailable.")?;
-            let c = intelligence::assemble(&tx, bot, query, 2048)
+            let c = intelligence::assemble_combined(&tx, bot, query, 2048)
                 .map_err(|_| "Scoped context unavailable.")?;
             tx.commit().map_err(|_| "Context read failed.")?;
             Ok(c)
@@ -258,6 +258,7 @@ impl State {
                         |_| "Identity context exceeds limits or contains secret-like input.",
                     )?,
                 data: String::new(),
+                personal_data: String::new(),
                 trace: vec![],
             })
         }
