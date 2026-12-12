@@ -348,6 +348,115 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn candidate_resume_and_application_draft_are_versioned_scoped_and_restart_safe() {
+        let (path, mut state) = fixture("job-prep");
+        let posting = json!({"id":17,"title":"Engineer","location":{"name":"Remote"},"absolute_url":"https://example.com/job"});
+        let run = completed_fixture(
+            &mut state,
+            "/jobs greenhouse demo",
+            &json!({"jobs":[posting]}),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let record = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; crate::job_store::LABELS.len()] = Default::default();
+        assert!(store.save_candidate(None, facts.clone()).is_err());
+        facts[0] = "Synthetic Candidate".into();
+        facts[2] = "Rust".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let v1 = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        store.save_candidate(Some(v1), facts.clone()).unwrap();
+        assert_eq!(store.job_snapshot(0).unwrap().candidate.unwrap().id, v1);
+        facts[2] = "Rust, SQLite".into();
+        store.save_candidate(Some(v1), facts.clone()).unwrap();
+        assert!(store.save_candidate(Some(v1), facts.clone()).is_err());
+        let v2 = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        assert!(v2 > v1);
+        // Only an explicitly imported, owner-matched local text file may be used.
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume, no personal information").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        assert!(store.select_job_resume(1, file).is_err());
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        assert!(resume.available);
+        assert!(store.job_snapshot(1).unwrap().resume.is_none());
+        assert!(store.prepare_job(0, &record, v1, resume.id).is_err());
+        assert!(store.prepare_job(1, &record, v2, resume.id).is_err());
+        let mut fake = record.clone();
+        fake.url = "https://example.invalid/changed".into();
+        assert!(store.prepare_job(0, &fake, v2, resume.id).is_err());
+        store.prepare_job(0, &record, v2, resume.id).unwrap();
+        assert!(store.prepare_job(0, &record, v2, resume.id).is_err());
+        let draft = store.job_snapshot(0).unwrap().drafts.remove(0);
+        assert_eq!(draft.status, crate::jobs::Status::Queued);
+        assert_eq!(draft.source_run, run.id);
+        assert_eq!(draft.candidate_version, v2);
+        assert_eq!(draft.resume_version, resume.id);
+        assert!(store.job_snapshot(1).unwrap().drafts.is_empty());
+        assert!(store.cancel_job(1, &draft).is_err());
+        // Removing the library file invalidates the current resume reference, but
+        // preserves the draft and its immutable historical IDs.
+        store.remove_library(0, file).unwrap();
+        assert!(!store.job_snapshot(0).unwrap().resume.unwrap().available);
+        drop(state);
+        let mut state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.as_mut().unwrap();
+        let saved = store.job_snapshot(0).unwrap();
+        assert_eq!(saved.candidate.unwrap().facts, facts);
+        assert!(!saved.resume.unwrap().available);
+        assert_eq!(saved.drafts, vec![draft.clone()]);
+        assert_eq!(store.runs().unwrap().len(), 1);
+        store.cancel_job(0, &draft).unwrap();
+        assert!(store.cancel_job(0, &draft).is_err());
+        drop(state);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            state
+                .store
+                .as_ref()
+                .unwrap()
+                .job_snapshot(0)
+                .unwrap()
+                .drafts[0]
+                .status,
+            crate::jobs::Status::Cancelled
+        );
+        drop(state);
+        let _ = std::fs::remove_file(&resume_path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn job_storage_additive_migration_preserves_existing_source_observations() {
+        let (path, mut state) = fixture("job-migration");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        state.store.as_mut().unwrap().save_source(0, &run).unwrap();
+        let records = state.store.as_ref().unwrap().source_records(0).unwrap();
+        drop(state);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE job_application_drafts; DROP TABLE job_resume_versions; DROP TABLE job_candidate_versions;").unwrap();
+        drop(db);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.as_ref().unwrap();
+        assert_eq!(store.source_records(0).unwrap(), records);
+        assert!(store.job_snapshot(0).unwrap().candidate.is_none());
+        assert!(store.job_snapshot(0).unwrap().drafts.is_empty());
+        drop(state);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn owned_records_are_atomic_deduplicated_and_preserve_observations() {
         let (path, mut state) = fixture("dedup");
         let posting = json!({"id":17,"title":"Engineer","location":{"name":"Remote"},"absolute_url":"https://example.com/job"});

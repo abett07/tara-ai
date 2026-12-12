@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=28 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=31 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -192,6 +192,7 @@ impl Store {
         crate::schedule::migrate(&tx)?;
         crate::suggestions::migrate(&tx)?;
         crate::records::migrate(&tx)?;
+        crate::job_store::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -322,6 +323,47 @@ impl Store {
     }
     pub fn source_records(&self, bot: i64) -> rusqlite::Result<Vec<crate::records::Record>> {
         crate::records::list(&self.0, bot)
+    }
+    pub fn job_snapshot(&self, bot: i64) -> rusqlite::Result<crate::job_store::Snapshot> {
+        crate::job_store::snapshot(&self.0, bot)
+    }
+    pub fn save_candidate(
+        &mut self,
+        base: Option<i64>,
+        facts: [String; crate::job_store::LABELS.len()],
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::job_store::save_candidate(tx, base, facts))
+    }
+    pub fn select_job_resume(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::job_store::select_resume(tx, bot, id))
+    }
+    pub fn prepare_job(
+        &mut self,
+        bot: i64,
+        record: &crate::records::Record,
+        candidate: i64,
+        resume: i64,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::job_store::prepare(tx, bot, record, candidate, resume))
+    }
+    pub fn cancel_job(
+        &mut self,
+        bot: i64,
+        draft: &crate::job_store::Draft,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::job_store::cancel(tx, bot, draft))
     }
     pub fn saved_sources(&self, bot: i64) -> rusqlite::Result<Vec<i64>> {
         crate::records::saved(&self.0, bot)

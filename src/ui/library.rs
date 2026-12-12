@@ -194,6 +194,13 @@ pub fn page(s: &State, k: &Kit) -> El {
                             .on_press(move |s: &mut State| s.prepare_library_read(id))
                             .build(k)
                             .key(format!("library-read-{id}")),
+                    )
+                    .child(
+                        Button::new("Use as text resume")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.select_job_resume(bot, id))
+                            .build(k)
+                            .key(format!("job-resume-{id}")),
                     );
             } else {
                 card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
@@ -239,6 +246,7 @@ pub fn page(s: &State, k: &Kit) -> El {
         );
     }
     if !media && s.live_allowed() {
+        body = body.child(job_panel(s, k));
         let records: Vec<_> = s
             .source_records
             .iter()
@@ -256,6 +264,19 @@ pub fn page(s: &State, k: &Kit) -> El {
         body=body.child(heading("Saved source records",k)).child(detail(&format!("{} matching public job listings · source snapshots, not verified availability",records.len()),k))
             .child(detail("In chat use /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
         for r in records.iter().skip(offset).take(20) {
+            let record = (*r).clone();
+            let versions = s.job_data.candidate.as_ref().map(|c| c.id).zip(
+                s.job_data
+                    .resume
+                    .as_ref()
+                    .filter(|r| r.available && r.bot == bot)
+                    .map(|r| r.id),
+            );
+            let exists = s
+                .job_data
+                .drafts
+                .iter()
+                .any(|d| d.bot == bot && d.record_id == r.id);
             body = body.child(
                 col()
                     .key(format!("source-record-{}", r.id))
@@ -289,7 +310,14 @@ pub fn page(s: &State, k: &Kit) -> El {
                             r.url, r.source, r.run, r.fetched_at, r.saved_at
                         ),
                         k,
-                    )),
+                    ))
+                    .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })
+                        .disabled(exists || versions.is_none())
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            if let Some((candidate,resume)) = versions { s.prepare_job(bot,&record,candidate,resume); }
+                        })
+                        .build(k).key(format!("job-prepare-{}",r.id))),
             );
         }
         if records.len() > 20 {
@@ -318,6 +346,121 @@ pub fn page(s: &State, k: &Kit) -> El {
     body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · image previews up to 384 pixels. No automatic provider upload.",k))
         .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
     frame("library-page", body, k)
+}
+fn job_panel(s: &State, k: &Kit) -> El {
+    let bot = s.active_bot_id();
+    let mut panel = col().w_full().gap(8.).padding(12.).radius(12.).fill(k.c.layer_01)
+        .child(text("Candidate and application drafts").font(k.ty.ui_medium).color(k.c.text_base).wrap())
+        .child(detail("Private local profile. Explicitly select a text resume from this agent's files, then prepare a draft from a saved listing. No automatic model access or submission.",k));
+    if let Some(notice) = &s.job_notice {
+        panel = panel.child(text(notice).role("status").color(k.c.text_base).wrap());
+    }
+    if let Some(edit) = &s.job_edit {
+        for (i, label) in crate::job_store::LABELS.iter().enumerate() {
+            panel = panel.child(
+                TextInput::new(&edit.fields[i])
+                    .label(*label)
+                    .placeholder(*label)
+                    .width(None)
+                    .on_edit(move |s: &mut State| s.candidate_field(i))
+                    .build(k)
+                    .key(format!("candidate-field-{i}")),
+            );
+        }
+        panel = panel.child(
+            row()
+                .gap(8.)
+                .child(
+                    Button::new("Save profile revision")
+                        .on_press(move |s: &mut State| s.save_candidate(bot))
+                        .build(k)
+                        .key("candidate-save"),
+                )
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.job_edit = None)
+                        .build(k)
+                        .key("candidate-cancel"),
+                ),
+        );
+    } else {
+        if let Some(c) = &s.job_data.candidate {
+            let filled = c.facts.iter().filter(|v| !v.is_empty()).count();
+            panel = panel.child(detail(
+                &format!(
+                    "Candidate revision #{} · {}/{} fields filled (not a qualification score)",
+                    c.id,
+                    filled,
+                    c.facts.len()
+                ),
+                k,
+            ));
+        } else {
+            panel = panel.child(detail("No candidate profile saved.", k));
+        }
+        panel = panel.child(
+            Button::new("Edit candidate profile")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| s.edit_candidate())
+                .build(k)
+                .key("candidate-edit"),
+        );
+    }
+    if let Some(resume) = s.job_data.resume.as_ref().filter(|r| r.bot == bot) {
+        panel = panel.child(detail(
+            &format!(
+                "Resume #{} · {} · {}",
+                resume.id,
+                resume.name,
+                if resume.available {
+                    "Available locally"
+                } else {
+                    "Missing or changed; choose another file"
+                }
+            ),
+            k,
+        ));
+    } else {
+        panel=panel.child(detail("No resume selected for this agent. Import a plain text resume and choose Use as text resume.",k));
+    }
+    for draft in s.job_data.drafts.iter().filter(|d| d.bot == bot) {
+        let mut card=col().gap(6.).padding(8.).radius(8.).fill(k.c.page)
+            .child(text(&draft.title).font(k.ty.ui_medium).color(k.c.text_base).wrap())
+            .child(detail(&format!("Draft #{} · {} · Board identifier: {}\nSource run #{} · Candidate #{} · Resume #{}\n{}",draft.id,
+                if draft.status==crate::jobs::Status::Queued {"Queued locally — not submitted"} else {"Cancelled locally"},
+                draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
+        if draft.status == crate::jobs::Status::Queued {
+            let id = draft.id;
+            if s.job_cancel_confirm == Some(id) {
+                let draft = draft.clone();
+                card = card
+                    .child(
+                        Button::new("Confirm cancel draft")
+                            .on_press(move |s: &mut State| s.cancel_job(bot, &draft))
+                            .build(k)
+                            .key(format!("job-cancel-confirm-{id}")),
+                    )
+                    .child(
+                        Button::new("Keep draft")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.job_cancel_confirm = None)
+                            .build(k)
+                            .key(format!("job-cancel-keep-{id}")),
+                    );
+            } else {
+                card = card.child(
+                    Button::new("Cancel draft")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.job_cancel_confirm = Some(id))
+                        .build(k)
+                        .key(format!("job-cancel-{id}")),
+                );
+            }
+        }
+        panel = panel.child(card.key(format!("job-draft-{}", draft.id)));
+    }
+    panel
 }
 pub fn connectors(s: &State, k: &Kit) -> El {
     let query = s.connector_query.text.trim().to_lowercase();

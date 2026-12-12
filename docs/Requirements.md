@@ -307,3 +307,7 @@ Muse audited 262 requirements at 79778b4/f6e7734: 13 complete, 108 partial, 134 
 ## Public-source record implementation slice
 
 JB07–JB08 and related research/record requirements gain bounded reviewed Greenhouse and Lever public board retrieval, explicit local save, stable source identities and append-only observations via the native Library. This is board-specific retrieval, not search across all platforms, fuzzy dedup, candidate match, six-hour cache, unsave, ATS submission or full Job Buddy acceptance. See [[Public Source Records]]. Original 262 source and 34 JB requirements remain unchanged.
+
+## 2026-12-12 — local Job Buddy preparation
+
+JB03/JB05–06/JB13–14/JB22 gain partial local evidence: user-authored candidate versions, selected text-resume reference, pinned source observation and persistent queued/cancelled draft. No full requirement closure or parity claim. See [[Job Preparation]].

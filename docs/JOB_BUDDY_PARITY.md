@@ -60,3 +60,7 @@ Hosted billing remains an optional deployment feature, not a paywall for the own
 ## Public-source slice evidence
 
 JB07–JB08: partial public Greenhouse/Lever (including EU endpoint) board retrieval and source provenance via reviewed native operations. JB12: partial explicit save and persistent agent-owned records; no unsave yet. No live search aggregation, match score, resume/profile or application lifecycle storage/ATS execution claim. See [[Public Source Records]] for exact scope and tests. Existing acceptance gates remain open.
+
+## Local preparation slice evidence
+
+JB03, JB05–JB06, JB13–JB14 and JB22: partial local implementation with private versioned candidate facts, agent-scoped text-resume references, completeness count, exact saved source snapshot, persistent queued/cancelled drafts and restart/cancellation. Not PDF/DOCX onboarding, AI extraction, complete profile tabs, detected fields, approved answers, external ATS execution, full lifecycle, or profile/history deletion. See [[Job Preparation]]. Original gates unchanged.

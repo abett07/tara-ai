@@ -5,6 +5,7 @@ mod catalog;
 mod context_access;
 mod intelligence;
 mod intelligence_app;
+mod job_store;
 pub mod jobs;
 mod library;
 mod personal;

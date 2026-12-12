@@ -142,3 +142,7 @@ AT-04 repaired on feat/source-records, separate from uncommitted source ingestio
 ## Public source records and Codex review — 2026-12-11
 
 Implemented reviewed Greenhouse/Lever JSON reads, atomic explicit save, agent-owned stable source records, provenance/observation history and native Library. Codex advisory review reproduced a completion timestamp tie bug; fixed with durable event sequence and regression. 143/143 offline tests, two live tests skipped, strict Clippy/fmt/pins and isolated native build pass. See [[Public Source Records]] and [[Automated Review]]. Muse audit completed previously; use its briefs rather than reassigning. Qwen launcher inspected, left stopped; no PR-Agent deployment. Independent acceptance HOLD.
+
+## Local Job Buddy preparation — 2026-12-12
+
+Reconciled transcript with actual clean 21e86f4 source-records tip, including completed Codex and native evidence. New feat/job-preparation implements owner-authored candidate versions, explicit scoped text-resume references, source-pinned queued/cancelled application drafts and native Library controls. 145/145 offline Nextest tests (two live skipped), strict Clippy, check/fmt, isolated exported native build, synthetic native profile/resume/draft/restart/cancel journey and settled mobile screenshots passed. Codex read-only review reported no actionable findings. See [[Job Preparation]]. No owner data opened, external action, push, merge, or independent acceptance. Release HOLD; full ATS lifecycle and remaining roadmap still open.

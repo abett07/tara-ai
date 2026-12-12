@@ -49,3 +49,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Automated Review]] — advisory PR review selection, independent QA and AT-04 repair
 
 - [[Public Source Records]] — reviewed Greenhouse/Lever ingestion, durable provenance and completion-order deduplication
+
+- [[Job Preparation]] — private candidate revisions, explicit resume reference and durable local application drafts

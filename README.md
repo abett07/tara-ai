@@ -232,3 +232,5 @@ Independent audit repairs: [Schedule and MCP Integrity](docs/Schedule%20and%20MC
 ### Public job-board records
 
 Send `/jobs greenhouse BOARD`, `/jobs lever BOARD` or `/jobs lever-eu BOARD`, approve the exact public read in Activity, then **Save job records**. Agent-owned source snapshots appear in Library Files with provenance. No automatic applications or external account actions. See [Public Source Records](docs/Public%20Source%20Records.md) for bounds, evidence and limitations.
+
+In Library Files, edit the private candidate profile, select an imported text resume, and prepare a local application draft from a saved listing. The draft pins exact source/profile/resume versions and can be cancelled locally. No ATS submission or automatic provider sharing. See [Job Preparation](docs/Job%20Preparation.md).

@@ -25,3 +25,5 @@ Final isolated binary SHA256: 58bf61a16bcea8d4df6dd79efd4e064fb8ee3183cc2462c865
 ## Next implementation gate
 
 Connect the existing Job Buddy lifecycle to versioned candidate/resume and application records and native contextual surfaces. Continue shared record adapters/normalized entities for Scout, cache/refresh, explicit record removal, and reviewed extraction. Existing job lifecycle tests do not prove durable ATS form detection, autofill, resume upload or external submission. Browser runtime and independent release acceptance remain HOLD. See Muse's implementation briefs (P0.2 then Job Buddy durable profile/application wiring); source requirements and checkboxes unchanged.
+
+Follow-up: the local candidate/resume/draft preparation slice has been implemented on a descendant branch. See [[Job Preparation]]; full lifecycle/ATS gates remain open.

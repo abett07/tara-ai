@@ -120,6 +120,11 @@ struct PendingRun {
     uncertain: bool,
 }
 
+pub struct CandidateEdit {
+    pub base: Option<i64>,
+    pub fields: [TextEdit; crate::job_store::LABELS.len()],
+}
+
 pub struct State {
     pub intelligence: crate::intelligence_app::IntelligenceUi,
     pub conversations: Vec<Conversation>,
@@ -129,6 +134,10 @@ pub struct State {
     pub search: TextEdit,
     pub library_entries: Vec<crate::library::Entry>,
     pub source_records: Vec<crate::records::Record>,
+    pub job_data: crate::job_store::Snapshot,
+    pub job_edit: Option<CandidateEdit>,
+    pub job_notice: Option<String>,
+    pub job_cancel_confirm: Option<i64>,
     pub saved_sources: Vec<i64>,
     pub record_offset: usize,
     pub library_media: bool,
@@ -225,6 +234,10 @@ impl Default for State {
             search: TextEdit::default(),
             library_entries: Vec::new(),
             source_records: Vec::new(),
+            job_data: crate::job_store::Snapshot::default(),
+            job_edit: None,
+            job_notice: None,
+            job_cancel_confirm: None,
             saved_sources: Vec::new(),
             record_offset: 0,
             library_media: false,
@@ -1213,6 +1226,9 @@ impl State {
     }
 
     pub fn open_library(&mut self) {
+        self.job_edit = None;
+        self.job_notice = None;
+        self.job_cancel_confirm = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
         self.library_selected = None;
@@ -1224,6 +1240,7 @@ impl State {
     pub fn refresh_library(&mut self) {
         self.library_entries.clear();
         self.source_records.clear();
+        self.job_data = crate::job_store::Snapshot::default();
         self.record_offset = 0;
         self.library_error = None;
         let bot = self.active_bot_id();
@@ -1232,11 +1249,126 @@ impl State {
                 Ok(records) => self.source_records = records,
                 Err(_) => self.library_error = Some("Unable to read saved source records.".into()),
             }
+            match store.job_snapshot(bot) {
+                Ok(data) => self.job_data = data,
+                Err(_) => {
+                    self.library_error =
+                        Some("Unable to read candidate or application records.".into())
+                }
+            }
             match store.library(bot) {
                 Ok(entries) => self.library_entries = entries,
                 Err(_) => self.library_error = Some("Unable to read the local library.".into()),
             }
         }
+    }
+    fn job_write_ready(&mut self, bot: i64) -> bool {
+        if self.section != Some(Section::Library)
+            || self.library_media
+            || self.active_bot_id() != bot
+            || !self.live_allowed()
+        {
+            return false;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            self.job_notice = Some("Save the workspace before changing job records.".into());
+            return false;
+        }
+        true
+    }
+    pub fn edit_candidate(&mut self) {
+        if !self.live_allowed() || self.section != Some(Section::Library) || self.library_media {
+            return;
+        }
+        self.job_edit = Some(CandidateEdit {
+            base: self.job_data.candidate.as_ref().map(|c| c.id),
+            fields: std::array::from_fn(|i| {
+                let mut field = TextEdit::default();
+                if let Some(candidate) = &self.job_data.candidate {
+                    field.replace_text(candidate.facts[i].clone());
+                }
+                field
+            }),
+        });
+        self.job_notice = None;
+    }
+    pub fn candidate_field(&mut self, i: usize) -> &mut TextEdit {
+        if let Some(edit) = &mut self.job_edit {
+            &mut edit.fields[i]
+        } else {
+            &mut self.detached_edit
+        }
+    }
+    pub fn save_candidate(&mut self, bot: i64) {
+        if !self.job_write_ready(bot) {
+            return;
+        }
+        let Some(edit) = &self.job_edit else {
+            return;
+        };
+        let facts = std::array::from_fn(|i| edit.fields[i].text.clone());
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .save_candidate(edit.base, facts);
+        if result.is_ok() {
+            self.job_edit = None;
+            self.refresh_library();
+            self.job_notice = Some(
+                "Candidate revision saved locally. It has not been shared with a model.".into(),
+            );
+        } else {
+            self.job_notice = Some("Could not save candidate: name required, each field up to 2048 bytes, or profile changed. Your edits remain; cancel and reopen to review the latest revision.".into());
+        }
+    }
+    pub fn select_job_resume(&mut self, bot: i64, id: i64) {
+        if !self.job_write_ready(bot) {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().select_job_resume(bot, id);
+        self.refresh_library();
+        self.job_notice = Some(if result.is_ok() {
+            "Text resume reference saved for this agent. No upload or provider access.".into()
+        } else {
+            "Could not select this resume. Choose an available, nonempty local text file.".into()
+        });
+    }
+    pub fn prepare_job(
+        &mut self,
+        bot: i64,
+        record: &crate::records::Record,
+        candidate: i64,
+        resume: i64,
+    ) {
+        if !self.job_write_ready(bot) {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .prepare_job(bot, record, candidate, resume);
+        self.refresh_library();
+        self.job_notice = Some(if result.is_ok() {
+            "Application draft saved. Nothing was submitted, and no browser was opened.".into()
+        } else {
+            "Could not create draft: record, candidate or resume changed, a draft already exists, or the limit was reached.".into()
+        });
+    }
+    pub fn cancel_job(&mut self, bot: i64, draft: &crate::job_store::Draft) {
+        if self.job_cancel_confirm != Some(draft.id) || !self.job_write_ready(bot) {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().cancel_job(bot, draft);
+        self.job_cancel_confirm = None;
+        self.refresh_library();
+        self.job_notice = Some(if result.is_ok() {
+            "Local application draft cancelled. No external action occurred.".into()
+        } else {
+            "Draft changed or is unavailable. Review its current status.".into()
+        });
     }
     pub fn import_library(&mut self, bot: i64, path: &std::path::Path, media: bool) {
         if self.section != Some(Section::Library)
@@ -1540,6 +1672,10 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.job_edit = None;
+        self.job_data = crate::job_store::Snapshot::default();
+        self.job_notice = None;
+        self.job_cancel_confirm = None;
         self.library_entries.clear();
         self.library_selected = None;
         self.library_remove_confirm = None;
