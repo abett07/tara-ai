@@ -1836,7 +1836,8 @@ impl State {
         let bytes = match (format, &r.content) {
             ("docx", Content::Document(d)) => crate::office_export::docx(d),
             ("pptx", Content::Presentation(d)) => crate::office_export::pptx(d),
-            ("pdf", c) => crate::artifact_pdf::render(c),
+            ("pdf", c) => crate::local_pdf::render(c),
+            ("basic-pdf", c) => crate::artifact_pdf::render(c),
             ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
             ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
                 .map(String::into_bytes)
@@ -2798,6 +2799,7 @@ impl State {
         let bytes = match format {
             "xlsx" => crate::office_export::xlsx(snapshot),
             "docx" => crate::office_export::table_report(snapshot),
+            "pdf" => crate::local_pdf::table(snapshot),
             _ => Err("Unsupported export.".into()),
         };
         self.table_notice = Some(

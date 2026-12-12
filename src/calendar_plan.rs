@@ -13,6 +13,9 @@ pub struct Preview {
     pub chat: i64,
     pub offset: i16,
     pub due: Vec<i64>,
+    pub offsets: Vec<i16>,
+    pub named_labels: Vec<String>,
+    pub skipped: Vec<String>,
     pub briefing: bool,
     pub task: String,
     pub input: String,
@@ -63,31 +66,44 @@ impl Preview {
         briefing: bool,
         task: &str,
     ) -> Result<Self, String> {
-        if input.len() > 2048 || offset_input.len() > 8 || task.len() > 2048 || chat < 0 {
+        if input.len() > 2048 || offset_input.len() > 96 || task.len() > 2048 || chat < 0 {
             return Err("Input too large or invalid owner.".into());
         }
-        let offset = offset_input
-            .trim()
-            .parse::<i16>()
-            .map_err(|_| "Enter a UTC offset in minutes.")?;
-        let mut due = Vec::new();
-        for line in input.lines().filter(|s| !s.trim().is_empty()) {
-            if due.len() >= 50 {
-                return Err("At most 50 explicit dates.".into());
-            }
-            due.push(to_epoch_seconds(date(line.trim())?, offset).map_err(str::to_owned)?);
-        }
-        let zone = format!("UTC offset {offset:+} minutes");
+        let (offset, due, offsets, named_labels, skipped) =
+            if let Ok(offset) = offset_input.trim().parse::<i16>() {
+                let mut due = Vec::new();
+                for line in input.lines().filter(|s| !s.trim().is_empty()) {
+                    if due.len() >= 50 {
+                        return Err("At most 50 explicit dates.".into());
+                    }
+                    due.push(to_epoch_seconds(date(line.trim())?, offset).map_err(str::to_owned)?);
+                }
+                let offsets = vec![offset; due.len()];
+                (offset, due, offsets, Vec::new(), Vec::new())
+            } else {
+                let expanded = crate::zoned_calendar::expand(input, offset_input)?;
+                let due = expanded.dates.iter().map(|d| d.due).collect::<Vec<_>>();
+                let offsets = expanded.dates.iter().map(|d| d.offset).collect::<Vec<_>>();
+                let labels = expanded
+                    .dates
+                    .iter()
+                    .map(|d| d.label.clone())
+                    .collect::<Vec<_>>();
+                (0, due, offsets, labels, expanded.skipped)
+            };
         review_calendar(
             now,
             CalendarProposal {
                 owner_agent: bot,
-                zone_label: &zone,
+                zone_label: "Reviewed local calendar",
                 offset_minutes: offset,
                 occurrences: &due,
             },
         )
         .map_err(str::to_owned)?;
+        for (&d, &o) in due.iter().zip(&offsets) {
+            from_epoch_seconds(d, o).map_err(str::to_owned)?;
+        }
         if due.iter().any(|d| d.saturating_sub(now) > 31_536_000) {
             return Err("Occurrences must be within the next 365 days.".into());
         }
@@ -104,6 +120,9 @@ impl Preview {
             chat,
             offset,
             due,
+            offsets,
+            named_labels,
+            skipped,
             briefing,
             task,
             input: input.into(),
@@ -113,7 +132,20 @@ impl Preview {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS calendar_occurrence_metadata(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),original_due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS local_scheduled_briefings(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','ready','cancelled')),generated_at INTEGER,body TEXT,UNIQUE(bot_id,due));")
+    CREATE TABLE IF NOT EXISTS local_scheduled_briefings(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','ready','cancelled')),generated_at INTEGER,body TEXT,UNIQUE(bot_id,due));")?;
+    for table in ["calendar_occurrence_metadata", "local_scheduled_briefings"] {
+        let exists: bool = tx.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name='named_label')"
+            ),
+            [],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN named_label TEXT NOT NULL DEFAULT '' CHECK(length(named_label)<=160)"))?;
+        }
+    }
+    Ok(())
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Briefing {
@@ -125,9 +157,10 @@ pub struct Briefing {
     pub status: String,
     pub generated: Option<i64>,
     pub body: Option<String>,
+    pub named_label: String,
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Briefing>> {
-    let mut q=c.prepare("SELECT id,chat_id,due,offset_minutes,status,generated_at,body FROM local_scheduled_briefings WHERE bot_id=? ORDER BY due,id LIMIT 101")?;
+    let mut q=c.prepare("SELECT id,chat_id,due,offset_minutes,status,generated_at,body,named_label FROM local_scheduled_briefings WHERE bot_id=? ORDER BY due,id LIMIT 101")?;
     let rows = q
         .query_map([bot], |r| {
             let b = Briefing {
@@ -139,10 +172,13 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Briefing>> {
                 status: r.get(4)?,
                 generated: r.get(5)?,
                 body: r.get(6)?,
+                named_label: r.get(7)?,
             };
             if b.id <= 0
                 || b.due <= 0
                 || b.chat < 0
+                || b.named_label.len() > 160
+                || b.named_label.chars().any(char::is_control)
                 || from_epoch_seconds(b.due, b.offset).is_err()
                 || match b.status.as_str() {
                     "pending" | "cancelled" => b.generated.is_some() || b.body.is_some(),
@@ -183,11 +219,11 @@ pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()>
         if list(tx, p.bot)?.len() + p.due.len() > 100 {
             return Err(invalid());
         }
-        for due in &p.due {
-            tx.execute("INSERT INTO local_scheduled_briefings(bot_id,chat_id,due,offset_minutes,status) VALUES(?,?,?,?,'pending')",params![p.bot,p.chat,due,p.offset])?;
+        for (i, due) in p.due.iter().enumerate() {
+            tx.execute("INSERT INTO local_scheduled_briefings(bot_id,chat_id,due,offset_minutes,status,named_label) VALUES(?,?,?,?,'pending',?)",params![p.bot,p.chat,due,p.offsets[i],p.named_labels.get(i).map_or("",String::as_str)])?;
         }
     } else {
-        for due in &p.due {
+        for (i, due) in p.due.iter().enumerate() {
             let delay = due.checked_sub(now).ok_or_else(invalid)?;
             crate::schedule::create(
                 tx,
@@ -199,28 +235,34 @@ pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()>
             )?;
             let id = tx.last_insert_rowid();
             tx.execute(
-                "INSERT INTO calendar_occurrence_metadata VALUES(?,?,?)",
-                params![id, due, p.offset],
+                "INSERT INTO calendar_occurrence_metadata(schedule_id,original_due,offset_minutes,named_label) VALUES(?,?,?,?)",
+                params![id,due,p.offsets[i],p.named_labels.get(i).map_or("",String::as_str)],
             )?;
         }
     }
     Ok(())
 }
 pub fn occurrence_labels(c: &Connection, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
-    let mut q=c.prepare("SELECT m.schedule_id,m.original_due,m.offset_minutes,s.due FROM calendar_occurrence_metadata m JOIN scheduled_proposals s ON s.id=m.schedule_id WHERE s.bot_id=? ORDER BY m.schedule_id DESC LIMIT 200")?;
+    let mut q=c.prepare("SELECT m.schedule_id,m.original_due,m.offset_minutes,s.due,m.named_label FROM calendar_occurrence_metadata m JOIN scheduled_proposals s ON s.id=m.schedule_id WHERE s.bot_id=? ORDER BY m.schedule_id DESC LIMIT 200")?;
     q.query_map([bot], |r| {
         let id = r.get(0)?;
         let original: i64 = r.get(1)?;
         let offset: i16 = r.get(2)?;
         let current: i64 = r.get(3)?;
+        let named: String = r.get(4)?;
+        let reviewed = if named.is_empty() {
+            label(original, offset)
+        } else {
+            format!("{named} · UTC epoch {original}")
+        };
         Ok((
             id,
             if current == original {
-                format!("Reviewed calendar date: {}", label(original, offset))
+                format!("Reviewed calendar date: {}", reviewed)
             } else {
                 format!(
                     "Originally reviewed: {} · schedule subsequently edited",
-                    label(original, offset)
+                    reviewed
                 )
             },
         ))
@@ -331,6 +373,37 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_calendar_persists_finite_recurrence_and_reviewed_zone() {
+        use crate::{app::State, storage::Store};
+        let path = std::env::temp_dir().join(format!(
+            "tara-zoned-calendar-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        let p = Preview::prepare(
+            0,
+            chat,
+            1_800_000_000,
+            "2027-03-07 02:30\nweekly 3",
+            "America/Chicago;earlier;skip",
+            true,
+            "",
+        )
+        .unwrap();
+        assert_eq!(p.offsets, [-360, -300]);
+        assert_eq!(p.skipped.len(), 1);
+        store.save_calendar(&p, 1_800_000_000).unwrap();
+        let b = store.briefings(0).unwrap();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[1].offset, -300);
+        assert!(b[1].named_label.contains("America/Chicago"));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn absolute_calendar_and_local_briefings_are_durable_and_reviewed() {
         use crate::{app::State, storage::Store};

@@ -119,3 +119,7 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[assignments/Dot-Batch-08]] and [[assignments/Muse-Batch-08]] — next bounded contracts
 
 - [[assignments/Owner-Readiness-Update]] — verified owner setup, reference archive and next acceptance gates
+
+- [[Open Source Integration Phase]] — Unicode PDF/table reports, Jiff calendar expansion, bounded MCP paging and renewed browser acceptance
+- [[Owner Ready Security Acceptance]] — Codex local fixture sandbox evidence
+- [[assignments/Dot-Batch-09]] and [[assignments/Muse-Batch-09]] — next contributor tasks

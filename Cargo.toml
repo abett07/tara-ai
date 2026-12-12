@@ -9,6 +9,7 @@ hot = ["rune/hot"]
 [dependencies]
 base64 = "=0.22.1"
 crc32fast = "=1.5.6"
+jiff = { version = "=0.2.24", default-features = false, features = ["std", "tzdb-zoneinfo"] }
 ring = "=0.17.14"
 rustix = { version = "=1.1.6", features = ["fs", "process"] }
 zeroize = "=1.9.2"

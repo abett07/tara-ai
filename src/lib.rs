@@ -309,3 +309,7 @@ mod office_export;
 mod dashboard_refresh;
 
 mod project_links;
+
+mod local_pdf;
+
+mod zoned_calendar;

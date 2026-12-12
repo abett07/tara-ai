@@ -416,7 +416,18 @@ impl Session {
                 response.status().as_u16()
             ));
         }
-        let session = response.headers().get("Mcp-Session-Id").cloned();
+        let mut session_headers = response.headers().get_all("Mcp-Session-Id").iter();
+        let session = session_headers.next().cloned();
+        if session_headers.next().is_some()
+            || self
+                .id
+                .as_ref()
+                .zip(session.as_ref())
+                .is_some_and(|(a, b)| a != b)
+        {
+            return Err("MCP session identifier changed or repeated.".into());
+        }
+
         if let Some(id) = &session
             && (id.as_bytes().len() > 256
                 || id.as_bytes().is_empty()
@@ -464,6 +475,55 @@ impl Session {
         let packet: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid MCP JSON response.")?;
         Ok((rpc_result(packet, id)?, session))
+    }
+    async fn catalog(&self, request_id: &mut u64, dispatch: &AtomicU8) -> Result<Value, String> {
+        let mut tools = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        let mut size = 0;
+        for _ in 0..8 {
+            let params = cursor
+                .as_ref()
+                .map_or_else(|| json!({}), |c| json!({"cursor":c}));
+            let (page, _) = self
+                .post(
+                    json!({"jsonrpc":"2.0","id":*request_id,"method":"tools/list","params":params}),
+                    Some(*request_id),
+                    dispatch,
+                )
+                .await?;
+            *request_id += 1;
+            let entries = page["tools"]
+                .as_array()
+                .ok_or("Invalid MCP catalog page.")?;
+            for tool in entries {
+                if !valid_definition(tool)
+                    || tools.len() >= 64
+                    || !names.insert(tool["name"].as_str().unwrap().to_owned())
+                {
+                    return Err("Invalid, duplicated or oversized MCP tool catalog.".into());
+                }
+                size += tool.to_string().len();
+                if size > LIMIT - 1024 {
+                    return Err("Combined MCP catalog exceeds response limit.".into());
+                }
+                tools.push(tool.clone());
+            }
+            match page.get("nextCursor") {
+                None | Some(Value::Null) => return Ok(json!({"tools":tools})),
+                Some(Value::String(c))
+                    if !c.is_empty()
+                        && c.len() <= 512
+                        && !c.chars().any(char::is_control)
+                        && seen.insert(c.clone()) =>
+                {
+                    cursor = Some(c.clone())
+                }
+                _ => return Err("Invalid or repeated MCP pagination cursor.".into()),
+            }
+        }
+        Err("MCP catalog exceeds eight pages; no partial catalog used.".into())
     }
 }
 fn rpc_result(packet: Value, id: u64) -> Result<Value, String> {
@@ -647,47 +707,30 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
     )
     .await?;
     let mut request_id = 2;
-    if let Some(definition) = definition {
-        let (catalog, _) = s
-            .post(
-                json!({"jsonrpc":"2.0","id":request_id,"method":"tools/list","params":{}}),
-                Some(request_id),
-                dispatch,
-            )
-            .await?;
-        let tools = catalog["tools"]
-            .as_array()
-            .ok_or("Invalid MCP catalog before call.")?;
-        let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == name).collect();
-        if matches.len() != 1 || matches[0] != &definition {
-            return Err(
-                "MCP definition changed or is missing. No tools/call sent; rediscover and review."
-                    .into(),
-            );
-        }
-        request_id += 1;
-    }
-    let (method, params) = if op == Operation::McpList {
-        ("tools/list", json!({}))
-    } else {
-        ("tools/call", json!({"name":name,"arguments":args}))
-    };
-    let (result, _) = s
-        .post(
-            json!({"jsonrpc":"2.0","id":request_id,"method":method,"params":params}),
-            Some(request_id),
-            dispatch,
+    if op == Operation::McpList || definition.is_some() {
+        let catalog = tokio::time::timeout(
+            Duration::from_secs(30),
+            s.catalog(&mut request_id, dispatch),
         )
-        .await?;
-    if op == Operation::McpList {
-        if !result["tools"].is_array() {
-            return Err("Invalid MCP tool catalog.".into());
+        .await
+        .map_err(|_| "MCP catalog deadline exceeded.")??;
+        if op == Operation::McpList {
+            return Ok(catalog.to_string());
         }
-    } else {
-        validate_tool_result(&result)?;
+        if let Some(definition) = definition {
+            if !catalog["tools"].as_array().is_some_and(|v| {
+                v.iter()
+                    .any(|tool| tool["name"] == name && tool == &definition)
+            }) {
+                return Err("MCP definition changed or is missing. No tools/call sent; rediscover and review.".into());
+            }
+        }
     }
+    let (result,_)=s.post(json!({"jsonrpc":"2.0","id":request_id,"method":"tools/call","params":{"name":name,"arguments":args}}),Some(request_id),dispatch).await?;
+    validate_tool_result(&result)?;
     Ok(result.to_string())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,14 +821,20 @@ mod tests {
     fn bound_mcp_call_rechecks_definition_before_sending() {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
-        for changed in [false, true] {
+        for (changed, paged, duplicate) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, true, true),
+        ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
             let def =
                 json!({"name":"echo","description":"Fixture","inputSchema":{"type":"object"}});
             let definition = def.clone();
             let worker = std::thread::spawn(move || {
-                let count = if changed { 3 } else { 4 };
+                let count = if changed || duplicate { 3 } else { 4 } + usize::from(paged);
                 for i in 0..count {
                     let (mut socket, _) = listener.accept().unwrap();
                     socket
@@ -820,13 +869,31 @@ mod tests {
                         }
                         2 => {
                             assert_eq!(method, "tools/list");
+                            assert_eq!(v["params"], json!({}));
+                            if paged {
+                                let mut first = definition.clone();
+                                if !duplicate {
+                                    first["name"] = json!("other");
+                                }
+                                json!({"tools":[first],"nextCursor":"opaque-token"})
+                            } else {
+                                let mut def = definition.clone();
+                                if changed {
+                                    def["description"] = json!("Changed");
+                                }
+                                json!({"tools":[def]})
+                            }
+                        }
+                        3 if paged => {
+                            assert_eq!(method, "tools/list");
+                            assert_eq!(v["params"], json!({"cursor":"opaque-token"}));
                             let mut def = definition.clone();
                             if changed {
                                 def["description"] = json!("Changed");
                             }
                             json!({"tools":[def]})
                         }
-                        3 => {
+                        3 | 4 => {
                             assert_eq!(method, "tools/call");
                             assert_eq!(
                                 v["params"],
@@ -850,9 +917,11 @@ mod tests {
                 .unwrap();
             let result = rt.block_on(invoke(Operation::McpCall, &payload, &AtomicU8::new(0)));
             worker.join().unwrap();
-            assert_eq!(result.is_err(), changed);
+            assert_eq!(result.is_err(), changed || duplicate);
             if changed {
                 assert!(result.unwrap_err().contains("No tools/call sent"));
+            } else if duplicate {
+                assert!(result.unwrap_err().contains("duplicated"));
             }
         }
     }

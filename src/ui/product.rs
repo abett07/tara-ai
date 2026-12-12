@@ -1812,7 +1812,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         }
         if state.space_filter == 1 {
             use crate::structured_store::Content;
-            body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, DOCX, basic Latin-1 PDF, editable ODP and slides-only PPTX. Speaker notes are included in ODP, not PDF/PPTX.",k));
+            body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, DOCX, Unicode PDF using installed fonts, editable ODP and slides-only PPTX. Speaker notes are included in ODP, not PDF/PPTX.",k));
             for deck in [false, true] {
                 body = body.child(
                     Button::new(if deck {
@@ -2098,44 +2098,56 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key(format!("structured-open-{}", r.id)),
                     );
                 for &format in if deck {
-                    &["pdf", "odp", "pptx"][..]
+                    &["pdf", "basic-pdf", "odp", "pptx"][..]
                 } else {
-                    &["pdf", "txt", "docx"][..]
+                    &["pdf", "basic-pdf", "txt", "docx"][..]
                 } {
                     let snap = r.clone();
-                    body = body.child(
-                        Button::new(if format == "pptx" {
-                            "Export PPTX (slides only)".to_owned()
-                        } else {
-                            format!("Export {}", format.to_uppercase())
-                        })
-                        .variant(ButtonVariant::Outline)
-                        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                            let snap = snap.clone();
-                            tx.save_file(
-                                rune::file_dialog::FileDialogOptions {
-                                    title: format!("Export new {format} file"),
-                                    file_name: Some(
-                                        crate::artifact_export_name::suggest_export_name(
-                                            snap.content.title(),
-                                            format,
-                                        )
-                                        .unwrap_or_else(|_| format!("artifact.{}", format)),
-                                    ),
-                                    ..Default::default()
-                                },
-                                move |s: &mut State, result, _| match result {
-                                    Ok(Some(path)) => s.export_structured(&snap, format, &path),
-                                    Ok(None) => {}
-                                    Err(_) => {
-                                        s.table_notice = Some("Save dialog unavailable.".into())
-                                    }
-                                },
-                            );
-                        })
-                        .build(k)
-                        .key(format!("structured-export-{}-{format}", r.id)),
-                    );
+                    body =
+                        body.child(
+                            Button::new(if format == "basic-pdf" {
+                                "Export basic Latin-1 PDF".to_owned()
+                            } else if format == "pptx" {
+                                "Export PPTX (slides only)".to_owned()
+                            } else {
+                                format!("Export {}", format.to_uppercase())
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                let snap = snap.clone();
+                                tx.save_file(
+                                    rune::file_dialog::FileDialogOptions {
+                                        title: format!("Export new {format} file"),
+                                        file_name: Some(
+                                            crate::artifact_export_name::suggest_export_name(
+                                                snap.content.title(),
+                                                if format == "basic-pdf" { "pdf" } else { format },
+                                            )
+                                            .unwrap_or_else(|_| {
+                                                format!(
+                                                    "artifact.{}",
+                                                    if format == "basic-pdf" {
+                                                        "pdf"
+                                                    } else {
+                                                        format
+                                                    }
+                                                )
+                                            }),
+                                        ),
+                                        ..Default::default()
+                                    },
+                                    move |s: &mut State, result, _| match result {
+                                        Ok(Some(path)) => s.export_structured(&snap, format, &path),
+                                        Ok(None) => {}
+                                        Err(_) => {
+                                            s.table_notice = Some("Save dialog unavailable.".into())
+                                        }
+                                    },
+                                );
+                            })
+                            .build(k)
+                            .key(format!("structured-export-{}-{format}", r.id)),
+                        );
                 }
             }
             body=body.child(sub("Local text artifacts",k)).child(p("Editable documents, report drafts and presentation outlines. Export plain UTF-8 text; no PDF, DOCX or PPTX rendering yet.",k));
@@ -2704,13 +2716,17 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .contains(&state.search.text.trim().to_lowercase())
         }) {
             let edit = table.clone();
-            for format in ["xlsx", "docx"] {
+            for format in ["xlsx", "docx", "pdf"] {
                 let snap = table.clone();
                 body = body.child(
                     Button::new(if format == "xlsx" {
                         "Export XLSX"
                     } else {
-                        "Export table report DOCX"
+                        if format == "pdf" {
+                            "Export table report PDF"
+                        } else {
+                            "Export table report DOCX"
+                        }
                     })
                     .variant(ButtonVariant::Outline)
                     .on_press(move |_: &mut State, tx: &mut rune::Tx| {

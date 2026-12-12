@@ -84,3 +84,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Authenticated fixture acceptance through the existing approved loopback worker does not establish real-site egress isolation. Do not enable external navigation from a successful synthetic smoke.
 - ATS validation receipt and submission confirmation are distinct. Exact original-byte proof is not an upload.
 - Heartbeat cadence should be bounded independently of rendering and final result must recheck lease authority.
+
+- Use installed Pango/Cairo GI through bounded fixed local renderer; keep unsafe Rust prohibition and reject missing glyphs.
+- Named-zone calendar preview must resolve each occurrence independently across DST, then bind exact reviewed UTC instants before save.
+- MCP paginated catalog must reject duplicates and incomplete/cyclic pagination before matching exact reviewed tool.
