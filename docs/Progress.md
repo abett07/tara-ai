@@ -279,3 +279,10 @@ heartbeats, cancellation, terminal transactions and unknown recovery. Existing
 pause/exact approvals retained. Library tests 316 passed, 2 ignored. Unknown
 leases deliberately retain capacity; reconciliation UI remains a gap. See
 Worker Runtime Integration.md. No unattended service or external actions.
+
+## Backend integration: controlled paired benchmarks
+Checkpoint a2e26f9 now binds durable reviewed cases and exact skill revisions to
+separate ordinary Reason proposals and authoritative outputs. Store create,
+summary and explicit scoring APIs; no grants or promotion. Four focused tests
+passed including approvals and restart. Native benchmark UI remains lead-owned.
+See Controlled Benchmark Integration.md.

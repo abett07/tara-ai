@@ -204,6 +204,7 @@ impl Store {
         crate::team_batches::migrate(&tx)?;
         crate::team_ai::migrate(&tx)?;
         crate::backend_worker::migrate(&tx)?;
+        crate::benchmark_store::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -952,6 +953,34 @@ impl Store {
     #[cfg(test)]
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
         crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
+    }
+    pub fn create_benchmark(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        skill: &crate::team_registry::Procedure,
+        cases: Vec<crate::skill_benchmark::Case>,
+        rubric: String,
+    ) -> rusqlite::Result<i64> {
+        self.intelligence_write(|tx| {
+            crate::benchmark_store::create(tx, bot, chat, skill, cases, rubric)
+        })
+    }
+    pub fn benchmark_summary(
+        &mut self,
+        bot: i64,
+        id: i64,
+    ) -> rusqlite::Result<crate::skill_benchmark::Summary> {
+        let tx = self.0.transaction()?;
+        crate::benchmark_store::summary(&tx, bot, id)
+    }
+    pub fn score_benchmark(
+        &mut self,
+        bot: i64,
+        id: i64,
+        review: crate::skill_benchmark::Review,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| crate::benchmark_store::score(tx, bot, id, review))
     }
     pub fn cancel_worker(&mut self, owner: i64, id: i64) -> rusqlite::Result<bool> {
         crate::backend_worker::request_cancel(
