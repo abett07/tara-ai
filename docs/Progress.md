@@ -168,3 +168,14 @@ HOLD unchanged.
 ## Shared search, desktop and resume preparation — 2026-12-12
 
 Owner assigned PostgreSQL/Redis to Muse; neither service nor existing ChatGPT provider code/lock changed. feat/shared-search-desktop implements reviewed shared SearXNG job/Scout/web search, board handoff, explicit noVNC handoff, restricted real Playwright synthetic form validation, bounded PDF/DOCX text extraction and local title/skill overlap. 152/152 Nextest tests (two skipped), strict Clippy, native denial/job/Scout/browser/real SearXNG (20 hits)/restart/integrity passed. Test processes stopped. Real ATS application, original resume upload, structured extraction, live egress, per-agent desktop and independent release gates open. See [[Shared Search and Browser]].
+
+## Shared tools collaboration — 2026-12-12
+
+Codex read-only advisory review of af29ce4 vs 17c3ec1 completed: no
+actionable regressions; formatting, script syntax, normalization and
+synthetic DOCX extraction checked, full Rust suite not rerun by Codex.
+Existing provider source and lock independently diff-checked unchanged.
+Prepared exact-SHA independent assignment in [[Dot Shared Tools Handoff]].
+No direct Dot dispatch available, no verdict claimed. Muse owns
+PostgreSQL/Redis. No production changes, push, merge or new account
+authorization in this collaboration checkpoint.

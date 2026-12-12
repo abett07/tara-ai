@@ -58,3 +58,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Job Field Review]] — durable local missing-information and confirmation workflow
 
 - [[Shared Search and Browser]] — SearXNG, isolated Playwright fixture, PDF/DOCX extraction and matching
+
+- [[Dot Shared Tools Handoff]] — exact-commit independent acceptance assignment; awaiting Dot

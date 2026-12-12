@@ -28,3 +28,19 @@ Owner permitted Codex code review again. Installed codex-cli 0.177.1, login stat
 Owner also reports qwen4-35b-a3b-compact at 64 tokens/s (not independently benchmarked). Existing launcher /run/media/gypsy/frr/Qwen4-Strata/start.sh is present; inspection showed Strata Compact, context 4096, parallel 1, local access, port 18094. No process was listening. No launch, modification, model download, endpoint configuration or performance test performed. Keep local model off during resource-intensive compilation; optional future local review on small diff chunks after verifying loopback-only API compatibility. Never forward ChatGPT credentials to the local model.
 
 2026-12-12: reused Codex read-only GPT-6.1-Sol medium official review for feat/job-preparation. It reported no actionable findings on the implementation; full tests and native acceptance run separately by lead engineer. Qwen not started, PR-Agent not installed, no Dot verdict. See [[Job Preparation]].
+
+## Shared tools advisory review — 2026-12-12
+
+Owner requested collaboration with Dot and Codex. Codex CLI 0.177.1,
+gpt-6.1-sol medium, read-only, reviewed the complete diff from
+17c3ec111d2e26a5f14e676e7a3a6b85569774d1 to
+af29ce4b0ef28c0a4aea022ef2ab8c98e65ccd76. Report: no actionable
+regressions identified. Formatting, script syntax, search normalization
+and synthetic DOCX extraction checks passed in Codex's review; Codex did
+not rerun the full Rust build/test suite. Lead-engineer 152/152 regression
+and native fixture evidence remains separately recorded. Review log:
+target/collaboration-review/codex-shared.log (ignored; not distributed).
+No production edits made by Codex. Dot assignment prepared in
+[[Dot Shared Tools Handoff]]; direct dispatch unavailable in this chat,
+no independent Dot result or release PASS claimed. Muse owns PostgreSQL
+and Redis. Keep provider credentials and existing worktrees untouched.

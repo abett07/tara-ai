@@ -25,3 +25,14 @@ Reviewed model-action implementation and browser runtime feasibility findings ar
 
 ## Audit response
 Owner supplied Dot HOLD and Muse reports; see [[Independent Audit Reconciliation]]. Lead engineer repair branch fix/schedule-and-mcp-integrity; exact evidence [[Schedule and MCP Integrity]]. Dot should independently test that branch once connected. Muse can update the historical matrix against the new evidence without changing production source.
+
+## Shared tools collaboration update — 2026-12-12
+
+Owner requests continued collaboration with Dot and Codex. Lead engineer
+retains implementation/integration ownership; Codex advisory review of
+af29ce4 completed without actionable findings, with limited checks only.
+Dot independently tests the exact candidate using
+[[Dot Shared Tools Handoff]], not the lead engineer's results. This
+assignment has not been directly dispatched: current chat has no Dot tool.
+Muse owns PostgreSQL/Redis repairs and the lead engineer does not modify
+those services. Independent release HOLD remains.
