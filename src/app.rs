@@ -34,6 +34,10 @@ pub enum Dialog {
     #[default]
     None,
     Settings,
+    AppearanceSettings,
+    DataControls,
+    ArchivedChats,
+    AttachMenu,
     Rename(i64),
     Delete(i64),
     MessageActions(usize),
@@ -78,6 +82,7 @@ pub struct Conversation {
     pub named: bool,
     pub reply_to: Option<usize>,
     pub bot_id: i64,
+    pub archived: bool,
 }
 
 impl Conversation {
@@ -90,6 +95,7 @@ impl Conversation {
             named: false,
             reply_to: None,
             bot_id: 0,
+            archived: false,
         }
     }
 }
@@ -113,7 +119,17 @@ pub struct State {
     pub conversations: Vec<Conversation>,
     pub active: usize,
     pub appearance: Appearance,
+    pub presentation: crate::theme::Presentation,
     pub search: TextEdit,
+    pub library_entries: Vec<crate::library::Entry>,
+    pub library_media: bool,
+    pub library_query: TextEdit,
+    pub library_error: Option<String>,
+    pub library_selected: Option<i64>,
+    pub library_remove_confirm: Option<i64>,
+    pub connector_query: TextEdit,
+    pub connector_connected: bool,
+
     pub show_history: bool,
     pub history_menu: bool,
     pub activity_tab: usize,
@@ -181,7 +197,17 @@ impl Default for State {
             conversations: Vec::new(),
             active: 0,
             appearance: Appearance::Light,
+            presentation: crate::theme::Presentation::default(),
             search: TextEdit::default(),
+            library_entries: Vec::new(),
+            library_media: false,
+            library_query: TextEdit::default(),
+            library_error: None,
+            library_selected: None,
+            library_remove_confirm: None,
+            connector_query: TextEdit::default(),
+            connector_connected: false,
+
             show_history: true,
             history_menu: false,
             activity_tab: 0,
@@ -409,12 +435,14 @@ impl State {
             }
 
             state.appearance = saved.appearance;
+            state.presentation = saved.presentation;
             state.conversations = saved.chats;
             state.next_id = state.conversations.last().map_or(1, |chat| chat.id + 1);
             state.active = state
                 .conversations
                 .iter()
-                .position(|chat| chat.id == saved.active)
+                .position(|chat| chat.id == saved.active && !chat.archived)
+                .or_else(|| state.conversations.iter().position(|chat| !chat.archived))
                 .unwrap_or(0);
             if state.conversations.is_empty() {
                 state.new_conversation();
@@ -426,6 +454,9 @@ impl State {
         state.unreadable_runs = report.unreadable;
         state.next_id = state.next_id.max(report.max_chat.saturating_add(1));
         state.store = Some(store);
+        if state.current().archived {
+            state.new_conversation();
+        }
         if is_new {
             state.mark_dirty();
         }
@@ -532,6 +563,7 @@ impl State {
             &self.conversations,
             id,
             self.appearance,
+            self.presentation,
             &self.provider,
             &self.workspace_items,
             &self.bots,
@@ -848,13 +880,26 @@ impl State {
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, c)| c.bot_id == id)
+            .find(|(_, c)| c.bot_id == id && !c.archived)
             .map(|(i, _)| i)
         {
             self.open_conversation(index);
             self.bot_library = false;
             self.bot_suggestions = true;
             self.dialog = Dialog::BotDetails;
+        } else if self.bots.iter().any(|b| b.id == id) {
+            self.sync_bot_profile();
+            let mut chat = Conversation::new(self.next_id, UNTITLED, Vec::new());
+            self.next_id += 1;
+            chat.bot_id = id;
+            self.conversations.push(chat);
+            self.active = self.conversations.len() - 1;
+            self.load_active_bot_profile();
+            self.show_chat();
+            self.bot_library = false;
+            self.bot_suggestions = true;
+            self.dialog = Dialog::BotDetails;
+            self.mark_dirty();
         }
     }
     pub fn open_bot_chat(&mut self) {
@@ -978,6 +1023,108 @@ impl State {
         self.close_dialog();
     }
 
+    pub fn open_library(&mut self) {
+        self.dialog = Dialog::None;
+        self.library_query.replace_text("");
+        self.library_selected = None;
+        self.library_remove_confirm = None;
+        self.library_media = false;
+        self.open_section(Section::Library);
+        self.refresh_library();
+    }
+    pub fn refresh_library(&mut self) {
+        self.library_entries.clear();
+        self.library_error = None;
+        let bot = self.active_bot_id();
+        if let Some(store) = &self.store {
+            match store.library(bot) {
+                Ok(entries) => self.library_entries = entries,
+                Err(_) => self.library_error = Some("Unable to read the local library.".into()),
+            }
+        }
+    }
+    pub fn import_library(&mut self, bot: i64, path: &std::path::Path, media: bool) {
+        if self.section != Some(Section::Library)
+            || bot != self.active_bot_id()
+            || self.store.is_none()
+        {
+            return;
+        }
+        let item = match crate::library::read(path, media) {
+            Ok(item) => item,
+            Err(e) => {
+                self.library_error = Some(e);
+                return;
+            }
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            self.library_error = Some("Save the workspace before importing.".into());
+            return;
+        }
+        match self.store.as_mut().unwrap().import_library(bot, item) {
+            Ok(()) => self.refresh_library(),
+            Err(_) => {
+                self.library_error =
+                    Some("Import failed. Check storage and the 48-item limit per agent.".into())
+            }
+        }
+    }
+    pub fn remove_library(&mut self, id: i64) {
+        if self.library_remove_confirm != Some(id) || self.section != Some(Section::Library) {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .ok_or(())
+            .and_then(|s| s.remove_library(bot, id).map_err(|_| ()));
+        self.library_remove_confirm = None;
+        self.library_selected = None;
+        self.refresh_library();
+        if result.is_err() {
+            self.library_error = Some("Could not remove this file.".into());
+        }
+    }
+    pub fn attach_library(&mut self, id: i64) {
+        let bot = self.active_bot_id();
+        if self.section != Some(Section::Library) || self.current().archived {
+            return;
+        }
+        // Exact current owner only. The model never chooses what to attach.
+        let Some(entry) = self
+            .library_entries
+            .iter()
+            .find(|e| e.id == id && e.bot == bot)
+        else {
+            return;
+        };
+        let Some(body) = &entry.text else {
+            return;
+        };
+        let draft = format!(
+            "{}\n\n[Text attachment: {}]\n{}",
+            self.current().draft.text,
+            entry.name,
+            body
+        );
+        if draft.len() > 128 * 1024 {
+            self.library_error =
+                Some("Draft exceeds 128 KiB; remove text before attaching.".into());
+            return;
+        }
+        self.conversations[self.active].draft.replace_text(draft);
+        self.mark_dirty();
+        self.show_chat();
+    }
+    pub fn open_connectors(&mut self) {
+        self.dialog = Dialog::None;
+        self.connector_query.replace_text("");
+        self.connector_connected = false;
+        self.open_section(Section::Connectors);
+    }
+
     pub fn open_section(&mut self, section: Section) {
         if section == Section::Spaces && self.section != Some(Section::Artifact) {
             self.search.replace_text("");
@@ -1038,7 +1185,7 @@ impl State {
         if let Some(index) = self
             .conversations
             .iter()
-            .position(|c| c.title == name && c.bot_id == self.active_bot_id())
+            .position(|c| c.title == name && c.bot_id == self.active_bot_id() && !c.archived)
         {
             self.open_conversation(index);
         } else {
@@ -1058,7 +1205,10 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
-        if index >= self.conversations.len() {
+        self.library_entries.clear();
+        self.library_selected = None;
+        self.library_remove_confirm = None;
+        if index >= self.conversations.len() || self.conversations[index].archived {
             return;
         }
         self.sync_bot_profile();
@@ -1069,6 +1219,60 @@ impl State {
         self.mark_dirty();
     }
 
+    pub fn open_appearance_settings(&mut self) {
+        self.dialog = Dialog::AppearanceSettings;
+    }
+    pub fn open_data_controls(&mut self) {
+        self.dialog = Dialog::DataControls;
+        self.settings_error = None;
+    }
+    pub fn open_archived_chats(&mut self) {
+        self.dialog = Dialog::ArchivedChats;
+        self.settings_error = None;
+    }
+    pub fn archive_current(&mut self) {
+        self.history_menu = false;
+        if self.busy() {
+            self.notice = Some((
+                self.current().id,
+                "Stop the current response or task before archiving.".into(),
+            ));
+            return;
+        }
+        let id = self.current().id;
+        let bot = self.active_bot_id();
+        self.conversations[self.active].archived = true;
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .rposition(|c| c.bot_id == bot && !c.archived && c.id != id)
+        {
+            self.open_conversation(index);
+        } else {
+            self.new_conversation();
+        }
+        self.notice = None;
+        self.mark_dirty();
+    }
+    pub fn restore_archived(&mut self, id: i64) {
+        if self.dialog != Dialog::ArchivedChats {
+            return;
+        }
+        let bot = self.active_bot_id();
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .position(|c| c.id == id && c.bot_id == bot && c.archived)
+        {
+            self.conversations[index].archived = false;
+            self.dialog = Dialog::None;
+            self.open_conversation(index);
+        }
+    }
+    pub fn reset_presentation(&mut self) {
+        self.presentation = crate::theme::Presentation::default();
+        self.mark_dirty();
+    }
     pub fn cycle_theme(&mut self) {
         self.appearance = self.appearance.next();
         self.mark_dirty();
@@ -1313,6 +1517,13 @@ impl State {
             };
         } else if matches!(self.dialog, Dialog::BotRoutine | Dialog::EditBot) {
             self.dialog = Dialog::BotDetails;
+        } else if self.dialog == Dialog::ArchivedChats {
+            self.dialog = Dialog::DataControls;
+        } else if matches!(
+            self.dialog,
+            Dialog::AppearanceSettings | Dialog::DataControls
+        ) {
+            self.dialog = Dialog::Settings;
         } else if self.dialog == Dialog::Shortcuts && self.shortcuts_from_settings {
             self.shortcuts_from_settings = false;
             self.dialog = Dialog::Settings;
@@ -1361,7 +1572,11 @@ impl State {
         let bot = self.active_bot_id();
         self.sync_bot_profile();
         self.conversations.retain(|chat| chat.id != id);
-        if let Some(index) = self.conversations.iter().position(|c| c.bot_id == bot) {
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .position(|c| c.bot_id == bot && !c.archived)
+        {
             self.active = index;
         } else {
             self.active = self.conversations.len();

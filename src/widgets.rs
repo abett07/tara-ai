@@ -25,6 +25,10 @@ symbol!(
     SHAPES,
     r#"<path d="m7 2 4 5-4 4-4-4ZM15 10l3-7 4 7Z"/><rect x="3" y="15" width="7" height="7" rx="1"/><circle cx="18" cy="18" r="4"/>"#
 );
+symbol!(
+    COMPUTER,
+    r#"<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>"#
+);
 symbol!(MENU, r#"<path d="M4 7h16M4 16h16"/>"#);
 symbol!(PLUS, r#"<path d="M12 5v14M5 12h14"/>"#);
 symbol!(
@@ -110,6 +114,13 @@ pub fn profile_avatar(state: &crate::app::State, size: f32, _kit: &Kit) -> El {
         .a11y_hidden()
 }
 
+pub fn framed_profile_avatar(state: &crate::app::State, size: f32, kit: &Kit) -> El {
+    el().size(size, size)
+        .radius(size / 2.)
+        .fill(state.presentation.avatar_backdrop.color(kit))
+        .center()
+        .child(profile_avatar(state, (size - 8.).max(24.), kit))
+}
 pub fn avatar(size: f32, kit: &Kit) -> El {
     el().size(size, size)
         .radius(size / 2.0)
@@ -213,6 +224,26 @@ pub fn message_bubble_interactive(
     fraction: f32,
     reacted: bool,
 ) -> El {
+    message_bubble_colored(
+        key,
+        side,
+        body,
+        kit,
+        fraction,
+        reacted,
+        crate::theme::ChatPalette::Blue,
+    )
+}
+
+pub fn message_bubble_colored(
+    key: impl Into<String>,
+    side: MessageSide,
+    body: &str,
+    kit: &Kit,
+    fraction: f32,
+    reacted: bool,
+    palette: crate::theme::ChatPalette,
+) -> El {
     let key = key.into();
     let message_index = key
         .strip_prefix("message-")
@@ -308,7 +339,7 @@ pub fn message_bubble_interactive(
                 .fill(if incoming {
                     surfaces.incoming
                 } else {
-                    surfaces.outgoing
+                    palette.bubble(kit.dark)
                 })
                 .child(styled_body(body, kit)),
         )

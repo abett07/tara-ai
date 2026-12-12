@@ -15,13 +15,14 @@ pub fn message(
     reacted: bool,
     kit: &Kit,
     layout: &ShellLayout,
+    palette: crate::theme::ChatPalette,
 ) -> El {
     let (side, label) = match role {
         Role::User => (MessageSide::Outgoing, "You"),
         Role::Assistant => (MessageSide::Incoming, "T.A.R.A"),
     };
     let _ = label;
-    crate::widgets::message_bubble_interactive(
+    crate::widgets::message_bubble_colored(
         key,
         side,
         body,
@@ -32,6 +33,7 @@ pub fn message(
             0.90
         },
         reacted,
+        palette,
     )
 }
 
@@ -121,28 +123,8 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
         .fill(ChatSurfaces::new(kit).composer)
         .shadow(2.0, 10.0, kit.c.border_base)
         .child(
-            crate::widgets::icon_action(&crate::widgets::PLUS, "Attach a text file to the draft")
-                .on_press(move |_: &mut State, tx: &mut Tx| {
-                    let options = rune::file_dialog::FileDialogOptions {
-                        title: "Attach a UTF-8 text file".into(),
-                        filters: vec![(
-                            "Text".into(),
-                            vec![
-                                "txt".into(),
-                                "md".into(),
-                                "csv".into(),
-                                "json".into(),
-                                "log".into(),
-                            ],
-                        )],
-                        ..Default::default()
-                    };
-                    tx.open_file(options, move |s: &mut State, result, _| {
-                        if let Ok(Some(path)) = result {
-                            s.attach_text_file(active, &path);
-                        }
-                    });
-                })
+            crate::widgets::icon_action(&crate::widgets::PLUS, "Add attachment")
+                .on_press(|s: &mut State| s.dialog = crate::app::Dialog::AttachMenu)
                 .build(kit)
                 .key("attach-text")
                 .size(24.0, 24.0),

@@ -8,10 +8,11 @@ use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
 
 pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+    let handheld = layout.handheld;
     let query = state.search.text.trim().to_lowercase();
     let mut history = col().w_full();
     for (index, chat) in state.conversations.iter().enumerate().rev() {
-        if chat.bot_id != state.active_bot_id() {
+        if chat.bot_id != state.active_bot_id() || chat.archived {
             continue;
         }
         if !chat.title.to_lowercase().contains(&query)
@@ -65,6 +66,9 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     icon_action(&widgets::MORE, "Conversation menu")
                         .on_press(move |s: &mut State| {
                             s.open_conversation(index);
+                            if handheld {
+                                s.mobile_pane = MobilePane::History;
+                            }
                             s.history_menu = !s.history_menu;
                         })
                         .build(kit)
@@ -114,7 +118,80 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .size(28.0, 28.0),
                 ),
         );
-    let panel = if state.is_demo() {
+    let panel = if layout.handheld {
+        let mut tabs = col()
+            .w_full()
+            .gap(2.)
+            .child(
+                text(&state.profile.name)
+                    .font(rune::TextStyle::new(20., 600.))
+                    .color(kit.c.text_base)
+                    .wrap(),
+            )
+            .child(heading("WORKSPACE"));
+        for (label, glyph, section) in [
+            ("Chat", &widgets::CHAT, None),
+            ("Feed", &widgets::NOTE, Some(Section::Feed)),
+            ("Ideas", &widgets::BULB, Some(Section::Ideas)),
+            ("Goals", &widgets::CHECK, Some(Section::Goals)),
+            ("Library", &widgets::SHAPES, Some(Section::Library)),
+        ] {
+            tabs = tabs.child(
+                Button::new(label)
+                    .label_with(move |style, ink| {
+                        row()
+                            .center_y()
+                            .gap(9.)
+                            .child(rune::icon(glyph, 17.).color(ink))
+                            .child(text(label).font(style).color(ink))
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| match section {
+                        Some(Section::Library) => s.open_library(),
+                        Some(section) => s.open_section(section),
+                        None => s.show_chat(),
+                    })
+                    .build(kit)
+                    .key(format!("drawer-{}", label.to_lowercase()))
+                    .w_full()
+                    .h(34.)
+                    .justify_start(),
+            );
+        }
+        tabs = tabs.child(heading("MORE"));
+        for (label, glyph, section) in [
+            ("Connectors", &widgets::SHAPES, Section::Connectors),
+            ("Spaces", &widgets::FOLDER, Section::Spaces),
+        ] {
+            tabs = tabs.child(
+                Button::new(label)
+                    .label_with(move |style, ink| {
+                        row()
+                            .center_y()
+                            .gap(9.)
+                            .child(rune::icon(glyph, 17.).color(ink))
+                            .child(text(label).font(style).color(ink))
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| {
+                        if section == Section::Connectors {
+                            s.open_connectors()
+                        } else {
+                            s.open_section(section)
+                        }
+                    })
+                    .build(kit)
+                    .key(format!("drawer-{}", label.to_lowercase()))
+                    .w_full()
+                    .h(34.)
+                    .justify_start(),
+            );
+        }
+        panel.child(tabs)
+    } else {
+        panel
+    };
+    let panel = if state.is_demo() && !layout.handheld {
         panel
             .child(
                 Button::new("Main chat")
@@ -195,6 +272,20 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .child(history)
                 .scroll_bar(kit),
         );
+    let panel = if layout.handheld {
+        panel.child(
+            Button::new("Settings")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_settings)
+                .build(kit)
+                .key("drawer-settings")
+                .w_full()
+                .h(36.)
+                .justify_start(),
+        )
+    } else {
+        panel
+    };
     let panel = if state.history_menu {
         panel.child(
             col()
@@ -213,6 +304,14 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         })
                         .build(kit)
                         .key("rename-chat"),
+                )
+                .child(
+                    Button::new("Archive conversation")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(state.busy())
+                        .on_press(State::archive_current)
+                        .build(kit)
+                        .key("archive-chat"),
                 )
                 .child(
                     Button::new("Delete conversation")
@@ -351,13 +450,13 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }),
             )
             .child(
-                icon_action(&widgets::SHAPES, "Spaces")
-                    .on_press(|s: &mut State| s.open_section(Section::Spaces))
+                icon_action(&widgets::SHAPES, "Library")
+                    .on_press(State::open_library)
                     .build(kit)
-                    .key("spaces")
-                    .size(44.0, 44.0)
-                    .radius(22.0)
-                    .fill(if state.section == Some(Section::Spaces) {
+                    .key("library")
+                    .size(44., 44.)
+                    .radius(22.)
+                    .fill(if state.section == Some(Section::Library) {
                         kit.c.layer_01
                     } else {
                         kit.c.page

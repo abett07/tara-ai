@@ -11,3 +11,5 @@ pub mod product;
 pub mod bots;
 
 pub mod catalog;
+
+pub mod library;

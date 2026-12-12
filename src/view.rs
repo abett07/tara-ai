@@ -154,6 +154,8 @@ fn section_page(
         Section::Goals => ui::product::goals(state, kit),
         Section::Spaces => ui::product::spaces(state, kit, handheld),
         Section::Artifact => ui::product::artifact(state, kit),
+        Section::Library => ui::library::page(state, kit),
+        Section::Connectors => ui::library::connectors(state, kit),
         _ => ui::workspace::page(state, kit, section),
     }
 }
@@ -885,5 +887,98 @@ mod tests {
         );
         r.state.import_template(index);
         assert_eq!(r.state.bots.len(), count + 1);
+    }
+    #[test]
+    fn native_appearance_controls_update_preview_and_reset() {
+        use crate::theme::{AvatarBackdrop, AvatarScale, ChatPalette, Presentation};
+        use rune::accesskit::Action;
+        for width in [390., 1440.] {
+            let mut r = Runtime::new(State::default(), view, (width, 900.), Env::new(false, 1.));
+            r.state.open_settings();
+            r.frame(0.);
+            assert!(r.accessibility_action("settings-appearance", Action::Click, None));
+            r.frame(0.);
+            for key in [
+                "palette-violet",
+                "avatar-scale-large",
+                "avatar-backdrop-warm",
+            ] {
+                assert!(
+                    r.accessibility_action(key, Action::Click, None),
+                    "{key} at {width}"
+                );
+                r.frame(0.);
+            }
+            assert_eq!(
+                r.state.presentation,
+                Presentation {
+                    palette: ChatPalette::Violet,
+                    avatar_scale: AvatarScale::Large,
+                    avatar_backdrop: AvatarBackdrop::Warm
+                }
+            );
+            assert!(r.accessibility_action("presentation-reset", Action::Click, None));
+            r.frame(0.);
+            assert_eq!(r.state.presentation, Presentation::default());
+            assert!(r.accessibility_action("settings-subpage-back", Action::Click, None));
+            r.frame(0.);
+            assert!(r.state.dialog == crate::app::Dialog::Settings);
+        }
+    }
+    #[test]
+    fn native_archive_and_restore_work_without_deleting_the_conversation() {
+        use rune::accesskit::Action;
+        let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        r.state.new_conversation();
+        r.state.send("Archive UI fixture");
+        let id = r.state.current().id;
+        let index = r.state.active;
+        let count = r.state.current().messages.len();
+        r.state.history_menu = true;
+        r.frame(0.);
+        assert!(r.accessibility_action("archive-chat", Action::Click, None));
+        r.frame(0.);
+        assert_ne!(r.state.current().id, id);
+        assert!(r.state.conversations[index].archived);
+        assert!(r.find(&format!("conversation-{index}")).is_none());
+        click(&mut r, "settings");
+        r.frame(0.35);
+        click(&mut r, "settings-data-controls");
+        r.frame(0.);
+        assert!(r.accessibility_action("data-archived", Action::Click, None));
+        r.frame(0.);
+        assert!(r.accessibility_action(&format!("restore-chat-{id}"), Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.current().id, id);
+        assert_eq!(r.state.current().messages.len(), count);
+        assert!(!r.state.current().archived);
+    }
+    #[test]
+    fn mobile_library_and_connector_navigation_and_filtering() {
+        use rune::accesskit::Action;
+        let mut r = Runtime::new(State::default(), view, (390., 900.), Env::new(true, 1.));
+        r.frame(0.);
+        assert!(r.accessibility_action("library", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.section, Some(crate::workspace::Section::Library));
+        assert!(r.accessibility_action("library-media", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.library_media);
+        assert!(r.accessibility_action("library-files", Action::Click, None));
+        r.frame(0.);
+        assert!(!r.state.library_media);
+        assert!(r.accessibility_action("app-menu", Action::Click, None));
+        r.frame(0.);
+        assert!(r.accessibility_action("menu-connectors", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.section, Some(crate::workspace::Section::Connectors));
+        assert!(r.accessibility_action("connectors-connected", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.connector_connected);
+        assert!(r.find("connector-provider").is_none());
+        assert!(r.accessibility_action("connectors-available", Action::Click, None));
+        r.frame(0.);
+        assert!(!r.state.connector_connected);
+        assert!(r.find("connector-provider").is_some());
     }
 }

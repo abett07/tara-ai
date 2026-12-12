@@ -25,7 +25,33 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         Dialog::BotRoutine => return super::bots::routine(state, kit),
         Dialog::AvatarStudio => return avatar_studio(state, kit, width),
         Dialog::Settings => return settings_page(state, kit, width),
+        Dialog::AppearanceSettings => {
+            return settings_subpage("Appearance", presentation_settings(state, kit), kit, width);
+        }
+        Dialog::DataControls => {
+            return settings_subpage("Data controls", data_controls(state, kit), kit, width);
+        }
+        Dialog::ArchivedChats => {
+            return settings_subpage(
+                "Archived conversations",
+                archived_chats(state, kit),
+                kit,
+                width,
+            );
+        }
         Dialog::AvatarMenu => return body,
+        Dialog::AttachMenu => {
+            let bot = state.active_bot_id();
+            let chat = state.current().id;
+            KitDialog::new("attachment-menu","Add to conversation").open(true).fit().width(dialog_width).on_close(State::close_dialog)
+                .child(text("Choose a file or browse the selected agent's library. Text is added to your draft for review before Send.").font(kit.ty.small).color(kit.c.text_muted).wrap())
+                .child(Button::new("Attach text file").on_press(move|s:&mut State,tx:&mut rune::Tx|{
+                    s.close_dialog();
+                    tx.open_file(super::library::file_options(false),move|s:&mut State,result,_|{if s.active_bot_id()==bot&&s.current().id==chat&&let Ok(Some(path))=result{s.attach_text_file(chat,&path);}});
+                }).build(kit).key("attachment-file"))
+                .child(Button::new("Browse Files and Media").on_press(State::open_library).build(kit).key("attachment-library"))
+                .footer(cancel()).build(kit,&mut layer);
+        }
         Dialog::CreateSpace => {
             KitDialog::new("create-space-dialog", "Create a space")
                 .open(true)
@@ -685,6 +711,33 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .justify_start(),
         )
         .child(
+            Button::new("Library")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_library)
+                .build(kit)
+                .key("menu-library")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Spaces")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| {
+                    s.close_dialog();
+                    s.open_section(crate::workspace::Section::Spaces);
+                })
+                .build(kit)
+                .key("menu-spaces")
+                .justify_start(),
+        )
+        .child(
+            Button::new("Connectors")
+                .variant(ButtonVariant::Ghost)
+                .on_press(State::open_connectors)
+                .build(kit)
+                .key("menu-connectors")
+                .justify_start(),
+        )
+        .child(
             Button::new("Keyboard shortcuts")
                 .variant(ButtonVariant::Ghost)
                 .on_press(State::open_shortcuts)
@@ -837,6 +890,51 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
         .child(
             col()
                 .w_full()
+                .gap(8.)
+                .child(
+                    text("PREFERENCES & ACCESS")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .padding(8.)
+                        .gap(2.)
+                        .radius(18.)
+                        .fill(k.c.layer_01)
+                        .child(
+                            menu_row("Appearance", &crate::widgets::SUN, k)
+                                .on_press(State::open_appearance_settings)
+                                .build(k)
+                                .key("settings-appearance")
+                                .w_full()
+                                .h(44.)
+                                .justify_start(),
+                        )
+                        .child(
+                            menu_row("Connectors", &crate::widgets::SHAPES, k)
+                                .on_press(State::open_connectors)
+                                .build(k)
+                                .key("settings-connectors")
+                                .w_full()
+                                .h(44.)
+                                .justify_start(),
+                        )
+                        .child(
+                            menu_row("Data controls", &crate::widgets::FOLDER, k)
+                                .on_press(State::open_data_controls)
+                                .build(k)
+                                .key("settings-data-controls")
+                                .w_full()
+                                .h(44.)
+                                .justify_start(),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
                 .gap(12.0)
                 .child(text("WORKSPACE").font(k.ty.small).color(k.c.text_muted))
                 .child(
@@ -912,6 +1010,279 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
         .scroll(rune::ScrollSpec::default())
         .child(settings.padding(if width < 600.0 { 18.0 } else { 36.0 }))
 }
+fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
+    col()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .items_center()
+        .scroll(rune::ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .max_w(640.)
+                .gap(18.)
+                .padding(if width < 600. { 18. } else { 36. })
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(12.)
+                        .child(
+                            Button::new("Back")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(State::close_dialog)
+                                .build(k)
+                                .key("settings-subpage-back"),
+                        )
+                        .child(
+                            text(title)
+                                .font(rune::TextStyle::new(24., 600.))
+                                .color(k.c.text_base)
+                                .grow(1.)
+                                .wrap(),
+                        ),
+                )
+                .child(content),
+        )
+}
+fn data_controls(state: &State, k: &Kit) -> El {
+    let count = state
+        .conversations
+        .iter()
+        .filter(|c| c.archived && c.bot_id == state.active_bot_id())
+        .count();
+    col().w_full().gap(14.)
+        .child(text("Manage local conversation history for the selected agent.").font(k.ty.body).color(k.c.text_muted).wrap())
+        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived"))
+        .child(text("Archiving hides conversations from active history and search. It is not deletion, a memory revocation, or cancellation of approved work.").font(k.ty.small).color(k.c.text_muted).wrap())
+        .child(text("Provider privacy and retention are governed by the selected provider. No local control can delete a request already transmitted.").font(k.ty.small).color(k.c.text_muted).wrap())
+}
+fn archived_chats(state: &State, k: &Kit) -> El {
+    let mut body = col().w_full().gap(10.).child(
+        text(format!("{} · Archived history", state.profile.name))
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base),
+    );
+    let mut count = 0;
+    for chat in state
+        .conversations
+        .iter()
+        .rev()
+        .filter(|c| c.archived && c.bot_id == state.active_bot_id())
+    {
+        count += 1;
+        let id = chat.id;
+        body = body.child(
+            col()
+                .w_full()
+                .gap(8.)
+                .padding(12.)
+                .radius(12.)
+                .fill(k.c.layer_01)
+                .child(
+                    text(&chat.title)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
+                .child(
+                    text(format!(
+                        "{} messages · original draft retained",
+                        chat.messages.len()
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+                )
+                .child(
+                    Button::new("Restore and open")
+                        .on_press(move |s: &mut State| s.restore_archived(id))
+                        .build(k)
+                        .key(format!("restore-chat-{id}")),
+                ),
+        );
+    }
+    if count == 0 {
+        body = body.child(
+            text("No archived conversations. Use a conversation's menu to archive it.")
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
+    }
+    body
+}
+
+fn presentation_settings(state: &State, k: &Kit) -> El {
+    use crate::theme::{AvatarBackdrop, AvatarScale, ChatPalette};
+    let mut preview = col()
+        .w_full()
+        .max_w(300.)
+        .border(1.0, k.c.border_base)
+        .padding(14.)
+        .gap(10.)
+        .radius(18.)
+        .fill(k.c.layer_01)
+        .items_center()
+        .child(crate::widgets::framed_profile_avatar(
+            state,
+            state.presentation.avatar_scale.header(),
+            k,
+        ))
+        .child(
+            text(&state.profile.name)
+                .font(k.ty.small)
+                .color(k.c.text_base),
+        )
+        .child(
+            row().w_full().justify_end().child(
+                col()
+                    .padding(12.)
+                    .radius(16.)
+                    .fill(state.presentation.palette.bubble(k.dark))
+                    .child(
+                        text("Ready for the next task?")
+                            .font(k.ty.ui)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    ),
+            ),
+        )
+        .child(
+            row().w_full().justify_start().child(
+                col()
+                    .padding(12.)
+                    .radius(16.)
+                    .fill(crate::theme::ChatSurfaces::new(k).incoming)
+                    .child(
+                        text("Let's work through it.")
+                            .font(k.ty.ui)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    ),
+            ),
+        );
+    preview = preview.child(
+        text("Appearance preview · no message sent")
+            .font(k.ty.small)
+            .color(k.c.text_muted),
+    );
+    let dark = k.dark;
+    let mut colors = row().w_full().gap(5.);
+    for palette in ChatPalette::ALL {
+        colors = colors.child(
+            Button::new(palette.label())
+                .variant(ButtonVariant::Ghost)
+                .pressed(state.presentation.palette == palette)
+                .label_with(move |style, ink| {
+                    col()
+                        .items_center()
+                        .gap(4.)
+                        .child(el().size(22., 22.).radius(11.).fill(palette.bubble(dark)))
+                        .child(text(palette.label()).font(style).color(ink))
+                })
+                .on_press(move |s: &mut State| {
+                    s.presentation.palette = palette;
+                    s.mark_dirty();
+                })
+                .build(k)
+                .key(format!("palette-{}", palette.label().to_lowercase()))
+                .grow(1.)
+                .h(60.)
+                .min_w(0.),
+        );
+    }
+    col()
+        .w_full()
+        .gap(12.)
+        .child(
+            text("CHAT AND AVATAR")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        )
+        .child(row().w_full().justify_center().child(preview))
+        .child(text("Chat color").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(colors)
+        .child(
+            text("Avatar size")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(5.)
+                .children(AvatarScale::ALL.into_iter().map(|scale| {
+                    Button::new(scale.label())
+                        .pressed(state.presentation.avatar_scale == scale)
+                        .on_press(move |s: &mut State| {
+                            s.presentation.avatar_scale = scale;
+                            s.mark_dirty();
+                        })
+                        .build(k)
+                        .key(format!("avatar-scale-{}", scale.label().to_lowercase()))
+                        .grow(1.)
+                        .h(44.)
+                })),
+        )
+        .child(
+            text("Avatar background")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(5.)
+                .children(AvatarBackdrop::ALL.into_iter().map(|backdrop| {
+                    Button::new(backdrop.label())
+                        .pressed(state.presentation.avatar_backdrop == backdrop)
+                        .on_press(move |s: &mut State| {
+                            s.presentation.avatar_backdrop = backdrop;
+                            s.mark_dirty();
+                        })
+                        .build(k)
+                        .key(format!(
+                            "avatar-backdrop-{}",
+                            backdrop.label().to_lowercase()
+                        ))
+                        .grow(1.)
+                        .h(44.)
+                })),
+        )
+        .child(text("Mode").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            row().w_full().gap(5.).children(
+                [
+                    crate::theme::Appearance::System,
+                    crate::theme::Appearance::Light,
+                    crate::theme::Appearance::Dark,
+                ]
+                .into_iter()
+                .map(|mode| {
+                    Button::new(mode.label())
+                        .pressed(state.appearance == mode)
+                        .on_press(move |s: &mut State| {
+                            s.appearance = mode;
+                            s.mark_dirty();
+                        })
+                        .build(k)
+                        .key(format!("appearance-mode-{}", mode.label().to_lowercase()))
+                        .grow(1.)
+                        .h(44.)
+                }),
+            ),
+        )
+        .child(
+            Button::new("Reset chat and avatar appearance")
+                .variant(ButtonVariant::Outline)
+                .on_press(State::reset_presentation)
+                .build(k)
+                .key("presentation-reset")
+                .h(44.),
+        )
+}
+
 fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
     let a = &state.avatar_studio;
     let mut card = col()

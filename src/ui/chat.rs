@@ -37,6 +37,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     entry.reacted,
                     kit,
                     layout,
+                    state.presentation.palette,
                 );
                 if let Some(original) = entry.reply_to.and_then(|i| current.messages.get(i)) {
                     let quote: String = original
@@ -97,6 +98,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     false,
                     kit,
                     layout,
+                    state.presentation.palette,
                 )
             });
         }
@@ -237,17 +239,24 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .items_center()
                         .gap(2.0)
                         .child(
-                            el().size(46.0, 46.0)
-                                .key("mobile-profile")
-                                .role("button")
-                                .label("Open companion profile")
-                                .cursor(rune::Cursor::Pointer)
-                                .on_press(|s: &mut State| {
-                                    s.section = None;
-                                    s.mobile_pane = MobilePane::Activity;
-                                    s.show_activity = true;
-                                })
-                                .child(widgets::profile_avatar(state, 46.0, kit)),
+                            el().size(
+                                state.presentation.avatar_scale.header(),
+                                state.presentation.avatar_scale.header(),
+                            )
+                            .key("mobile-profile")
+                            .role("button")
+                            .label("Open companion profile")
+                            .cursor(rune::Cursor::Pointer)
+                            .on_press(|s: &mut State| {
+                                s.section = None;
+                                s.mobile_pane = MobilePane::Activity;
+                                s.show_activity = true;
+                            })
+                            .child(widgets::framed_profile_avatar(
+                                state,
+                                state.presentation.avatar_scale.header(),
+                                kit,
+                            )),
                         )
                         .child(
                             text(&state.profile.name)

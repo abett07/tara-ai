@@ -21,6 +21,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .key("hide-activity")
         .size(32.0, 32.0)
         .pin(None, Some(14.0), Some(12.0), None);
+    let avatar_size = state.presentation.avatar_scale.profile();
     let identity = col()
         .w_full()
         .h(286.0)
@@ -28,8 +29,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .items_center()
         .gap(6.0)
         .child(
-            el().size(128.0, 128.0)
-                .child(widgets::profile_avatar(state, 128.0, kit))
+            el().size(avatar_size, avatar_size)
+                .child(widgets::framed_profile_avatar(state, avatar_size, kit))
                 .child(
                     icon_action(&widgets::PENCIL, "Edit avatar")
                         .on_press(|s: &mut State| {
@@ -41,7 +42,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .size(34.0, 34.0)
                         .radius(17.0)
                         .fill(kit.c.layer_02)
-                        .absolute(94.0, 94.0),
+                        .absolute(avatar_size - 34., avatar_size - 34.),
                 ),
         )
         .child(
@@ -67,18 +68,22 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .fill(kit.c.layer_01)
         .justify_between()
         .center_y();
-    for (i, (glyph, label)) in [
-        (&widgets::LIST, "Timeline"),
-        (&widgets::SHIELD, "Approvals history"),
-        (&widgets::FINGERPRINT, "Identity"),
-        (&widgets::MAIL, "Inbox"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, glyph, label) in [
+        (0, &widgets::LIST, "Timeline"),
+        (1, &widgets::SHIELD, "Approvals history"),
+        (4, &widgets::COMPUTER, "Computer"),
+        (2, &widgets::FINGERPRINT, "Identity"),
+        (3, &widgets::MAIL, "Inbox"),
+    ] {
         tabs = tabs.child(
             icon_action(glyph, label)
-                .on_press(move |s: &mut State| s.activity_tab = i)
+                .on_press(move |s: &mut State| {
+                    if i == 4 {
+                        s.open_computer()
+                    } else {
+                        s.activity_tab = i
+                    }
+                })
                 .build(kit)
                 .key(format!("activity-tab-{i}"))
                 .grow(1.0)

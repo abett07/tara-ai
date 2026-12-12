@@ -13,7 +13,10 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Capability | Status |
 |---|---|
 | Native chat, drafts, conversation search, rename and delete | Implemented locally |
-| Light, dark and system appearance; responsive layout | Implemented locally |
+| Light, dark and system appearance; chat palettes, avatar size/background, responsive layout | Implemented locally |
+| Archived conversations and local data controls | Archive/restore with preserved conversation IDs and drafts |
+| Agent Files/Media Library | Local text imports, bounded image previews, explicit text attachment and removal |
+| Connector directory | Search and status UI; external adapters not implemented |
 | Message replies, reactions, collections, local tasks and text attachments | Implemented locally |
 | Bot profiles, avatar customization and independent chat histories | Implemented locally |
 | Specialist marketplace: 268 templates across 18 divisions | Offline discovery, review and import implemented |
@@ -111,7 +114,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint passed **75/75 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint passed **82/82 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 

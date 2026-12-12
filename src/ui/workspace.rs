@@ -31,7 +31,7 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
             );
         }
         for (index, chat) in state.conversations.iter().enumerate().rev() {
-            if chat.bot_id != state.active_bot_id() {
+            if chat.bot_id != state.active_bot_id() || chat.archived {
                 continue;
             }
             if query.is_empty() && count >= 6 {

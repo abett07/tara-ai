@@ -9,6 +9,8 @@ pub enum Section {
     Ideas,
     Tasks,
     Collections,
+    Library,
+    Connectors,
 }
 impl Section {
     pub fn key(self) -> &'static str {
@@ -22,6 +24,8 @@ impl Section {
             Self::Ideas => "ideas",
             Self::Tasks => "tasks",
             Self::Collections => "collections",
+            Self::Library => "library",
+            Self::Connectors => "connectors",
         }
     }
     pub fn from_key(s: &str) -> Option<Self> {
@@ -35,6 +39,8 @@ impl Section {
             "ideas" => Some(Self::Ideas),
             "tasks" => Some(Self::Tasks),
             "collections" => Some(Self::Collections),
+            "library" => Some(Self::Library),
+            "connectors" => Some(Self::Connectors),
             _ => None,
         }
     }
@@ -49,6 +55,8 @@ impl Section {
             Self::Ideas => "Ideas",
             Self::Tasks => "Tasks",
             Self::Collections => "Collections",
+            Self::Library => "Library",
+            Self::Connectors => "Connectors",
         }
     }
     pub fn description(self) -> &'static str {
@@ -62,6 +70,8 @@ impl Section {
             Self::Ideas => "Capture ideas to revisit.",
             Self::Tasks => "Create tasks and track your progress.",
             Self::Collections => "Save messages and useful references for later.",
+            Self::Library => "Local files and images.",
+            Self::Connectors => "Browse available integration categories.",
         }
     }
 }

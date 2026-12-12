@@ -129,7 +129,7 @@ pub fn directory(s: &State, k: &Kit) -> El {
             .conversations
             .iter()
             .rev()
-            .filter(|c| c.bot_id == id)
+            .filter(|c| c.bot_id == id && !c.archived)
             .find_map(|c| c.messages.last())
             .map(|m| m.body.split_whitespace().collect::<Vec<_>>().join(" "))
             .unwrap_or_else(|| {
@@ -260,7 +260,7 @@ pub fn details(s: &State, k: &Kit) -> El {
             .iter()
             .enumerate()
             .rev()
-            .filter(|(_, c)| c.bot_id == s.active_bot_id())
+            .filter(|(_, c)| c.bot_id == s.active_bot_id() && !c.archived)
         {
             body = body.child(
                 Button::new(&c.title)

@@ -26,3 +26,6 @@ Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identi
 
 ## Delivery order
 Stabilize integration and permissions; native agent catalog and teams; Jobs profile/search and durable applications; memory and scoped context; computer/browser workers; scheduling; connector hub; artifact and domain packs; optional hosted features. Preserve the QA branch until validated integration.
+
+## Recording-derived frontend refinement
+The mobile shell exposes Chat, Feed, Ideas, Goals and Library; drawer provides connectors, Spaces, history and Settings. Appearance is workspace-local. Local library records are agent-owned, explicit user imports, bounded text/image previews, never automatically included in provider context. Archived conversations retain their original ID, owner and contents; archive is not deletion, revocation or cancellation. Connected-status UI must be evidence-based. See [[Muse Recording Frontend]].

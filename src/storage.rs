@@ -37,6 +37,7 @@ pub struct Saved {
     pub chats: Vec<Conversation>,
     pub active: i64,
     pub appearance: Appearance,
+    pub presentation: crate::theme::Presentation,
     pub provider: ProviderConfig,
     pub items: Vec<Item>,
     pub profile: crate::profile::Profile,
@@ -165,10 +166,33 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::runs::migrate_receipts(&tx)?;
+        crate::library::migrate(&tx)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS presentation_preferences(id INTEGER PRIMARY KEY CHECK(id=1),palette TEXT NOT NULL,avatar_scale TEXT NOT NULL,avatar_backdrop TEXT NOT NULL); CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);")?;
         tx.commit()?;
         Ok(())
     }
 
+    pub fn library(&self, bot: i64) -> rusqlite::Result<Vec<crate::library::Entry>> {
+        crate::library::list(&self.0, bot)
+    }
+    pub fn import_library(
+        &mut self,
+        bot: i64,
+        item: crate::library::Import,
+    ) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::library::insert(&tx, bot, item)?;
+        tx.commit()
+    }
+    pub fn remove_library(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::library::remove(&tx, bot, id)?;
+        tx.commit()
+    }
     pub fn runs_checked(&self) -> rusqlite::Result<crate::runs::RunList> {
         crate::runs::list_checked(&self.0)
     }
@@ -272,7 +296,7 @@ impl Store {
         self.1 = Some(revision);
         let mut query = self
             .0
-            .prepare("SELECT id, title, draft, named, reply_to, bot_id FROM chats ORDER BY id")?;
+            .prepare("SELECT id, title, draft, named, reply_to, bot_id, EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id) FROM chats ORDER BY id")?;
         let mut messages = self.0.prepare(
             "SELECT role, body, reacted, reply_to FROM messages WHERE chat_id=? ORDER BY position",
         )?;
@@ -284,11 +308,12 @@ impl Store {
                 row.get::<_, bool>(3)?,
                 row.get::<_, Option<i64>>(4)?,
                 row.get::<_, i64>(5)?,
+                row.get::<_, bool>(6)?,
             ))
         })?;
         let mut chats = Vec::new();
         for row in rows {
-            let (id, title, draft, named, reply_to, bot_id) = row?;
+            let (id, title, draft, named, reply_to, bot_id, archived) = row?;
             let history = messages
                 .query_map([id], |row| {
                     let role = if row.get::<_, String>(0)? == "user" {
@@ -307,6 +332,7 @@ impl Store {
             let mut chat = Conversation::new(id, title, history);
             chat.named = named;
             chat.bot_id = bot_id;
+            chat.archived = archived;
             chat.reply_to = reply_to
                 .and_then(|v| usize::try_from(v).ok())
                 .filter(|i| *i < chat.messages.len());
@@ -356,7 +382,13 @@ impl Store {
             let raw:String=r.get(1)?;
             Ok((r.get(0)?,serde_json::from_str::<Vec<usize>>(&raw).unwrap_or_default(),r.get(2)?))
         }).optional()?.unwrap_or_else(||("Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.".into(),Vec::new(),0));
+        let presentation=self.0.query_row("SELECT palette,avatar_scale,avatar_backdrop FROM presentation_preferences WHERE id=1",[],|r|Ok(crate::theme::Presentation{
+            palette:crate::theme::ChatPalette::from_label(&r.get::<_,String>(0)?),
+            avatar_scale:crate::theme::AvatarScale::from_label(&r.get::<_,String>(1)?),
+            avatar_backdrop:crate::theme::AvatarBackdrop::from_label(&r.get::<_,String>(2)?),
+        })).optional()?.unwrap_or_default();
         Ok(Some(Saved {
+            presentation,
             feed_prompt,
             feed_liked,
             feed_generation,
@@ -377,6 +409,7 @@ impl Store {
         chats: &[Conversation],
         active: i64,
         appearance: Appearance,
+        presentation: crate::theme::Presentation,
         provider: &ProviderConfig,
         items: &[Item],
         bots: &[crate::profile::Bot],
@@ -396,6 +429,7 @@ impl Store {
             return Err(SaveError::Conflict);
         }
         let next_revision = revision.map_or(0, |revision| revision + 1);
+        tx.execute("DELETE FROM archived_conversations", [])?;
         tx.execute("DELETE FROM chats", [])?;
         {
             let mut chat = tx.prepare(
@@ -405,6 +439,12 @@ impl Store {
                 "INSERT INTO messages(chat_id,position,role,body,reacted,reply_to) VALUES (?,?,?,?,?,?)",
             )?;
             for item in chats {
+                if item.archived {
+                    tx.execute(
+                        "INSERT INTO archived_conversations(chat_id) VALUES(?)",
+                        [item.id],
+                    )?;
+                }
                 chat.execute(params![
                     item.id,
                     item.title,
@@ -452,6 +492,7 @@ impl Store {
             ],
         )?;
         tx.execute("INSERT INTO feed_preferences(id,prompt,liked,generation) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,liked=excluded.liked,generation=excluded.generation",params![feed_prompt,serde_json::to_string(feed_liked).unwrap_or_else(|_|"[]".into()),feed_generation])?;
+        tx.execute("INSERT INTO presentation_preferences VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET palette=excluded.palette,avatar_scale=excluded.avatar_scale,avatar_backdrop=excluded.avatar_backdrop",params![presentation.palette.label(),presentation.avatar_scale.label(),presentation.avatar_backdrop.label()])?;
         tx.execute("DELETE FROM bots", [])?;
         for bot in bots {
             tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine) VALUES(?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine])?;
@@ -783,5 +824,118 @@ mod tests {
         assert!(state.live_allowed());
         drop(state);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn presentation_preferences_survive_restart_and_reset() {
+        use crate::theme::{AvatarBackdrop, AvatarScale, ChatPalette, Presentation};
+        let path =
+            std::env::temp_dir().join(format!("tara-presentation-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.presentation, Presentation::default());
+        state.presentation = Presentation {
+            palette: ChatPalette::Violet,
+            avatar_scale: AvatarScale::Large,
+            avatar_backdrop: AvatarBackdrop::Warm,
+        };
+        state.mark_dirty();
+        state.checkpoint();
+        drop(state);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.presentation.palette, ChatPalette::Violet);
+        assert_eq!(state.presentation.avatar_scale, AvatarScale::Large);
+        assert_eq!(state.presentation.avatar_backdrop, AvatarBackdrop::Warm);
+        state.reset_presentation();
+        state.checkpoint();
+        drop(state);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.presentation, Presentation::default());
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn archive_retains_transcript_owner_and_draft_after_restart() {
+        let path =
+            std::env::temp_dir().join(format!("tara-archive-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let id = s.current().id;
+        assert!(s.send("Preserved synthetic conversation"));
+        s.draft_for(id).replace_text("unsent fixture");
+        s.archive_current();
+        assert_ne!(s.current().id, id);
+        assert_eq!(s.conversations.iter().filter(|c| c.archived).count(), 1);
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(!s.current().archived);
+        let index = s.conversations.iter().position(|c| c.id == id).unwrap();
+        s.open_conversation(index);
+        assert_ne!(s.current().id, id);
+        s.open_archived_chats();
+        s.restore_archived(id);
+        assert_eq!(s.current().id, id);
+        assert_eq!(s.current().bot_id, 0);
+        assert_eq!(
+            s.current().messages[0].body,
+            "Preserved synthetic conversation"
+        );
+        assert_eq!(s.current().draft.text, "unsent fixture");
+        assert!(!s.current().archived);
+        s.checkpoint();
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, id);
+        assert!(!s.current().archived);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn library_import_attach_remove_and_restart_are_local_and_scoped() {
+        let root = std::env::temp_dir().join(format!("tara-library-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("state.sqlite3");
+        let file = root.join("example.txt");
+        std::fs::write(&file, "Synthetic library attachment").unwrap();
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        s.open_library();
+        s.import_library(0, &file, false);
+        assert_eq!(s.library_entries.len(), 1);
+        let id = s.library_entries[0].id;
+        s.attach_library(id);
+        assert!(
+            s.current()
+                .draft
+                .text
+                .contains("Synthetic library attachment")
+        );
+        assert!(s.current().messages.is_empty());
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, chat);
+        assert!(
+            s.current()
+                .draft
+                .text
+                .contains("Synthetic library attachment")
+        );
+        s.open_library();
+        assert_eq!(s.library_entries.len(), 1);
+        s.remove_library(id);
+        assert_eq!(s.library_entries.len(), 1);
+        s.library_remove_confirm = Some(id);
+        s.remove_library(id);
+        assert!(s.library_entries.is_empty());
+        assert!(
+            s.current()
+                .draft
+                .text
+                .contains("Synthetic library attachment")
+        );
+        drop(s);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

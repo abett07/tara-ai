@@ -3,6 +3,7 @@
 mod app;
 mod catalog;
 pub mod jobs;
+mod library;
 mod profile;
 mod runs;
 mod services;
@@ -56,6 +57,12 @@ pub fn run() {
             ("avatar-menu", |s: &mut State| s.open_profile()),
             ("avatar-studio", |s: &mut State| s.open_avatar_studio()),
             ("settings", |s: &mut State| s.open_settings()),
+            ("library", |s: &mut State| s.open_library()),
+            ("connectors", |s: &mut State| s.open_connectors()),
+            ("appearance-settings", |s: &mut State| {
+                s.open_appearance_settings()
+            }),
+            ("data-controls", |s: &mut State| s.open_data_controls()),
             ("shortcuts", |s: &mut State| s.open_shortcuts()),
             ("edit-name", |s: &mut State| {
                 s.open_profile();

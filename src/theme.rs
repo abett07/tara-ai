@@ -32,6 +32,128 @@ impl ShellLayout {
     }
 }
 
+/// Workspace appearance preferences. Each palette has a readable dark/light pair.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatPalette {
+    #[default]
+    Blue,
+    Violet,
+    Rose,
+    Teal,
+    Slate,
+}
+impl ChatPalette {
+    pub const ALL: [Self; 5] = [
+        Self::Blue,
+        Self::Violet,
+        Self::Rose,
+        Self::Teal,
+        Self::Slate,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Violet => "Violet",
+            Self::Rose => "Rose",
+            Self::Teal => "Teal",
+            Self::Slate => "Slate",
+        }
+    }
+    pub fn from_label(label: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.label() == label)
+            .unwrap_or_default()
+    }
+    pub fn bubble(self, dark: bool) -> Color {
+        ink(match (self, dark) {
+            (Self::Blue, true) => "#145db2",
+            (Self::Blue, false) => "#b8dbfe",
+            (Self::Violet, true) => "#7044a8",
+            (Self::Violet, false) => "#e1d1fb",
+            (Self::Rose, true) => "#a63866",
+            (Self::Rose, false) => "#f9d5e3",
+            (Self::Teal, true) => "#176c68",
+            (Self::Teal, false) => "#bce9e2",
+            (Self::Slate, true) => "#536171",
+            (Self::Slate, false) => "#d9e2ec",
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AvatarScale {
+    Small,
+    #[default]
+    Standard,
+    Large,
+}
+impl AvatarScale {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Standard, Self::Large];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Standard => "Standard",
+            Self::Large => "Large",
+        }
+    }
+    pub fn from_label(label: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.label() == label)
+            .unwrap_or_default()
+    }
+    pub fn header(self) -> f32 {
+        match self {
+            Self::Small => 36.,
+            Self::Standard => 46.,
+            Self::Large => 60.,
+        }
+    }
+    pub fn profile(self) -> f32 {
+        match self {
+            Self::Small => 96.,
+            Self::Standard => 128.,
+            Self::Large => 144.,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AvatarBackdrop {
+    #[default]
+    System,
+    Warm,
+    Cool,
+}
+impl AvatarBackdrop {
+    pub const ALL: [Self; 3] = [Self::System, Self::Warm, Self::Cool];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Warm => "Warm",
+            Self::Cool => "Cool",
+        }
+    }
+    pub fn from_label(label: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.label() == label)
+            .unwrap_or_default()
+    }
+    pub fn color(self, kit: &Kit) -> Color {
+        match self {
+            Self::System => kit.c.layer_01,
+            Self::Warm => ink(if kit.dark { "#554138" } else { "#efddd0" }),
+            Self::Cool => ink(if kit.dark { "#30465a" } else { "#d7e8f4" }),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Presentation {
+    pub palette: ChatPalette,
+    pub avatar_scale: AvatarScale,
+    pub avatar_backdrop: AvatarBackdrop,
+}
+
 pub struct ChatSurfaces {
     pub incoming: Color,
     pub outgoing: Color,
@@ -43,7 +165,7 @@ impl ChatSurfaces {
         if kit.dark {
             Self {
                 incoming: ink("#292929"),
-                outgoing: ink("#0878eb"),
+                outgoing: ChatPalette::Blue.bubble(true),
                 composer: ink("#303030"),
             }
         } else {

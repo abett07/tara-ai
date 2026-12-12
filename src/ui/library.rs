@@ -1,0 +1,347 @@
+use crate::{app::State, workspace::Section};
+use rune::{El, ScrollSpec, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+
+fn heading(title: &str, k: &Kit) -> El {
+    text(title)
+        .font(rune::TextStyle::new(26., 600.))
+        .color(k.c.text_base)
+        .wrap()
+}
+fn detail(value: &str, k: &Kit) -> El {
+    text(value).font(k.ty.small).color(k.c.text_muted).wrap()
+}
+fn frame(key: &str, body: El, k: &Kit) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .min_w(0.)
+        .fill(k.c.page)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .padding(18.)
+                .child(body.w_full().max_w(700.)),
+        )
+}
+pub fn file_options(media: bool) -> rune::file_dialog::FileDialogOptions {
+    rune::file_dialog::FileDialogOptions {
+        title: if media {
+            "Import a local image"
+        } else {
+            "Import a text file"
+        }
+        .into(),
+        filters: if media {
+            vec![(
+                "Images".into(),
+                vec!["png".into(), "jpeg".into(), "jpg".into(), "webp".into()],
+            )]
+        } else {
+            vec![(
+                "Text".into(),
+                vec![
+                    "txt".into(),
+                    "md".into(),
+                    "csv".into(),
+                    "json".into(),
+                    "log".into(),
+                ],
+            )]
+        },
+        ..Default::default()
+    }
+}
+pub fn page(s: &State, k: &Kit) -> El {
+    let bot = s.active_bot_id();
+    let media = s.library_media;
+    let query = s.library_query.text.to_lowercase();
+    let mut body = col()
+        .gap(14.)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.)
+                .child(heading("Library", k).grow(1.))
+                .child(
+                    Button::new("Import")
+                        .disabled(!s.live_allowed())
+                        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                            tx.open_file(file_options(media), move |s: &mut State, result, _| {
+                                if let Ok(Some(path)) = result {
+                                    s.import_library(bot, &path, media);
+                                }
+                            });
+                        })
+                        .build(k)
+                        .key("library-import"),
+                ),
+        )
+        .child(detail(&format!("{} · Local files only", s.profile.name), k))
+        .child(
+            row()
+                .w_full()
+                .gap(5.)
+                .padding(5.)
+                .radius(22.)
+                .fill(k.c.layer_01)
+                .children([false, true].into_iter().map(|media| {
+                    Button::new(if media { "Media" } else { "Files" })
+                        .pressed(s.library_media == media)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| {
+                            s.library_media = media;
+                            s.library_selected = None;
+                            s.library_remove_confirm = None;
+                        })
+                        .build(k)
+                        .key(if media {
+                            "library-media"
+                        } else {
+                            "library-files"
+                        })
+                        .grow(1.)
+                        .radius(18.)
+                })),
+        )
+        .child(
+            TextInput::new(&s.library_query)
+                .label("Search library")
+                .placeholder("Search files")
+                .leading_icon(k.glyph.search)
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.library_query)
+                .build(k)
+                .key("library-search"),
+        );
+    if let Some(error) = &s.library_error {
+        body = body.child(text(error).role("alert").color(k.c.danger.fg).wrap());
+    }
+    let mut count = 0;
+    for entry in s.library_entries.iter().filter(|e| {
+        e.bot == bot && e.pixels.is_some() == media && e.name.to_lowercase().contains(&query)
+    }) {
+        count += 1;
+        let id = entry.id;
+        let open = s.library_selected == Some(id);
+        let mut card = col()
+            .w_full()
+            .gap(8.)
+            .padding(12.)
+            .radius(14.)
+            .fill(k.c.layer_01);
+        if let Some(pixels) = &entry.pixels {
+            card = card.child(
+                el().w_full()
+                    .h(if open { 250. } else { 140. })
+                    .radius(10.)
+                    .pixels_fit(pixels, rune::SurfaceFit::Fit)
+                    .a11y_hidden(),
+            );
+        }
+        card = card.child(
+            Button::new(&entry.name)
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut State| {
+                    s.library_selected = if s.library_selected == Some(id) {
+                        None
+                    } else {
+                        Some(id)
+                    };
+                    s.library_remove_confirm = None;
+                })
+                .build(k)
+                .key(format!("library-item-{id}"))
+                .justify_start(),
+        );
+        if open {
+            if let Some(value) = &entry.text {
+                let preview = value.chars().take(1800).collect::<String>();
+                card = card.child(detail(&preview, k)).child(
+                    Button::new("Add text to draft")
+                        .on_press(move |s: &mut State| s.attach_library(id))
+                        .build(k)
+                        .key(format!("library-attach-{id}")),
+                );
+            } else {
+                card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
+            }
+            if s.library_remove_confirm == Some(id) {
+                card=card.child(detail("Remove this local library copy? Existing drafts and messages are unchanged.",k))
+                    .child(row().gap(8.).child(Button::new("Remove").on_press(move|s:&mut State|s.remove_library(id)).build(k).key(format!("library-confirm-{id}")))
+                    .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.library_remove_confirm=None).build(k).key("library-cancel-remove")));
+            } else {
+                card = card.child(
+                    Button::new("Remove copy")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| s.library_remove_confirm = Some(id))
+                        .build(k)
+                        .key(format!("library-remove-{id}")),
+                );
+            }
+        }
+        body = body.child(card);
+    }
+    if count == 0 {
+        body = body.child(
+            col()
+                .w_full()
+                .padding(22.)
+                .gap(8.)
+                .radius(16.)
+                .fill(k.c.layer_01)
+                .items_center()
+                .child(rune::icon(&crate::widgets::FOLDER, 32.).color(k.c.icon_muted))
+                .child(detail(
+                    if !s.live_allowed() {
+                        "Open a saved workspace to import files."
+                    } else if !query.is_empty() {
+                        "No matching files."
+                    } else if media {
+                        "No images yet. Import a PNG, JPEG or WebP preview."
+                    } else {
+                        "No files yet. Import a text document."
+                    },
+                    k,
+                )),
+        );
+    }
+    body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · image previews up to 384 pixels. No automatic provider upload.",k))
+        .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
+    frame("library-page", body, k)
+}
+pub fn connectors(s: &State, k: &Kit) -> El {
+    let query = s.connector_query.text.trim().to_lowercase();
+    let mut body = col()
+        .gap(14.)
+        .child(heading("Connectors", k))
+        .child(
+            TextInput::new(&s.connector_query)
+                .label("Search connectors")
+                .placeholder("Search")
+                .leading_icon(k.glyph.search)
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.connector_query)
+                .build(k)
+                .key("connector-search"),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(5.)
+                .padding(5.)
+                .radius(22.)
+                .fill(k.c.layer_01)
+                .children([false, true].into_iter().map(|connected| {
+                    Button::new(if connected { "Connected" } else { "Available" })
+                        .pressed(s.connector_connected == connected)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| s.connector_connected = connected)
+                        .build(k)
+                        .key(if connected {
+                            "connectors-connected"
+                        } else {
+                            "connectors-available"
+                        })
+                        .grow(1.)
+                        .radius(18.)
+                })),
+        );
+    // A configured provider is not proof of a verified external connection.
+    if s.connector_connected {
+        body=body.child(detail("No external connector sessions verified. AI inference settings are managed separately.",k));
+    } else {
+        body = body.child(detail("AI provider", k));
+        if query.is_empty() || "chatgpt openai ai provider".contains(&query) {
+            body = body.child(
+                col()
+                    .padding(14.)
+                    .gap(8.)
+                    .radius(16.)
+                    .fill(k.c.layer_01)
+                    .child(
+                        text("ChatGPT / compatible API")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base),
+                    )
+                    .child(detail(s.provider.label(), k))
+                    .child(
+                        Button::new("Provider settings")
+                            .on_press(|s: &mut State| {
+                                s.open_settings();
+                                s.open_provider_settings();
+                            })
+                            .build(k)
+                            .key("connector-provider"),
+                    ),
+            );
+        }
+        for (category, services) in [
+            (
+                "Productivity",
+                &[
+                    ("Gmail", "Email reading and drafting"),
+                    ("Google Calendar", "Calendar events"),
+                    ("Google Drive", "Files and documents"),
+                    ("GitHub", "Repository workflows"),
+                    ("Obsidian", "Local knowledge vault"),
+                ][..],
+            ),
+            (
+                "Computer and web",
+                &[
+                    ("MCP", "Tool discovery and invocation"),
+                    ("Browser", "Web actions"),
+                    ("Computer", "Desktop sessions"),
+                ][..],
+            ),
+            (
+                "Communication",
+                &[
+                    ("Messaging", "Messaging channels"),
+                    ("Voice", "Voice calls and assistant audio"),
+                ][..],
+            ),
+        ] {
+            let matches = services
+                .iter()
+                .filter(|(name, description)| {
+                    format!("{name} {description} {category}")
+                        .to_lowercase()
+                        .contains(&query)
+                })
+                .collect::<Vec<_>>();
+            if matches.is_empty() {
+                continue;
+            }
+            body = body.child(detail(category, k));
+            for (name, description) in matches {
+                body = body.child(
+                    row()
+                        .w_full()
+                        .gap(10.)
+                        .padding(14.)
+                        .radius(14.)
+                        .fill(k.c.layer_01)
+                        .center_y()
+                        .child(
+                            col()
+                                .grow(1.)
+                                .min_w(0.)
+                                .gap(4.)
+                                .child(text(*name).font(k.ty.ui_medium).color(k.c.text_base))
+                                .child(detail(description, k)),
+                        )
+                        .child(text("Not available").font(k.ty.small).color(k.c.text_muted)),
+                );
+            }
+        }
+        body=body.child(detail("These categories are planned capabilities, not installed adapters. No access is granted from this screen.",k));
+    }
+    frame("connectors-page", body, k)
+}
