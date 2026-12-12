@@ -48,3 +48,16 @@ recipient-private coordination and evaluation. No change to the independent
 release HOLD, avatar deferral or live external approval requirements.
 
 See [[JOB_BUDDY_PARITY]], [[Independent Audit Reconciliation]], [[Local Infrastructure]].
+
+## Provider selection — owner update
+
+Use Google Gemini and OpenAI/ChatGPT for inference, not Ollama. The Google Gen
+AI SDK and official OpenAI SDK/API are the selected SDK-based worker
+directions; native Rust retains its provider abstraction and established
+official Sign in with ChatGPT flow, without assuming SDK authentication and
+subscription sharing are interchangeable. Local Postgres, Redis, SearXNG
+and isolated Playwright/noVNC are shared services. Remote inference requires
+explicit provider authorization and scoped payloads, with no silent fallback
+to paid API billing or credential exposure to the browser worker. See
+[[Local Infrastructure]]. This supersedes suggested local-model choices,
+not the six functional references.

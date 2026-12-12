@@ -150,3 +150,17 @@ Reconciled transcript with actual clean 21e86f4 source-records tip, including co
 ## Manual Job Buddy field review and six-product reference — 2026-12-12
 
 On feat/job-field-review from 5719a1f, added durable manual fields, missing/confirmed answer review, snapshot/owner checks and stale pinned-input rejection. 146 offline regressions passed (two live skipped), strict Clippy/fmt, isolated native build and synthetic 390x900 native review/restart/cancel passed. No new Codex or independent acceptance; release HOLD. Owner chapter prompts summarized in [[Six Product References]]. Separate [[Local Infrastructure]] Compose stack prepared on laptop, Docker administrator approval and runtime smoke pending. No actual external action or user workspace opened. See [[Job Field Review]].
+
+### Owner infrastructure/provider update
+
+Owner reports successful authenticated database/Redis, SearXNG and sandboxed
+noVNC/Playwright fixture smoke with a restricted loopback browser-proxy.
+Assistant verified Compose config and topology, HTTP 200 for search/noVNC
+and Playwright TCP reachability; Docker socket permission prevented repeating
+full smoke. Host PostgreSQL/Redis TCP refused, so host-side integration
+remains unverified. Removed Ollama from active infrastructure configuration
+and helpers; no model files removed, containers restarted or provider
+credentials changed. Google Gemini and OpenAI/ChatGPT selected for inference,
+retaining native provider abstraction and official SIWC authorization. See
+[[Local Infrastructure]] and [[Six Product References]]. Independent release
+HOLD unchanged.
