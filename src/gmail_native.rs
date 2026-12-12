@@ -52,13 +52,13 @@ impl Panel {
         self.pending.is_some()
     }
 }
-fn root() -> Result<PathBuf, ()> {
+pub(crate) fn root() -> Result<PathBuf, ()> {
     Ok(directories::BaseDirs::new()
         .ok_or(())?
         .config_dir()
         .join("tara"))
 }
-fn vault() -> Result<PathBuf, ()> {
+pub(crate) fn vault() -> Result<PathBuf, ()> {
     use std::os::unix::fs::DirBuilderExt;
     let path = root()?.join("connector-secrets");
     match std::fs::DirBuilder::new().mode(0o700).create(&path) {
@@ -156,6 +156,7 @@ fn adopt_standalone(
 }
 impl State {
     pub fn refresh_gmail(&mut self) {
+        self.refresh_calendar_connector();
         let owner = self.active_bot_id();
         if self
             .gmail

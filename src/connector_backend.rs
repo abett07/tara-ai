@@ -45,7 +45,13 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
         ALTER TABLE rebuilt_connector_read_reviews RENAME TO connector_read_reviews;")?;
     }
     c.execute_batch("CREATE TABLE IF NOT EXISTS connector_auth_schema_v1(id INTEGER PRIMARY KEY CHECK(id=1));INSERT OR IGNORE INTO connector_auth_schema_v1 VALUES(1);")?;
-    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_authorizations(grant_id INTEGER PRIMARY KEY REFERENCES connector_sessions(id),provider TEXT NOT NULL CHECK(provider IN ('github','gmail')),scope TEXT NOT NULL);")?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_authorizations(grant_id INTEGER PRIMARY KEY REFERENCES connector_sessions(id),provider TEXT NOT NULL CHECK(provider IN ('github','gmail','calendar')),scope TEXT NOT NULL);")?;
+    let calendar_ready:bool=c.query_row("SELECT instr(sql,'calendar')>0 FROM sqlite_master WHERE type='table' AND name='connector_authorizations'",[],|r|r.get(0))?;
+    if !calendar_ready {
+        c.execute_batch("CREATE TABLE connector_authorizations_new(grant_id INTEGER PRIMARY KEY REFERENCES connector_sessions(id),provider TEXT NOT NULL CHECK(provider IN ('github','gmail','calendar')),scope TEXT NOT NULL);
+        INSERT INTO connector_authorizations_new SELECT grant_id,provider,scope FROM connector_authorizations;
+        DROP TABLE connector_authorizations;ALTER TABLE connector_authorizations_new RENAME TO connector_authorizations;")?;
+    }
     let fenced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
     if !fenced {
         c.execute_batch("ALTER TABLE connector_read_reviews ADD COLUMN pause_revision INTEGER;
@@ -97,6 +103,34 @@ pub fn register_gmail(
     owner: i64,
     session: &crate::gmail_oauth::Session,
 ) -> rusqlite::Result<Grant> {
+    if session.scope() != crate::gmail_oauth::GoogleScope::GmailMetadata {
+        return Err(invalid());
+    }
+    register_google(tx, owner, session, "gmail", crate::gmail_oauth::SCOPE)
+}
+pub fn register_calendar(
+    tx: &Transaction<'_>,
+    owner: i64,
+    session: &crate::gmail_oauth::Session,
+) -> rusqlite::Result<Grant> {
+    if session.scope() != crate::gmail_oauth::GoogleScope::CalendarRead {
+        return Err(invalid());
+    }
+    register_google(
+        tx,
+        owner,
+        session,
+        "calendar",
+        crate::calendar_read_plan::SCOPE,
+    )
+}
+fn register_google(
+    tx: &Transaction<'_>,
+    owner: i64,
+    session: &crate::gmail_oauth::Session,
+    provider: &str,
+    scope: &str,
+) -> rusqlite::Result<Grant> {
     if !session.authorized() {
         return Err(invalid());
     }
@@ -119,8 +153,8 @@ pub fn register_gmail(
     )?;
     let id = tx.last_insert_rowid();
     tx.execute(
-        "INSERT INTO connector_authorizations VALUES(?,'gmail',?)",
-        params![id, crate::gmail_oauth::SCOPE],
+        "INSERT INTO connector_authorizations VALUES(?,?,?)",
+        params![id, provider, scope],
     )?;
     get(tx, owner, id)
 }
@@ -174,8 +208,71 @@ pub fn preview_gmail_inbox(c: &Connection, owner: i64, grant: &Grant) -> rusqlit
     }
     Ok(Review{grant:grant.clone(),capability:"gmail.inbox-metadata.read".into(),method:"GET".into(),destination:format!("{}?labelIds=INBOX&maxResults=5&includeSpamTrash=false; GET /messages/{{id}}?format=metadata (From, Subject, labels, received time)",crate::gmail_oauth::INBOX_LIST),disclosure:"Read the first five messages listed by Gmail in Inbox, headers/labels/received time only. Same metadata scope; renew the same grant if expired. No bodies, attachments, snippets, send or modification. Headers display locally until cleared; only count and digest retained in receipt.".into()})
 }
+pub fn preview_calendar(
+    c: &Connection,
+    owner: i64,
+    grant: &Grant,
+    from: &str,
+    until: &str,
+) -> rusqlite::Result<Review> {
+    if !grant.active || get(c, owner, grant.id)? != *grant {
+        return Err(invalid());
+    }
+    let authorized:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM connector_authorizations WHERE grant_id=? AND provider='calendar' AND scope=?)",params![grant.id,crate::calendar_read_plan::SCOPE],|r|r.get(0))?;
+    if !authorized {
+        return Err(invalid());
+    }
+    let pause = crate::dispatch_pause::get(c)?;
+    let plan = crate::calendar_read_plan::prepare(
+        owner,
+        from,
+        until,
+        pause.revision,
+        crate::runs::unix_now(),
+    )
+    .map_err(|_| invalid())?;
+    let mut url =
+        reqwest::Url::parse(crate::calendar_read_plan::ENDPOINT).map_err(|_| invalid())?;
+    url.query_pairs_mut().extend_pairs(plan.parameters());
+    Ok(Review{grant:grant.clone(),capability:"calendar.events.read".into(),method:"GET".into(),destination:url.to_string(),disclosure:"Read one bounded primary Calendar page: at most 20 event titles/status/times, no attendees, locations or descriptions; temporary view and count/digest receipt only.".into()})
+}
+pub fn calendar_dates(r: &Review) -> rusqlite::Result<(String, String)> {
+    let u = reqwest::Url::parse(&r.destination).map_err(|_| invalid())?;
+    let pairs = u.query_pairs().collect::<Vec<_>>();
+    let read = |key: &str| -> rusqlite::Result<String> {
+        let mut v = pairs.iter().filter(|(k, _)| k == key);
+        let raw = v
+            .next()
+            .ok_or_else(invalid)?
+            .1
+            .strip_suffix("T00:00:00Z")
+            .ok_or_else(invalid)?;
+        if v.next().is_some() {
+            return Err(invalid());
+        }
+        Ok(raw.into())
+    };
+    Ok((read("timeMin")?, read("timeMax")?))
+}
+pub fn claim_calendar(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    session: &crate::gmail_oauth::Session,
+) -> rusqlite::Result<String> {
+    if r.capability != "calendar.events.read"
+        || session.scope() != crate::gmail_oauth::GoogleScope::CalendarRead
+    {
+        return Err(invalid());
+    }
+    claim_binding(tx, owner, id, r, session.binding(), session.authorized())
+}
 fn current_review(c: &Connection, owner: i64, r: &Review) -> rusqlite::Result<Review> {
-    if r.capability == "gmail.inbox-metadata.read" {
+    if r.capability == "calendar.events.read" {
+        let (from, until) = calendar_dates(r)?;
+        preview_calendar(c, owner, &r.grant, &from, &until)
+    } else if r.capability == "gmail.inbox-metadata.read" {
         preview_gmail_inbox(c, owner, &r.grant)
     } else {
         preview(c, owner, &r.grant)
@@ -256,20 +353,22 @@ pub fn claim_gmail(
     r: &Review,
     session: &crate::gmail_oauth::Session,
 ) -> rusqlite::Result<String> {
-    if !matches!(
-        r.capability.as_str(),
-        "gmail.metadata-profile.read" | "gmail.inbox-metadata.read"
-    ) {
+    if session.scope() != crate::gmail_oauth::GoogleScope::GmailMetadata
+        || !matches!(
+            r.capability.as_str(),
+            "gmail.metadata-profile.read" | "gmail.inbox-metadata.read"
+        )
+    {
         return Err(invalid());
     }
     claim_binding(tx, owner, id, r, session.binding(), session.authorized())
 }
-fn valid_inbox_receipt(raw: &str) -> bool {
+fn valid_projection_receipt(raw: &str, max: u64) -> bool {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
         return false;
     };
     v.as_object().is_some_and(|o| o.len() == 3)
-        && v["count"].as_u64().is_some_and(|n| n <= 5)
+        && v["count"].as_u64().is_some_and(|n| n <= max)
         && v["more"].is_boolean()
         && v["sha256"].as_str().is_some_and(|s| {
             s.len() == 64
@@ -295,7 +394,10 @@ pub(crate) fn finish(
     let (status, result) = match result {
         Ok(value)
             if still_active
-                && (r.capability != "gmail.inbox-metadata.read" || valid_inbox_receipt(value)) =>
+                && (r.capability != "gmail.inbox-metadata.read"
+                    || valid_projection_receipt(value, 5))
+                && (r.capability != "calendar.events.read"
+                    || valid_projection_receipt(value, 20)) =>
         {
             ("completed", Some(value.as_str()))
         }

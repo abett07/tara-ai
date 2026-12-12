@@ -116,6 +116,7 @@ pub fn run() {
         let mut next_heartbeat = std::time::Instant::now();
         loop {
             let result = store.scheduler_maintenance().and_then(|_| {
+                store.scheduler_desktop_alert()?;
                 if !once && std::time::Instant::now() >= next_heartbeat {
                     store.scheduler_heartbeat()?;
                     next_heartbeat = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -590,3 +591,103 @@ mod worker_activation_evidence;
 mod project_status_sharing;
 
 mod calendar_read_plan;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod benchmark_execution_equivalence;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod benchmark_resource_budget;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod benchmark_run_equivalence_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod benchmark_usage_comparison_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod calendar_read_preview_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod calendar_read_window_review;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod learning_candidate_provenance_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod learning_candidate_source_fence;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod learning_evidence_review;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod learning_review_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_capability_negotiation_review;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_negotiation_status_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_transport_attempt_evidence;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_transport_receipt_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod notification_delivery_history;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod notification_inbox_record;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod notification_occurrence_dedup;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod project_context_share_card;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod project_context_share_review;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod reminder_delivery_state;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_deployment_preview;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_deployment_review;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_dispatch_attempt_fence;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_occurrence_attempt_history;
+
+mod calendar_connector;
+
+mod desktop_deadline_alert;

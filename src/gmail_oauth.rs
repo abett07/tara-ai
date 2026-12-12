@@ -344,7 +344,21 @@ fn parse_inbox_item(raw: &[u8], expected: &str, at: i64) -> Result<InboxItem, ()
         unread,
     })
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GoogleScope {
+    GmailMetadata,
+    CalendarRead,
+}
+impl GoogleScope {
+    fn value(self) -> &'static str {
+        match self {
+            Self::GmailMetadata => SCOPE,
+            Self::CalendarRead => crate::calendar_read_plan::SCOPE,
+        }
+    }
+}
 pub struct Session {
+    scope: GoogleScope,
     access: Zeroizing<String>,
     refresh: Zeroizing<String>,
     expires: i64,
@@ -371,6 +385,9 @@ impl Session {
         }
         std::fs::remove_file(path).map_err(|_| ())
     }
+    pub fn scope(&self) -> GoogleScope {
+        self.scope
+    }
     pub fn binding(&self) -> &str {
         &self.binding
     }
@@ -380,11 +397,19 @@ impl Session {
     pub fn needs_refresh(&self) -> bool {
         self.expires <= now() + 15
     }
+    #[cfg(test)]
     fn parse(raw: &[u8], previous_refresh: Option<&str>) -> Result<Self, ()> {
+        Self::parse_scope(raw, previous_refresh, GoogleScope::GmailMetadata)
+    }
+    fn parse_scope(
+        raw: &[u8],
+        previous_refresh: Option<&str>,
+        scope: GoogleScope,
+    ) -> Result<Self, ()> {
         let mut v: Value = serde_json::from_slice(raw).map_err(|_| ())?;
         let r = (|| {
             if v["token_type"] != "Bearer"
-                || (v["scope"] != SCOPE
+                || (v["scope"] != scope.value()
                     && !(previous_refresh.is_some() && v.get("scope").is_none()))
             {
                 return Err(());
@@ -399,6 +424,7 @@ impl Session {
                 Zeroizing::new(previous_refresh.ok_or(())?.to_owned())
             };
             Ok(Self {
+                scope,
                 access: token_text(&v, "access_token")?,
                 refresh,
                 expires: now() + ttl,
@@ -427,7 +453,7 @@ impl Session {
                 .map_err(|_| ())?,
         )
         .await?;
-        let mut next = Self::parse(&raw, Some(&self.refresh))?;
+        let mut next = Self::parse_scope(&raw, Some(&self.refresh), self.scope)?;
         next.binding = self.binding.clone();
         *self = next;
         Ok(())
@@ -441,7 +467,7 @@ impl Session {
         consent: bool,
         expected: Option<&str>,
     ) -> Result<(), ()> {
-        if !consent || self.expires <= now() + 15 {
+        if self.scope != GoogleScope::GmailMetadata || !consent || self.expires <= now() + 15 {
             return Err(());
         }
         let raw = bounded(
@@ -470,7 +496,7 @@ impl Session {
     /// Foreground reviewed inbox headers only: one list page and at most five
     /// metadata GETs. No bodies, snippets, attachments, search or modifications.
     pub async fn read_inbox(&self, consent: bool) -> Result<InboxPreview, ()> {
-        if !consent || self.needs_refresh() {
+        if self.scope != GoogleScope::GmailMetadata || !consent || self.needs_refresh() {
             return Err(());
         }
         use crate::gmail_metadata_request_contract as plan;
@@ -517,6 +543,47 @@ impl Session {
         Ok(InboxPreview { items, more })
     }
     /// Provider revocation is explicit. Never report success after a failed/unknown request.
+    /// Fixed Calendar-only endpoint. Scope checked before any request.
+    pub async fn read_calendar(
+        &self,
+        plan: &crate::calendar_read_plan::Plan,
+        consent: bool,
+    ) -> Result<crate::calendar_read_plan::Page, ()> {
+        if self.scope != GoogleScope::CalendarRead
+            || !consent
+            || self.needs_refresh()
+            || !plan.valid_now(
+                plan.owner,
+                plan.pause_revision,
+                false,
+                crate::runs::unix_now(),
+            )
+        {
+            return Err(());
+        }
+        let mut response = client()?
+            .get(crate::calendar_read_plan::ENDPOINT)
+            .query(&plan.parameters())
+            .bearer_auth(self.access.as_str())
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success() || response.content_length().is_some_and(|v| v > 65536) {
+            return Err(());
+        }
+        let mut bytes = Zeroizing::new(Vec::new());
+        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+            if chunk.len() > 65536usize.saturating_sub(bytes.len()) {
+                return Err(());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        crate::calendar_read_plan::project_response(plan, &bytes)
+    }
+    #[cfg(test)]
+    pub(crate) fn synthetic_calendar() -> Self {
+        Self::parse_scope(&serde_json::to_vec(&serde_json::json!({"token_type":"Bearer","scope":crate::calendar_read_plan::SCOPE,"access_token":"synthetic_access_never_on_network","refresh_token":"synthetic_refresh_never_on_network","expires_in":3600})).unwrap(),None,GoogleScope::CalendarRead).unwrap()
+    }
     pub async fn revoke(&mut self, consent: bool) -> Result<(), ()> {
         if !consent {
             return Err(());
@@ -552,7 +619,7 @@ impl Session {
         if stat.uid() != rustix::process::geteuid().as_raw() || stat.mode() & 0o7777 != 0o700 {
             return Err(());
         }
-        let mut value = serde_json::json!({"scope":SCOPE,"access":self.access.as_str(),"refresh":self.refresh.as_str(),"expires":self.expires,"binding":self.binding});
+        let mut value = serde_json::json!({"scope":self.scope.value(),"access":self.access.as_str(),"refresh":self.refresh.as_str(),"expires":self.expires,"binding":self.binding});
         let raw = Zeroizing::new(serde_json::to_vec(&value).map_err(|_| ())?);
         erase(&mut value);
         let temp = format!(".gmail-{}", crate::native_session_auth::nonce()?);
@@ -581,18 +648,23 @@ impl Session {
         result
     }
     pub fn load(path: &Path) -> Result<Self, ()> {
+        Self::load_scope(path, GoogleScope::GmailMetadata)
+    }
+    pub fn load_scope(path: &Path, scope: GoogleScope) -> Result<Self, ()> {
         let raw = private_read(path, 16384)?;
         let mut v: Value = serde_json::from_slice(&raw).map_err(|_| ())?;
         let r = (|| {
-            if v["scope"] != SCOPE {
+            if v["scope"] != scope.value() {
                 return Err(());
             }
             Ok(Self {
+                scope,
                 access: token_text(&v, "access")?,
                 refresh: token_text(&v, "refresh")?,
                 binding: match v.get("binding") {
-                    None if path.file_name().and_then(|s| s.to_str())
-                        == Some("gmail-profile.json") =>
+                    None if scope == GoogleScope::GmailMetadata
+                        && path.file_name().and_then(|s| s.to_str())
+                            == Some("gmail-profile.json") =>
                     {
                         crate::native_session_auth::nonce()?
                     }
@@ -710,6 +782,14 @@ pub async fn authorize_for_account(
     consent: bool,
     expected: Option<&str>,
 ) -> Result<Session, ()> {
+    authorize_scope(config, consent, expected, GoogleScope::GmailMetadata).await
+}
+pub async fn authorize_scope(
+    config: &Config,
+    consent: bool,
+    expected: Option<&str>,
+    scope: GoogleScope,
+) -> Result<Session, ()> {
     if expected
         .is_some_and(|e| e.len() > 254 || !e.contains('@') || e.chars().any(char::is_control))
     {
@@ -732,7 +812,7 @@ pub async fn authorize_for_account(
         ("client_id", config.id.as_str()),
         ("redirect_uri", redirect.as_str()),
         ("response_type", "code"),
-        ("scope", SCOPE),
+        ("scope", scope.value()),
         ("state", state.as_str()),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -833,7 +913,7 @@ pub async fn authorize_for_account(
             .map_err(|_| ())?,
     )
     .await?;
-    Session::parse(&raw, None)
+    Session::parse_scope(&raw, None, scope)
 }
 /// Serialize foreground profile lifecycle commands across local processes.
 pub fn profile_command(action: &str) -> Result<(), ()> {

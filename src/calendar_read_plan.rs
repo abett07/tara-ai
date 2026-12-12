@@ -2,8 +2,7 @@
 //! No OAuth grant, API enablement, network request or event mutation here.
 use crate::{app::State, workspace::Section};
 use rune::TextEdit;
-#[cfg(test)]
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 pub const SCOPE: &str = "https://www.googleapis.com/auth/calendar.events.readonly";
 pub const ENDPOINT: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const FIELDS: &str = "timeZone,nextPageToken,items(id,status,summary,start(date,dateTime,timeZone),end(date,dateTime,timeZone))";
@@ -86,16 +85,14 @@ impl Plan {
                 == Ok(self)
     }
 }
-#[cfg(test)]
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EventTime {
     pub date: Option<String>,
     pub date_time: Option<String>,
     pub time_zone: Option<String>,
 }
-#[cfg(test)]
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Event {
     pub id: String,
@@ -104,8 +101,7 @@ pub struct Event {
     pub start: EventTime,
     pub end: EventTime,
 }
-#[cfg(test)]
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Page {
     pub time_zone: Option<String>,
@@ -113,11 +109,9 @@ pub struct Page {
     #[serde(default)]
     pub items: Vec<Event>,
 }
-#[cfg(test)]
 fn safe(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
-#[cfg(test)]
 pub fn project_response(plan: &Plan, raw: &[u8]) -> Result<Page, ()> {
     if raw.len() > 64 * 1024 {
         return Err(());
@@ -175,6 +169,7 @@ pub fn project_response(plan: &Plan, raw: &[u8]) -> Result<Page, ()> {
 }
 #[derive(Default)]
 pub struct Panel {
+    pub connector: crate::calendar_connector::Connector,
     pub from: TextEdit,
     pub until: TextEdit,
     pub preview: Option<Plan>,
@@ -183,6 +178,7 @@ pub struct Panel {
 impl State {
     pub fn review_calendar_read_window(&mut self) {
         self.calendar_read.preview = None;
+        self.calendar_read.connector.review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.dispatch_is_paused()
@@ -210,7 +206,7 @@ impl State {
                 .ok()
             });
         self.calendar_read.notice = if plan.is_some() {
-            "Read window prepared locally. Calendar is not authorized; no request sent."
+            "Read window prepared locally. Choose an authorized Calendar grant and review before any request."
         } else {
             "Use valid UTC start/end dates, end exclusive, at most 14 days."
         }
@@ -221,8 +217,8 @@ impl State {
 pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune::{col, text};
     use rune_kit::{Button, ButtonVariant, TextInput};
-    let mut out=col().gap(6.).child(text("Google Calendar · read-only preparation").font(k.ty.ui_medium))
-    .child(text("Not connected. Separate Google Calendar API enablement and consent are required. No Gmail credential reuse. Prepare a primary-calendar read window (UTC, maximum 14 days, first 20 events).").font(k.ty.small).wrap_anywhere())
+    let mut out=col().gap(6.).child(text("Google Calendar · reviewed read-only access").font(k.ty.ui_medium))
+    .child(text("Separate Google Calendar API enablement and consent are required. No Gmail credential reuse. Prepare a primary-calendar read window (UTC, maximum 14 days, first 20 events).").font(k.ty.small).wrap_anywhere())
     .child(TextInput::new(&s.calendar_read.from).label("UTC start date (YYYY-MM-DD)").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;&mut s.calendar_read.from}).build(k).key("calendar-read-from"))
     .child(TextInput::new(&s.calendar_read.until).label("UTC end date, exclusive").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;&mut s.calendar_read.until}).build(k).key("calendar-read-until"))
     .child(Button::new("Prepare read-only Calendar window").variant(ButtonVariant::Outline).on_press(State::review_calendar_read_window).build(k).key("calendar-read-preview"))
@@ -250,7 +246,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             out = out.child(text(format!("{k1} = {v}")).font(k.ty.small).wrap_anywhere());
         }
     }
-    out
+    out.child(crate::calendar_connector::controls(s, k))
 }
 #[cfg(test)]
 mod tests {

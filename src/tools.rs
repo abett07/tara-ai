@@ -479,55 +479,6 @@ impl Session {
             serde_json::from_slice(&bytes).map_err(|_| "Invalid MCP JSON response.")?;
         Ok((rpc_result(packet, id)?, session))
     }
-    async fn catalog(&self, request_id: &mut u64, dispatch: &AtomicU8) -> Result<Value, String> {
-        let mut tools = Vec::new();
-        let mut names = std::collections::BTreeSet::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut cursor: Option<String> = None;
-        let mut size = 0;
-        for _ in 0..8 {
-            let params = cursor
-                .as_ref()
-                .map_or_else(|| json!({}), |c| json!({"cursor":c}));
-            let (page, _) = self
-                .post(
-                    json!({"jsonrpc":"2.0","id":*request_id,"method":"tools/list","params":params}),
-                    Some(*request_id),
-                    dispatch,
-                )
-                .await?;
-            *request_id += 1;
-            let entries = page["tools"]
-                .as_array()
-                .ok_or("Invalid MCP catalog page.")?;
-            for tool in entries {
-                if !valid_definition(tool)
-                    || tools.len() >= 64
-                    || !names.insert(tool["name"].as_str().unwrap().to_owned())
-                {
-                    return Err("Invalid, duplicated or oversized MCP tool catalog.".into());
-                }
-                size += tool.to_string().len();
-                if size > LIMIT - 1024 {
-                    return Err("Combined MCP catalog exceeds response limit.".into());
-                }
-                tools.push(tool.clone());
-            }
-            match page.get("nextCursor") {
-                None | Some(Value::Null) => return Ok(json!({"tools":tools})),
-                Some(Value::String(c))
-                    if !c.is_empty()
-                        && c.len() <= 512
-                        && !c.chars().any(char::is_control)
-                        && seen.insert(c.clone()) =>
-                {
-                    cursor = Some(c.clone())
-                }
-                _ => return Err("Invalid or repeated MCP pagination cursor.".into()),
-            }
-        }
-        Err("MCP catalog exceeds eight pages; no partial catalog used.".into())
-    }
 }
 fn rpc_result(packet: Value, id: u64) -> Result<Value, String> {
     if packet["jsonrpc"] != "2.0"
@@ -673,7 +624,382 @@ fn validate_tool_result(result: &Value) -> Result<(), String> {
     }
     Ok(())
 }
-pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+// The official SDK owns the client lifecycle and request scheduling.
+// The custom HTTP backend preserves raw reviewed schemas/results, rejects
+// extra methods/recovery and applies the existing bounded wire reader.
+mod sdk_transport {
+    use super::*;
+    use reqwest::header::{HeaderName, HeaderValue};
+    use rmcp::{
+        ClientLifecycleMode, ClientServiceExt,
+        model::{
+            CallToolRequestParams, CallToolResponse, ClientConfig, ClientJsonRpcMessage,
+            PaginatedRequestParams, ProtocolVersion, ServerJsonRpcMessage,
+        },
+        transport::{
+            StreamableHttpClientTransport,
+            common::client_side_sse::NeverRetry,
+            streamable_http_client::{
+                SseError, StreamableHttpClient, StreamableHttpClientTransportConfig,
+                StreamableHttpError, StreamableHttpPostResponse,
+            },
+        },
+    };
+    use std::{
+        collections::{BTreeSet, HashMap},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    type Error = StreamableHttpError<std::io::Error>;
+    fn fail() -> Error {
+        Error::Client(std::io::Error::other(
+            "Reviewed MCP wire rejected request or response",
+        ))
+    }
+    struct Wire {
+        session: Session,
+        phase: u8,
+        op: Operation,
+        name: String,
+        args: Value,
+        definition: Option<Value>,
+        catalog: Vec<Value>,
+        names: BTreeSet<String>,
+        cursors: BTreeSet<String>,
+        cursor: Option<String>,
+        pages: usize,
+        size: usize,
+        raw_result: Option<Value>,
+        error: Option<String>,
+    }
+    #[derive(Clone)]
+    struct Backend {
+        wire: Arc<tokio::sync::Mutex<Wire>>,
+        dispatch: Arc<AtomicU8>,
+        stop: Arc<AtomicBool>,
+    }
+    impl Backend {
+        async fn send(
+            &self,
+            uri: Arc<str>,
+            message: ClientJsonRpcMessage,
+            session: Option<Arc<str>>,
+            auth: Option<String>,
+            headers: HashMap<HeaderName, HeaderValue>,
+        ) -> Result<StreamableHttpPostResponse, String> {
+            let mut w = self.wire.lock().await;
+            if self.stop.load(Ordering::Acquire)
+                || uri.as_ref() != w.session.url.as_str()
+                || auth.is_some()
+                || session.as_deref() != w.session.id.as_ref().and_then(|s| s.to_str().ok())
+                || headers
+                    .get("mcp-protocol-version")
+                    .is_some_and(|v| v != VERSION)
+            {
+                return Err("MCP session or destination changed.".into());
+            }
+            let mut body =
+                serde_json::to_value(message).map_err(|_| "SDK request encoding rejected.")?;
+            let method = body["method"]
+                .as_str()
+                .ok_or("Unrequested SDK message.")?
+                .to_owned();
+            let id = body["id"].as_u64();
+            // SDK adds its own progress metadata. 2025-11-25 does not
+            // require it; our one-shot wire deliberately supports no
+            // progress callbacks or extra client capabilities.
+            if matches!(method.as_str(), "tools/list" | "tools/call") {
+                if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+                    if let Some(meta) = params.remove("_meta") {
+                        if !meta.as_object().is_some_and(|m| {
+                            m.iter().all(|(k, v)| match k.as_str() {
+                                "progressToken" => {
+                                    v.as_u64().is_some()
+                                        || v.as_str().is_some_and(|s| {
+                                            s.len() <= 128 && !s.chars().any(char::is_control)
+                                        })
+                                }
+                                "io.modelcontextprotocol/protocolVersion" => v == VERSION,
+                                "io.modelcontextprotocol/clientCapabilities" => v == &json!({}),
+                                _ => false,
+                            })
+                        }) {
+                            return Err("Unrequested SDK metadata rejected.".into());
+                        }
+                    }
+                }
+            }
+            match method.as_str() {
+                "initialize"
+                    if w.phase == 0
+                        && id.is_some()
+                        && body["params"]["protocolVersion"] == VERSION
+                        && body["params"]["capabilities"] == json!({}) =>
+                {
+                    w.phase = 1;
+                }
+                "notifications/initialized" if w.phase == 1 && id.is_none() => {
+                    w.phase = 2;
+                }
+                "tools/list"
+                    if w.phase == 2
+                        && id.is_some()
+                        && (w.op == Operation::McpList || w.definition.is_some())
+                        && w.pages < 8
+                        && (w.pages == 0 || w.cursor.is_some()) =>
+                {
+                    let expected = w
+                        .cursor
+                        .as_ref()
+                        .map_or_else(|| json!({}), |c| json!({"cursor":c}));
+                    if body.get("params").is_none() {
+                        body["params"] = json!({});
+                    }
+                    if body["params"] != expected {
+                        return Err("SDK pagination request changed.".into());
+                    }
+                    w.pages += 1;
+                }
+                "tools/call" if w.phase == 2 && w.op == Operation::McpCall && id.is_some() => {
+                    if body["params"] != json!({"name":w.name,"arguments":w.args}) {
+                        return Err(
+                            "SDK call projection changed approved arguments; no call sent.".into(),
+                        );
+                    }
+                    if w.definition.as_ref().is_some_and(|def| {
+                        w.pages == 0 || w.cursor.is_some() || !w.catalog.iter().any(|t| t == def)
+                    }) {
+                        return Err("MCP definition changed or is missing. No tools/call sent; rediscover and review.".into());
+                    }
+                    w.phase = 3;
+                }
+                _ => return Err("Unrequested MCP SDK action or replay rejected.".into()),
+            }
+            if self.stop.load(Ordering::Acquire) {
+                return Err("MCP operation stopped.".into());
+            }
+            let (raw, session) = w.session.post(body, id, &self.dispatch).await?;
+            if method == "initialize" {
+                if raw["protocolVersion"] != VERSION || !raw["capabilities"]["tools"].is_object() {
+                    return Err("MCP protocol or tool capability is unsupported.".into());
+                }
+                w.session.id = session.clone();
+            }
+            if method == "notifications/initialized" {
+                return Ok(StreamableHttpPostResponse::Accepted);
+            }
+            if method == "tools/list" {
+                let list = raw["tools"].as_array().ok_or("Invalid MCP catalog page.")?;
+                for t in list {
+                    if !valid_definition(t)
+                        || w.catalog.len() >= 64
+                        || !w.names.insert(t["name"].as_str().unwrap().to_owned())
+                    {
+                        return Err("Invalid, duplicated or oversized MCP tool catalog.".into());
+                    }
+                    w.size += t.to_string().len();
+                    if w.size > LIMIT - 1024 {
+                        return Err("Combined MCP catalog exceeds response limit.".into());
+                    }
+                    w.catalog.push(t.clone());
+                }
+                w.cursor = match raw.get("nextCursor") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(c))
+                        if !c.is_empty()
+                            && c.len() <= 512
+                            && !c.chars().any(char::is_control)
+                            && w.cursors.insert(c.clone()) =>
+                    {
+                        Some(c.clone())
+                    }
+                    _ => return Err("Invalid or repeated MCP pagination cursor.".into()),
+                };
+            }
+            if method == "tools/call" {
+                validate_tool_result(&raw)?;
+                w.raw_result = Some(raw.clone());
+            }
+            let packet: ServerJsonRpcMessage = serde_json::from_value(
+                json!({"jsonrpc":"2.0","id":id.ok_or("Missing SDK request ID.")?,"result":raw}),
+            )
+            .map_err(|_| "SDK rejected raw reply.")?;
+            Ok(StreamableHttpPostResponse::Json(
+                packet,
+                session.and_then(|v| v.to_str().ok().map(str::to_owned)),
+            ))
+        }
+    }
+    impl StreamableHttpClient for Backend {
+        type Error = std::io::Error;
+        async fn post_message(
+            &self,
+            uri: Arc<str>,
+            message: ClientJsonRpcMessage,
+            session_id: Option<Arc<str>>,
+            auth_header: Option<String>,
+            custom_headers: HashMap<HeaderName, HeaderValue>,
+        ) -> Result<StreamableHttpPostResponse, Error> {
+            match self
+                .send(uri, message, session_id, auth_header, custom_headers)
+                .await
+            {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    self.wire.lock().await.error = Some(e);
+                    Err(fail())
+                }
+            }
+        }
+        async fn delete_session(
+            &self,
+            _: Arc<str>,
+            _: Arc<str>,
+            _: Option<String>,
+            _: HashMap<HeaderName, HeaderValue>,
+        ) -> Result<(), Error> {
+            Err(Error::ServerDoesNotSupportDeleteSession)
+        }
+        async fn get_stream(
+            &self,
+            _: Arc<str>,
+            _: Option<Arc<str>>,
+            _: Option<String>,
+            _: Option<String>,
+            _: HashMap<HeaderName, HeaderValue>,
+        ) -> Result<futures::stream::BoxStream<'static, Result<sse_stream::Sse, SseError>>, Error>
+        {
+            Err(Error::ServerDoesNotSupportSse)
+        }
+    }
+    // Closing/cancelling this outer request fences the SDK's worker; no
+    // subsequent wire dispatch is allowed even if a service future survives.
+    struct Stop(Arc<AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    pub async fn run(
+        op: Operation,
+        url: Url,
+        name: String,
+        args: Value,
+        definition: Option<Value>,
+        dispatch: Arc<AtomicU8>,
+    ) -> Result<String, String> {
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| "Could not initialize MCP transport.")?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let _guard = Stop(stop.clone());
+        let need_list = op == Operation::McpList || definition.is_some();
+        let wire = Arc::new(tokio::sync::Mutex::new(Wire {
+            session: Session {
+                client,
+                url: url.clone(),
+                id: None,
+            },
+            phase: 0,
+            op,
+            name: name.clone(),
+            args: args.clone(),
+            definition,
+            catalog: Vec::new(),
+            names: BTreeSet::new(),
+            cursors: BTreeSet::new(),
+            cursor: None,
+            pages: 0,
+            size: 0,
+            raw_result: None,
+            error: None,
+        }));
+        let backend = Backend {
+            wire: wire.clone(),
+            dispatch,
+            stop: stop.clone(),
+        };
+        let mut cfg = StreamableHttpClientTransportConfig::with_uri(url.as_str().to_owned())
+            .max_concurrent_requests(1)
+            .max_json_response_size(LIMIT)
+            .max_sse_event_size(LIMIT)
+            .max_error_response_size(0)
+            .reinit_on_expired_session(false);
+        cfg.retry_config = Arc::new(NeverRetry::default());
+        let transport = StreamableHttpClientTransport::with_client(backend, cfg);
+        let result = tokio::time::timeout(Duration::from_secs(55), async {
+            let service = ClientConfig::default()
+                .with_protocol_version(ProtocolVersion::V_2025_11_25)
+                .serve_with_lifecycle(transport, ClientLifecycleMode::Initialize)
+                .await
+                .map_err(|_| "SDK initialization failed.")?;
+            let result = async {
+                if need_list {
+                    let mut cursor = None;
+                    for i in 0..8 {
+                        let page = service
+                            .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor)))
+                            .await
+                            .map_err(|_| "SDK catalog request failed.")?;
+                        cursor = page.next_cursor;
+                        if cursor.is_none() {
+                            break;
+                        }
+                        if i == 7 {
+                            return Err(
+                                "MCP catalog exceeds eight pages; no partial catalog used.",
+                            );
+                        }
+                    }
+                    if op == Operation::McpList {
+                        return Ok(json!({"tools":wire.lock().await.catalog}).to_string());
+                    }
+                }
+                let params = CallToolRequestParams::new(name)
+                    .with_arguments(args.as_object().ok_or("Invalid MCP arguments.")?.clone());
+                let r = service
+                    .call_tool_once(params)
+                    .await
+                    .map_err(|_| "SDK tool call failed; no automatic retry.")?;
+                if !matches!(r, CallToolResponse::Complete(_)) {
+                    return Err("Unsupported SDK follow-up result.");
+                }
+                wire.lock()
+                    .await
+                    .raw_result
+                    .as_ref()
+                    .map(Value::to_string)
+                    .ok_or("Raw MCP reply unavailable.")
+            }
+            .await;
+            stop.store(true, Ordering::Release);
+            let _ = tokio::time::timeout(Duration::from_secs(2), service.cancel()).await;
+            result
+        })
+        .await;
+        match result {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(wire
+                .lock()
+                .await
+                .error
+                .clone()
+                .unwrap_or_else(|| e.to_owned())),
+            Err(_) => Err("MCP deadline exceeded; no automatic retry.".into()),
+        }
+    }
+}
+pub async fn invoke(
+    op: Operation,
+    payload: &str,
+    dispatch: &std::sync::Arc<AtomicU8>,
+) -> Result<String, String> {
     if op == Operation::FetchWebsite {
         return fetch_public(payload, dispatch).await;
     }
@@ -690,66 +1016,7 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
         Operation::McpCall => mcp_payload(payload).ok_or("Invalid MCP call.")?,
         _ => return Err("Unregistered tool.".into()),
     };
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|_| "Could not initialize MCP transport.")?;
-    let mut s = Session {
-        client,
-        url,
-        id: None,
-    };
-    let(init,session)=s.post(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"T.A.R.A","version":"0.1"}}}),Some(1),dispatch).await?;
-    if init["protocolVersion"] != VERSION || !init["capabilities"]["tools"].is_object() {
-        return Err("MCP protocol or tool capability is unsupported.".into());
-    }
-    s.id = session;
-    s.post(
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        None,
-        dispatch,
-    )
-    .await?;
-    let mut request_id = 2;
-    if op == Operation::McpList || definition.is_some() {
-        let catalog = tokio::time::timeout(
-            Duration::from_secs(30),
-            s.catalog(&mut request_id, dispatch),
-        )
-        .await
-        .map_err(|_| "MCP catalog deadline exceeded.")??;
-        if op == Operation::McpList {
-            return Ok(catalog.to_string());
-        }
-        if let Some(definition) = definition {
-            if !catalog["tools"].as_array().is_some_and(|v| {
-                v.iter()
-                    .any(|tool| tool["name"] == name && tool == &definition)
-            }) {
-                return Err("MCP definition changed or is missing. No tools/call sent; rediscover and review.".into());
-            }
-        }
-    }
-    let params = serde_json::to_value(
-        rmcp::model::CallToolRequestParams::new(name.clone())
-            .with_arguments(args.as_object().ok_or("Invalid MCP arguments.")?.clone()),
-    )
-    .map_err(|_| "SDK rejected MCP call parameters.")?;
-    // Only one exact reviewed call; do not allow SDK follow-up parameters.
-    if params != json!({"name":name,"arguments":args}) {
-        return Err("SDK call projection changed approved arguments; no call sent.".into());
-    }
-    let (result, _) = s
-        .post(
-            json!({"jsonrpc":"2.0","id":request_id,"method":"tools/call","params":params}),
-            Some(request_id),
-            dispatch,
-        )
-        .await?;
-    validate_tool_result(&result)?;
-    Ok(result.to_string())
+    sdk_transport::run(op, url, name, args, definition, dispatch.clone()).await
 }
 
 #[cfg(test)]
@@ -854,22 +1121,38 @@ mod tests {
     fn bound_mcp_call_rechecks_definition_before_sending() {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
-        for (changed, paged, duplicate) in [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (true, true, false),
-            (false, true, true),
+        for (changed, paged, duplicate, failure) in [
+            (false, false, false, 0),
+            (true, false, false, 0),
+            (false, true, false, 0),
+            (true, true, false, 0),
+            (false, true, true, 0),
+            (false, false, false, 404),
+            (false, false, false, 307),
+            (false, false, false, 413),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = listener.local_addr().unwrap();
-            let def =
-                json!({"name":"echo","description":"Fixture","inputSchema":{"type":"object"}});
+            let def = json!({"name":"echo","description":"Fixture","inputSchema":{"type":"object"},"futureExtension":{"revision":7}});
             let definition = def.clone();
             let worker = std::thread::spawn(move || {
                 let count = if changed || duplicate { 3 } else { 4 } + usize::from(paged);
+                listener.set_nonblocking(true).unwrap();
                 for i in 0..count {
-                    let (mut socket, _) = listener.accept().unwrap();
+                    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+                    let (mut socket, _) = loop {
+                        match listener.accept() {
+                            Ok(v) => break v,
+                            Err(e)
+                                if e.kind() == std::io::ErrorKind::WouldBlock
+                                    && std::time::Instant::now() < deadline =>
+                            {
+                                std::thread::sleep(Duration::from_millis(10))
+                            }
+                            Err(e) => panic!("Fixture did not receive expected request {i}: {e}"),
+                        }
+                    };
+                    socket.set_nonblocking(false).unwrap();
                     socket
                         .set_read_timeout(Some(Duration::from_secs(4)))
                         .unwrap();
@@ -893,7 +1176,7 @@ mod tests {
                     let result = match i {
                         0 => {
                             assert_eq!(method, "initialize");
-                            json!({"protocolVersion":VERSION,"capabilities":{"tools":{}}})
+                            json!({"protocolVersion":VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"synthetic-test","version":"1"}})
                         }
                         1 => {
                             assert_eq!(method, "notifications/initialized");
@@ -932,12 +1215,33 @@ mod tests {
                                 v["params"],
                                 json!({"name":"echo","arguments":{"text":"approved"}})
                             );
-                            json!({"content":[{"type":"text","text":"approved"}]})
+                            match failure {
+                                404 => {
+                                    write!(socket,"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                                    continue;
+                                }
+                                307 => {
+                                    write!(socket,"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{addr}/mcp\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                                    continue;
+                                }
+                                413 => {
+                                    json!({"content":[{"type":"text","text":"x".repeat(300_000)}]})
+                                }
+                                _ => json!({"content":[{"type":"text","text":"approved"}]}),
+                            }
                         }
                         _ => unreachable!(),
                     };
                     let body = json!({"jsonrpc":"2.0","id":v["id"],"result":result}).to_string();
-                    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+                    let sent = write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    if failure != 413 {
+                        sent.unwrap();
+                    }
                 }
                 listener.set_nonblocking(true).unwrap();
                 std::thread::sleep(Duration::from_millis(50));
@@ -948,9 +1252,13 @@ mod tests {
                 .enable_all()
                 .build()
                 .unwrap();
-            let result = rt.block_on(invoke(Operation::McpCall, &payload, &AtomicU8::new(0)));
+            let result = rt.block_on(invoke(
+                Operation::McpCall,
+                &payload,
+                &std::sync::Arc::new(AtomicU8::new(0)),
+            ));
             worker.join().unwrap();
-            assert_eq!(result.is_err(), changed || duplicate);
+            assert_eq!(result.is_err(), changed || duplicate || failure != 0);
             if changed {
                 assert!(result.unwrap_err().contains("No tools/call sent"));
             } else if duplicate {

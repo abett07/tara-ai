@@ -215,6 +215,8 @@ pub struct State {
     pub project_link_id: TextEdit,
     pub deadline_inbox: Vec<crate::deadline_inbox::Item>,
     pub deadline_monitor: Option<crate::deadline_inbox::Monitor>,
+    pub desktop_alert_policy: Option<crate::desktop_deadline_alert::Policy>,
+    pub desktop_alert_counts: (i64, i64),
     deadline_poll_at: Option<Instant>,
     pub deadline_notice: Option<String>,
     pub project_events: Vec<crate::project_store::Event>,
@@ -493,6 +495,8 @@ impl Default for State {
             project_link_id: TextEdit::default(),
             deadline_inbox: Vec::new(),
             deadline_monitor: None,
+            desktop_alert_policy: None,
+            desktop_alert_counts: (0, 0),
             deadline_poll_at: None,
             deadline_notice: None,
             project_events: Vec::new(),
@@ -1002,6 +1006,7 @@ impl State {
             | self.poll_profile_fixture()
             | self.poll_local_ats()
             | self.poll_gmail()
+            | self.poll_calendar_connector()
             | self.poll_schedules()
             | self.poll_deadlines()
             | self.poll_briefings()
@@ -3576,7 +3581,15 @@ impl State {
         let bot = self.active_bot_id();
         self.deadline_inbox.clear();
         self.deadline_monitor = None;
+        self.desktop_alert_policy = None;
+        self.desktop_alert_counts = (0, 0);
         if let Some(store) = &self.store {
+            self.desktop_alert_policy =
+                crate::desktop_deadline_alert::policy(store.connection(), bot)
+                    .ok()
+                    .flatten();
+            self.desktop_alert_counts =
+                crate::desktop_deadline_alert::counts(store.connection(), bot).unwrap_or((0, 0));
             self.deadline_monitor = crate::deadline_inbox::monitor(store.connection(), bot)
                 .ok()
                 .flatten();
@@ -3634,7 +3647,7 @@ impl State {
                 crate::runs::unix_now() as i64,
             )
         });
-        self.deadline_notice=Some(if result.is_ok(){if enabled{"Persistent local deadline monitoring enabled. The installed proposal worker records due items; no OS push."}else{"Persistent monitoring disabled."}}else{"Monitor changed or unavailable; refresh Inbox."}.into());
+        self.deadline_notice=Some(if result.is_ok(){if enabled{"Persistent local deadline monitoring enabled. The installed proposal worker records due items. Desktop alerts are separately opt-in."}else{"Persistent monitoring disabled."}}else{"Monitor changed or unavailable; refresh Inbox."}.into());
         self.deadline_poll_at = None;
         self.refresh_deadline_inbox();
     }
@@ -3647,7 +3660,12 @@ impl State {
             return false;
         }
         self.deadline_poll_at = Some(Instant::now() + Duration::from_secs(60));
-        let before = (self.deadline_inbox.clone(), self.deadline_monitor);
+        let before = (
+            self.deadline_inbox.clone(),
+            self.deadline_monitor,
+            self.desktop_alert_policy,
+            self.desktop_alert_counts,
+        );
         self.refresh_deadline_inbox();
         let old_shares = self.project_sharing.rows.clone();
         if self.section == Some(Section::Goals) {
@@ -3659,7 +3677,13 @@ impl State {
                 })
                 .unwrap_or_default();
         }
-        before != (self.deadline_inbox.clone(), self.deadline_monitor)
+        before
+            != (
+                self.deadline_inbox.clone(),
+                self.deadline_monitor,
+                self.desktop_alert_policy,
+                self.desktop_alert_counts,
+            )
             || old_shares != self.project_sharing.rows
     }
     pub fn change_deadline(&mut self, item: &crate::deadline_inbox::Item, dismiss: bool) {
@@ -6113,6 +6137,7 @@ impl State {
     fn stop_local_streams(&mut self) {
         self.stop_gmail_local();
         self.calendar_read.preview = None;
+        self.calendar_read.connector.stop();
         self.external_job_review.preview = None;
         self.hold_profile_fixture();
         self.hold_local_ats_on_pause();

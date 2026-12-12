@@ -1127,7 +1127,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
     } else if state.live_allowed() {
         entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
-            .child(text("Recorded overdue project, milestone and responsibility snapshots. No email or OS push. Monitoring is optional and agent-specific. The supervised worker continues while enabled; no external delivery.").font(kit.ty.small).wrap_anywhere())
+            .child(text("Recorded overdue project, milestone and responsibility snapshots. Monitoring is optional and agent-specific. Generic desktop alerts are separately enabled; no email or external delivery.").font(kit.ty.small).wrap_anywhere())
             .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines"))
             .child(Button::new(if state.deadline_monitor.is_some_and(|m|m.bot==state.active_bot_id()&&m.enabled){"Disable persistent deadline monitoring"}else{"Enable persistent deadline monitoring"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
         if let Some(m) = state
@@ -1148,6 +1148,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .wrap_anywhere(),
             );
         }
+        entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle"))
+        .child(text(format!("Desktop notification requests accepted: {} · unknown: {}. Generic message only; acceptance is not proof of display.",state.desktop_alert_counts.0,state.desktop_alert_counts.1)).font(kit.ty.small).wrap_anywhere());
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }

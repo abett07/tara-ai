@@ -117,3 +117,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A controlled benchmark must distinguish actual observed client execution from proposed provider configuration and synthetic scoring; missing live evidence blocks activation.
 - Cross-agent status sharing should read current exact revision, not persist a second copy of project contents.
 - Persistent local monitoring is opt-in and bounded; quota exhaustion disables the monitor instead of deleting evidence.
+
+- SDK-managed lifecycle does not replace exact raw argument/schema checks; reject unrequested messages and forbid implicit retries and session recovery.
+- Desktop notification submission is not human receipt. Claim before I/O and never replay unknown delivery; send only generic text.
+- Calendar and Gmail tokens have separate exact scopes and local grants; no cross-use or live connection claim without verified consent/read.
