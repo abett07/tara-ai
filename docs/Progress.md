@@ -241,7 +241,7 @@ claimed. Root disk remains constrained; use secondary-drive evidence.
 
 Implemented dedicated local bearer loading, strict raw request validation, bounded
 one-use request receipts, fail-closed /session integration and owned-session shutdown
-on feat/browser-local-auth. 14/14 focused Node behavioral tests pass; server syntax
+on feat/browser-local-auth. 16/16 focused Node behavioral tests pass; server syntax
 passes. See [[Native Fixture Authentication]] for client changes, file ownership and
 the still-unresolved integration boundary. Evidence is on the secondary SSD under
 tara-build/evidence/backend-20261212/browser-tests.log. Native viewer integration,
