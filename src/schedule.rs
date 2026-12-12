@@ -30,6 +30,7 @@ impl Schedule {
     }
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    crate::dispatch_pause::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS scheduled_proposals(
         id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,
         due INTEGER NOT NULL,interval_secs INTEGER CHECK(interval_secs>=60),operation TEXT NOT NULL CHECK(operation IN ('draft_note','draft_checklist','reason')),
@@ -293,6 +294,10 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
         return Ok(false);
     }
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if crate::dispatch_pause::get(&tx)?.paused {
+        tx.commit()?;
+        return Ok(false);
+    }
     let report = scan(&tx, true)?;
     let isolated = !report.unreadable.is_empty();
     for id in report.unreadable {

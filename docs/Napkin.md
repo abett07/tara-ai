@@ -60,3 +60,6 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A range paste preview must bind the entire table draft, not only destination indices; changed data requires review again.
 - Dashboard source revisions are explicit; suppress values from a changed source until reviewed refresh.
 - Skill preference and promotion eligibility are not execution authorization or scientific validation.
+
+- A description belongs to one source observation, not the stable listing identity; do not carry old text into newer missing observations.
+- A pause fence must be checked within the claim transaction; expiry reconciliation must still run while paused.

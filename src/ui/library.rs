@@ -343,7 +343,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                 Button::new(if s.matching_jobs_only {
                     "Show all skill overlaps"
                 } else {
-                    "Only listings with matching title skills"
+                    "Only listings with matching listing skills"
                 })
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut State| {
@@ -379,7 +379,13 @@ pub fn page(s: &State, k: &Kit) -> El {
                         || s.job_data
                             .candidate
                             .as_ref()
-                            .and_then(|c| crate::job_match::title_overlap(&r.title, &c.facts[2]))
+                            .and_then(|c| {
+                                if let Some(d) = &r.description {
+                                    crate::job_match::overlap(&r.title, Some(d), &c.facts[2])
+                                } else {
+                                    crate::job_match::title_overlap(&r.title, &c.facts[2])
+                                }
+                            })
                             .is_some_and(|m| !m.matched.is_empty()))
                     && (query.is_empty()
                         || format!("{} {} {} {}", r.title, r.location, r.adapter, r.board)
@@ -396,12 +402,19 @@ pub fn page(s: &State, k: &Kit) -> El {
             let record = (*r).clone();
             let visibility = s.job_visibility.get(&r.id).copied().unwrap_or_default();
             let visibility_record = record.clone();
-            let overlap = s
-                .job_data
-                .candidate
-                .as_ref()
-                .and_then(|c| crate::job_match::title_overlap(&r.title, &c.facts[2]));
-            let match_text=overlap.map_or_else(||"Title overlap unavailable — add comma-separated candidate skills.".to_owned(), |m|format!("Title overlap: {}/{} listed skills{} · title only, not a qualification or hiring score",m.matched.len(),m.total,if m.matched.is_empty(){String::new()}else{format!(" ({})",m.matched.join(", "))}));
+            let overlap = s.job_data.candidate.as_ref().and_then(|c| {
+                if let Some(d) = &r.description {
+                    crate::job_match::overlap(&r.title, Some(d), &c.facts[2])
+                } else {
+                    crate::job_match::title_overlap(&r.title, &c.facts[2])
+                }
+            });
+            let basis = match (&r.description, r.description_excerpt) {
+                (Some(_), true) => "Title + stored description excerpt",
+                (Some(_), false) => "Title + supplied plain-text description",
+                _ => "Title only; description unavailable",
+            };
+            let match_text=overlap.map_or_else(||format!("{basis} · add comma-separated candidate skills."),|m|format!("{basis}: {}/{} listed skills{} · lexical overlap, not qualification, eligibility or hiring probability",m.matched.len(),m.total,if m.matched.is_empty(){String::new()}else{format!(" ({})",m.matched.join(", "))}));
             let versions = s.job_data.candidate.as_ref().map(|c| c.id).zip(
                 s.job_data
                     .resume
@@ -449,6 +462,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                         k,
                     ))
                     .child(detail(&match_text,k))
+                    .child(if let Some(d)=&r.description{col().gap(4.).child(detail(if r.description_excerpt{"Source description excerpt"}else{"Source plain-text description"},k)).child(text(d).font(k.ty.small).color(k.c.text_base).wrap_anywhere())}else{col()})
                     .child(Button::new(if visibility.hidden{"Restore saved job"}else{"Unsave job"}).variant(ButtonVariant::Outline)
                         .on_press(move |s:&mut State|s.set_job_visibility(bot,&visibility_record,visibility,!visibility.hidden)).build(k).key(format!("job-visibility-{}",r.id)))
                     .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })

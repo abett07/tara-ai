@@ -384,6 +384,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 /// Independent component migration, avoiding a core schema version collision.
 pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    crate::dispatch_pause::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
         run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),
         snapshot_digest BLOB NOT NULL CHECK(length(snapshot_digest)=32),
@@ -638,6 +639,14 @@ pub fn execute_with_capacity(
         event(&tx, *id, "unknown")?;
         crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
     }
+    if crate::dispatch_pause::get(&tx)?.paused {
+        tx.commit()?;
+        return Ok(if expired.is_empty() {
+            Execution::Idle
+        } else {
+            Execution::Changed
+        });
+    }
     let running: i64 = tx.query_row(
         "SELECT count(*) FROM agent_runs WHERE status='running'",
         [],
@@ -831,6 +840,38 @@ mod tests {
             t.commit().unwrap();
         }
         c
+    }
+    #[test]
+    fn paused_workspace_fences_new_claims_without_erasing_approvals() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "Synthetic work").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let initial = crate::dispatch_pause::get(&c).unwrap();
+        let tx = c.transaction().unwrap();
+        crate::dispatch_pause::set(&tx, initial, true).unwrap();
+        tx.commit().unwrap();
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1000, true, 2).unwrap(),
+            Execution::Idle
+        ));
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == r.id)
+                .unwrap()
+                .status,
+            Status::Approved
+        );
+        let current = crate::dispatch_pause::get(&c).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(crate::dispatch_pause::set(&tx, initial, false).is_err());
+        crate::dispatch_pause::set(&tx, current, false).unwrap();
+        tx.commit().unwrap();
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1001, true, 2).unwrap(),
+            Execution::Reason { .. }
+        ));
     }
     #[test]
     fn durable_approval_scope_replay_revoke_and_restart() {

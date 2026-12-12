@@ -257,3 +257,7 @@ in progress, no integrated browser upgrade. Prepared DOT-32–41 and
 MUSE-32–41 in isolated secondary-drive worktrees at a0f02f3.
 See [[Current Specification Review]]. No code changes or new testing
 in this review, no independent verdict, release HOLD.
+
+## Workflow integration
+
+Integrated Codex Ashby 1b5e212; source-observation plain descriptions and local title/description skill overlap; private goal milestones and commitments, deadline attention; explicit cell arithmetic; persistent workspace dispatch pause fencing claims and automatic proposals. Focused selections 4/4, 8/8, 19/19, 18/18 passed (overlapping), all-target compile passed. Codex browser/worker/benchmark remain separate. No real-site ATS actions, full regression, native visual or independent acceptance. See [[Workflow Integration]].

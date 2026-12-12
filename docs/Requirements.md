@@ -341,3 +341,5 @@ SR-002, 007, 017, 019, 022, 027, 044, 047, 052, 060, 069–071, 091, 136, 139, 1
 SR-018, SR-022, SR-027, SR-028, SR-029 and SR-206 gain partial evidence for reviewed AI team dependency plans and one-use acceptance. No full closure claim. See [[Reviewed Team Plans]].
 
 SR-007, SR-070–071, SR-136, SR-139–141, SR-143–144 gain partial evidence for reviewed preferred skill revisions, rectangular range summaries/TSV paste and configurable local dashboard cards with explicit source revision refresh. No full closure; see [[Skill Selection and Local Dashboards]].
+
+SR-008, SR-016–017, SR-080–082, SR-136, SR-151, SR-188, SR-214 and SR-241 gain partial integrated evidence for private goal tracking, finite arithmetic, description-aware job matching and workspace pause. No full closure. See [[Workflow Integration]].

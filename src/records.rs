@@ -93,6 +93,8 @@ struct Posting {
     location: String,
     url: String,
     hash: String,
+    description: Option<String>,
+    description_excerpt: bool,
 }
 fn digest(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
@@ -162,6 +164,32 @@ fn workable_posting(
         return Err(invalid());
     }
     Ok((id, title, location, raw))
+}
+// Plain-text fields only. No HTML stripping, rendering or guessed content.
+fn plain_description(adapter: &str, v: &Value) -> (Option<String>, bool) {
+    let key = match adapter {
+        "ashby" | "lever" | "lever-eu" => "descriptionPlain",
+        _ => return (None, false),
+    };
+    let Some(text) = v
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return (None, false);
+    };
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+    {
+        return (None, false);
+    }
+    let mut end = text.len().min(4096);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (Some(text[..end].to_owned()), end < text.len())
 }
 fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
     if body.len() > 256 * 1024 {
@@ -245,12 +273,15 @@ fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
         }
         // Store links as inert text, not automatic navigation. Board token is
         // source identity, not an inferred or verified employer name.
+        let (description, description_excerpt) = plain_description(source.adapter, v);
         out.push(Posting {
             external_id,
             title,
             location,
             url,
             hash: digest(v.to_string().as_bytes()),
+            description,
+            description_excerpt,
         });
     }
     Ok(out)
@@ -274,7 +305,10 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       location TEXT NOT NULL,url TEXT NOT NULL,raw_sha256 TEXT NOT NULL CHECK(length(raw_sha256)=64),
       UNIQUE(record_id,run_id)
     );
-    CREATE INDEX IF NOT EXISTS source_observation_lookup ON source_observations(record_id,run_id DESC);")
+    CREATE INDEX IF NOT EXISTS source_observation_lookup ON source_observations(record_id,run_id DESC);
+    CREATE TABLE IF NOT EXISTS source_job_descriptions(record_id INTEGER NOT NULL,run_id INTEGER NOT NULL,
+    body TEXT NOT NULL CHECK(length(body)<=4096),excerpt INTEGER NOT NULL CHECK(excerpt IN (0,1)),
+    PRIMARY KEY(record_id,run_id),FOREIGN KEY(record_id,run_id) REFERENCES source_observations(record_id,run_id));")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -290,11 +324,14 @@ pub struct Record {
     pub source: String,
     pub fetched_at: String,
     pub saved_at: String,
+    pub description: Option<String>,
+    pub description_excerpt: bool,
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
-    let mut q=c.prepare("SELECT r.id,r.bot_id,r.adapter,r.board,r.external_id,o.title,o.location,o.url,o.run_id,b.source_url,b.fetched_at,b.saved_at
+    let mut q=c.prepare("SELECT r.id,r.bot_id,r.adapter,r.board,r.external_id,o.title,o.location,o.url,o.run_id,b.source_url,b.fetched_at,b.saved_at,d.body,COALESCE(d.excerpt,0)
       FROM source_records r JOIN source_observations o ON o.record_id=r.id
       JOIN source_batches b ON b.run_id=o.run_id AND b.bot_id=r.bot_id
+      LEFT JOIN source_job_descriptions d ON d.record_id=o.record_id AND d.run_id=o.run_id
       WHERE r.bot_id=? AND o.run_id=(SELECT o2.run_id FROM source_observations o2 JOIN source_batches b2 ON b2.run_id=o2.run_id WHERE o2.record_id=r.id ORDER BY b2.completed_seq DESC LIMIT 1)
       ORDER BY b.completed_seq DESC,r.id DESC")?;
     q.query_map([bot], |r| {
@@ -311,6 +348,8 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
             source: r.get(9)?,
             fetched_at: r.get(10)?,
             saved_at: r.get(11)?,
+            description: r.get(12)?,
+            description_excerpt: r.get(13)?,
         })
     })?
     .collect()
@@ -363,6 +402,9 @@ pub fn save(tx: &Transaction<'_>, bot: i64, snapshot: &Run) -> rusqlite::Result<
         }
         let id:i64=tx.query_row("SELECT id FROM source_records WHERE bot_id=? AND kind='job' AND adapter=? AND board=? AND external_id=?",params![bot,source.adapter,source.board,p.external_id],|r|r.get(0))?;
         tx.execute("INSERT INTO source_observations(record_id,run_id,title,location,url,raw_sha256) VALUES(?,?,?,?,?,?)",params![id,current.id,p.title,p.location,p.url,p.hash])?;
+        if let Some(description) = &p.description {
+            tx.execute("INSERT INTO source_job_descriptions(record_id,run_id,body,excerpt) VALUES(?,?,?,?)",params![id,current.id,description,p.description_excerpt])?;
+        }
     }
     runs::event(tx, current.id, "source_records_saved")?;
     Ok(postings.len())
@@ -532,6 +574,43 @@ mod tests {
         assert!(Source::from_url(&(source.url + "?includeCompensation=true")).is_none());
     }
 
+    #[test]
+    fn descriptions_are_plain_bounded_scoped_and_latest_only() {
+        let (path, mut state) = fixture("description");
+        let job = |desc: Value| json!({"apiVersion":"1","jobs":[{"title":"Engineer","jobUrl":"https://jobs.ashbyhq.com/synthetic/job-1","isListed":true,"descriptionPlain":desc}]});
+        let run = completed_fixture(
+            &mut state,
+            "/jobs ashby synthetic",
+            &job(json!("Rust and SQL required.\nRemote.")),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let first = store.source_records(0).unwrap().remove(0);
+        assert_eq!(
+            first.description.as_deref(),
+            Some("Rust and SQL required.\nRemote.")
+        );
+        assert!(!first.description_excerpt);
+        assert!(store.source_records(1).unwrap().is_empty());
+        let run = completed_fixture(
+            &mut state,
+            "/jobs ashby synthetic",
+            &job(json!("é".repeat(3000))),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let second = store.source_records(0).unwrap().remove(0);
+        assert_eq!(first.id, second.id);
+        assert_ne!(first.run, second.run);
+        assert_eq!(second.description.unwrap().len(), 4096);
+        assert!(second.description_excerpt);
+        let run = completed_fixture(&mut state, "/jobs ashby synthetic", &job(Value::Null));
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        assert!(store.source_records(0).unwrap()[0].description.is_none());
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn ashby_enters_existing_approval_and_source_record_pipeline() {
         let (path, mut state) = fixture("ashby");

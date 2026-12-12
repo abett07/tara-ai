@@ -209,3 +209,10 @@ mod table_range;
 mod dashboard_store;
 mod dashboard_widget_meta;
 mod tracker_completion;
+
+mod commitment_attention;
+mod goal_tracking;
+mod milestone_progress;
+mod numeric_operation;
+
+mod dispatch_pause;

@@ -165,6 +165,21 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .font(TextStyle::new(16.0, 500.0))
                 .color(kit.c.text_base),
         );
+        if state.live_allowed() {
+            entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
+            entries = entries.child(
+                Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {
+                    "Resume workspace dispatch"
+                } else {
+                    "Pause workspace dispatch"
+                })
+                .variant(ButtonVariant::Outline)
+                .disabled(state.dispatch_pause.is_none())
+                .on_press(State::toggle_dispatch_pause)
+                .build(kit)
+                .key("workspace-dispatch-pause"),
+            );
+        }
         if let Some(error) = &state.run_error {
             entries = entries.child(
                 text(error)

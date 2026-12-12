@@ -193,6 +193,14 @@ pub struct State {
     pub feed_generation: u32,
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
+    pub tracking: Vec<crate::goal_tracking::Item>,
+    pub tracking_edit: Option<(crate::personal::Record, crate::goal_tracking::ItemKind)>,
+    pub tracking_body: TextEdit,
+    pub tracking_hours: TextEdit,
+    pub calc_left: TextEdit,
+    pub calc_right: TextEdit,
+    pub calc_target: TextEdit,
+    pub calc_notice: Option<String>,
     pub plans: Vec<crate::plans::Plan>,
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
@@ -272,6 +280,7 @@ pub struct State {
     auth_job: Option<AuthJob>,
     auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
+    pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     pub schedule_edit: Option<crate::schedule::Schedule>,
@@ -364,6 +373,14 @@ impl Default for State {
             feed_generation: 0,
             goal_category: String::new(),
             personal: Vec::new(),
+            tracking: Vec::new(),
+            tracking_edit: None,
+            tracking_body: TextEdit::default(),
+            tracking_hours: TextEdit::default(),
+            calc_left: TextEdit::default(),
+            calc_right: TextEdit::default(),
+            calc_target: TextEdit::default(),
+            calc_notice: None,
             plans: Vec::new(),
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
@@ -436,6 +453,7 @@ impl Default for State {
             auth_job: None,
             auth_exchange_notified: false,
             runs: Vec::new(),
+            dispatch_pause: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             schedule_edit: None,
@@ -647,6 +665,7 @@ impl State {
             }
             state.load_active_bot_profile();
         }
+        state.dispatch_pause = Some(store.dispatch_pause().map_err(|e| e.to_string())?);
         let report = store.runs_checked().map_err(|e| e.to_string())?;
         state.runs = report.valid;
         state.saved_sources = store
@@ -1097,6 +1116,7 @@ impl State {
         if self.dialog != Dialog::BotComputer
             || !self.live_allowed()
             || self.computer_live.is_some()
+            || self.dispatch_is_paused()
         {
             return;
         }
@@ -1113,7 +1133,7 @@ impl State {
         self.computer_notice=Some("Viewer closed locally. Worker requests context closure; if unavailable, wait for session expiry.".into());
     }
     pub fn computer_control(&mut self, action: crate::desktop_live::Control) {
-        if self.dialog != Dialog::BotComputer || !self.live_allowed() {
+        if self.dialog != Dialog::BotComputer || !self.live_allowed() || self.dispatch_is_paused() {
             return;
         }
         let bot = self.active_bot_id();
@@ -1502,6 +1522,10 @@ impl State {
         self.range_last.replace_text("A1");
         self.range_paste.replace_text("");
         self.range_preview = None;
+        self.calc_left.replace_text("A1");
+        self.calc_right.replace_text("B1");
+        self.calc_target.replace_text("C1");
+        self.calc_notice = None;
         if !self.live_allowed() || table.is_some_and(|t| t.bot != self.active_bot_id()) {
             return;
         }
@@ -1540,6 +1564,53 @@ impl State {
                 self.table_notice = Some("Local draft changed. Save table to persist.".into());
             }
             Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn calculate_table_value(&mut self, op: crate::numeric_operation::Operation) {
+        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        {
+            self.calc_notice = Some("Apply or discard pending edits first.".into());
+            return;
+        }
+        let result = (|| {
+            let mut table = self.table_draft()?;
+            let read = |s: &str| -> Result<f64, String> {
+                let a = crate::grid_cell_reference::parse_cell_reference(s.trim())
+                    .map_err(|_| "Invalid operand cell.")?;
+                table
+                    .rows
+                    .get(a.row)
+                    .and_then(|r| r.get(a.column))
+                    .ok_or("Operand cell outside table.")?
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| "Operand must contain a finite number.".into())
+            };
+            let n = crate::numeric_operation::calculate(
+                op,
+                read(&self.calc_left.text)?,
+                read(&self.calc_right.text)?,
+            )
+            .map_err(|e| format!("Calculation rejected: {e:?}"))?;
+            let target =
+                crate::grid_cell_reference::parse_cell_reference(self.calc_target.text.trim())
+                    .map_err(|_| "Invalid destination cell.")?;
+            let cell = table
+                .rows
+                .get_mut(target.row)
+                .and_then(|r| r.get_mut(target.column))
+                .ok_or("Destination cell outside table.")?;
+            *cell = n.to_string();
+            table.validate()?;
+            Ok(table)
+        })();
+        match result {
+            Ok(t) => {
+                self.replace_table_draft(Ok(t));
+                self.calc_notice =
+                    Some("Calculated value written to draft only; save explicitly.".into());
+            }
+            Err(e) => self.calc_notice = Some(e),
         }
     }
     pub fn preview_range_paste(&mut self) {
@@ -2314,6 +2385,10 @@ impl State {
 
     pub fn refresh_personal(&mut self) {
         if let Some(store) = &self.store {
+            self.tracking.clear();
+            if let Ok(v) = store.goal_tracking() {
+                self.tracking = v;
+            }
             match (store.personal(), store.plans()) {
                 (Ok(records), Ok(plans)) => {
                     self.personal = records;
@@ -2322,6 +2397,70 @@ impl State {
                 }
                 _ => self.personal_error = Some("Could not refresh personal context.".into()),
             }
+        }
+    }
+    pub fn begin_tracking(
+        &mut self,
+        g: &crate::personal::Record,
+        kind: crate::goal_tracking::ItemKind,
+    ) {
+        if !self.live_allowed() || g.done || !self.personal.contains(g) {
+            return;
+        }
+        self.tracking_edit = Some((g.clone(), kind));
+        self.tracking_body.replace_text("");
+        self.tracking_hours.replace_text("");
+    }
+    pub fn save_tracking(&mut self) {
+        let Some((g, kind)) = self.tracking_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed() || self.section != Some(Section::Goals) {
+            return;
+        }
+        let Ok(due) = crate::goal_tracking::due_after(
+            crate::runs::unix_now() as i64,
+            &self.tracking_hours.text,
+        ) else {
+            self.personal_error = Some("Enter a deadline in 1–8760 hours or leave blank.".into());
+            return;
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .create_tracking(&g, kind, self.tracking_body.text.trim(), due)
+            .is_ok()
+        {
+            self.tracking_edit = None;
+            self.refresh_personal();
+        } else {
+            self.personal_error =
+                Some("Invalid tracking item, changed goal or capacity reached.".into());
+        }
+    }
+    pub fn change_tracking(&mut self, item: &crate::goal_tracking::Item, remove: bool) {
+        if !self.live_allowed() || self.section != Some(Section::Goals) {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .change_tracking(item, remove)
+            .is_ok()
+        {
+            self.refresh_personal();
+        } else {
+            self.personal_error = Some("Tracking item changed; reopen Goals.".into());
         }
     }
     pub fn begin_preference(&mut self) {
@@ -3146,6 +3285,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.tracking_edit = None;
         self.dashboard_edit = None;
         self.dashboard_widgets.clear();
         self.range_preview = None;
@@ -3920,6 +4060,60 @@ impl State {
             .map(|_| "Schedule changed or is unavailable.".into());
         self.refresh_runs();
     }
+    fn dispatch_is_paused(&self) -> bool {
+        self.live_allowed()
+            && self
+                .store
+                .as_ref()
+                .is_none_or(|s| s.dispatch_pause().map_or(true, |p| p.paused))
+    }
+    fn stop_local_streams(&mut self) {
+        self.stop();
+        if self.computer_live.is_some() {
+            self.stop_computer_live();
+        }
+        for p in &mut self.pending_runs {
+            if p.stream.take().is_some() {
+                p.uncertain = true;
+                p.outcome = Some(Err(
+                    "Workspace paused; dispatched outcome may be unknown.".into()
+                ));
+            }
+        }
+    }
+    pub fn toggle_dispatch_pause(&mut self) {
+        if !self.live_allowed() {
+            return;
+        }
+        let Some(expected) = self.dispatch_pause else {
+            return;
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .set_dispatch_pause(expected, !expected.paused);
+        self.dispatch_pause = self.store.as_ref().unwrap().dispatch_pause().ok();
+        if self.dispatch_pause.is_none_or(|p| p.paused) {
+            self.stop_local_streams();
+        }
+        self.run_error = Some(
+            if result.is_ok() {
+                if expected.paused {
+                    "Workspace resumed. Existing exact approvals still apply."
+                } else {
+                    "Workspace dispatch paused. Existing external effects may be unknown."
+                }
+            } else {
+                "Pause update rejected; workspace state changed or unavailable."
+            }
+            .into(),
+        );
+    }
     fn poll_schedules(&mut self) -> bool {
         if !self.live_allowed()
             || self.dirty
@@ -3929,6 +4123,14 @@ impl State {
             return false;
         }
         self.schedule_poll_at = Some(Instant::now() + Duration::from_secs(2));
+        let before = self.dispatch_pause;
+        self.dispatch_pause = self.store.as_ref().and_then(|s| s.dispatch_pause().ok());
+        if before != self.dispatch_pause {
+            if self.dispatch_pause.is_none_or(|p| p.paused) {
+                self.stop_local_streams();
+            }
+            return true;
+        }
         let store = self.store.as_mut().unwrap();
         if store.tick_schedule().is_err() {
             self.run_error = Some("Scheduled proposal pending; retrying storage.".into());
@@ -4346,6 +4548,13 @@ impl State {
     }
 
     pub fn retry(&mut self) {
+        if self.dispatch_is_paused() {
+            self.notice = Some((
+                self.current().id,
+                "Workspace dispatch paused. Resume explicitly in Activity.".into(),
+            ));
+            return;
+        }
         self.sync_bot_profile();
         let needs_identity_save = self.store.as_ref().is_some_and(|store| {
             let id = self.current().bot_id;

@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=49 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=52 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -184,6 +184,7 @@ impl Store {
         }
         crate::intelligence::migrate(&tx)?;
         crate::personal::migrate(&tx)?;
+        crate::goal_tracking::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
         if version < 11 {
             crate::runs::migrate_tools(&tx)?;
@@ -291,6 +292,31 @@ impl Store {
     pub fn runs_checked(&self) -> rusqlite::Result<crate::runs::RunList> {
         crate::runs::list_checked(&self.0)
     }
+    pub fn goal_tracking(&self) -> rusqlite::Result<Vec<crate::goal_tracking::Item>> {
+        crate::goal_tracking::list(&self.0)
+    }
+    pub fn create_tracking(
+        &mut self,
+        goal: &crate::personal::Record,
+        kind: crate::goal_tracking::ItemKind,
+        body: &str,
+        due: Option<i64>,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::goal_tracking::create(tx, goal, kind, body, due))
+    }
+    pub fn change_tracking(
+        &mut self,
+        item: &crate::goal_tracking::Item,
+        remove: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::goal_tracking::change(tx, item, remove))
+    }
     pub fn personal(&self) -> rusqlite::Result<Vec<crate::personal::Record>> {
         crate::personal::list(&self.0)
     }
@@ -387,6 +413,19 @@ impl Store {
         }
         self.intelligence_write(|tx| crate::team_batches::set_auto(tx, bot, b, enabled))
     }
+    pub fn dispatch_pause(&self) -> rusqlite::Result<crate::dispatch_pause::Pause> {
+        crate::dispatch_pause::get(&self.0)
+    }
+    pub fn set_dispatch_pause(
+        &mut self,
+        expected: crate::dispatch_pause::Pause,
+        paused: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::dispatch_pause::set(tx, expected, paused))
+    }
     pub fn tick_team_auto(&mut self) -> rusqlite::Result<usize> {
         if !self.2 {
             return Ok(0);
@@ -394,6 +433,10 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if crate::dispatch_pause::get(&tx)?.paused {
+            tx.commit()?;
+            return Ok(0);
+        }
         let n = crate::team_batches::tick_auto(&tx)?;
         tx.commit()?;
         Ok(n)

@@ -613,6 +613,115 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 );
             }
             if record.kind == Kind::Goal {
+                use crate::goal_tracking::{ItemKind, due_label};
+                let now = crate::runs::unix_now() as i64;
+                if let Ok(v) = crate::goal_tracking::progress(now, &state.tracking, id) {
+                    card = card.child(p(
+                        &format!(
+                            "Milestones: {} of {} complete · {} overdue",
+                            v.complete,
+                            v.total,
+                            v.overdue_ids.len()
+                        ),
+                        k,
+                    ));
+                }
+                for item in state.tracking.iter().filter(|i| i.goal == id) {
+                    let toggle = item.clone();
+                    let remove = item.clone();
+                    card = card
+                        .child(p(
+                            &format!(
+                                "{:?} · {} · {}",
+                                item.kind,
+                                item.body,
+                                if item.done {
+                                    "Completed".into()
+                                } else {
+                                    due_label(now, item.due)
+                                }
+                            ),
+                            k,
+                        ))
+                        .child(
+                            Button::new(if item.done {
+                                "Reopen item"
+                            } else {
+                                "Mark item complete"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.change_tracking(&toggle, false))
+                            .build(k)
+                            .key(format!("tracking-toggle-{}", item.id)),
+                        )
+                        .child(
+                            Button::new("Remove tracking item")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(move |s: &mut State| s.change_tracking(&remove, true))
+                                .build(k)
+                                .key(format!("tracking-remove-{}", item.id)),
+                        );
+                }
+                if !record.done {
+                    let g = record.clone();
+                    let g2 = record.clone();
+                    card = card
+                        .child(
+                            Button::new("Add milestone")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.begin_tracking(&g, ItemKind::Milestone)
+                                })
+                                .build(k)
+                                .key(format!("tracking-add-m-{id}")),
+                        )
+                        .child(
+                            Button::new("Add commitment")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.begin_tracking(&g2, ItemKind::Commitment)
+                                })
+                                .build(k)
+                                .key(format!("tracking-add-c-{id}")),
+                        );
+                }
+                if let Some((g, kind)) = &state.tracking_edit
+                    && g == record
+                {
+                    card = card
+                        .child(p(
+                            &format!("New private {kind:?} · not shared with agents"),
+                            k,
+                        ))
+                        .child(
+                            TextInput::new(&state.tracking_body)
+                                .label("Description")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.tracking_body)
+                                .build(k)
+                                .key("tracking-body"),
+                        )
+                        .child(
+                            TextInput::new(&state.tracking_hours)
+                                .label("Due in hours (optional)")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.tracking_hours)
+                                .build(k)
+                                .key("tracking-hours"),
+                        )
+                        .child(
+                            Button::new("Save tracking item")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::save_tracking)
+                                .build(k),
+                        )
+                        .child(
+                            Button::new("Discard")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.tracking_edit = None)
+                                .build(k),
+                        );
+                }
                 let toggle = record.clone();
                 card = card.child(
                     Button::new(if record.done {
@@ -644,6 +753,48 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 }
             }
             body = body.child(card);
+        }
+        body = body.child(sub("Commitments needing attention", k)).child(p(
+            "Private local review · overdue and next seven days. No automatic notifications.",
+            k,
+        ));
+        let now = crate::runs::unix_now() as i64;
+        if let Ok(ranked) = crate::goal_tracking::attention(now, &state.tracking) {
+            if ranked.is_empty() {
+                body = body.child(p("No dated open commitments in this window.", k));
+            }
+            for r in ranked {
+                if let Some(item) = state.tracking.iter().find(|i| i.id == r.id) {
+                    body = body.child(p(
+                        &format!(
+                            "{:?} · {} · {}",
+                            r.urgency,
+                            item.body,
+                            crate::goal_tracking::due_label(now, item.due)
+                        ),
+                        k,
+                    ));
+                }
+            }
+        }
+        for item in state
+            .tracking
+            .iter()
+            .filter(|i| !state.personal.iter().any(|g| g.id == i.goal))
+        {
+            let snapshot = item.clone();
+            body = body
+                .child(p(
+                    &format!("Detached tracking item (goal removed) · {}", item.body),
+                    k,
+                ))
+                .child(
+                    Button::new("Remove detached item")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| s.change_tracking(&snapshot, true))
+                        .build(k)
+                        .key(format!("detached-{}", item.id)),
+                );
         }
         body=body.child(sub("Specialist handoff",k)).child(p("Choose an existing specialist conversation and enter the exact task to transfer. No private goal or memory is copied automatically; both source and recipient require review.",k))
             .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
@@ -1610,6 +1761,27 @@ pub fn artifact(state: &State, k: &Kit) -> El {
                     .child(TextInput::new(&state.table_csv).label("Paste CSV to import").width(None).height(90.).on_edit(|s:&mut State|&mut s.table_csv).build(k).key("table-csv"))
                     .child(Button::new("Replace draft from CSV").variant(ButtonVariant::Outline).disabled(state.table_csv.text.is_empty()).on_press(State::import_table_csv).build(k).key("table-import-csv"))
                     .child(Button::new("Add empty row").variant(ButtonVariant::Outline).disabled(t.rows.len()>=200).on_press(State::append_table_row).build(k).key("table-add-row"));
+                body=body.child(sub("Calculate from cells",k)).child(p("Explicit arithmetic replaces the selected destination with a text value in the unsaved draft. No formula execution or recalculation.",k))
+                    .child(TextInput::new(&state.calc_left).label("Left operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_left).build(k).key("calc-left"))
+                    .child(TextInput::new(&state.calc_right).label("Right operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_right).build(k).key("calc-right"))
+                    .child(TextInput::new(&state.calc_target).label("Replace destination cell").width(None).on_edit(|s:&mut State|&mut s.calc_target).build(k).key("calc-target"));
+                for (label, op) in [
+                    ("Add", crate::numeric_operation::Operation::Add),
+                    ("Subtract", crate::numeric_operation::Operation::Subtract),
+                    ("Multiply", crate::numeric_operation::Operation::Multiply),
+                    ("Divide", crate::numeric_operation::Operation::Divide),
+                ] {
+                    body = body.child(
+                        Button::new(label)
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.calculate_table_value(op))
+                            .build(k)
+                            .key(format!("calc-{label}")),
+                    );
+                }
+                if let Some(notice) = &state.calc_notice {
+                    body = body.child(p(notice, k));
+                }
                 body=body.child(sub("Cell range tools",k)).child(p("A1 references are based on data rows, excluding headers. Select a rectangle to summarize or paste text into existing cells.",k))
                     .child(TextInput::new(&state.range_first).label("First cell").width(None).on_edit(|s:&mut State|&mut s.range_first).build(k).key("range-first"))
                     .child(TextInput::new(&state.range_last).label("Last cell").width(None).on_edit(|s:&mut State|&mut s.range_last).build(k).key("range-last"));

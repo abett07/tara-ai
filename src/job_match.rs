@@ -1,4 +1,4 @@
-//! Explainable local title-to-skill overlap. Not an estimate of hiring odds.
+//! Explainable local title/description skill overlap. Not hiring odds.
 fn tokens(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric() && !matches!(c, '+' | '#'))
         .filter(|v| !v.is_empty())
@@ -11,7 +11,11 @@ pub struct Match {
     pub total: usize,
 }
 pub fn title_overlap(title: &str, skills: &str) -> Option<Match> {
+    overlap(title, None, skills)
+}
+pub fn overlap(title: &str, description: Option<&str>, skills: &str) -> Option<Match> {
     let title = tokens(title);
+    let desc = description.map(tokens).unwrap_or_default();
     let mut seen = std::collections::HashSet::new();
     let mut matched = Vec::new();
     let mut total = 0;
@@ -26,7 +30,9 @@ pub fn title_overlap(title: &str, skills: &str) -> Option<Match> {
             continue;
         }
         total += 1;
-        if title.windows(needle.len()).any(|w| w == needle) {
+        if title.windows(needle.len()).any(|w| w == needle)
+            || desc.windows(needle.len()).any(|w| w == needle)
+        {
             matched.push(term.to_owned());
         }
     }
@@ -35,6 +41,17 @@ pub fn title_overlap(title: &str, skills: &str) -> Option<Match> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn description_terms_do_not_cross_field_boundary_or_duplicate() {
+        let m = overlap(
+            "Software",
+            Some("Engineer Rust and SQL"),
+            "Rust,SQL,Software Engineer, rust",
+        )
+        .unwrap();
+        assert_eq!(m.matched, ["Rust", "SQL"]);
+        assert_eq!(m.total, 3);
+    }
     #[test]
     fn explicit_skill_terms_only_no_substring_or_duplicate_inflation() {
         let m = title_overlap(
