@@ -623,6 +623,23 @@ pub fn execute_one_scoped(
 ) -> rusqlite::Result<Execution> {
     execute_with_capacity(conn, at, tools_allowed, 1)
 }
+pub(crate) fn recover_expired_in(tx: &Transaction<'_>, at: u64) -> rusqlite::Result<Vec<i64>> {
+    let mut expired: Vec<i64> = {
+        let mut q =
+            tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
+        q.query_map([at], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    expired.extend(crate::backend_worker::expired(tx, at)?);
+    expired.sort_unstable();
+    expired.dedup();
+    for id in &expired {
+        tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
+        event(tx, *id, "unknown")?;
+        crate::plans::terminal(tx, *id, Status::OutcomeUnknown)?;
+    }
+    Ok(expired)
+}
 /// A second slot is for independently approved reasoning by a different
 /// agent only. External and local tool operations never overlap a live run.
 pub fn execute_with_capacity(
@@ -635,20 +652,7 @@ pub fn execute_with_capacity(
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut expired: Vec<i64> = {
-        let mut q =
-            tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
-        q.query_map([at], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    expired.extend(crate::backend_worker::expired(&tx, at)?);
-    expired.sort_unstable();
-    expired.dedup();
-    for id in &expired {
-        tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
-        event(&tx, *id, "unknown")?;
-        crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
-    }
+    let expired = recover_expired_in(&tx, at)?;
     if crate::dispatch_pause::get(&tx)?.paused || !crate::backend_worker::capacity(&tx)? {
         tx.commit()?;
         return Ok(if expired.is_empty() {

@@ -1,0 +1,21 @@
+[Unit]
+Description=T.A.R.A. local proposal and maintenance worker
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+# Explicit owner configuration: absolute existing workspace path in this file.
+EnvironmentFile=%h/.config/tara/proposal-worker.env
+ExecStart=%h/.local/bin/tara --scheduler-worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+# No remote provider/tool dispatch. AF_UNIX only for local process resources.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=default.target

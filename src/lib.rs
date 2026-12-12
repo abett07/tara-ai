@@ -10,9 +10,13 @@ mod benchmark_store;
 mod catalog;
 #[allow(dead_code)]
 mod connector_backend;
+#[allow(dead_code)]
+mod local_ats;
 
 #[allow(dead_code)]
 mod connector_oauth;
+#[allow(dead_code)]
+mod gmail_oauth;
 
 mod context_access;
 mod coordinator;
@@ -74,6 +78,15 @@ pub fn run() {
         );
         return;
     }
+    if let Some(action) = args.iter().find(|a| a.starts_with("--gmail-profile-")) {
+        if args.len() != 2 || gmail_oauth::profile_command(action).is_err() {
+            eprintln!(
+                "Gmail operation incomplete or rejected. No connected status claimed; check consent, local grant and configuration."
+            );
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--scheduler-worker") {
         let Some(path) = std::env::var_os("STILLROOM_DB_PATH") else {
             eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
@@ -88,14 +101,15 @@ pub fn run() {
         };
         let once = args.iter().any(|a| a == "--once");
         loop {
-            if let Err(error) = store.tick_schedule() {
-                let category = if storage::SaveError::from(error) == storage::SaveError::Busy {
+            if let Err(error) = store.scheduler_maintenance() {
+                let busy = storage::SaveError::from(error) == storage::SaveError::Busy;
+                let category = if busy {
                     "database busy/locked"
                 } else {
                     "storage operation failed"
                 };
                 eprintln!("Schedule storage unavailable ({category}); no execution dispatched.");
-                if once {
+                if once || !busy {
                     std::process::exit(1);
                 }
             }

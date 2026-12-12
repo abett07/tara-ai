@@ -359,3 +359,5 @@ SR-133–137, SR-140–141, SR-143–144 and SR-151 gain partial evidence for na
 SR-044, SR-047, SR-052–054, SR-070–072, SR-080–082, SR-188, SR-206, SR-214 and SR-241 gain partial evidence from integrated authenticated synthetic browser, ATS local manifest validation, paired learning evaluation, same-agent dependency graph and worker reconciliation. No full closure; real-site/transfer/submission and independent acceptance open.
 
 SR-061–064, SR-074, SR-134, SR-140 and SR-214 gain partial evidence from named-zone finite recurrence, bounded MCP discovery, shaped local PDF/table reports and renewed local fixture security acceptance. No full closure; perpetual named recurrence, authenticated Gmail, actual fixture upload/submission and external browser acceptance remain open.
+
+SR-061–064, SR-069, SR-074–076, SR-079, SR-086–088 and SR-214 gain partial evidence from indefinite named task schedules, supervised local maintenance, foreground Gmail lifecycle and ported local ATS review/submission runtime. Live Gmail consent, native ATS/connector action UI, permanent service and external acceptance remain open.

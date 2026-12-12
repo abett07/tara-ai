@@ -123,3 +123,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Open Source Integration Phase]] — Unicode PDF/table reports, Jiff calendar expansion, bounded MCP paging and renewed browser acceptance
 - [[Owner Ready Security Acceptance]] — Codex local fixture sandbox evidence
 - [[assignments/Dot-Batch-09]] and [[assignments/Muse-Batch-09]] — next contributor tasks
+
+- [[Gmail and Recurring Worker Integration]] — Gmail lifecycle, indefinite named task recurrence, systemd supervision and SDK evaluation
+- [[Owner Ready Backend Acceptance]] — Codex local ATS and foreground Gmail evidence

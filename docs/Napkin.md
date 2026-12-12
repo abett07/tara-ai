@@ -88,3 +88,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Use installed Pango/Cairo GI through bounded fixed local renderer; keep unsafe Rust prohibition and reject missing glyphs.
 - Named-zone calendar preview must resolve each occurrence independently across DST, then bind exact reviewed UTC instants before save.
 - MCP paginated catalog must reject duplicates and incomplete/cyclic pagination before matching exact reviewed tool.
+
+- An additive column migration needs a readiness check, not only table presence; test upgrade from existing v11.
+- Headless proposal maintenance must never consume an existing approval. Test both awaiting and already approved rows under actual supervisor.
+- Local OAuth grant presence is not live verification; failed/expired callback never establishes connection.

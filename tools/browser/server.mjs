@@ -7,7 +7,9 @@ import { chromium } from 'playwright-core';
 import { createSessionManager } from './sessions.mjs';
 import { loadNativeAuth } from './native-auth.mjs';
 import { createNativeTransport } from './native-transport.mjs';
-const host='127.0.0.1',port=8767,version='2025-11-25';
+import { createLocalATS } from './local-ats.mjs';
+const host='127.0.0.1',port=Number(process.env.TARA_BROWSER_PORT||8767),version='2025-11-25';
+if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid loopback port');
 const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
 const previewDefinition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-preview-definition.json',import.meta.url),'utf8'));
 function token(){
@@ -74,10 +76,12 @@ async function manager(){
   // Unknown connection outcome is not silently retried; restart the bridge.
   return sessionConnection;
 }
-setInterval(()=>{if(sessionManager)sessionManager.expire().catch(()=>{});},1000).unref();
+setInterval(()=>{if(atsExecutor)atsExecutor.expire().catch(()=>{});if(sessionManager)sessionManager.expire().catch(()=>{});},1000).unref();
 // Native authentication is explicitly configured and independent of the Playwright token.
 // Missing configuration disables the native viewer. Never fall back to the old marker header.
-let nativeTransport;
+let nativeTransport, atsExecutor;
+let atsQueue=Promise.resolve();
+async function localATS(q,rid){if(process.env.TARA_LOCAL_ATS_ENABLED!=='1')throw Error('Local ATS disabled');if(!atsExecutor){await manager();atsExecutor=createLocalATS({browser:sessionBrowser});}return atsExecutor.dispatch(q,rid);}
 function native() {
   if (!nativeTransport) {
     const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE,{excludedCredential:token()});
@@ -87,8 +91,19 @@ function native() {
 }
 const server=http.createServer(async(req,res)=>{
   const reply=(status,data)=>{const out=data===undefined?'':JSON.stringify(data);res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(out),'Connection':'close'});res.end(out);};
-  if(req.method!=='POST'||!['/mcp','/session'].includes(req.url)||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
+  if(req.method!=='POST'||!['/mcp','/session','/ats'].includes(req.url)||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||req.headers['transfer-encoding']){reply(415);return;}
+  if(req.url==='/ats') {
+    try {
+      const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE,{excludedCredential:token()});
+      const allowed=['host','authorization','content-type','content-length','connection','accept','x-tara-request-id'];
+      if(req.rawHeaders.length>64||Object.keys(req.headers).some(k=>!allowed.includes(k))||!auth.verifyBearerCredential(req.headers.authorization,req.rawHeaders)||!/^([a-f0-9]{32})$/.test(req.headers['x-tara-request-id']||'')||req.headers.connection!=='close')throw Error('Denied');
+      const n=Number(req.headers['content-length']);if(!/^[1-9][0-9]{0,7}$/.test(req.headers['content-length']||'')||n>8*1024*1024)throw Error('Body bound');
+      const chunks=[];let count=0;for await(const chunk of req){count+=chunk.length;if(count>n)throw Error('Body bound');chunks.push(chunk);}if(count!==n)throw Error('Length mismatch');
+      const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const result=await (atsQueue=atsQueue.catch(()=>{}).then(()=>localATS(q,req.headers['x-tara-request-id'])));reply(200,result);
+    }catch{reply(409,{error:'Local ATS unavailable or outcome unknown; do not retry submission.'});}return;
+  }
   try{
     const length=Number(req.headers['content-length']);if(!Number.isSafeInteger(length)||length<1||length>8192){reply(413);return;}
     const chunks=[];let count=0;
@@ -116,9 +131,9 @@ const server=http.createServer(async(req,res)=>{
     reply(200,{jsonrpc:'2.0',id:q.id,result});
   }catch{if(!res.headersSent)reply(400);else res.end();}
 });
-server.requestTimeout=10000;
+server.requestTimeout=30000;
 server.headersTimeout=5000;
-server.listen(port,host,()=>console.log('Trusted fixture-only browser MCP listening on 127.0.0.1:8767/mcp'));
+server.listen(port,host,()=>console.log(`Trusted fixture-only browser MCP listening on 127.0.0.1:${port}/mcp`));
 
 // Termination stops new requests, drains reserved actions, and closes owned contexts.
 let closing=false;
@@ -128,6 +143,7 @@ async function shutdown() {
   server.close();
   try {
     if(nativeTransport)await nativeTransport.shutdown();
+    if(atsExecutor)await atsExecutor.shutdown();
     if(sessionManager)await sessionManager.shutdown();
     if(sessionBrowser)await sessionBrowser.close();
   } catch { process.exitCode=1; }

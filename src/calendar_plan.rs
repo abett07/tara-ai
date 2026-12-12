@@ -16,6 +16,7 @@ pub struct Preview {
     pub offsets: Vec<i16>,
     pub named_labels: Vec<String>,
     pub skipped: Vec<String>,
+    pub rule: Option<crate::zoned_calendar::Rule>,
     pub briefing: bool,
     pub task: String,
     pub input: String,
@@ -69,28 +70,40 @@ impl Preview {
         if input.len() > 2048 || offset_input.len() > 96 || task.len() > 2048 || chat < 0 {
             return Err("Input too large or invalid owner.".into());
         }
-        let (offset, due, offsets, named_labels, skipped) =
-            if let Ok(offset) = offset_input.trim().parse::<i16>() {
-                let mut due = Vec::new();
-                for line in input.lines().filter(|s| !s.trim().is_empty()) {
-                    if due.len() >= 50 {
-                        return Err("At most 50 explicit dates.".into());
-                    }
-                    due.push(to_epoch_seconds(date(line.trim())?, offset).map_err(str::to_owned)?);
+        let rule = crate::zoned_calendar::Rule::parse(input, offset_input)?;
+        if rule.is_some() && briefing {
+            return Err("Indefinite recurrence currently supports reviewed task proposals; use finite dates for briefings.".into());
+        }
+        let (offset, due, offsets, named_labels, skipped) = if let Some(rule) = &rule {
+            let occ = rule.next_after(now)?;
+            (
+                0,
+                vec![occ.due],
+                vec![occ.offset],
+                vec![occ.label],
+                Vec::new(),
+            )
+        } else if let Ok(offset) = offset_input.trim().parse::<i16>() {
+            let mut due = Vec::new();
+            for line in input.lines().filter(|s| !s.trim().is_empty()) {
+                if due.len() >= 50 {
+                    return Err("At most 50 explicit dates.".into());
                 }
-                let offsets = vec![offset; due.len()];
-                (offset, due, offsets, Vec::new(), Vec::new())
-            } else {
-                let expanded = crate::zoned_calendar::expand(input, offset_input)?;
-                let due = expanded.dates.iter().map(|d| d.due).collect::<Vec<_>>();
-                let offsets = expanded.dates.iter().map(|d| d.offset).collect::<Vec<_>>();
-                let labels = expanded
-                    .dates
-                    .iter()
-                    .map(|d| d.label.clone())
-                    .collect::<Vec<_>>();
-                (0, due, offsets, labels, expanded.skipped)
-            };
+                due.push(to_epoch_seconds(date(line.trim())?, offset).map_err(str::to_owned)?);
+            }
+            let offsets = vec![offset; due.len()];
+            (offset, due, offsets, Vec::new(), Vec::new())
+        } else {
+            let expanded = crate::zoned_calendar::expand(input, offset_input)?;
+            let due = expanded.dates.iter().map(|d| d.due).collect::<Vec<_>>();
+            let offsets = expanded.dates.iter().map(|d| d.offset).collect::<Vec<_>>();
+            let labels = expanded
+                .dates
+                .iter()
+                .map(|d| d.label.clone())
+                .collect::<Vec<_>>();
+            (0, due, offsets, labels, expanded.skipped)
+        };
         review_calendar(
             now,
             CalendarProposal {
@@ -123,6 +136,7 @@ impl Preview {
             offsets,
             named_labels,
             skipped,
+            rule,
             briefing,
             task,
             input: input.into(),
@@ -234,6 +248,13 @@ pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()>
                 false,
             )?;
             let id = tx.last_insert_rowid();
+            if let Some(rule) = &p.rule {
+                let raw = serde_json::to_string(rule).map_err(|_| invalid())?;
+                tx.execute(
+                    "INSERT INTO zoned_schedule_rules VALUES(?,?)",
+                    params![id, raw],
+                )?;
+            }
             tx.execute(
                 "INSERT INTO calendar_occurrence_metadata(schedule_id,original_due,offset_minutes,named_label) VALUES(?,?,?,?)",
                 params![id,due,p.offsets[i],p.named_labels.get(i).map_or("",String::as_str)],
@@ -243,13 +264,18 @@ pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()>
     Ok(())
 }
 pub fn occurrence_labels(c: &Connection, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
-    let mut q=c.prepare("SELECT m.schedule_id,m.original_due,m.offset_minutes,s.due,m.named_label FROM calendar_occurrence_metadata m JOIN scheduled_proposals s ON s.id=m.schedule_id WHERE s.bot_id=? ORDER BY m.schedule_id DESC LIMIT 200")?;
+    let mut q=c.prepare("SELECT m.schedule_id,m.original_due,m.offset_minutes,s.due,m.named_label,z.rule FROM calendar_occurrence_metadata m JOIN scheduled_proposals s ON s.id=m.schedule_id LEFT JOIN zoned_schedule_rules z ON z.schedule_id=s.id WHERE s.bot_id=? ORDER BY m.schedule_id DESC LIMIT 200")?;
     q.query_map([bot], |r| {
         let id = r.get(0)?;
         let original: i64 = r.get(1)?;
         let offset: i16 = r.get(2)?;
         let current: i64 = r.get(3)?;
         let named: String = r.get(4)?;
+        let rule:Option<String>=r.get(5)?;
+        if let Some(rule)=rule{
+            let rule:crate::zoned_calendar::Rule=serde_json::from_str(&rule).map_err(|_|invalid())?;
+            return Ok((id,format!("Indefinite named routine · every {} day(s) · {} · next UTC epoch {current} · fresh approval each time",rule.days,rule.zone)));
+        }
         let reviewed = if named.is_empty() {
             label(original, offset)
         } else {

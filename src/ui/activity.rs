@@ -250,8 +250,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         if state.live_allowed() {
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
-                .child(text("Explicit dates or finite daily/weekly batches in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
-                .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10 or weekly 10").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
+                .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
+                .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
                 .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
                 .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
             if !state.calendar_briefing {
@@ -273,6 +273,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .key("calendar-preview"),
             );
             if let Some(p) = &state.calendar_preview {
+                if let Some(rule) = &p.rule {
+                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. Coalesce missed occurrences, fresh task approval each time. Cancel/pause anytime.",rule.days,rule.zone)).font(kit.ty.small).wrap_anywhere());
+                }
                 for (i, d) in p.due.iter().enumerate() {
                     entries = entries.child(
                         text(p.named_labels.get(i).map_or_else(
@@ -364,7 +367,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 card = card.child(
                     Button::new("Edit future schedule")
                         .variant(ButtonVariant::Outline)
-                        .disabled(!state.live_allowed())
+                        .disabled(
+                            !state.live_allowed()
+                                || state.calendar_labels.iter().any(|(sid, label)| {
+                                    *sid == id && label.starts_with("Indefinite named routine")
+                                }),
+                        )
                         .on_press(move |s: &mut State| s.start_schedule_edit(&snapshot))
                         .build(kit)
                         .key(format!("schedule-{id}-edit")),

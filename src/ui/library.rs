@@ -1007,7 +1007,10 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 })),
         );
     if s.live_allowed() {
-        body = body.child(detail("Reviewed local tool access · selected agent", k));
+        body = body.child(detail("Reviewed local tool access · selected agent", k))
+          .child(text("Gmail · foreground profile authorization").font(k.ty.ui_medium))
+          .child(detail("Desktop OAuth is available through --gmail-profile-consent. Metadata scope; only profile verification implemented. No inbox, send, or agent grant. Local token presence is not a live connection.",k))
+          .child(detail("Use --gmail-profile-status, --gmail-profile-verify, --gmail-profile-refresh or --gmail-profile-revoke in the desktop terminal. No secret is displayed.",k));
         for c in crate::connector_policy::catalog() {
             body = body
                 .child(text(c.display_name).font(k.ty.ui_medium))

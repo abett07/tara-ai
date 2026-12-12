@@ -46,7 +46,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     CREATE TABLE IF NOT EXISTS schedule_quarantine(
         schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),
         reason TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );")
+    );")?;
+    crate::zoned_calendar::migrate(tx)
 }
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
@@ -215,7 +216,8 @@ pub fn edit(
         params![expected.id, bot, expected.id],
         row,
     )?;
-    if current != *expected
+    if crate::zoned_calendar::rule(tx, current.id)?.is_some()
+        || current != *expected
         || !matches!(current.status.as_str(), "pending" | "paused")
         || current.due <= now
         || !runs::owner_exists(tx, bot, current.chat)?
@@ -266,8 +268,20 @@ pub fn pause(
     if now > MAX_TIMESTAMP - 31_536_000 {
         return Err(invalid());
     }
+    let rule = crate::zoned_calendar::rule(tx, id)?;
+    if !pause && rule.is_some() {
+        let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id))",[id],|r|r.get(0))?;
+        if unresolved {
+            return Err(invalid());
+        }
+    }
     let changed = if pause {
         tx.execute("UPDATE scheduled_proposals SET status='paused' WHERE id=? AND bot_id=? AND status='pending'",params![id,bot])?
+    } else if let Some(rule) = rule {
+        let next = rule
+            .next_after(i64::try_from(now).map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+        tx.execute("UPDATE scheduled_proposals SET status='pending',due=? WHERE id=? AND bot_id=? AND status='paused'",params![next.due,id,bot])?
     } else {
         // Resuming a periodic schedule starts a fresh interval. A one-shot
         // schedule preserves its original due time and can fire on next poll.
@@ -316,16 +330,64 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
     if !runs::owner_exists(&tx, s.bot, s.chat)? {
         cancel(&tx, s.bot, s.id)?;
     } else {
-        let next = s.interval.map(|interval| {
-            // Coalesce missed intervals; no burst or duplicated review prompts.
-            let skipped = now.saturating_sub(s.due) / interval;
-            s.due
-                .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
-        });
+        let rule = crate::zoned_calendar::rule(&tx, s.id);
+        let next = match rule {
+            Ok(Some(rule)) if s.interval.is_none() => {
+                if !rule
+                    .next_after(s.due as i64 - 1)
+                    .is_ok_and(|o| o.due as u64 == s.due)
+                {
+                    tx.execute(
+                        "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                        [s.id],
+                    )?;
+                    tx.commit()?;
+                    return Ok(true);
+                }
+                match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
+                    Ok(o) => Some(u64::try_from(o.due).map_err(|_| invalid())?),
+                    Err(_) => {
+                        tx.execute(
+                            "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
+                            [s.id],
+                        )?;
+                        tx.commit()?;
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(None) => s.interval.map(|interval| {
+                let skipped = now.saturating_sub(s.due) / interval;
+                s.due
+                    .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
+            }),
+            _ => {
+                tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Invalid named recurrence; retained without execution.')",[s.id])?;
+                tx.commit()?;
+                return Ok(true);
+            }
+        };
         if next.is_some_and(|due| due > MAX_TIMESTAMP) {
             tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Next occurrence exceeds supported timestamp range.')",[s.id])?;
             tx.commit()?;
             return Ok(true);
+        }
+        if crate::zoned_calendar::rule(&tx, s.id)?.is_some() {
+            if let Some(run) = s.run {
+                let unknown: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id))",
+                    [run],
+                    |r| r.get(0),
+                )?;
+                if unknown {
+                    tx.execute(
+                        "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                        [s.id],
+                    )?;
+                    tx.commit()?;
+                    return Ok(true);
+                }
+            }
         }
         let outstanding: bool = if let Some(run) = s.run {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status IN ('awaiting','approved','running'))",[run],|r|r.get(0))?
@@ -383,6 +445,60 @@ mod tests {
         c
     }
 
+    #[test]
+    fn indefinite_wall_clock_routine_coalesces_and_survives_restart() {
+        let path =
+            std::env::temp_dir().join(format!("tara-indefinite-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let now = 1_800_000_000;
+        let p = crate::calendar_plan::Preview::prepare(
+            0,
+            chat,
+            now,
+            "2027-03-07 02:30\nweekly forever",
+            "America/Chicago;earlier;skip",
+            false,
+            "note: Synthetic recurrence",
+        )
+        .unwrap();
+        store.save_calendar(&p, now).unwrap();
+        let initial = store.schedules().unwrap().valid.remove(0);
+        assert!(initial.interval.is_none());
+        drop(store);
+        let mut c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let first = p.due[0] as u64;
+        assert!(tick(&mut c, first).unwrap());
+        let s = list(&c).unwrap().valid.remove(0);
+        assert_eq!(s.status, "pending");
+        // March 14 is a nonexistent local time, March 21 is the next valid occurrence.
+        assert_eq!(s.due - first, 14 * 86400 - 3600);
+        assert_eq!(runs::list(&c).unwrap().len(), 1);
+        let later = s.due + 20 * 86400;
+        assert!(tick(&mut c, later).unwrap());
+        assert_eq!(runs::list(&c).unwrap().len(), 1);
+        let s = list(&c).unwrap().valid.remove(0);
+        assert!(s.due > later);
+        assert!(!tick(&mut c, later).unwrap());
+        let tx = c.transaction().unwrap();
+        assert!(edit(&tx, 0, &s, "60 note: changed", later, false).is_err());
+        pause(&tx, 0, s.id, true, later).unwrap();
+        tx.commit().unwrap();
+        assert!(!tick(&mut c, s.due).unwrap());
+        let tx = c.transaction().unwrap();
+        pause(&tx, 0, s.id, false, s.due + 10).unwrap();
+        tx.commit().unwrap();
+        assert!(list(&c).unwrap().valid[0].due > s.due + 10);
+        let tx = c.transaction().unwrap();
+        cancel(&tx, 0, s.id).unwrap();
+        tx.commit().unwrap();
+        assert!(!tick(&mut c, s.due + 365 * 86400).unwrap());
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn preview_is_owned_bounded_and_shared_with_create() {
         let raw = String::from("60 checklist: one; two");

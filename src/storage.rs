@@ -97,9 +97,10 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=68 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        let backend_ready:bool=self.0.query_row("SELECT count(*)=10 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations')",[],|r|r.get(0))?;
-        if version == 11 && components && backend_ready {
+        let components:bool=self.0.query_row("SELECT count(*)=69 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies','zoned_schedule_rules')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let backend_ready:bool=self.0.query_row("SELECT count(*)=12 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions')",[],|r|r.get(0))?;
+        let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label')",[],|r|r.get(0))?;
+        if version == 11 && components && backend_ready && calendar_ready {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
                 Ok(())
@@ -212,6 +213,7 @@ impl Store {
         crate::backend_worker::migrate(&tx)?;
         crate::benchmark_store::migrate(&tx)?;
         crate::ats_backend::migrate(&tx)?;
+        crate::local_ats::migrate(&tx)?;
         crate::connector_backend::migrate(&tx)?;
         tx.commit()?;
         Ok(())
@@ -1141,6 +1143,33 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::schedule::pause(&tx, bot, id, pause, crate::runs::unix_now())?;
         tx.commit()
+    }
+    pub fn scheduler_maintenance(&mut self) -> rusqlite::Result<bool> {
+        if !self.2 {
+            return Ok(false);
+        }
+        let now = crate::runs::unix_now() as i64;
+        let due:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE status='running' AND lease_until<=?) OR EXISTS(SELECT 1 FROM backend_worker_leases WHERE status='cancel_requested' OR (status='running' AND lease_until<=?)) OR EXISTS(SELECT 1 FROM local_scheduled_briefings WHERE status='pending' AND due<=?) OR EXISTS(SELECT 1 FROM local_dashboard_refresh WHERE active=1 AND next_due<=?)",rusqlite::params![now,now,now,now],|r|r.get(0))?;
+        let mut changed = false;
+        if due {
+            let tx = self
+                .0
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            changed |= !crate::runs::recover_expired_in(&tx, now as u64)?.is_empty();
+            if !crate::dispatch_pause::get(&tx)?.paused {
+                let bot:Option<i64>=tx.query_row("SELECT bot_id FROM local_scheduled_briefings WHERE status='pending' AND due<=? ORDER BY due,id LIMIT 1",[now],|r|r.get(0)).optional()?;
+                if let Some(bot) = bot {
+                    changed |= crate::calendar_plan::tick(&tx, bot, now)?;
+                }
+                let bot:Option<i64>=tx.query_row("SELECT bot_id FROM local_dashboard_refresh WHERE active=1 AND next_due<=? ORDER BY next_due,widget_id LIMIT 1",[now],|r|r.get(0)).optional()?;
+                if let Some(bot) = bot {
+                    changed |= crate::dashboard_refresh::tick(&tx, bot, now)?;
+                }
+            }
+            tx.commit()?;
+        }
+        changed |= self.tick_schedule()?;
+        Ok(changed)
     }
     pub fn tick_schedule(&mut self) -> rusqlite::Result<bool> {
         if !self.2 {
@@ -2387,6 +2416,62 @@ mod intelligence_tests {
         ))
     }
     #[test]
+    fn headless_worker_fixture_never_executes_approved_operations() {
+        let path = path("headless-maintenance");
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let now = crate::runs::unix_now();
+        store
+            .intelligence_write(|tx| {
+                crate::schedule::create(
+                    tx,
+                    0,
+                    chat,
+                    "1 note: Synthetic supervisor test",
+                    now - 2,
+                    false,
+                )
+            })
+            .unwrap();
+        drop(store);
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let tx = conn.transaction().unwrap();
+        let approved = crate::runs::insert_proposal(
+            &tx,
+            0,
+            chat,
+            crate::runs::Operation::DraftNote,
+            "Already approved synthetic",
+            None,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        crate::runs::decide(&mut conn, 0, &approved, crate::runs::Decision::Approve).unwrap();
+        drop(conn);
+        if let Some(dest) = std::env::var_os("TARA_SUPERVISOR_FIXTURE_DB") {
+            std::fs::copy(&path, dest).unwrap();
+            std::fs::remove_file(path).unwrap();
+            return;
+        }
+        let mut worker = Store::open_scheduler(&path).unwrap();
+        assert!(worker.scheduler_maintenance().unwrap());
+        let runs = worker.runs().unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(
+            runs.iter()
+                .any(|r| r.id == approved.id && r.status == crate::runs::Status::Approved)
+        );
+        assert!(
+            runs.iter()
+                .any(|r| r.id != approved.id && r.status == crate::runs::Status::AwaitingApproval)
+        );
+        assert!(!worker.scheduler_maintenance().unwrap());
+        drop(worker);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn backend_upgrade_preserves_latest_v11_workspace_and_refresh_catalog() {
         let path = path("backend-upgrade");
         let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
@@ -2394,7 +2479,7 @@ mod intelligence_tests {
         state.checkpoint();
         drop(state);
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;").unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE zoned_schedule_rules;ALTER TABLE calendar_occurrence_metadata DROP COLUMN named_label;ALTER TABLE local_scheduled_briefings DROP COLUMN named_label;").unwrap();
         drop(db);
         let s = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(

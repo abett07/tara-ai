@@ -110,6 +110,130 @@ pub fn expand(input: &str, zone_spec: &str) -> Result<Expanded, String> {
     }
     Ok(Expanded { dates, skipped })
 }
+/// A persistent daily or weekly wall-clock rule. The explicit DST policy
+/// selects one side of a fold and skips nonexistent times.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub anchor: String,
+    pub zone: String,
+    pub days: i32,
+}
+impl Rule {
+    pub fn parse(input: &str, zone: &str) -> Result<Option<Self>, String> {
+        let lines = input
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        if lines.len() != 2 || !matches!(lines[1], "daily forever" | "weekly forever") {
+            return Ok(None);
+        }
+        let fields = zone.split(';').map(str::trim).collect::<Vec<_>>();
+        if fields.len() != 3 || !matches!(fields[1], "earlier" | "later") || fields[2] != "skip" {
+            return Err(
+                "Indefinite routines require an explicit earlier/later fold and skip gap policy."
+                    .into(),
+            );
+        }
+        let rule = Self {
+            anchor: lines[0].into(),
+            zone: zone.into(),
+            days: if lines[1] == "daily forever" { 1 } else { 7 },
+        };
+        rule.next_after(0)?;
+        Ok(Some(rule))
+    }
+    pub fn next_after(&self, after: i64) -> Result<Occurrence, String> {
+        if !matches!(self.days, 1 | 7) || self.anchor.len() != 16 || self.zone.len() > 96 {
+            return Err("Invalid wall-clock rule.".into());
+        }
+        let f = self.zone.split(';').map(str::trim).collect::<Vec<_>>();
+        if f.len() != 3
+            || !matches!(f[1], "earlier" | "later")
+            || f[2] != "skip"
+            || !(f[0] == "UTC" || f[0].contains('/'))
+            || !f[0]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+        {
+            return Err("Invalid named timezone rule.".into());
+        }
+        let tz = TimeZone::get(f[0]).map_err(|_| "Timezone unavailable.")?;
+        let anchor = self
+            .anchor
+            .parse::<DateTime>()
+            .map_err(|_| "Invalid anchor.")?;
+        if !(1970..=2100).contains(&anchor.year())
+            || anchor.second() != 0
+            || anchor.subsec_nanosecond() != 0
+        {
+            return Err("Unsupported anchor.".into());
+        }
+        let at = jiff::Timestamp::from_second(after)
+            .map_err(|_| "Invalid current time.")?
+            .to_zoned(tz.clone())
+            .datetime();
+        // Jump over elapsed days in civil time, then resolve the candidate
+        // against the named zone. Work remains bounded after years offline.
+        let civil_epoch = |dt: DateTime| {
+            TimeZone::UTC
+                .to_timestamp(dt)
+                .map(|t| t.as_second())
+                .map_err(|_| "Invalid civil date.")
+        };
+        let days = (civil_epoch(at)? - civil_epoch(anchor)?)
+            .div_euclid(86400)
+            .max(0);
+        let base = days.div_euclid(i64::from(self.days)) * i64::from(self.days);
+        for i in 0..8 {
+            let n = i32::try_from(base + i * i64::from(self.days))
+                .map_err(|_| "Routine date limit.")?;
+            let dt = anchor
+                .checked_add(jiff::Span::new().days(n))
+                .map_err(|_| "Routine date limit.")?;
+            if dt.year() > 2100 {
+                return Err("Routine exceeds supported year 2100.".into());
+            }
+            let a = tz.to_ambiguous_timestamp(dt);
+            let (ts, choice) = match a.offset() {
+                AmbiguousOffset::Gap { .. } => continue,
+                AmbiguousOffset::Unambiguous { .. } => (a.unambiguous(), "unique"),
+                AmbiguousOffset::Fold { .. } if f[1] == "earlier" => (a.earlier(), "earlier fold"),
+                AmbiguousOffset::Fold { .. } => (a.later(), "later fold"),
+            };
+            let ts = ts.map_err(|_| "Invalid occurrence.")?;
+            if ts.as_second() <= after {
+                continue;
+            }
+            let secs = ts.to_zoned(tz.clone()).offset().seconds();
+            if secs % 60 != 0 || !(-50400..=50400).contains(&secs) {
+                return Err("Unsupported offset.".into());
+            }
+            return Ok(Occurrence {
+                due: ts.as_second(),
+                offset: (secs / 60) as i16,
+                label: format!("{dt} {} · {choice}", f[0]),
+            });
+        }
+        Err("No occurrence within bounded search.".into())
+    }
+}
+pub fn migrate(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS zoned_schedule_rules(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),rule TEXT NOT NULL CHECK(length(rule)<=512));")
+}
+pub fn rule(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Rule>> {
+    use rusqlite::OptionalExtension;
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT rule FROM zoned_schedule_rules WHERE schedule_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    raw.map(|s| serde_json::from_str::<Rule>(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+        .transpose()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
