@@ -98,3 +98,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Workflow Integration]] — Ashby, source description matching, private goal tracking, safe arithmetic and workspace pause
 
 - [[Domain Workflows and Native Grid]] — eight tracker builders, grid view, local briefing, card duplication and exact profile copying
+
+- [[assignments/Dot-Batch-06]] and [[assignments/Muse-Batch-06]] — connector, notification, ATS and artifact contracts
+- [[assignments/Codex-Integration-Next]] — next backend integration handoff
