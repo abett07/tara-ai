@@ -65,3 +65,14 @@ subresource enforcement, actual remote-browser sandbox launch flags and independ
 acceptance are unverified. Native credential provisioning, client receipt reconciliation
 and actual authenticated bridge acceptance require lead integration. The backend does
 not install a service, change infrastructure or create a login.
+
+## Actual infrastructure verification blocker
+
+A read-only check of the existing tara-local-infra definitions found Chromium
+chromiumSandbox true, an internal desktop network, a separate loopback proxy, and
+explicit seccomp/AppArmor settings. Source settings are not proof of runtime behavior.
+docker compose ps --status running --services failed with permission denied connecting
+to /var/run/docker.sock. No sudo, group/permission changes, service changes, credentials
+inspection or container execution followed. Runtime sandbox and egress verification
+therefore remain blocked. Public configuration hashes and the redacted result are at
+tara-build/evidence/backend-20261212/browser-infra-boundary.json on the secondary SSD.

@@ -247,3 +247,9 @@ the still-unresolved integration boundary. Evidence is on the secondary SSD unde
 tara-build/evidence/backend-20261212/browser-tests.log. Native viewer integration,
 actual sandbox/egress acceptance and real website navigation remain open. No release
 claim, lead checkout change, provider authorization change, merge or push.
+
+Browser runtime boundary follow-up: existing infrastructure source requests Chromium
+sandbox and internal desktop network. Docker daemon access was denied at
+/var/run/docker.sock, so actual container sandbox/egress behavior was not verified.
+No permission or service changes attempted; real-site navigation remains disabled.
+Redacted evidence: tara-build/evidence/backend-20261212/browser-infra-boundary.json.

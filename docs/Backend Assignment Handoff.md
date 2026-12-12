@@ -19,7 +19,7 @@ inspection began, later advancing to f8ea8d5. New Rust branches use the requeste
 Each branch also owns its named contract note and an appended docs/Progress.md
 checkpoint. Those append-only progress edits will need combining by the lead.
 
-Browser commits in order are e70ce04, 655fdbc, 2f0cd96 and cfb27e7. Review all four
+Browser implementation commits in order are e70ce04, 655fdbc, 2f0cd96 and cfb27e7. Review all four
 together. The latter commits retain uncertain request IDs through the bridge lifetime,
 add shutdown acceptance and reject native/Playwright credential reuse.
 
@@ -54,6 +54,8 @@ Browser: lead owns src/desktop_live.rs credential loading, per-action request ID
 receipt validation. Until that client contract is wired, the old marker-header viewer
 is deliberately refused. Provision a dedicated private native credential through an
 owner-reviewed setup action. Review [[Native Fixture Authentication]] before integration.
+Existing infrastructure source requests sandboxing and an internal network, but
+Docker denied access to /var/run/docker.sock during read-only runtime inspection.
 Actual browser sandbox launch, OS egress, redirects and subresource isolation remain
 unverified; all real-site navigation stays disabled. Synthetic tests do not close that gate.
 
