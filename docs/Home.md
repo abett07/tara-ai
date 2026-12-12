@@ -20,3 +20,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Independent Verification]] — prior independent QA evidence
 - [[Independent Verification Request]] — current acceptance checklist for the Dot
+
+- [[Persistent Intelligence Contract]] — Soul, memory scopes, migrations and context assembly
+- [[Persistent Intelligence Verification]] — implementation acceptance and review evidence

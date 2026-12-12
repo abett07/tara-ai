@@ -170,7 +170,7 @@ pub fn directory(s: &State, k: &Kit) -> El {
 }
 pub fn create(s: &State, k: &Kit) -> El {
     let editing = s.dialog == Dialog::EditBot;
-    frame("bot-create",col().gap(16.0)
+    frame("bot-create",col().gap(16.0).child(p(s.settings_error.as_deref().unwrap_or(""),k))
         .child(header(if editing{"Edit bot"}else{"Create a bot"},k))
         .child(col().w_full().items_center().gap(8.0).padding(18.0).child(avatar(&s.profile,85.0)).child(p("Give your new companion a purpose.",k)))
         .child(title("Name",k))
@@ -185,6 +185,18 @@ pub fn details(s: &State, k: &Kit) -> El {
     let notified = bot.is_some_and(|b| b.notifications);
     let routine = bot.map(|b| b.routine.as_str()).unwrap_or("");
     let mut body = col()
+        .child(
+            Button::new("Soul and personality")
+                .on_press(State::open_soul)
+                .build(k)
+                .key("bot-soul"),
+        )
+        .child(
+            Button::new("Memories")
+                .on_press(State::open_memories)
+                .build(k)
+                .key("bot-memory"),
+        )
         .gap(19.0)
         .child(
             header("Bot", k).child(

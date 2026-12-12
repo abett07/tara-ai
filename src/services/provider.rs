@@ -346,6 +346,18 @@ fn network_error(error: reqwest::Error) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_stream(events: Vec<Event>) -> Stream {
+    let (sender, receiver) = mpsc::channel();
+    for event in events {
+        sender.send(event).unwrap();
+    }
+    Stream {
+        events: receiver,
+        cancel: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{

@@ -10,9 +10,9 @@ destination="$1"
 mkdir -p -- "$(dirname -- "$destination")"
 mkdir -- "$destination"
 files=(
-    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py
-    examples/theme_gallery.rs
-    src/app.rs src/catalog.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
+    .env.example .gitignore DESIGN.md QA.md "docs/Persistent Intelligence Contract.md" "docs/Persistent Intelligence Verification.md" scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py
+    examples/theme_gallery.rs examples/intelligence_native.rs scripts/qa-intelligence.py
+    src/context_access.rs src/intelligence.rs src/intelligence_app.rs src/ui/intelligence.rs src/app.rs src/catalog.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
     src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs src/ui/catalog.rs
 )

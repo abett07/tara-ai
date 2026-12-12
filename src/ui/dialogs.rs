@@ -15,6 +15,9 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
     };
     match state.dialog {
         Dialog::None => return body,
+        Dialog::Soul => return super::intelligence::soul(state, kit),
+        Dialog::Memories => return super::intelligence::memories(state, kit),
+        Dialog::ContextTrace => return super::intelligence::trace(state, kit),
         Dialog::Bots => return super::bots::directory(state, kit),
         Dialog::Marketplace => return super::catalog::marketplace(state, kit),
         Dialog::MarketplaceDivisions => return super::catalog::divisions(kit),

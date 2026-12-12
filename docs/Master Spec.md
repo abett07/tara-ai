@@ -26,3 +26,13 @@ Muse-style chat, search, feed, ideas, goals, spaces, artifacts, activity, identi
 
 ## Delivery order
 Stabilize integration and permissions; native agent catalog and teams; Jobs profile/search and durable applications; memory and scoped context; computer/browser workers; scheduling; connector hub; artifact and domain packs; optional hosted features. Preserve the QA branch until validated integration.
+
+## Persistent intelligence implementation contract
+
+See [[Persistent Intelligence Contract]] and [[Persistent Intelligence Verification]].
+Soul is versioned user configuration, never tool authorization. Personal memory is
+private to the user until explicitly granted to a selected agent; agent memory is
+private to its owner. Pending AI suggestions cannot enter reasoning. Both provider
+adapters consume scoped JSON data and a trace. Durable approval is invalidated by
+changed content or grants before the claim boundary. External services, cross-device
+sync and imported ChatGPT Memory remain separate, unverified capabilities.

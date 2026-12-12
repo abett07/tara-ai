@@ -62,3 +62,46 @@ coverage, sampled mutation and independent security review are required. No live
 provider account/ChatGPT Memory import or cross-device sync is implied. Exact
 semantic suppression of paraphrases from unrelated sources is not provable; pending
 review remains mandatory. No automatic extraction, transmission or sharing.
+
+## Implemented details and integration handoff
+
+- `intelligence::Soul`, `Memory`, `Context`; transaction APIs `create`, `suggest`,
+  `review`, `edit`, `forget`, `set_share`, `save_soul`, `sync_souls`; reads `soul`,
+  `list_user` (trusted user management), `retrieve`, `assemble` (agent-scoped),
+  `preparation_history`. Store mutation callers first load/checkpoint their snapshot
+  and use `intelligence_write`; all changes remain atomic with revision/grant updates.
+- Version 1 component owns agent_souls, soul_versions, memories, memory_versions,
+  memory_fingerprints, memory_sources, memory_suppressed_sources,
+  context_preparations and intelligence_migrations. It invokes the shared grant
+  migration. Unsupported component versions fail closed. Core remains v10.
+- Normal live preparation records metadata-only trace refs. Exact context is
+  reassembled and compared in its immediate recording transaction. Durable reasoning
+  stores approved data and trace, reassembles before a one-time claim; the claim is
+  the authorization linearization point. Revocation cannot recall claimed/sent work.
+- Soul input uses a 16 KiB serialized draft limit; legacy/reviewed template context
+  uses a 64 KiB serialized upper bound. Exact bundled public template digests preserve
+  reviewed instructional examples; edited templates lose that exception. No template
+  grants a capability. Native agent/profile edits validate before mutating state.
+- Retrieval is lexical, not embeddings: up to 64 query terms/candidates, max 12
+  included memories, max 2048 serialized bytes in the app (service ceiling 4096).
+  The byte bound conservatively upper-bounds token count; it is not model-specific
+  tokenizer accounting. Current transcript window: 48 messages/32 KiB body bytes,
+  latest message max 16 KiB. Application permission enforcement is unchanged.
+- Forget logically redacts active/revision bodies; tombstone/source digests and
+  metadata remain. Old conversations, approved run snapshots, filesystem free pages,
+  backups and already-transmitted provider data are outside this logical deletion.
+  The native UI does not promise secure physical erasure. Explicit facts are user
+  assertions, not externally fact-checked claims; accepted AI output remains inference.
+- Extraction uses only up to ten eligible current-conversation user messages and an
+  8 KiB source ceiling; no source containing recognized credential syntax is sent.
+  The output parser accepts <=5 strict fact objects, rejects secret-like/oversized
+  values, and stores pending suggestions atomically. Source aliases are hashed; no
+  raw extraction source is duplicated in the memory service. Heuristic secret checks
+  cannot recognize every arbitrary unlabeled secret. No automatic extraction/sharing.
+- Merge with goals/planning by combining its component migration hook with this one,
+  keeping one identical context_access module. Merge State/UI/export changes by
+  function, and extend the ONE context assembler with separately permitted bounded
+  personal data. ReasonContext's memory_data/memory_trace must compose with their
+  personal_data/access snapshot rather than overwriting either. Re-run claim tests
+  after merge. Back up any owner database before an integrated upgrade. This worktree
+  neither merges nor represents the other branch as tested together.

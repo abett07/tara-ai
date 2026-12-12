@@ -39,6 +39,9 @@ pub enum Dialog {
     MessageActions(usize),
     AvatarMenu,
     EditProfile,
+    Soul,
+    Memories,
+    ContextTrace,
     VoicePreview,
     CallPreview,
     InvitePreview,
@@ -109,6 +112,7 @@ struct PendingRun {
 }
 
 pub struct State {
+    pub intelligence: crate::intelligence_app::IntelligenceUi,
     pub conversations: Vec<Conversation>,
     pub active: usize,
     pub appearance: Appearance,
@@ -162,9 +166,9 @@ pub struct State {
     pub settings_error: Option<String>,
     pending: Option<Pending>,
     pending_run: Option<PendingRun>,
-    wake: Option<Waker>,
+    pub(crate) wake: Option<Waker>,
     next_id: i64,
-    store: Option<Store>,
+    pub(crate) store: Option<Store>,
     dirty: bool,
     storage_retry_at: Option<Instant>,
     run_retry_at: Option<Instant>,
@@ -175,6 +179,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let mut state = Self {
+            intelligence: crate::intelligence_app::IntelligenceUi::default(),
             conversations: Vec::new(),
             active: 0,
             appearance: Appearance::Light,
@@ -423,6 +428,16 @@ impl State {
                 .max()
                 .unwrap_or(1),
         );
+        // Memory provenance retains conversation IDs even after chat deletion.
+        let memory_high_water: i64 = store
+            .connection()
+            .query_row(
+                "SELECT COALESCE(MAX(source_chat),0) FROM memories",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        state.next_id = state.next_id.max(memory_high_water.saturating_add(1));
         state.store = Some(store);
         if is_new {
             state.mark_dirty();
@@ -479,7 +494,12 @@ impl State {
                 tx.scroll_to_bottom_instant(format!("transcript-{id}"));
             }
         }
-        changed | self.poll_auth() | self.checkpoint() | self.poll_run_stream() | self.poll_runs()
+        changed
+            | self.poll_intelligence()
+            | self.poll_auth()
+            | self.checkpoint()
+            | self.poll_run_stream()
+            | self.poll_runs()
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -694,6 +714,10 @@ impl State {
     }
     pub fn save_profile_name(&mut self) {
         let name = self.profile_draft.text.trim();
+        if !crate::intelligence::safe_identity(name) {
+            self.settings_error = Some("Name contains secret-like input.".into());
+            return;
+        }
         if !name.is_empty() {
             self.profile.name = name.chars().take(60).collect();
             self.mark_dirty();
@@ -754,6 +778,14 @@ impl State {
     }
     pub fn save_bot_edit(&mut self) {
         let name: String = self.bot_name.text.trim().chars().take(60).collect();
+        if !crate::intelligence::safe_identity(&self.bot_instructions.text)
+            || !crate::intelligence::safe_identity(&name)
+            || self.bot_instructions.text.len() > 64 * 1024
+        {
+            self.settings_error =
+                Some("Identity contains secret-like input or exceeds the size limit.".into());
+            return;
+        }
         if name.is_empty() {
             return;
         }
@@ -811,6 +843,14 @@ impl State {
     pub fn create_bot(&mut self) {
         let name: String = self.bot_name.text.trim().chars().take(60).collect();
         if name.is_empty() {
+            return;
+        }
+        if !crate::intelligence::safe_identity(&name)
+            || !crate::intelligence::safe_identity(&self.bot_instructions.text)
+            || self.bot_instructions.text.len() > 64 * 1024
+        {
+            self.settings_error =
+                Some("Identity contains secret-like input or exceeds the size limit.".into());
             return;
         }
         self.sync_bot_profile();
@@ -1357,6 +1397,14 @@ impl State {
         if self.busy() || prompt.is_empty() {
             return false;
         }
+        if let Some(body) = prompt.strip_prefix("/remember ") {
+            let done = self.remember_from_chat(body);
+            if done {
+                self.conversations[self.active].draft.replace_text("");
+                self.mark_dirty();
+            }
+            return done;
+        }
         for (prefix, operation) in [
             ("/checklist ", crate::runs::Operation::DraftChecklist),
             ("/note ", crate::runs::Operation::DraftNote),
@@ -1572,7 +1620,10 @@ impl State {
             }
             Some(Ok(crate::runs::Execution::Reason { run, claim })) => {
                 let context = run.context.as_ref().expect("validated reasoning context");
-                let history = [Message::new(Role::User, &run.payload)];
+                let mut history = vec![Message::new(Role::User, &run.payload)];
+                if !context.memory_data.is_empty() {
+                    history.insert(0, Message::new(Role::User, &context.memory_data));
+                }
                 let completion =
                     context
                         .provider
@@ -1652,6 +1703,24 @@ impl State {
     }
 
     pub fn retry(&mut self) {
+        self.sync_bot_profile();
+        let needs_identity_save = self.store.as_ref().is_some_and(|store| {
+            let id = self.current().bot_id;
+            let saved = crate::intelligence::soul(store.connection(), id).ok();
+            self.bots.iter().find(|b| b.id == id).is_none_or(|b| {
+                saved.is_none_or(|s| s.name != b.profile.name || s.instructions != b.instructions)
+            })
+        });
+        if needs_identity_save {
+            self.checkpoint();
+            if self.dirty {
+                self.notice = Some((
+                    self.current().id,
+                    "Save pending or conflicted. Identity context dispatch paused.".into(),
+                ));
+                return;
+            }
+        }
         let conversation = self.current();
         if self.busy()
             || !conversation
@@ -1663,16 +1732,99 @@ impl State {
         }
         let id = conversation.id;
         self.notice = None;
-        let (history, instructions) = match self.provider_context() {
+        let (history, _) = match self.provider_context() {
             Ok(context) => context,
             Err(error) => {
                 self.notice = Some((id, error));
                 return;
             }
         };
+        let history = history
+            .iter()
+            .map(|m| {
+                let mut n = Message::new(
+                    if m.role == Role::User {
+                        Role::User
+                    } else {
+                        Role::Assistant
+                    },
+                    &m.body,
+                );
+                n.reply_to = m.reply_to;
+                n
+            })
+            .collect::<Vec<_>>();
+
+        let context = match self.assemble_intelligence(&history) {
+            Ok(c) => c,
+            Err(e) => {
+                self.notice = Some((id, e));
+                return;
+            }
+        };
+        if self.provider.live {
+            self.checkpoint();
+            if self.dirty {
+                self.notice = Some((
+                    id,
+                    "Save pending. Request context was not dispatched.".into(),
+                ));
+                return;
+            }
+            if let Some(store) = &mut self.store {
+                let bot = self.conversations[self.active].bot_id;
+                if store
+                    .intelligence_write(|tx| {
+                        crate::intelligence::record_preparation(
+                            tx,
+                            bot,
+                            id,
+                            history
+                                .iter()
+                                .rev()
+                                .find(|m| m.role == Role::User)
+                                .map(|m| m.body.as_str())
+                                .unwrap_or(""),
+                            &context,
+                        )
+                    })
+                    .is_err()
+                {
+                    self.notice = Some((
+                        id,
+                        "Context trace could not be recorded. Request was not dispatched.".into(),
+                    ));
+                    return;
+                }
+            }
+        }
+        let mut scoped_history = history;
+        if scoped_history.last().is_some_and(|m| m.body.len() > 16384) {
+            self.notice = Some((
+                id,
+                "Message exceeds the 16 KiB context limit. Shorten it before retrying.".into(),
+            ));
+            return;
+        }
+        while scoped_history.len() > 48
+            || scoped_history.iter().map(|m| m.body.len()).sum::<usize>() > 32768
+        {
+            scoped_history.remove(0);
+        }
+
+        if !context.data.is_empty() {
+            scoped_history.insert(0, Message::new(Role::User, &context.data));
+        }
+        self.intelligence.last_trace = format!(
+            "{}\n{}\n{}",
+            context.instructions,
+            context.data,
+            serde_json::to_string_pretty(&context.trace).unwrap_or_default()
+        );
+
         match self
             .provider
-            .start(history, instructions, self.wake.clone())
+            .start(&scoped_history, &context.instructions, self.wake.clone())
         {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);

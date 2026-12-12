@@ -128,6 +128,8 @@ impl Operation {
 pub struct ReasonContext {
     pub provider: ProviderConfig,
     pub instructions: String,
+    pub memory_data: String,
+    pub memory_trace: String,
 }
 impl ReasonContext {
     pub fn destination(&self) -> String {
@@ -143,7 +145,7 @@ impl ReasonContext {
         format!("{} · model {}", self.provider.base_url, self.provider.model)
     }
     fn encode(&self) -> String {
-        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions}).to_string()
+        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"memory_data":self.memory_data,"memory_trace":self.memory_trace}).to_string()
     }
     fn decode(value: &str) -> rusqlite::Result<Self> {
         let v: Value = serde_json::from_str(value).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -165,12 +167,17 @@ impl ReasonContext {
                 },
             },
             instructions: field("instructions")?,
+            memory_data: v["memory_data"].as_str().unwrap_or("").into(),
+            memory_trace: v["memory_trace"].as_str().unwrap_or("").into(),
         };
         context.validate()?;
         Ok(context)
     }
     fn validate(&self) -> rusqlite::Result<()> {
-        if self.instructions.len() > 64 * 1024 {
+        if self.instructions.len() > 64 * 1024
+            || self.memory_data.len() > 4096
+            || self.memory_trace.len() > 16384
+        {
             return Err(rusqlite::Error::InvalidQuery);
         }
         if self.provider.live {
@@ -190,7 +197,7 @@ impl ReasonContext {
         Ok(())
     }
 }
-fn reason_context(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<ReasonContext> {
+fn reason_context(tx: &Transaction<'_>, bot: i64, query: &str) -> rusqlite::Result<ReasonContext> {
     let provider = tx.query_row(
         "SELECT live,base_url,model,chatgpt_client FROM settings WHERE id=1",
         [],
@@ -203,12 +210,13 @@ fn reason_context(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<ReasonCont
             })
         },
     )?;
-    let instructions = tx.query_row("SELECT instructions FROM bots WHERE id=?", [bot], |r| {
-        r.get(0)
-    })?;
+    let assembled = crate::intelligence::assemble(tx, bot, query, 2048)?;
     let ctx = ReasonContext {
         provider,
-        instructions,
+        instructions: assembled.instructions,
+        memory_data: assembled.data,
+        memory_trace: serde_json::to_string(&assembled.trace)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
     };
     ctx.validate()?;
     Ok(ctx)
@@ -320,7 +328,7 @@ pub fn insert_proposal(
         return Err(rusqlite::Error::InvalidQuery);
     }
     let context = if operation == Operation::Reason {
-        Some(reason_context(tx, bot)?.encode())
+        Some(reason_context(tx, bot, payload)?.encode())
     } else {
         if operation.execute(payload).is_none() {
             return Err(rusqlite::Error::InvalidQuery);
@@ -408,7 +416,7 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
     } else if run.operation == Operation::Reason {
-        if run.context.as_ref() != reason_context(&tx, run.bot).ok().as_ref() {
+        if run.context.as_ref() != reason_context(&tx, run.bot, &run.payload).ok().as_ref() {
             tx.execute("UPDATE agent_runs SET status='cancelled',error='Provider or agent instructions changed; propose and review again.' WHERE id=?",[id])?;
             event(&tx, id, "cancelled")?;
         } else {
@@ -473,13 +481,14 @@ mod tests {
     use super::*;
     fn fixture(path: &std::path::Path) -> Connection {
         let mut c = Connection::open(path).unwrap();
-        c.execute_batch("CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
+        c.execute_batch("CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,name TEXT NOT NULL DEFAULT 'Fixture',instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
         if c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap()
             == 0
         {
             let t = c.transaction().unwrap();
             migrate(&t).unwrap();
+            crate::intelligence::migrate(&t).unwrap();
             t.commit().unwrap();
         }
         c
@@ -590,15 +599,24 @@ mod tests {
         let mut c = fixture(std::path::Path::new(":memory:"));
         let old = propose(&mut c, 0, 10, Operation::Reason, "Old context").unwrap();
         decide(&mut c, 0, &old, Decision::Approve).unwrap();
-        c.execute("UPDATE bots SET instructions='updated' WHERE id=0", [])
-            .unwrap();
+        let tx = c.transaction().unwrap();
+        let mut soul = crate::intelligence::soul(&tx, 0).unwrap();
+        soul.instructions = "updated".into();
+        crate::intelligence::save_soul(&tx, &soul).unwrap();
+        tx.commit().unwrap();
         assert!(matches!(
             execute_one(&mut c, 1000).unwrap(),
             Execution::Changed
         ));
         assert_eq!(list(&c).unwrap()[0].status, Status::Cancelled);
         let run = propose(&mut c, 0, 10, Operation::Reason, "New context").unwrap();
-        assert_eq!(run.context.as_ref().unwrap().instructions, "updated");
+        assert!(
+            run.context
+                .as_ref()
+                .unwrap()
+                .instructions
+                .contains("updated")
+        );
         decide(&mut c, 0, &run, Decision::Approve).unwrap();
         let Execution::Reason { claim, .. } = execute_one(&mut c, 1001).unwrap() else {
             panic!()
@@ -607,5 +625,55 @@ mod tests {
         assert!(finish_reason(&mut c, run.id, &claim, &Ok("complete".into()), 1002).unwrap());
         assert!(!finish_reason(&mut c, run.id, &claim, &Ok("duplicate".into()), 1003).unwrap());
         assert_eq!(list(&c).unwrap()[0].result.as_deref(), Some("complete"));
+    }
+}
+
+#[cfg(test)]
+mod intelligence_tests {
+    use super::*;
+    use crate::{app::State, context_access::Owner, intelligence, storage::Store};
+    #[test]
+    fn memory_edits_and_revoke_regrant_invalidate_exact_durable_context() {
+        let mut s = State::from_store(Store::memory().unwrap()).unwrap();
+        s.checkpoint();
+        let store = s.store.as_mut().unwrap();
+        let id = store
+            .intelligence_write(|tx| {
+                let id = intelligence::create(tx, Owner::User, "garden", "My garden basil", None)?;
+                intelligence::set_share(tx, id, 1, 0, true)?;
+                Ok(id)
+            })
+            .unwrap();
+        // Real store revision fencing is exercised by proposal submission; direct insert is scoped here.
+        let c = store.connection();
+        let tx = c.unchecked_transaction().unwrap();
+        let r = insert_proposal(&tx, 0, 1, Operation::Reason, "garden research", None).unwrap();
+        assert!(
+            r.context
+                .as_ref()
+                .unwrap()
+                .memory_data
+                .contains("My garden basil")
+        );
+        tx.commit().unwrap();
+        store.decide_run(0, &r, Decision::Approve).unwrap();
+        store
+            .intelligence_write(|tx| {
+                intelligence::set_share(tx, id, 1, 0, false)?;
+                intelligence::set_share(tx, id, 1, 0, true)
+            })
+            .unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        let c = store.connection();
+        let tx = c.unchecked_transaction().unwrap();
+        let r = insert_proposal(&tx, 0, 1, Operation::Reason, "garden research", None).unwrap();
+        tx.commit().unwrap();
+        store.decide_run(0, &r, Decision::Approve).unwrap();
+        store
+            .intelligence_write(|tx| intelligence::edit(tx, id, 1, "garden", "Now garden mint"))
+            .unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
     }
 }
