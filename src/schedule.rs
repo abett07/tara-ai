@@ -68,6 +68,33 @@ pub fn parse(raw: &str) -> rusqlite::Result<(u64, Operation, &str)> {
     }
     Ok((delay, op, payload))
 }
+/// An inert, owned proposal description; previewing never creates a run or approval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchedulePreview {
+    pub due: u64,
+    pub interval: Option<u64>,
+    pub operation: Operation,
+    pub payload: String,
+}
+
+/// Validate the existing seconds + operation grammar without storage or execution.
+pub fn preview(raw: &str, now: u64, recurring: bool) -> rusqlite::Result<SchedulePreview> {
+    let (delay, operation, payload) = parse(raw)?;
+    if recurring && delay < 60 {
+        return Err(invalid());
+    }
+    let due = now
+        .checked_add(delay)
+        .filter(|d| *d > now && *d <= MAX_TIMESTAMP)
+        .ok_or_else(invalid)?;
+    Ok(SchedulePreview {
+        due,
+        interval: recurring.then_some(delay),
+        operation,
+        payload: payload.to_owned(),
+    })
+}
+
 pub fn create(
     tx: &Transaction<'_>,
     bot: i64,
@@ -76,10 +103,7 @@ pub fn create(
     now: u64,
     recurring: bool,
 ) -> rusqlite::Result<()> {
-    let (delay, op, payload) = parse(raw)?;
-    if recurring && delay < 60 {
-        return Err(invalid());
-    }
+    let proposed = preview(raw, now, recurring)?;
     if !runs::owner_exists(tx, bot, chat)? {
         return Err(invalid());
     }
@@ -95,11 +119,7 @@ pub fn create(
             }
         }
     }
-    let due = now
-        .checked_add(delay)
-        .filter(|d| *d > 0 && *d <= MAX_TIMESTAMP)
-        .ok_or_else(invalid)?;
-    tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,?,?,?,'pending')",params![bot,chat,due,recurring.then_some(delay),op.key(),payload])?;
+    tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,?,?,?,'pending')",params![bot,chat,proposed.due,proposed.interval,proposed.operation.key(),proposed.payload])?;
     Ok(())
 }
 const MAX_TIMESTAMP: u64 = 253_402_300_799;
@@ -176,6 +196,50 @@ fn scan(c: &Connection, active_only: bool) -> rusqlite::Result<ScheduleList> {
 }
 pub fn list(c: &Connection) -> rusqlite::Result<ScheduleList> {
     scan(c, false)
+}
+/// Replace only future proposal fields using the complete reviewed snapshot.
+/// Existing runs, approvals and occurrence history are never rewritten.
+pub fn edit(
+    tx: &Transaction<'_>,
+    bot: i64,
+    expected: &Schedule,
+    raw: &str,
+    now: u64,
+    recurring: bool,
+) -> rusqlite::Result<()> {
+    let proposed = preview(raw, now, recurring)?;
+    let current = tx.query_row(
+        "SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=?)",
+        params![expected.id, bot, expected.id],
+        row,
+    )?;
+    if current != *expected
+        || !matches!(current.status.as_str(), "pending" | "paused")
+        || current.due <= now
+        || !runs::owner_exists(tx, bot, current.chat)?
+    {
+        return Err(invalid());
+    }
+    let used: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scheduled_occurrences WHERE schedule_id=? AND due IN (?,?))",
+        params![current.id, current.due, proposed.due],
+        |r| r.get(0),
+    )?;
+    if used {
+        return Err(invalid());
+    }
+    // SQLite serializes writers within this transaction; the full compare-and-set
+    // also binds the write to every persisted field in the caller's snapshot.
+    let changed = tx.execute(
+        "UPDATE scheduled_proposals SET due=?,interval_secs=?,operation=?,payload=? WHERE id=? AND bot_id=? AND chat_id=? AND due=? AND interval_secs IS ? AND operation=? AND payload=? AND status=? AND run_id IS ?",
+        params![proposed.due, proposed.interval, proposed.operation.key(), proposed.payload,
+            expected.id, expected.bot, expected.chat, expected.due, expected.interval,
+            expected.operation.key(), expected.payload, expected.status, expected.run],
+    )?;
+    if changed != 1 {
+        return Err(invalid());
+    }
+    Ok(())
 }
 fn validate_mutation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
     let s=tx.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=?)",params![id,bot,id],row)?;
@@ -301,6 +365,187 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
 mod tests {
     use super::*;
     use crate::{app::State, storage::Store};
+
+    fn edit_fixture() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO chats VALUES(10,0),(11,1); CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,status TEXT,payload TEXT);").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        create(&tx, 0, 10, "60 note: original", 100, true).unwrap();
+        tx.commit().unwrap();
+        c
+    }
+
+    #[test]
+    fn preview_is_owned_bounded_and_shared_with_create() {
+        let raw = String::from("60 checklist: one; two");
+        let proposed = preview(&raw, 100, true).unwrap();
+        drop(raw);
+        assert_eq!(proposed.due, 160);
+        assert_eq!(proposed.interval, Some(60));
+        assert_eq!(proposed.operation, Operation::DraftChecklist);
+        assert_eq!(proposed.payload, "one; two");
+        assert_eq!(preview("1 note: a", 0, false).unwrap().due, 1);
+        assert_eq!(
+            preview("1 note: a", MAX_TIMESTAMP - 1, false).unwrap().due,
+            MAX_TIMESTAMP
+        );
+        let mut c = edit_fixture();
+        let tx = c.transaction().unwrap();
+        for (raw, now, recurring) in [
+            ("0 note: a", 100, false),
+            ("31536001 note: a", 100, false),
+            ("59 note: a", 100, true),
+            ("1 unknown: a", 100, false),
+            ("1 note: ", 100, false),
+            ("not a schedule", 100, false),
+            ("1 note: a", MAX_TIMESTAMP, false),
+            ("1 note: a", u64::MAX, false),
+        ] {
+            assert!(preview(raw, now, recurring).is_err());
+            assert!(create(&tx, 0, 10, raw, now, recurring).is_err());
+            let expected = list(&tx).unwrap().valid.remove(0);
+            assert!(edit(&tx, 0, &expected, raw, now, recurring).is_err());
+            assert_eq!(list(&tx).unwrap().valid, vec![expected]);
+        }
+    }
+
+    #[test]
+    fn edit_requires_every_snapshot_field_and_owning_agent() {
+        let mut c = edit_fixture();
+        let expected = list(&c).unwrap().valid.remove(0);
+        let tx = c.transaction().unwrap();
+        let mut snapshots = Vec::new();
+        for field in 0..10 {
+            let mut stale = expected.clone();
+            match field {
+                0 => stale.id += 1,
+                1 => stale.bot = 1,
+                2 => stale.chat = 11,
+                3 => stale.due += 1,
+                4 => stale.interval = None,
+                5 => stale.operation = Operation::Reason,
+                6 => stale.payload = "changed".into(),
+                7 => stale.status = "paused".into(),
+                8 => stale.run = Some(1),
+                _ => stale.interval = Some(120),
+            }
+            snapshots.push(stale);
+        }
+        for stale in snapshots {
+            assert!(edit(&tx, 0, &stale, "120 reason: revised", 101, true).is_err());
+        }
+        assert!(edit(&tx, 1, &expected, "120 reason: revised", 101, true).is_err());
+        assert_eq!(list(&tx).unwrap().valid, vec![expected.clone()]);
+        edit(&tx, 0, &expected, "120 reason: revised", 101, true).unwrap();
+        assert!(edit(&tx, 0, &expected, "180 note: stale", 101, true).is_err());
+        let actual = list(&tx).unwrap().valid.remove(0);
+        assert_eq!(actual.due, 221);
+        assert_eq!(actual.payload, "revised");
+    }
+
+    #[test]
+    fn edit_rejects_due_terminal_quarantined_and_orphaned_schedules() {
+        let mut c = edit_fixture();
+        let tx = c.transaction().unwrap();
+        let expected = list(&tx).unwrap().valid.remove(0);
+        for now in [160, 161] {
+            assert!(edit(&tx, 0, &expected, "120 note: late", now, false).is_err());
+        }
+        tx.execute("INSERT INTO agent_runs VALUES(1,'awaiting','original')", [])
+            .unwrap();
+        for status in ["cancelled", "failed", "proposed"] {
+            tx.execute("UPDATE scheduled_proposals SET status=?,run_id=1", [status])
+                .unwrap();
+            let expected = list(&tx).unwrap().valid.remove(0);
+            assert!(edit(&tx, 0, &expected, "120 note: terminal", 101, false).is_err());
+        }
+        tx.execute("UPDATE scheduled_proposals SET status='pending'", [])
+            .unwrap();
+        let expected = list(&tx).unwrap().valid.remove(0);
+        tx.execute(
+            "INSERT INTO schedule_quarantine(schedule_id,reason) VALUES(1,'fixture')",
+            [],
+        )
+        .unwrap();
+        assert!(edit(&tx, 0, &expected, "120 note: quarantined", 101, false).is_err());
+        tx.execute("DELETE FROM schedule_quarantine", []).unwrap();
+        tx.execute("DELETE FROM chats WHERE id=10", []).unwrap();
+        assert!(edit(&tx, 0, &expected, "120 note: orphan", 101, false).is_err());
+        assert_eq!(list(&tx).unwrap().valid, vec![expected]);
+    }
+
+    #[test]
+    fn paused_edits_preserve_run_and_history_and_reject_used_due() {
+        let mut c = edit_fixture();
+        let tx = c.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO agent_runs VALUES(1,'awaiting','original review')",
+            [],
+        )
+        .unwrap();
+        tx.execute("INSERT INTO scheduled_occurrences VALUES(1,90,1)", [])
+            .unwrap();
+        tx.execute(
+            "UPDATE scheduled_proposals SET status='paused',run_id=1",
+            [],
+        )
+        .unwrap();
+        let expected = list(&tx).unwrap().valid.remove(0);
+        // A used due is rejected even when the caller's clock precedes it.
+        assert!(edit(&tx, 0, &expected, "10 note: collision", 80, false).is_err());
+        // A schedule whose current due was already recorded cannot be rewritten.
+        tx.execute("UPDATE scheduled_proposals SET due=90", [])
+            .unwrap();
+        let used = list(&tx).unwrap().valid.remove(0);
+        assert!(edit(&tx, 0, &used, "120 note: collision", 80, false).is_err());
+        tx.execute("UPDATE scheduled_proposals SET due=160", [])
+            .unwrap();
+        edit(&tx, 0, &expected, "120 reason: future only", 101, false).unwrap();
+        let actual = list(&tx).unwrap().valid.remove(0);
+        assert_eq!(
+            actual,
+            Schedule {
+                due: 221,
+                interval: None,
+                operation: Operation::Reason,
+                payload: "future only".into(),
+                ..expected
+            }
+        );
+        assert_eq!(
+            tx.query_row(
+                "SELECT schedule_id,due,run_id FROM scheduled_occurrences",
+                [],
+                |r| Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, i64>(2)?
+                ))
+            )
+            .unwrap(),
+            (1, 90, 1)
+        );
+        assert_eq!(
+            tx.query_row(
+                "SELECT status,payload FROM agent_runs WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            )
+            .unwrap(),
+            ("awaiting".into(), "original review".into())
+        );
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM agent_runs", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        tx.commit().unwrap();
+        assert!(!tick(&mut c, 1000).unwrap());
+    }
+
     #[test]
     fn recurring_pause_resume_coalescing_and_one_shot_are_durable() {
         let path =
