@@ -42,3 +42,8 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 2. **[2026-12-11] A changed transcript hash is not a forget barrier.** Track source aliases and suppress them transactionally, including in-flight extraction; pending suggestions never auto-promote.
 3. **[2026-12-11] Raw text size differs from serialized context size.** Measure JSON/POLICY output and apply the same limits in persistent and temporary sessions.
 4. **[2026-12-11] Background results must preserve unrelated drafts.** Refresh suggestion records without resetting a user's current edit.
+
+## Independent review lessons
+
+- Required archive entries are not validated just because they exist: verify bounded package metadata and relationships before accepting import.
+- Accessibility tree text is not proof of a visually reviewable approval. Use character wrap for exact data and inspect settled desktop/mobile screenshots, including the terminal character.

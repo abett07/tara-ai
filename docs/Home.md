@@ -62,3 +62,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Dot Shared Tools Handoff]] — exact-commit independent acceptance assignment; awaiting Dot
 
 - [[Intelligent Resume]] — original resume retention, approved ChatGPT extraction and profile review
+
+- [[Shared Tools Acceptance Repairs]] — Dot ST-01/ST-02 and developer repair evidence

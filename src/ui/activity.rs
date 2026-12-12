@@ -142,14 +142,14 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .font(TextStyle::new(14.0, 500.0).lh(20.0))
                                     .color(kit.c.text_base)
                                     .w_full()
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             )
                             .child(
                                 text(detail)
                                     .font(TextStyle::new(13.0, 400.0).lh(18.0))
                                     .color(kit.c.text_muted)
                                     .w_full()
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             )
                             .child(
                                 text(time)
@@ -166,13 +166,18 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .color(kit.c.text_base),
         );
         if let Some(error) = &state.run_error {
-            entries = entries.child(text(error).role("alert").color(kit.c.danger.fg).wrap());
+            entries = entries.child(
+                text(error)
+                    .role("alert")
+                    .color(kit.c.danger.fg)
+                    .wrap_anywhere(),
+            );
         }
         if state.unreadable_runs > 0 {
-            entries=entries.child(text(format!("{} unreadable run record(s) isolated. Existing chats remain available; records retained for repair.",state.unreadable_runs)).role("alert").color(kit.c.danger.fg).wrap());
+            entries=entries.child(text(format!("{} unreadable run record(s) isolated. Existing chats remain available; records retained for repair.",state.unreadable_runs)).role("alert").color(kit.c.danger.fg).wrap_anywhere());
         }
         if !state.unreadable_schedules.is_empty() {
-            entries=entries.child(text(format!("{} unreadable schedule record(s) isolated. Existing chats and healthy schedules remain available; records retained for inspection.",state.unreadable_schedules.len())).role("alert").color(kit.c.danger.fg).wrap());
+            entries=entries.child(text(format!("{} unreadable schedule record(s) isolated. Existing chats and healthy schedules remain available; records retained for inspection.",state.unreadable_schedules.len())).role("alert").color(kit.c.danger.fg).wrap_anywhere());
         }
         for schedule in state
             .schedules
@@ -190,21 +195,21 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     text(format!("Scheduled proposal #{id} · {}", schedule.status))
                         .font(kit.ty.ui_medium)
                         .color(kit.c.text_base)
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
                 .child(
                     text(schedule.timing_label(crate::runs::unix_now()))
                         .font(kit.ty.small)
                         .color(kit.c.text_base)
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
-                .child(text(&schedule.payload).font(kit.ty.ui).wrap());
+                .child(text(&schedule.payload).font(kit.ty.ui).wrap_anywhere());
             if let Some(run) = schedule.run {
                 card = card.child(
                     text(format!("Latest review: #{run} · retained in Activity"))
                         .font(kit.ty.small)
                         .color(kit.c.text_base)
-                        .wrap(),
+                        .wrap_anywhere(),
                 );
             }
             if let Some(interval) = schedule.interval
@@ -216,7 +221,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ))
                     .font(kit.ty.small)
                     .color(kit.c.text_base)
-                    .wrap(),
+                    .wrap_anywhere(),
                 );
             }
             if matches!(schedule.status.as_str(), "pending" | "paused") {
@@ -274,7 +279,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ))
                     .font(kit.ty.small)
                     .color(kit.c.text_muted)
-                    .wrap(),
+                    .wrap_anywhere(),
                 )
                 .child(
                     text(run.operation.target())
@@ -282,24 +287,50 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .color(kit.c.text_muted),
                 )
                 .child(
-                    text(&run.payload)
-                        .font(kit.ty.ui)
-                        .color(kit.c.text_base)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(
                     text(run.status.label())
                         .font(kit.ty.small)
                         .color(kit.c.text_muted),
                 );
+            if let Some((mode, query)) = crate::search::approved_query(run) {
+                card=card.child(text("Public search · search_public").font(kit.ty.ui_medium).color(kit.c.text_base).wrap_anywhere())
+                    .child(text(format!("Local MCP transport: {}",crate::search::ENDPOINT)).font(kit.ty.small).color(kit.c.text_base).w_full().wrap_anywhere())
+                    .child(text(format!("Mode: {mode} · exact query ({} bytes)",query.len())).font(kit.ty.small).color(kit.c.text_muted).wrap_anywhere())
+                    .child(text(&query).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap_anywhere())
+                    .child(text("Search engines may receive this query after approval. No private profile or memory is attached.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
+            }
+            if crate::search::approved_query(run).is_some() {
+                let exact = run.payload.clone();
+                card = card
+                    .child(
+                        Button::new("Copy exact search approval payload")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                tx.copy(exact.clone())
+                            })
+                            .build(kit)
+                            .key(format!("run-{}-copy-payload", run.id)),
+                    )
+                    .child(
+                        text("Exact serialized payload and pinned tool definition:")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap_anywhere(),
+                    );
+            }
+            card = card.child(
+                text(&run.payload)
+                    .font(kit.ty.ui)
+                    .color(kit.c.text_base)
+                    .w_full()
+                    .wrap_anywhere(),
+            );
             if run.operation.external() {
-                card=card.child(text("This action may interact with an external application or local MCP server. Approve only a trusted destination and the exact arguments above. A launcher receipt does not prove a website or app outcome.").font(kit.ty.small).color(kit.c.text_base).wrap());
+                card=card.child(text("This action may interact with an external application or local MCP server. Approve only a trusted destination and the exact arguments above. A launcher receipt does not prove a website or app outcome.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
             if let Some(context) = &run.context {
                 if let Some(source) = &context.resume_data {
-                    card=card.child(text("Resume extraction · approving sends the exact extracted text below to your selected ChatGPT plan. No original binary, chat history, memory or candidate profile is sent. The exact text snapshot is retained in local Activity even if denied; a completed result is retained too. Removing the Library original does not erase this history.").font(kit.ty.small).color(kit.c.text_base).wrap())
-                        .child(text(crate::resume_review::user_prompt(source)).font(kit.ty.ui).w_full().wrap());
+                    card=card.child(text("Resume extraction · approving sends the exact extracted text below to your selected ChatGPT plan. No original binary, chat history, memory or candidate profile is sent. The exact text snapshot is retained in local Activity even if denied; a completed result is retained too. Removing the Library original does not erase this history.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
+                        .child(text(crate::resume_review::user_prompt(source)).font(kit.ty.ui).w_full().wrap_anywhere());
                     if run.status == crate::runs::Status::Completed {
                         let snapshot = run.clone();
                         card = card.child(
@@ -322,7 +353,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         ))
                         .font(kit.ty.ui)
                         .w_full()
-                        .wrap(),
+                        .wrap_anywhere(),
                     );
                 }
                 if !context.personal_data.is_empty() {
@@ -331,9 +362,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             text("Exact approved personal context:")
                                 .font(kit.ty.small)
                                 .color(kit.c.text_muted)
-                                .wrap(),
+                                .wrap_anywhere(),
                         )
-                        .child(text(&context.personal_data).font(kit.ty.ui).wrap());
+                        .child(text(&context.personal_data).font(kit.ty.ui).wrap_anywhere());
                 }
                 card = card
                     .child(
@@ -341,13 +372,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .font(kit.ty.small)
                             .color(kit.c.text_muted)
                             .w_full()
-                            .wrap(),
+                            .wrap_anywhere(),
                     )
                     .child(
                         text("Exact bot instructions sent with this prompt:")
                             .font(kit.ty.small)
                             .color(kit.c.text_muted)
-                            .wrap(),
+                            .wrap_anywhere(),
                     )
                     .child(
                         text(if context.instructions.is_empty() {
@@ -358,11 +389,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .font(kit.ty.ui)
                         .color(kit.c.text_base)
                         .w_full()
-                        .wrap(),
+                        .wrap_anywhere(),
                     );
             }
             if let Some(error) = &run.error {
-                card = card.child(text(error).font(kit.ty.small).color(kit.c.danger.fg).wrap());
+                card = card.child(
+                    text(error)
+                        .font(kit.ty.small)
+                        .color(kit.c.danger.fg)
+                        .wrap_anywhere(),
+                );
             }
             if state.can_stop_run(run.id) {
                 let id = run.id;
@@ -381,13 +417,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 let command = format!("/suggest-mcp {} * ", run.id);
                 card=card.child(Button::new("Suggest MCP actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
                     .on_press(move|s:&mut State|s.prepare_tool(&command)).build(kit).key(format!("run-{}-suggest-mcp",run.id)))
-                    .child(text("Append a task, or replace * with comma-separated tool names for a smaller catalog. Sending prepares a reasoning review, not a tool call.").font(kit.ty.small).color(kit.c.text_base).wrap());
+                    .child(text("Append a task, or replace * with comma-separated tool names for a smaller catalog. Sending prepares a reasoning review, not a tool call.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
             if run.status == crate::runs::Status::Completed
                 && state.pending_suggestions.contains(&run.id)
             {
                 let snapshot = run.clone();
-                card=card.child(text("Model-suggested actions are untrusted. Create separate review proposals only; each requires your approval.").font(kit.ty.small).color(kit.c.text_base).wrap())
+                card=card.child(text("Model-suggested actions are untrusted. Create separate review proposals only; each requires your approval.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                     .child(Button::new("Review suggested actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
                         .on_press(move|s:&mut State|s.review_suggestions(&snapshot)).build(kit).key(format!("run-{}-review-suggestions",run.id)));
             }
@@ -400,11 +436,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         text("Saved source observations · Library")
                             .font(kit.ty.small)
                             .color(kit.c.text_base)
-                            .wrap(),
+                            .wrap_anywhere(),
                     );
                 } else {
                     let snapshot = run.clone();
-                    card=card.child(text("Save the returned public job listings as local agent-owned records. No submission or account action.").font(kit.ty.small).color(kit.c.text_base).wrap())
+                    card=card.child(text("Save the returned public job listings as local agent-owned records. No submission or account action.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                         .child(Button::new("Save job records").disabled(!state.live_allowed()).variant(ButtonVariant::Outline).press_on_return(true)
                             .on_press(move|s:&mut State|s.save_source_records(&snapshot)).build(kit).key(format!("run-{}-save-records",run.id)).h(44.));
                 }
@@ -447,7 +483,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ))
                     .font(kit.ty.small)
                     .color(kit.c.text_muted)
-                    .wrap(),
+                    .wrap_anywhere(),
                 );
                 for (i, hit) in hits.into_iter().enumerate() {
                     let mut item = col()
@@ -459,19 +495,19 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             text(&hit.title)
                                 .font(kit.ty.ui_medium)
                                 .color(kit.c.text_base)
-                                .wrap(),
+                                .wrap_anywhere(),
                         )
                         .child(
                             text(&hit.url)
                                 .font(kit.ty.small)
                                 .color(kit.c.text_muted)
-                                .wrap(),
+                                .wrap_anywhere(),
                         )
                         .child(
                             text(&hit.snippet)
                                 .font(kit.ty.small)
                                 .color(kit.c.text_base)
-                                .wrap(),
+                                .wrap_anywhere(),
                         );
                     if let Some(command) = hit.board {
                         item = item.child(
@@ -491,7 +527,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .font(kit.ty.ui)
                         .color(kit.c.text_base)
                         .w_full()
-                        .wrap(),
+                        .wrap_anywhere(),
                 );
             }
             let actions = match run.status {
@@ -515,7 +551,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(card);
         }
         if count == 0 && !state.is_demo() {
-            entries=entries.child(text("No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.").font(kit.ty.ui).color(kit.c.text_muted).wrap());
+            entries=entries.child(text("No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.").font(kit.ty.ui).color(kit.c.text_muted).wrap_anywhere());
         }
         for (title, detail) in [
             (
@@ -554,14 +590,19 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 text(title)
                                     .font(kit.ty.ui_medium)
                                     .color(kit.c.text_base)
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             )
-                            .child(text(detail).font(kit.ty.ui).color(kit.c.text_muted).wrap())
+                            .child(
+                                text(detail)
+                                    .font(kit.ty.ui)
+                                    .color(kit.c.text_muted)
+                                    .wrap_anywhere(),
+                            )
                             .child(
                                 text("Local preview · no external approval recorded")
                                     .font(kit.ty.small)
                                     .color(kit.c.text_muted)
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             ),
                     ),
             );
@@ -616,7 +657,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         text("Give your companion an email address")
                             .font(kit.ty.ui_medium)
                             .color(kit.c.text_base)
-                            .wrap(),
+                            .wrap_anywhere(),
                     )
                     .child(
                         text(format!(
@@ -625,7 +666,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         ))
                         .font(kit.ty.ui)
                         .color(kit.c.text_muted)
-                        .wrap(),
+                        .wrap_anywhere(),
                     )
                     .child(
                         Button::new("Create an email")

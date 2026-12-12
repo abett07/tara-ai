@@ -58,3 +58,7 @@ Review feat/shared-search-desktop exact committed tip. Check approval/definition
 ## Intelligent resume processing
 
 Independently test feat/intelligent-resume on its committed tip using disposable data, the new native QA script and [[Intelligent Resume]]. Exercise old schema/profile compatibility, original bytes/hash/ownership/export/removal, quota, denial and stale inputs, exact outgoing resume-only context, invalid output, explicit profile save/provenance, restart and UI accessibility. No owner vault, real resume, provider call or ATS action without explicit authorization. Preserve HOLD.
+
+## ST-01/ST-02 repair retest
+
+Dot report fc09129 confirms two product gates failed on af29ce4. Independently rerun original native harnesses on the repaired commit plus malformed/mismatched metadata variants, 512-byte Unicode and long URLs, keyboard copy/review, and resume extraction preview. Lead-engineer retest is not independent closure. See [[Shared Tools Acceptance Repairs]].

@@ -183,3 +183,7 @@ authorization in this collaboration checkpoint.
 ## Intelligent resume processing — 2026-12-12
 
 New feat/intelligent-resume branch from 47ef037 retains original PDF/DOCX and extracted text, validates combined version integrity, permits byte-exact original export, and adds explicit ChatGPT-plan resume extraction, source-excerpt validation, editable Summary and profile completeness. Approved completion is inert until a revalidated user save; provenance links run and resume revision. 155/155 offline tests, two live skipped, strict Clippy/fmt passed. Codex advisory found no actionable issues on the pre-polish implementation. No actual live extraction, original ATS upload, encrypted storage or independent acceptance. See [[Intelligent Resume]].
+
+## Dot independent acceptance and repairs
+
+Dot HOLD af29ce4: ST-01 malformed DOCX package accepted, ST-02 clipped visual exact query despite intact backend binding. Repairs on top of 3775b1a: bounded manifest/root relationships validation and separate character-wrapped search approval fields with copy action. Original native reproductions and 156 Rust tests passed in developer retest. Muse review requested for 3775b1a; independent repaired-build acceptance still HOLD. See [[Shared Tools Acceptance Repairs]].

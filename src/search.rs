@@ -15,6 +15,19 @@ pub fn proposal(mode: &str, query: &str) -> Option<String> {
         serde_json::from_str(include_str!("../assets/tools/search-definition.json")).ok()?;
     Some(json!({"endpoint":ENDPOINT,"name":"search_public","arguments":{"mode":mode,"query":query},"definition":definition}).to_string())
 }
+/// Exact immutable public-search preview, never interpret an unrelated MCP call.
+pub fn approved_query(run: &crate::runs::Run) -> Option<(String, String)> {
+    if run.operation != crate::runs::Operation::McpCall {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&run.payload).ok()?;
+    let mode = v["arguments"]["mode"].as_str()?;
+    let query = v["arguments"]["query"].as_str()?;
+    if serde_json::from_str::<Value>(&proposal(mode, query)?).ok()? != v {
+        return None;
+    }
+    Some((mode.into(), query.into()))
+}
 /// Recognize only this pinned search tool and its typed completed result.
 pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
     use crate::runs::{Operation, Status};
