@@ -649,6 +649,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
         body=body.child(Button::new("Request AI specialist recommendation").variant(ButtonVariant::Outline).disabled(state.specialist_task.text.trim().is_empty()||!state.live_allowed()).on_press(State::request_specialist_ai).build(k).key("specialist-ai"))
             .child(p("AI recommendation sends the explicit task and up to 20 existing conversation IDs and agent display names after approval. No other agents' private instructions are included.",k));
+        body=body.child(Button::new("Suggest a team dependency plan").variant(ButtonVariant::Outline).disabled(state.specialist_task.text.trim().is_empty()||!state.live_allowed()).on_press(State::request_team_plan).build(k).key("team-ai-plan"))
+            .child(p("Review the proposed assignments and dependencies before saving. Saving creates no approvals or executions.",k));
         let mut choices = state
             .conversations
             .iter()

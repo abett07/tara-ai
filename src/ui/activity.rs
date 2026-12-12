@@ -590,6 +590,55 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .key(format!("assist-skill-{}", run.id)),
                             );
                         }
+                        crate::team_ai::Input::Plan { .. } => {
+                            card = card.child(
+                                Button::new("Review proposed team plan")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| s.review_team_plan(&snapshot))
+                                    .build(kit)
+                                    .key(format!("assist-team-plan-{}", run.id)),
+                            );
+                            if state.team_plan_edit.as_ref() == Some(run) {
+                                card = card.child(
+                                    TextInput::new(&state.team_plan_text)
+                                        .label("Editable team tasks (JSON)")
+                                        .width(None)
+                                        .height(160.)
+                                        .on_edit(|s: &mut State| &mut s.team_plan_text)
+                                        .build(kit)
+                                        .key("team-plan-review-text"),
+                                );
+                                if let Ok(tasks) =
+                                    crate::team_batches::parse(&state.team_plan_text.text)
+                                {
+                                    for t in tasks {
+                                        card=card.child(text(format!("Task {} · agent #{}/chat #{} · depends on {:?} · {}",t.id,t.bot,t.chat,t.dependencies,t.task)).font(kit.ty.small).wrap_anywhere());
+                                    }
+                                }
+                                card = card
+                                    .child(
+                                        Button::new("Save reviewed team plan")
+                                            .variant(ButtonVariant::Submit)
+                                            .disabled(
+                                                crate::team_batches::parse(
+                                                    &state.team_plan_text.text,
+                                                )
+                                                .is_err()
+                                                    || !state.live_allowed(),
+                                            )
+                                            .on_press(State::save_team_plan)
+                                            .build(kit)
+                                            .key("team-plan-review-save"),
+                                    )
+                                    .child(
+                                        Button::new("Discard team draft")
+                                            .variant(ButtonVariant::Outline)
+                                            .on_press(State::discard_team_plan)
+                                            .build(kit)
+                                            .key("team-plan-review-discard"),
+                                    );
+                            }
+                        }
                         crate::team_ai::Input::Synthesize => {}
                     }
                 }

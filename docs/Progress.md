@@ -236,3 +236,7 @@ summary/operations, widget metadata/layout/refresh, tracker and budget
 variance. Lead/Codex split in [[assignments/Lead-and-Codex-Next]].
 Assignments prepared, not dispatched; no implementation or acceptance
 claimed. Root disk remains constrained; use secondary-drive evidence.
+
+## Reviewed team planning
+
+Implemented editable AI-generated team dependency plans with candidate/graph validation, exact completed-run review, one-use source lineage and manual-mode batch creation. All-target offline check and 5 focused tests passed; 238 not selected. Codex browser auth draft produced in isolated worktree before timeout; syntax passes, tests not created. Lead integration command blocked by tool safety checks, no bypass or integration. Existing browser transport unchanged. See [[Reviewed Team Plans]].

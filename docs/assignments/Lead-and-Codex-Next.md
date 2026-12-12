@@ -47,3 +47,7 @@ assigned backend files. No new Codex process launched in this assignment
 preparation turn. Owner previously requested to preserve official ChatGPT
 authorization, no Ollama, no push/merge, one native Rust/Rune application.
 Full regression and independent release review remain deferred.
+
+## First implementation checkpoint
+
+Lead team dependency plan slice implemented and tested. Codex browser auth draft exists in isolated feat/browser-local-auth; bounded session timed out before tests. Syntax check passed. Lead integration command blocked, no bypass; authentication behavior/integration and subsequent workstreams remain pending. See [[Reviewed Team Plans]].

@@ -87,3 +87,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[assignments/Dot-Batch-04]] and [[assignments/Muse-Batch-04]] — twenty small browser, coordinator, grid and dashboard helpers
 - [[assignments/Lead-and-Codex-Next]] — next native and backend implementation split
+
+- [[Reviewed Team Plans]] — reviewed AI dependency plan proposals and one-use acceptance

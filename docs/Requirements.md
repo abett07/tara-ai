@@ -337,3 +337,5 @@ SR-002, SR-017, SR-018, SR-019, SR-022, SR-027, SR-143 and SR-206 gain partial i
 SR-002, SR-007, SR-017, SR-019, SR-022, SR-027, SR-044, SR-070, SR-071, SR-143 and SR-206 gain partial implementation evidence; no full closure. See [[Team Coordination]].
 
 SR-002, 007, 017, 019, 022, 027, 044, 047, 052, 060, 069–071, 091, 136, 139, 140, 143, 181 and 206 gain partial implementation evidence for automatic reviewed dependency progression, AI-assisted coordination, isolated synthetic live viewer, skill evaluation and native tables. Full closure remains open; see [[Reviewed Team Assistance]] and [[Live Fixture Viewer and Native Tables]].
+
+SR-018, SR-022, SR-027, SR-028, SR-029 and SR-206 gain partial evidence for reviewed AI team dependency plans and one-use acceptance. No full closure claim. See [[Reviewed Team Plans]].

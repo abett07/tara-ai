@@ -13,6 +13,7 @@ fn invalid() -> rusqlite::Error {
 #[serde(deny_unknown_fields)]
 pub enum Input {
     Select { task: String },
+    Plan { task: String },
     Synthesize,
     ExtractSkill { source: i64 },
 }
@@ -22,7 +23,7 @@ pub struct Request {
     pub input: Input,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS team_assist_requests(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),input TEXT NOT NULL);")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS team_assist_requests(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),input TEXT NOT NULL); CREATE TABLE IF NOT EXISTS team_assist_accepted(run_id INTEGER PRIMARY KEY REFERENCES team_assist_requests(run_id),batch_id INTEGER NOT NULL UNIQUE REFERENCES coordinator_batches(id));")
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Request>> {
     let mut q=c.prepare("SELECT q.run_id,q.input FROM team_assist_requests q JOIN agent_runs r ON r.id=q.run_id WHERE r.bot_id=? ORDER BY q.run_id DESC LIMIT 100")?;
@@ -73,6 +74,19 @@ fn prompt(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusqlite:
             }
             (
                 "Recommend one listed specialist based on task and display name alone, or no match. Do not infer credentials, permissions or capability beyond the supplied names. Return exactly JSON with bot (integer or null), chat (integer or null), and reason (string <=400 bytes). Both IDs must be null or an exact listed pair. No execution.",
+                serde_json::json!({"task":task,"candidates":candidates(tx,bot)?}),
+            )
+        }
+        Input::Plan { task } => {
+            if task.is_empty()
+                || task.trim() != task
+                || task.len() > 1000
+                || task.chars().any(char::is_control)
+            {
+                return Err(invalid());
+            }
+            (
+                "Propose a dependency plan of 1 to 12 tasks using only the supplied candidate pairs. Return exactly a JSON array of objects with id (positive integer), bot, chat, dependencies (array of existing task IDs), and task (nonempty single-line text <=1000 bytes). No cycles, duplicate IDs, missing dependencies, credentials, tools, or execution authority. Prefer independent steps where useful. Do not infer capabilities beyond display names. The owner may edit the plan before saving; each handoff and recipient requires separate approval.",
                 serde_json::json!({"task":task,"candidates":candidates(tx,bot)?}),
             )
         }
@@ -217,6 +231,48 @@ pub fn selection(
         _ => Err(invalid()),
     }
 }
+fn checked_plan(
+    tx: &Transaction<'_>,
+    bot: i64,
+    raw: &str,
+) -> rusqlite::Result<Vec<crate::team_batches::Task>> {
+    let tasks = crate::team_batches::parse(raw)?;
+    let eligible = candidates(tx, bot)?;
+    if tasks
+        .iter()
+        .any(|t| !eligible.iter().any(|c| c.bot == t.bot && c.chat == t.chat))
+    {
+        return Err(invalid());
+    }
+    Ok(tasks)
+}
+pub fn plan_draft(tx: &Transaction<'_>, bot: i64, r: &Run) -> rusqlite::Result<String> {
+    let Input::Plan { .. } = reviewed(tx, bot, r)? else {
+        return Err(invalid());
+    };
+    let used: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM team_assist_accepted WHERE run_id=?)",
+        [r.id],
+        |row| row.get(0),
+    )?;
+    if used {
+        return Err(invalid());
+    }
+    let tasks = checked_plan(tx, bot, r.result.as_deref().ok_or_else(invalid)?)?;
+    serde_json::to_string_pretty(&tasks).map_err(|_| invalid())
+}
+pub fn accept_plan(tx: &Transaction<'_>, bot: i64, r: &Run, edited: &str) -> rusqlite::Result<i64> {
+    plan_draft(tx, bot, r)?;
+    checked_plan(tx, bot, edited)?;
+    // Existing batch creation performs the second owner/graph check. It creates no runs.
+    crate::team_batches::create(tx, bot, r.chat, edited)?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO team_assist_accepted VALUES(?,?)",
+        params![r.id, id],
+    )?;
+    Ok(id)
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Skill {
@@ -330,6 +386,109 @@ mod tests {
         );
         assert!(store.skill_evaluations(1).unwrap().is_empty());
 
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reviewed_team_plan_is_scoped_one_use_and_inert() {
+        use crate::{
+            app::State,
+            runs::{Decision, Execution, Status},
+            storage::Store,
+        };
+        let path =
+            std::env::temp_dir().join(format!("tara-team-plan-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        {
+            let c = store.connection();
+            for (table, id, owner) in [("bots", 1, None), ("chats", 999, Some(1))] {
+                let columns: Vec<String> = {
+                    let mut q = c.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+                    q.query_map([], |r| r.get::<_, String>(1))
+                        .unwrap()
+                        .collect::<rusqlite::Result<_>>()
+                        .unwrap()
+                };
+                let values = columns
+                    .iter()
+                    .map(|v| {
+                        if v == "id" {
+                            id.to_string()
+                        } else if v == "bot_id" && owner.is_some() {
+                            owner.unwrap().to_string()
+                        } else {
+                            v.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                c.execute(
+                    &format!(
+                        "INSERT INTO {table}({}) SELECT {values} FROM {table} WHERE id=?",
+                        columns.join(",")
+                    ),
+                    [if table == "bots" { 0 } else { chat }],
+                )
+                .unwrap();
+            }
+        }
+        let proposal = store
+            .request_team_assist(
+                0,
+                chat,
+                &Input::Plan {
+                    task: "Synthetic project".into(),
+                },
+            )
+            .unwrap();
+        assert!(store.team_plan_draft(0, &proposal).is_err());
+        assert!(store.team_batches(0).unwrap().is_empty());
+        store.decide_run(0, &proposal, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!("expected reviewed inference")
+        };
+        let raw = r#"[{"id":1,"bot":1,"chat":999,"dependencies":[],"task":"First"},{"id":2,"bot":1,"chat":999,"dependencies":[1],"task":"Second"}]"#;
+        store
+            .finish_run(run.id, &claim, &Ok(raw.into()), false)
+            .unwrap();
+        let completed = store.runs().unwrap().remove(0);
+        assert!(store.team_plan_draft(1, &completed).is_err());
+        assert!(store.team_batches(0).unwrap().is_empty());
+        let draft = store.team_plan_draft(0, &completed).unwrap();
+        assert!(
+            store
+                .accept_team_plan(0, &completed, &draft.replace("999", "998"))
+                .is_err()
+        );
+        assert!(
+            store
+                .accept_team_plan(0, &completed, &draft.replace("[]", "[2]"))
+                .is_err()
+        );
+        assert!(store.team_batches(0).unwrap().is_empty());
+        let id = store
+            .accept_team_plan(0, &completed, &draft.replace("First", "Reviewed first"))
+            .unwrap();
+        assert!(store.accept_team_plan(0, &completed, &draft).is_err());
+        assert!(store.team_plan_draft(0, &completed).is_err());
+        assert_eq!(store.runs().unwrap().len(), 1);
+        assert_eq!(store.runs().unwrap()[0].status, Status::Completed);
+        let b = store.team_batches(0).unwrap().remove(0);
+        assert_eq!(b.id, id);
+        assert_eq!(b.tasks[0].task, "Reviewed first");
+        assert!(!b.auto_queue);
+        assert_eq!(b.ready.ready_ids, [1]);
+        assert!(store.team_batches(1).unwrap().is_empty());
+        drop(store);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = s.store.unwrap();
+        assert!(store.accept_team_plan(0, &completed, &draft).is_err());
+        assert_eq!(store.propose_ready_tasks(0, &b).unwrap(), 1);
+        assert_eq!(store.runs().unwrap()[0].status, Status::AwaitingApproval);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

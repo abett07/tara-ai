@@ -200,6 +200,8 @@ pub struct State {
     pub team_batches: Vec<crate::team_batches::Batch>,
     pub team_assists: Vec<crate::team_ai::Request>,
     pub team_spec: TextEdit,
+    pub team_plan_edit: Option<crate::runs::Run>,
+    pub team_plan_text: TextEdit,
     pub procedures: Vec<crate::team_registry::Procedure>,
     pub skill_evaluations: std::collections::HashMap<i64, String>,
     pub evaluation_edit: Option<crate::team_registry::Procedure>,
@@ -347,6 +349,8 @@ impl Default for State {
             team_batches: Vec::new(),
             team_assists: Vec::new(),
             team_spec: TextEdit::default(),
+            team_plan_edit: None,
+            team_plan_text: TextEdit::default(),
             procedures: Vec::new(),
             skill_evaluations: Default::default(),
             evaluation_edit: None,
@@ -2264,6 +2268,72 @@ impl State {
             task: self.specialist_task.text.trim().to_owned(),
         });
     }
+    pub fn request_team_plan(&mut self) {
+        self.request_team_assist(crate::team_ai::Input::Plan {
+            task: self.specialist_task.text.trim().to_owned(),
+        });
+    }
+    pub fn review_team_plan(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        if self.team_plan_edit.is_some() {
+            self.run_error = Some("Apply or discard the existing team plan draft first.".into());
+            return;
+        }
+        match self.store.as_ref().unwrap().team_plan_draft(r.bot, r) {
+            Ok(v) => {
+                self.team_plan_edit = Some(r.clone());
+                self.team_plan_text.replace_text(&v);
+                self.run_error = None;
+            }
+            Err(_) => {
+                self.run_error = Some(
+                    "Team proposal invalid, already accepted, or specialist list changed.".into(),
+                )
+            }
+        }
+    }
+    pub fn discard_team_plan(&mut self) {
+        self.team_plan_edit = None;
+        self.team_plan_text.replace_text("");
+    }
+    pub fn save_team_plan(&mut self) {
+        let Some(r) = self.team_plan_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || r.bot != self.active_bot_id()
+            || r.chat != self.current().id
+            || self.current().archived
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        match self
+            .store
+            .as_mut()
+            .unwrap()
+            .accept_team_plan(r.bot, &r, &self.team_plan_text.text)
+        {
+            Ok(id) => {
+                self.discard_team_plan();
+                self.run_error = Some(format!(
+                    "Team #{id} saved in Goals. Manual queue mode; no tasks dispatched."
+                ));
+            }
+            Err(_) => {
+                self.run_error = Some(
+                    "Cannot save: invalid graph, changed recipients, capacity or used proposal."
+                        .into(),
+                )
+            }
+        }
+        self.refresh_registry();
+    }
     pub fn review_specialist_ai(&mut self, r: &crate::runs::Run) {
         if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
             return;
@@ -2804,6 +2874,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.discard_team_plan();
         self.share_edit = None;
         self.evaluation_edit = None;
         self.library_rename = None;

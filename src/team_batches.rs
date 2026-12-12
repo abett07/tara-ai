@@ -57,6 +57,7 @@ pub fn parse(raw: &str) -> rusqlite::Result<Vec<Task>> {
                 || t.task.len() > 1000
                 || t.task.chars().any(char::is_control)
                 || t.task.starts_with("TARA_REVIEWED_PLAN_V1")
+                || t.task.starts_with("TARA_TEAM_ASSIST_V1")
                 || t.task.starts_with(crate::resume_review::PREFIX)
         })
     {
