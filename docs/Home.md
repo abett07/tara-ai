@@ -91,3 +91,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Team Plans]] — reviewed AI dependency plan proposals and one-use acceptance
 
 - [[Skill Selection and Local Dashboards]] — preferred skill revisions, range editing and local data cards
+
+- [[Current Specification Review]] — full-scope estimated maturity and exact evidence counts
+- [[assignments/Dot-Batch-05]] and [[assignments/Muse-Batch-05]] — twenty project, routine, research, tracker and dashboard tasks

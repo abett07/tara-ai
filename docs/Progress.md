@@ -244,3 +244,16 @@ Implemented editable AI-generated team dependency plans with candidate/graph val
 ## Skill selection, range editing and local dashboards
 
 Both Batch 04 sets (20 modules) retained, seven helpers wired. Implemented exact-evidence preferred skill selection with owner-defined thresholds, revision restoration/deactivation and durable event history; A1 range summaries and snapshot-checked TSV paste; persistent table/metric/bar/tracker cards with S/M/L preview size, explicit source revision and reviewed refresh. 22/22 focused tests passed, 240 not selected; final two UI-only changes recompiled/formatted. Codex backend now handled directly by owner; its worktree unchanged. Full controlled benchmarks, native grid/layout, scheduled refresh, live/native/independent verification open. See [[Skill Selection and Local Dashboards]].
+
+## Specification review and Batch 05
+
+Desk review at a0f02f3: 262 unique source IDs, 27/108 historical partial
+ledger notes revised, 81 placeholders, no fresh independent closure.
+Estimated full-scope maturity about 30/100 (subjective weighted group
+rubric, not measured acceptance). 60 Batch 02–04 modules retained, 24
+registered; prioritize integration of remaining 36. Codex e70ce04 separate
+browser auth commit; 15 Node tests recorded, worker leases/Ashby work
+in progress, no integrated browser upgrade. Prepared DOT-32–41 and
+MUSE-32–41 in isolated secondary-drive worktrees at a0f02f3.
+See [[Current Specification Review]]. No code changes or new testing
+in this review, no independent verdict, release HOLD.
