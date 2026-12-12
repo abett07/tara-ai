@@ -317,3 +317,7 @@ Full normal Rust regression 524/524, all four opt-in local browser/ATS tests pas
 ## Batch 11 intake and Batch 12 handoff
 
 Retained Dot 6e7d446 as 5cf4168 and Muse b1244c2 as 6044114 (20 standalone passes each, ten files each). All twenty modules registered test-only, full ordinary Rust regression 564/564, six opt-in excluded, all-target locked offline check clean. Batch 12 tasks 102–111 for both agents prepared. Lead next priorities production MCP SDK, reviewed routines/notification delivery, controlled learning and scoped project sharing. No production executable or DB changes. P0 external acceptance gates remain open. See [[Batch 12 Integration Plan]]. Release HOLD.
+
+## P1 A–G first runtime integration
+
+Pinned rmcp 3.13.0 typed model layer in production raw bounded MCP transport. Persistent opt-in agent deadline monitor, actual systemd disposable acceptance (one deadline, one pending proposal, existing approval untouched). Controlled benchmark live client evidence gate and measured duration, no actual live evaluation. Reviewed exact completed-run excerpt learning, owner/suppression checks, revision-scoped cross-agent title/status/due sharing. Native Calendar read-window preparation and fixture projection only, no new scope/API access. Full 569/569 normal Rust, six opt-in excluded, Node 24/24, all-target check/build clean. Installed worker unchanged; P1 executable built on SSD. See [[P1 Runtime Intelligence]]. Release HOLD.

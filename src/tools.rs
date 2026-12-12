@@ -166,7 +166,10 @@ fn app_id(value: &str) -> Option<&'static str> {
     }
 }
 pub fn valid_definition(tool: &Value) -> bool {
-    tool.is_object()
+    // Typed SDK validation is additive. Keep the full raw reviewed definition,
+    // including extensions that a typed roundtrip might discard.
+    serde_json::from_value::<rmcp::model::Tool>(tool.clone()).is_ok()
+        && tool.is_object()
         && tool["name"].as_str().is_some_and(valid_tool_name)
         && tool["inputSchema"].is_object()
         && tool["inputSchema"]["type"] == "object"
@@ -662,6 +665,9 @@ fn validate_tool_result(result: &Value) -> Result<(), String> {
     {
         return Err("Malformed MCP tool result; external effects may have occurred.".into());
     }
+    if serde_json::from_value::<rmcp::model::CallToolResult>(result.clone()).is_err() {
+        return Err("SDK rejected the MCP result; external effects may have occurred.".into());
+    }
     if result["isError"] == true {
         return Err("MCP tool reported an error; inspect the server before retrying.".into());
     }
@@ -726,7 +732,22 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
             }
         }
     }
-    let (result,_)=s.post(json!({"jsonrpc":"2.0","id":request_id,"method":"tools/call","params":{"name":name,"arguments":args}}),Some(request_id),dispatch).await?;
+    let params = serde_json::to_value(
+        rmcp::model::CallToolRequestParams::new(name.clone())
+            .with_arguments(args.as_object().ok_or("Invalid MCP arguments.")?.clone()),
+    )
+    .map_err(|_| "SDK rejected MCP call parameters.")?;
+    // Only one exact reviewed call; do not allow SDK follow-up parameters.
+    if params != json!({"name":name,"arguments":args}) {
+        return Err("SDK call projection changed approved arguments; no call sent.".into());
+    }
+    let (result, _) = s
+        .post(
+            json!({"jsonrpc":"2.0","id":request_id,"method":"tools/call","params":params}),
+            Some(request_id),
+            dispatch,
+        )
+        .await?;
     validate_tool_result(&result)?;
     Ok(result.to_string())
 }
@@ -734,6 +755,18 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sdk_projection_never_replaces_exact_raw_review() {
+        let raw =
+            json!({"name":"fixture","inputSchema":{"type":"object"},"futureExtension":{"value":7}});
+        assert!(valid_definition(&raw));
+        let typed: rmcp::model::Tool = serde_json::from_value(raw.clone()).unwrap();
+        assert_ne!(serde_json::to_value(typed).unwrap(), raw);
+        assert!(validate_tool_result(&json!({"content":[],"resultType":"inputRequired"})).is_err());
+        assert!(!valid_definition(
+            &json!({"name":"fixture","inputSchema":{"type":"object"},"description":12})
+        ));
+    }
     #[test]
     fn public_reader_blocks_private_network_and_non_https_targets() {
         for raw in [

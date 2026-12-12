@@ -813,6 +813,14 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 && run.status == crate::runs::Status::Completed
                 && run.chat == state.current().id
             {
+                let learn = run.clone();
+                card = card.child(
+                    Button::new("Review learning excerpt")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_run_learning(&learn))
+                        .build(kit)
+                        .key(format!("learn-run-{}", run.id)),
+                );
                 let source = run.id;
                 card = card.child(
                     Button::new("Prepare AI skill extraction")
@@ -1119,9 +1127,27 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
     } else if state.live_allowed() {
         entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
-            .child(text("Recorded overdue project, milestone and responsibility snapshots. No email or OS push. Monitoring is optional, selected-agent only, and stops when the app exits.").font(kit.ty.small).wrap_anywhere())
+            .child(text("Recorded overdue project, milestone and responsibility snapshots. No email or OS push. Monitoring is optional and agent-specific. The supervised worker continues while enabled; no external delivery.").font(kit.ty.small).wrap_anywhere())
             .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines"))
-            .child(Button::new(if state.deadline_monitor==Some(state.active_bot_id()){"Stop deadline monitoring"}else{"Monitor deadlines while open"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
+            .child(Button::new(if state.deadline_monitor.is_some_and(|m|m.bot==state.active_bot_id()&&m.enabled){"Disable persistent deadline monitoring"}else{"Enable persistent deadline monitoring"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
+        if let Some(m) = state
+            .deadline_monitor
+            .filter(|m| m.bot == state.active_bot_id())
+        {
+            entries = entries.child(
+                text(format!(
+                    "Persistent monitor: {} · {}",
+                    if m.enabled { "enabled" } else { "disabled" },
+                    if m.at_capacity {
+                        "200-record capacity reached; monitoring stopped"
+                    } else {
+                        "local inbox only"
+                    }
+                ))
+                .font(kit.ty.small)
+                .wrap_anywhere(),
+            );
+        }
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }

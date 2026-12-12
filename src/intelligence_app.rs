@@ -21,6 +21,7 @@ pub struct IntelligenceUi {
     pub topic: TextEdit,
     pub body: TextEdit,
     pub selected: Option<(i64, i64)>,
+    pub learning_source: Option<crate::runs::Run>,
     pub error: Option<String>,
     pub trace: String,
     pub last_trace: String,
@@ -142,8 +143,10 @@ impl State {
         self.intelligence.topic.replace_text("");
         self.intelligence.body.replace_text("");
         self.intelligence.selected = None;
+        self.intelligence.learning_source = None;
     }
     pub fn edit_memory(&mut self, id: i64) {
+        self.intelligence.learning_source = None;
         if let Some(m) = self.intelligence.memories.iter().find(|m| m.id == id) {
             self.intelligence.topic.replace_text(&m.topic);
             self.intelligence.body.replace_text(&m.body);
@@ -158,8 +161,14 @@ impl State {
         let topic = self.intelligence.topic.text.clone();
         let body = self.intelligence.body.text.clone();
         let selected = self.intelligence.selected;
+        let learning = self.intelligence.learning_source.clone();
         let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
-            if let Some((id, rev)) = selected {
+            if let Some(run) = learning.as_ref() {
+                if owner != Owner::Agent(run.bot) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                intelligence::suggest_from_run(tx, run.bot, run, &topic, &body).map(|_| ())
+            } else if let Some((id, rev)) = selected {
                 let m = intelligence::get(tx, id)?;
                 if m.owner != owner {
                     return Err(rusqlite::Error::InvalidQuery);
@@ -174,29 +183,59 @@ impl State {
     fn memory_result(&mut self, result: rusqlite::Result<()>) {
         match result{Ok(())=>{self.intelligence.error=None;self.clear_memory_draft();self.refresh_memories();},Err(_)=>self.intelligence.error=Some("Change rejected: conflict, stale revision, forgotten content, secret-like input, or unavailable storage. Review the current record.".into())}
     }
+    pub fn begin_run_learning(&mut self, run: &crate::runs::Run) {
+        if !self.live_allowed()
+            || self.active_bot_id() != run.bot
+            || run.status != crate::runs::Status::Completed
+            || run.operation != crate::runs::Operation::Reason
+            || !self.runs.contains(run)
+        {
+            return;
+        }
+        self.intelligence.personal = false;
+        self.clear_memory_draft();
+        self.open_memories();
+        self.intelligence.learning_source = Some(run.clone());
+        self.intelligence.error=Some("Select an exact excerpt of the approved completed output, with a topic. It becomes a pending suggestion, not a fact or tool permission.".into());
+    }
     pub fn review_memory(&mut self, id: i64, revision: i64, accept: bool) {
-        let result = self
-            .store
-            .as_mut()
-            .unwrap()
-            .intelligence_write(|tx| intelligence::review(tx, id, revision, accept));
+        if !self.intelligence_ready() {
+            return;
+        }
+        let owner = self.memory_owner();
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            if intelligence::get(tx, id)?.owner != owner {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            intelligence::review(tx, id, revision, accept)
+        });
         self.memory_result(result);
     }
     pub fn forget_memory(&mut self, id: i64, revision: i64) {
-        let result = self
-            .store
-            .as_mut()
-            .unwrap()
-            .intelligence_write(|tx| intelligence::forget(tx, id, revision));
+        if !self.intelligence_ready() {
+            return;
+        }
+        let owner = self.memory_owner();
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            if intelligence::get(tx, id)?.owner != owner {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            intelligence::forget(tx, id, revision)
+        });
         self.memory_result(result);
     }
     pub fn share_memory_with_active(&mut self, id: i64, revision: i64, allow: bool) {
         let bot = self.active_bot_id();
-        let result = self
-            .store
-            .as_mut()
-            .unwrap()
-            .intelligence_write(|tx| intelligence::set_share(tx, id, revision, bot, allow));
+        if !self.intelligence_ready() {
+            return;
+        }
+        let owner = self.memory_owner();
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            if intelligence::get(tx, id)?.owner != owner {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            intelligence::set_share(tx, id, revision, bot, allow)
+        });
         self.memory_result(result);
     }
     pub fn remember_from_chat(&mut self, body: &str) -> bool {
@@ -456,6 +495,101 @@ mod tests {
     use crate::storage::Store;
     fn state() -> State {
         State::from_store(Store::memory().unwrap()).unwrap()
+    }
+    #[test]
+    fn run_learning_is_exact_pending_and_rejected_source_cannot_reenter() {
+        use crate::{
+            runs::{Decision, Execution, Operation},
+            storage::Store,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "tara-run-learn-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let r = store
+            .intelligence_write(|tx| {
+                crate::runs::insert_proposal(
+                    tx,
+                    0,
+                    chat,
+                    Operation::Reason,
+                    "Synthetic learning case",
+                    None,
+                )
+            })
+            .unwrap();
+        store.decide_run(0, &r, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!()
+        };
+        store
+            .finish_run(
+                run.id,
+                &claim,
+                &Ok("Synthetic finding A. Synthetic finding B.".into()),
+                false,
+            )
+            .unwrap();
+        let r = store.runs().unwrap().remove(0);
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::suggest_from_run(
+                    tx,
+                    1,
+                    &r,
+                    "finding",
+                    "Synthetic finding A."
+                ))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::suggest_from_run(
+                    tx,
+                    0,
+                    &r,
+                    "finding",
+                    "Invented result"
+                ))
+                .is_err()
+        );
+        let id = store
+            .intelligence_write(|tx| {
+                intelligence::suggest_from_run(tx, 0, &r, "finding", "Synthetic finding A.")
+            })
+            .unwrap();
+        let id2 = store
+            .intelligence_write(|tx| {
+                intelligence::suggest_from_run(tx, 0, &r, "other", "Synthetic finding B.")
+            })
+            .unwrap();
+        let m = intelligence::get(store.connection(), id).unwrap();
+        assert_eq!(m.status, "pending");
+        store
+            .intelligence_write(|tx| intelligence::review(tx, id, m.revision, false))
+            .unwrap();
+        let m2 = intelligence::get(store.connection(), id2).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::review(tx, id2, m2.revision, true))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::suggest_from_run(
+                    tx,
+                    0,
+                    &r,
+                    "again",
+                    "Synthetic finding A."
+                ))
+                .is_err()
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn extraction_parsing_fails_closed_and_keeps_inferences_distinct() {

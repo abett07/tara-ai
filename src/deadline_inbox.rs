@@ -127,6 +127,76 @@ pub fn scan(tx: &Transaction<'_>, bot: i64, chat: i64, now: i64) -> rusqlite::Re
     }
     Ok(due.len())
 }
+/// Explicitly enabled, durable local deadline monitoring. No external
+/// notification channel, provider access or run dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub bot: i64,
+    pub chat: i64,
+    pub revision: i64,
+    pub enabled: bool,
+    pub next_due: i64,
+    pub last_scan: Option<i64>,
+    pub at_capacity: bool,
+}
+pub fn migrate_monitor(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS deadline_monitor_policies(bot_id INTEGER PRIMARY KEY,chat_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),next_due INTEGER NOT NULL CHECK(next_due>=0),last_scan INTEGER,at_capacity INTEGER NOT NULL DEFAULT 0 CHECK(at_capacity IN(0,1)));")
+}
+pub fn monitor(c: &Connection, bot: i64) -> rusqlite::Result<Option<Monitor>> {
+    use rusqlite::OptionalExtension;
+    c.query_row("SELECT chat_id,revision,enabled,next_due,last_scan,at_capacity FROM deadline_monitor_policies WHERE bot_id=?",[bot],|r|{
+        let m=Monitor{bot,chat:r.get(0)?,revision:r.get(1)?,enabled:r.get(2)?,next_due:r.get(3)?,last_scan:r.get(4)?,at_capacity:r.get(5)?};
+        if m.bot<0||m.chat<0||m.revision<=0||m.next_due<0||m.last_scan.is_some_and(|v|v<0||v>m.next_due){return Err(invalid());}
+        Ok(m)
+    }).optional()
+}
+pub fn set_monitor(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: Option<Monitor>,
+    enabled: bool,
+    now: i64,
+) -> rusqlite::Result<()> {
+    if now < 0
+        || monitor(tx, bot)? != expected
+        || !crate::runs::owner_exists(tx, bot, chat)?
+        || expected.is_some_and(|m| m.enabled == enabled)
+        || (!enabled && expected.is_none())
+    {
+        return Err(invalid());
+    }
+    let rev = expected
+        .map_or(Some(1), |m| m.revision.checked_add(1))
+        .ok_or_else(invalid)?;
+    tx.execute("INSERT INTO deadline_monitor_policies(bot_id,chat_id,revision,enabled,next_due,last_scan,at_capacity) VALUES(?,?,?,?,?,NULL,0) ON CONFLICT(bot_id) DO UPDATE SET chat_id=excluded.chat_id,revision=excluded.revision,enabled=excluded.enabled,next_due=excluded.next_due,last_scan=NULL,at_capacity=0",params![bot,chat,rev,enabled,now])?;
+    Ok(())
+}
+pub fn tick_monitor(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<bool> {
+    use rusqlite::OptionalExtension;
+    if now < 0 || crate::dispatch_pause::get(tx)?.paused {
+        return Ok(false);
+    }
+    let bot:Option<i64>=tx.query_row("SELECT bot_id FROM deadline_monitor_policies WHERE enabled=1 AND next_due<=? ORDER BY next_due,bot_id LIMIT 1",[now],|r|r.get(0)).optional()?;
+    let Some(bot) = bot else {
+        return Ok(false);
+    };
+    let m = monitor(tx, bot)?.ok_or_else(invalid)?;
+    let owned = crate::runs::owner_exists(tx, bot, m.chat)?;
+    let count = list(tx, bot)?.len();
+    let due = if owned {
+        candidates(tx, bot, now)?
+    } else {
+        Vec::new()
+    };
+    let remaining = 200usize.saturating_sub(count);
+    for d in due.iter().take(remaining) {
+        tx.execute("INSERT INTO local_deadline_inbox(bot_id,kind,source_id,source_revision,due,title,recorded) VALUES(?,?,?,?,?,?,?)",params![bot,d.kind,d.id,d.revision,d.due,d.title,now])?;
+    }
+    let full = count + due.len() >= 200;
+    tx.execute("UPDATE deadline_monitor_policies SET enabled=?,next_due=?,last_scan=?,at_capacity=? WHERE bot_id=? AND revision=?",params![owned&&!full,now.checked_add(60).ok_or_else(invalid)?,now,full,bot,m.revision])?;
+    Ok(true)
+}
 pub fn change(
     tx: &Transaction<'_>,
     bot: i64,
@@ -151,6 +221,80 @@ pub fn change(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn persistent_monitor_survives_restart_and_respects_pause_without_dispatch() {
+        use crate::{
+            app::State,
+            project_record::{ProjectEdit, ProjectState},
+            storage::Store,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "tara-monitor-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        store
+            .save_project(
+                0,
+                chat,
+                None,
+                ProjectEdit {
+                    title: "Synthetic due",
+                    objective: "Monitor test",
+                    state: ProjectState::Active,
+                    due: Some(100),
+                },
+                10,
+            )
+            .unwrap();
+        store
+            .intelligence_write(|tx| super::set_monitor(tx, 0, chat, None, true, 100))
+            .unwrap();
+        let p = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(p, true).unwrap();
+        assert!(
+            !store
+                .intelligence_write(|tx| super::tick_monitor(tx, 100))
+                .unwrap()
+        );
+        drop(store);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let p = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(p, false).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| super::tick_monitor(tx, 100))
+                .unwrap()
+        );
+        assert_eq!(store.deadline_inbox(0).unwrap().len(), 1);
+        assert!(
+            !store
+                .intelligence_write(|tx| super::tick_monitor(tx, 100))
+                .unwrap()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| super::tick_monitor(tx, 160))
+                .unwrap()
+        );
+        assert_eq!(store.deadline_inbox(0).unwrap().len(), 1);
+        assert!(store.deadline_inbox(1).unwrap().is_empty());
+        assert!(store.runs().unwrap().is_empty());
+        let m = super::monitor(store.connection(), 0).unwrap();
+        store
+            .intelligence_write(|tx| super::set_monitor(tx, 0, chat, m, false, 160))
+            .unwrap();
+        assert!(
+            !store
+                .intelligence_write(|tx| super::tick_monitor(tx, 220))
+                .unwrap()
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn local_deadlines_are_deduplicated_scoped_and_not_replayed_after_dismissal() {
         use crate::{

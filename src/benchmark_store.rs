@@ -27,6 +27,99 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
  CREATE TABLE IF NOT EXISTS controlled_benchmark_activations(benchmark_id INTEGER NOT NULL REFERENCES controlled_benchmarks(id),event_id INTEGER NOT NULL UNIQUE REFERENCES skill_selection_events(id));
  CREATE TABLE IF NOT EXISTS controlled_benchmark_reviews(benchmark_id INTEGER NOT NULL REFERENCES controlled_benchmarks(id),run_id INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),review TEXT NOT NULL);")
 }
+/// Observed client-side execution, not provider-reported model identity or
+/// token usage. Written in the same transaction as a completed run.
+#[derive(Clone, Debug)]
+pub struct Observation {
+    pub provider: crate::services::provider::ProviderConfig,
+    pub elapsed_ms: u64,
+    pub streamed: bool,
+}
+pub fn migrate_observations(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS benchmark_execution_observations(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),provider_hash TEXT NOT NULL,live INTEGER NOT NULL CHECK(live IN(0,1)),streamed INTEGER NOT NULL CHECK(streamed IN(0,1)),elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms>=0),output_hash TEXT NOT NULL);")
+}
+fn provider_hash(p: &crate::services::provider::ProviderConfig) -> String {
+    sha(serde_json::json!({"live":p.live,"base_url":p.base_url,"model":p.model,"registration":p.chatgpt_client}).to_string().as_bytes())
+}
+pub fn record_observation(
+    tx: &Transaction<'_>,
+    r: &runs::Run,
+    o: &Observation,
+) -> rusqlite::Result<()> {
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM controlled_benchmark_pairs WHERE baseline=? OR assisted=?)",
+        params![r.id, r.id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Ok(());
+    }
+    if r.status != runs::Status::Completed
+        || r.operation != runs::Operation::Reason
+        || o.elapsed_ms > 86_400_000
+    {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO benchmark_execution_observations VALUES(?,?,?,?,?,?)",
+        params![
+            r.id,
+            provider_hash(&o.provider),
+            o.provider.live,
+            o.streamed,
+            o.elapsed_ms,
+            sha(r.result.as_ref().ok_or_else(invalid)?.as_bytes())
+        ],
+    )?;
+    Ok(())
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeEvidence {
+    pub run: i64,
+    pub live: bool,
+    pub streamed: bool,
+    pub elapsed_ms: u64,
+    pub matches_reviewed_provider: bool,
+}
+pub fn runtime_evidence(
+    c: &Connection,
+    bot: i64,
+    id: i64,
+) -> rusqlite::Result<Vec<RuntimeEvidence>> {
+    let mut q=c.prepare("SELECT o.run_id,o.provider_hash,o.live,o.streamed,o.elapsed_ms,o.output_hash FROM benchmark_execution_observations o JOIN agent_runs r ON r.id=o.run_id JOIN controlled_benchmark_pairs p ON p.baseline=r.id OR p.assisted=r.id JOIN controlled_benchmarks b ON b.id=p.benchmark_id WHERE b.bot_id=? AND b.id=? AND r.bot_id=? ORDER BY o.run_id LIMIT 100")?;
+    let raw = q
+        .query_map(params![bot, id, bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, bool>(3)?,
+                r.get::<_, u64>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = Vec::new();
+    for (run, hash, live, streamed, elapsed_ms, output) in raw {
+        let r = runs::find(c, run)?.ok_or_else(invalid)?;
+        if r.status != runs::Status::Completed
+            || sha(r.result.as_ref().ok_or_else(invalid)?.as_bytes()) != output
+            || elapsed_ms > 86_400_000
+        {
+            return Err(invalid());
+        }
+        out.push(RuntimeEvidence {
+            run,
+            live,
+            streamed,
+            elapsed_ms,
+            matches_reviewed_provider: r
+                .context
+                .as_ref()
+                .is_some_and(|v| provider_hash(&v.provider) == hash && v.provider.live == live),
+        });
+    }
+    Ok(out)
+}
 pub fn create(
     tx: &Transaction<'_>,
     bot: i64,
@@ -154,6 +247,7 @@ pub struct Record {
     pub rubric: Option<String>,
     pub pairs: Vec<(String, i64, i64)>,
     pub scored: Vec<i64>,
+    pub runtime: Vec<RuntimeEvidence>,
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
     let mut q = c.prepare(
@@ -215,6 +309,7 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
             rubric: spec.rubric_text,
             pairs,
             scored,
+            runtime: runtime_evidence(c, bot, id)?,
         });
     }
     Ok(records)
@@ -432,7 +527,17 @@ mod tests {
             assert_eq!(run.id, r.id);
             assert!(
                 store
-                    .finish_run(run.id, &claim, &Ok("synthetic paired output".into()), false)
+                    .finish_run_observed(
+                        run.id,
+                        &claim,
+                        &Ok("synthetic paired output".into()),
+                        false,
+                        Some(&Observation {
+                            provider: run.context.as_ref().unwrap().provider.clone(),
+                            elapsed_ms: 3,
+                            streamed: false
+                        })
+                    )
                     .unwrap()
             );
         }
@@ -457,6 +562,13 @@ mod tests {
         let records = store.controlled_benchmarks(0).unwrap();
         assert_eq!(records[0].rubric.as_deref(), Some("Compare accuracy"));
         assert_eq!(records[0].scored.len(), 2);
+        assert_eq!(records[0].runtime.len(), 2);
+        assert!(
+            records[0]
+                .runtime
+                .iter()
+                .all(|v| !v.live && v.matches_reviewed_provider)
+        );
         assert!(store.controlled_benchmarks(1).unwrap().is_empty());
         drop(store);
         let mut store = Store::open(&path).unwrap();
@@ -529,6 +641,14 @@ pub fn activation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<A
                 && sha(p.body.as_bytes()) == spec.skill.body_hash
         })
         .ok_or_else(invalid)?;
+    let evidence = runtime_evidence(tx, bot, id)?;
+    if evidence.len() != spec.cases.len() * 2
+        || evidence
+            .iter()
+            .any(|v| !v.live || !v.streamed || !v.matches_reviewed_provider)
+    {
+        return Err(invalid());
+    }
     let rows = benchmark.explicit_pairs().map_err(|_| invalid())?;
     let values=rows.iter().enumerate().map(|(i,(_,a,b))|serde_json::json!({"case_id":i+1,"baseline":f64::from(*a)/100.0,"skill":f64::from(*b)/100.0})).collect::<Vec<_>>();
     let scores = serde_json::to_string(&values).map_err(|_| invalid())?;
@@ -609,7 +729,7 @@ mod activation_tests {
         storage::Store,
     };
     #[test]
-    fn controlled_evidence_requires_explicit_activation_and_allows_reviewed_rollback() {
+    fn synthetic_scores_without_observed_live_execution_cannot_activate() {
         let path = std::env::temp_dir().join(format!(
             "tara-controlled-activation-{}.sqlite",
             crate::native_session_auth::nonce().unwrap()
@@ -675,51 +795,12 @@ mod activation_tests {
                 .unwrap();
         }
         assert!(store.skill_selections(0).unwrap().is_empty());
-        let preview = store.preview_benchmark_activation(0, id).unwrap();
-        let mut changed = preview.clone();
-        changed.scores = "[]".into();
-        assert!(store.activate_benchmark(0, &changed).is_err());
-        store.activate_benchmark(0, &preview).unwrap();
-        assert!(store.activate_benchmark(0, &preview).is_err());
-        assert!(
-            store
-                .create_benchmark(
-                    0,
-                    chat,
-                    &skill,
-                    vec![b::Case {
-                        label: "contamination check".into(),
-                        input: "synthetic input".into(),
-                        source: "synthetic:v1/active-skill".into()
-                    }],
-                    rubric.clone()
-                )
-                .is_err()
-        );
-        let selected = store.skill_selections(0).unwrap()[&skill.name].clone();
-        store
-            .change_skill_selection(
-                0,
-                &skill,
-                Some(&selected),
-                crate::skill_selection::Action::Deactivate,
-                None,
-            )
-            .unwrap();
-        let inactive = store.skill_selections(0).unwrap()[&skill.name].clone();
-        store
-            .change_skill_selection(
-                0,
-                &skill,
-                Some(&inactive),
-                crate::skill_selection::Action::Restore,
-                None,
-            )
-            .unwrap();
-        assert!(store.skill_selections(0).unwrap()[&skill.name].active);
+        assert!(store.preview_benchmark_activation(0, id).is_err());
+        assert!(store.skill_selections(0).unwrap().is_empty());
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert!(store.skill_selections(0).unwrap()[&skill.name].active);
+        assert!(store.preview_benchmark_activation(0, id).is_err());
+        assert!(store.skill_selections(0).unwrap().is_empty());
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

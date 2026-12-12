@@ -393,6 +393,55 @@ pub fn create(
 ) -> rusqlite::Result<i64> {
     insert(tx, owner, topic, body, chat, "", false, 100)
 }
+/// User-selected exact excerpt from a completed, approved Reason result.
+/// The excerpt is an untrusted suggestion, never an accepted fact.
+pub fn suggest_from_run(
+    tx: &Transaction<'_>,
+    owner: i64,
+    expected: &crate::runs::Run,
+    topic: &str,
+    excerpt: &str,
+) -> rusqlite::Result<i64> {
+    use crate::runs::{self, Operation, Status};
+    if expected.bot != owner
+        || expected.operation != Operation::Reason
+        || expected.status != Status::Completed
+        || runs::find(tx, expected.id)?.as_ref() != Some(expected)
+        || !runs::approval_matches(tx, expected)?
+        || !runs::owner_exists(tx, owner, expected.chat)?
+    {
+        return Err(invalid());
+    }
+    let source = expected
+        .result
+        .as_deref()
+        .filter(|s| s.len() <= 8192 && safe_text(s))
+        .ok_or_else(invalid)?;
+    if excerpt.trim() != excerpt
+        || excerpt.is_empty()
+        || !source.contains(excerpt)
+        || !safe_text(excerpt)
+    {
+        return Err(invalid());
+    }
+    let id = suggest(
+        tx,
+        Owner::Agent(owner),
+        topic,
+        excerpt,
+        expected.chat,
+        source,
+        50,
+    )?;
+    let m = get(tx, id)?;
+    if m.status != "pending"
+        || m.source_digest != fingerprint(source)
+        || m.source_chat != Some(expected.chat)
+    {
+        return Err(invalid());
+    }
+    Ok(id)
+}
 pub fn suggest(
     tx: &Transaction<'_>,
     owner: Owner,
@@ -509,6 +558,9 @@ pub fn review(tx: &Transaction<'_>, id: i64, revision: i64, accept: bool) -> rus
     if m.status != "pending" || accept && conflict(tx, &owner_key(m.owner), &m.topic, Some(id))? {
         return Err(invalid());
     }
+    if accept && tx.query_row("SELECT EXISTS(SELECT 1 FROM memory_sources s JOIN memory_suppressed_sources f ON f.digest=s.digest AND f.owner=? WHERE s.id=?) OR EXISTS(SELECT 1 FROM memory_suppressed_sources WHERE owner=? AND digest=?)",params![owner_key(m.owner),m.id,owner_key(m.owner),m.source_digest],|r|r.get::<_,bool>(0))?{
+        return Err(invalid());
+    }
     if !accept {
         return forget_as(tx, &m, "rejected");
     }
@@ -540,7 +592,9 @@ pub fn edit(
         return Err(invalid());
     }
     context_access::invalidate(tx, Kind::Memory, id)?;
-    suppress_sources(tx, &m)?;
+    if m.status == "accepted" {
+        suppress_sources(tx, &m)?;
+    }
     tx.execute(
         "INSERT OR IGNORE INTO memory_fingerprints(owner,digest,id) VALUES(?,?,?)",
         params![owner_key(m.owner), digest, id],

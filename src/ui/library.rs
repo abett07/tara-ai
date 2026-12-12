@@ -1028,7 +1028,9 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 })),
         );
     if s.live_allowed() {
-        body = body.child(crate::gmail_native::card(s, k));
+        body = body
+            .child(crate::gmail_native::card(s, k))
+            .child(crate::calendar_read_plan::card(s, k));
         body = body.child(detail("Reviewed local tool access · selected agent", k))
           .child(text("Gmail · foreground profile authorization").font(k.ty.ui_medium))
           .child(detail("Desktop OAuth is available through --gmail-profile-consent. Standalone CLI grant is separate from native per-agent grants. No inbox bodies or send. Local token presence is not a live connection.",k))

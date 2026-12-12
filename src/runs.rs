@@ -507,7 +507,7 @@ const COLUMNS: &str =
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Run>> {
     Ok(list_checked(conn)?.valid)
 }
-pub(crate) fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
+pub(crate) fn find(tx: &Connection, id: i64) -> rusqlite::Result<Option<Run>> {
     tx.query_row(
         &format!("SELECT {COLUMNS} FROM agent_runs WHERE id=?"),
         [id],
@@ -839,6 +839,17 @@ pub fn finish_reason(
     at: u64,
     uncertain: bool,
 ) -> rusqlite::Result<bool> {
+    finish_reason_observed(conn, id, claim, outcome, at, uncertain, None)
+}
+pub fn finish_reason_observed(
+    conn: &mut Connection,
+    id: i64,
+    claim: &str,
+    outcome: &Result<String, String>,
+    at: u64,
+    uncertain: bool,
+    observation: Option<&crate::benchmark_store::Observation>,
+) -> rusqlite::Result<bool> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let pending = find(&tx, id)?;
     let reserved = pending
@@ -878,6 +889,9 @@ pub fn finish_reason(
             && let Some(run) = find(&tx, id)?
         {
             crate::search::remember(&tx, &run, at)?;
+            if let Some(o) = observation {
+                crate::benchmark_store::record_observation(&tx, &run, o)?;
+            }
         }
         crate::plans::terminal(&tx, id, Status::parse(status)?)?;
     }

@@ -155,11 +155,31 @@ pub fn memories(s: &State, k: &Kit) -> El {
         .child(TextInput::new(&s.intelligence.query).label("Search memories").placeholder("Search memories").width(None).on_edit(|s:&mut State|&mut s.intelligence.query).on_change(|s:&mut State,_|s.refresh_memories()).build(k).key("memory-search"))
         .child(TextInput::new(&s.intelligence.topic).label("Memory topic").placeholder("Topic, e.g. garden").width(None).on_edit(|s:&mut State|&mut s.intelligence.topic).build(k).key("memory-topic"))
         .child(TextInput::new(&s.intelligence.body).label("Memory content").placeholder("Remember a fact — never a secret").width(None).height(60.0).on_edit(|s:&mut State|&mut s.intelligence.body).build(k).key("memory-body"))
-        .child(row().gap(8.0).child(button(if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save"))
+        .child(row().gap(8.0).child(button(if s.intelligence.learning_source.is_some(){"Save pending learning suggestion"}else if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save"))
             .child(button("Cancel edit").on_press(State::clear_memory_draft).build(k).key("memory-cancel")))
         .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract"))
             .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop")))
         .child(error(s,k));
+    if let Some(run) = s
+        .intelligence
+        .learning_source
+        .as_ref()
+        .filter(|r| r.bot == s.active_bot_id())
+    {
+        body = body.child(
+            text(format!(
+                "Learning source: approved run #{} · untrusted output, select exact excerpt:",
+                run.id
+            ))
+            .font(k.ty.small)
+            .wrap_anywhere(),
+        );
+        if let Some(source) = run.result.as_ref().filter(|v| v.len() <= 8192) {
+            body = body.child(text(source).font(k.ty.small).wrap_anywhere());
+        } else {
+            body = body.child(text("Source is too large for bounded learning.").font(k.ty.small));
+        }
+    }
     for m in &s.intelligence.memories {
         let (id, rev) = (m.id, m.revision);
         let mut actions = col()

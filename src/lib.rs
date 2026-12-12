@@ -586,3 +586,7 @@ mod subresource_boundary_summary;
 #[cfg(test)]
 #[allow(dead_code)]
 mod worker_activation_evidence;
+
+mod project_status_sharing;
+
+mod calendar_read_plan;

@@ -112,3 +112,8 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Employer name is owner-asserted, not proven by ATS board identifier. Local application review is not transfer/submission authority.
 
 - Treat contributor evidence contracts as test-only until mapped to trusted runtime evidence. Do not substitute an evidence classifier for enforcement or self-certify independently.
+
+- SDK typed parsing is additive; never use a lossy typed projection instead of exact raw MCP review.
+- A controlled benchmark must distinguish actual observed client execution from proposed provider configuration and synthetic scoring; missing live evidence blocks activation.
+- Cross-agent status sharing should read current exact revision, not persist a second copy of project contents.
+- Persistent local monitoring is opt-in and bounded; quota exhaustion disables the monitor instead of deleting evidence.

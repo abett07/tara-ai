@@ -369,3 +369,5 @@ SR-044, SR-047, SR-052–054, SR-074–076, SR-061–064, SR-087–088, SR-214 a
 SR-044, SR-047, SR-052–054, SR-061–064, SR-069, SR-074–076, SR-079, SR-087–088 and SR-214 gain partial operational evidence from applied workspace upgrade, enabled proposal worker, exact local grant adoption, persistent synthetic state and actual quarantine download/export. No full external browser/ATS or native live mailbox closure.
 
 SR-044, SR-047, SR-052–054, SR-074–076 and SR-214 gain additional partial evidence from full regression, local browser acceptance, exact employer review, connector deadline/pause fences and ATS closure quarantine. No full real-site or real submission closure.
+
+SR-061–064, SR-069–075, SR-078–082, SR-086–088 and personal intelligence requirements gain partial evidence from typed MCP model integration, persistent deadline monitor, observed benchmark execution, reviewed source learning, scoped project status sharing and native Calendar preparation. No full closure, external authorization, live evaluation or OS notification claim.

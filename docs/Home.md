@@ -139,3 +139,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Batch 12 Integration Plan]] — Batch 11 intake and next lead integration priorities
 - [[assignments/Dot-Batch-12]] and [[assignments/Muse-Batch-12]] — MCP, routines and intelligence contracts
+
+- [[P1 Runtime Intelligence]] — SDK typed integration, durable monitoring, observed skill runs, reviewed learning, project shares and Calendar preview

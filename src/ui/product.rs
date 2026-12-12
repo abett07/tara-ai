@@ -765,6 +765,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             body=body.child(sub("Agent projects and responsibilities",k))
                 .child(p(&format!("Local records for selected agent #{}. Separate from private personal goals. No automatic sharing or dispatch.",bot),k))
                 .child(Button::new("New project").variant(ButtonVariant::Outline).disabled(!state.live_allowed()).on_press(|s:&mut State|s.begin_project(None)).build(k).key("new-project"));
+            body = body.child(crate::project_status_sharing::panel(state, k));
             if let Some(note) = &state.project_notice {
                 body = body.child(p(note, k));
             }
@@ -863,6 +864,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .build(k)
                             .key(format!("project-edit-{id}")),
                     );
+                card = card.child(crate::project_status_sharing::project_button(state, k, r));
                 let unresolved =
                     crate::project_links::unresolved(&state.projects, &state.project_links, id);
                 let dependencies = state
@@ -1407,7 +1409,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     );
             }
         }
-        body=body.child(sub("Controlled learning evidence",k)).child(p("Paired approved runs and explicit owner scoring. These scores do not automatically select skills.",k));
+        body=body.child(sub("Controlled learning evidence",k)).child(p("Paired approved runs and explicit owner scoring. Activation requires observed live execution matching reviewed provider configuration for every arm. Provider-reported model identity and token usage are not measured.",k));
         if let Some(note) = &state.benchmark_notice {
             body = body.child(p(note, k));
         }
@@ -1455,6 +1457,11 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         ),
                         k,
                     ));
+                    if let Some(o) = b.runtime.iter().find(|o| o.run == *id) {
+                        body=body.child(p(&format!("Observed client execution: {} · {} ms · reviewed provider config {}",if o.live&&o.streamed{"live stream"}else{"offline or immediate"},o.elapsed_ms,if o.matches_reviewed_provider{"matched"}else{"mismatched"}),k));
+                    } else {
+                        body = body.child(p("Execution configuration evidence not recorded.", k));
+                    }
                     if let Some(r) = run.filter(|r| r.status == crate::runs::Status::Completed) {
                         if b.scored.contains(id) {
                             body = body.child(p("Owner score recorded", k));

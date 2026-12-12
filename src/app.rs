@@ -112,6 +112,8 @@ struct Pending {
 }
 
 struct PendingRun {
+    started: Instant,
+    observation: Option<crate::benchmark_store::Observation>,
     next_heartbeat: Instant,
     id: i64,
     claim: String,
@@ -207,11 +209,12 @@ pub struct State {
     pub personal: Vec<crate::personal::Record>,
     pub tracking: Vec<crate::goal_tracking::Item>,
     pub projects: Vec<crate::project_store::Project>,
+    pub project_sharing: crate::project_status_sharing::Panel,
     pub project_links: Vec<crate::project_links::Edge>,
     pub project_link_review: Option<crate::project_record::ProjectRecord>,
     pub project_link_id: TextEdit,
     pub deadline_inbox: Vec<crate::deadline_inbox::Item>,
-    pub deadline_monitor: Option<i64>,
+    pub deadline_monitor: Option<crate::deadline_inbox::Monitor>,
     deadline_poll_at: Option<Instant>,
     pub deadline_notice: Option<String>,
     pub project_events: Vec<crate::project_store::Event>,
@@ -380,6 +383,7 @@ pub struct State {
     pub scheduled_briefings: Vec<crate::calendar_plan::Briefing>,
     pub recurring_briefings: Vec<crate::calendar_plan::RecurringBriefing>,
     briefing_poll_at: Option<Instant>,
+    pub calendar_read: crate::calendar_read_plan::Panel,
     pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
     pub schedule_edit_recurring: bool,
@@ -484,6 +488,7 @@ impl Default for State {
             tracking: Vec::new(),
             projects: Vec::new(),
             project_links: Vec::new(),
+            project_sharing: Default::default(),
             project_link_review: None,
             project_link_id: TextEdit::default(),
             deadline_inbox: Vec::new(),
@@ -637,6 +642,7 @@ impl Default for State {
             recurring_briefings: Vec::new(),
             briefing_poll_at: None,
             calendar_notice: None,
+            calendar_read: Default::default(),
             schedule_edit_text: TextEdit::default(),
             schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
@@ -3569,7 +3575,11 @@ impl State {
         self.refresh_calendar();
         let bot = self.active_bot_id();
         self.deadline_inbox.clear();
+        self.deadline_monitor = None;
         if let Some(store) = &self.store {
+            self.deadline_monitor = crate::deadline_inbox::monitor(store.connection(), bot)
+                .ok()
+                .flatten();
             match store.deadline_inbox(bot) {
                 Ok(v) => self.deadline_inbox = v,
                 Err(_) => {
@@ -3606,18 +3616,30 @@ impl State {
         if !self.live_allowed() {
             return;
         }
-        let bot = self.active_bot_id();
-        if self.deadline_monitor == Some(bot) {
-            self.deadline_monitor = None;
-        } else {
-            self.deadline_monitor = Some(bot);
-            self.deadline_poll_at = None;
-            self.scan_deadlines();
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
         }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let expected = self.deadline_monitor.filter(|m| m.bot == bot);
+        let enabled = !expected.is_some_and(|m| m.enabled);
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::deadline_inbox::set_monitor(
+                tx,
+                bot,
+                chat,
+                expected,
+                enabled,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.deadline_notice=Some(if result.is_ok(){if enabled{"Persistent local deadline monitoring enabled. The installed proposal worker records due items; no OS push."}else{"Persistent monitoring disabled."}}else{"Monitor changed or unavailable; refresh Inbox."}.into());
+        self.deadline_poll_at = None;
+        self.refresh_deadline_inbox();
     }
     fn poll_deadlines(&mut self) -> bool {
         if !self.live_allowed()
-            || self.deadline_monitor != Some(self.active_bot_id())
             || self.dirty
             || self.storage_blocked
             || self.deadline_poll_at.is_some_and(|at| Instant::now() < at)
@@ -3625,9 +3647,20 @@ impl State {
             return false;
         }
         self.deadline_poll_at = Some(Instant::now() + Duration::from_secs(60));
-        let before = self.deadline_inbox.clone();
-        self.scan_deadlines();
-        before != self.deadline_inbox
+        let before = (self.deadline_inbox.clone(), self.deadline_monitor);
+        self.refresh_deadline_inbox();
+        let old_shares = self.project_sharing.rows.clone();
+        if self.section == Some(Section::Goals) {
+            self.project_sharing.rows = self
+                .store
+                .as_ref()
+                .and_then(|s| {
+                    crate::project_status_sharing::list(s.connection(), self.active_bot_id()).ok()
+                })
+                .unwrap_or_default();
+        }
+        before != (self.deadline_inbox.clone(), self.deadline_monitor)
+            || old_shares != self.project_sharing.rows
     }
     pub fn change_deadline(&mut self, item: &crate::deadline_inbox::Item, dismiss: bool) {
         if !self.live_allowed() || item.bot != self.active_bot_id() {
@@ -3654,6 +3687,7 @@ impl State {
         self.refresh_deadline_inbox();
     }
     pub fn refresh_projects(&mut self) {
+        self.refresh_project_shares();
         self.refresh_deadline_inbox();
         let bot = self.active_bot_id();
         self.projects.clear();
@@ -5012,6 +5046,12 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        if section != Section::Connectors {
+            self.calendar_read = Default::default();
+        }
+        if section != Section::Goals {
+            self.project_sharing = Default::default();
+        }
         if section != Section::Library {
             self.external_job_review = Default::default();
         }
@@ -5045,6 +5085,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.calendar_read = Default::default();
+        self.project_sharing = Default::default();
         self.external_job_review = Default::default();
         self.clear_gmail_inbox();
         self.gmail.review = None;
@@ -6070,6 +6112,7 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.stop_gmail_local();
+        self.calendar_read.preview = None;
         self.external_job_review.preview = None;
         self.hold_profile_fixture();
         self.hold_local_ats_on_pause();
@@ -6442,6 +6485,9 @@ impl State {
                 }
             }
             if p.outcome.is_some() {
+                if let Some(o) = &mut p.observation {
+                    o.elapsed_ms = p.started.elapsed().as_millis().min(86_400_000) as u64;
+                }
                 p.stream.take();
             }
         }
@@ -6455,11 +6501,9 @@ impl State {
                 i += 1;
                 continue;
             };
-            match self
-                .store
-                .as_mut()
-                .map(|s| s.finish_run(p.id, &p.claim, outcome, p.uncertain))
-            {
+            match self.store.as_mut().map(|s| {
+                s.finish_run_observed(p.id, &p.claim, outcome, p.uncertain, p.observation.as_ref())
+            }) {
                 Some(Ok(saved)) => {
                     self.pending_runs.remove(i);
                     self.run_retry_at = None;
@@ -6520,6 +6564,8 @@ impl State {
                     Err(e) => (None, Some(Err(e))),
                 };
                 self.pending_runs.push(PendingRun {
+                    started: Instant::now(),
+                    observation: None,
                     next_heartbeat: Instant::now(),
                     id: run.id,
                     claim,
@@ -6553,13 +6599,22 @@ impl State {
                 } else {
                     &offline
                 };
+                let started = Instant::now();
+                let actual_provider = provider.clone();
                 let completion = provider.start(&history, &context.instructions, self.wake.clone());
                 let (stream, outcome) = match completion {
                     Ok(Completion::Immediate(m)) => (None, Some(Ok(m.body))),
                     Ok(Completion::Streaming(s)) => (Some(s), None),
                     Err(e) => (None, Some(Err(e))),
                 };
+                let observation = Some(crate::benchmark_store::Observation {
+                    provider: actual_provider,
+                    elapsed_ms: 0,
+                    streamed: stream.is_some(),
+                });
                 self.pending_runs.push(PendingRun {
+                    started,
+                    observation,
                     next_heartbeat: Instant::now(),
                     id: run.id,
                     claim,
