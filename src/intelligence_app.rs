@@ -22,6 +22,10 @@ pub struct IntelligenceUi {
     pub body: TextEdit,
     pub selected: Option<(i64, i64)>,
     pub learning_source: Option<crate::runs::Run>,
+    pub skill_source: Option<Memory>,
+    pub skill_name: TextEdit,
+    pub skill_body: TextEdit,
+    pub skill_review: Option<crate::memory_skill::Preview>,
     pub error: Option<String>,
     pub trace: String,
     pub last_trace: String,
@@ -144,8 +148,96 @@ impl State {
         self.intelligence.body.replace_text("");
         self.intelligence.selected = None;
         self.intelligence.learning_source = None;
+        self.clear_memory_skill();
+    }
+    pub fn clear_memory_skill(&mut self) {
+        self.intelligence.skill_source = None;
+        self.intelligence.skill_review = None;
+        self.intelligence.skill_name.replace_text("");
+        self.intelligence.skill_body.replace_text("");
+    }
+    pub fn begin_memory_skill(&mut self, m: &Memory) {
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || self.memory_owner() != Owner::Agent(self.active_bot_id())
+            || m.owner != self.memory_owner()
+            || m.status != "accepted"
+            || !self.intelligence.memories.contains(m)
+        {
+            return;
+        }
+        self.clear_memory_draft();
+        self.intelligence.skill_source = Some(m.clone());
+        self.intelligence.error=Some("Write a reusable general instruction yourself. Do not include private facts. This is a local candidate, not a preferred skill or permission.".into());
+    }
+    pub fn preview_memory_skill(&mut self) {
+        self.intelligence.skill_review = None;
+        if !self.live_allowed() || self.dialog != Dialog::Memories || self.intelligence.personal {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let owner = self.active_bot_id();
+        let Some(m) = self.intelligence.skill_source.as_ref() else {
+            return;
+        };
+        let result = self
+            .store
+            .as_ref()
+            .ok_or(rusqlite::Error::InvalidQuery)
+            .and_then(|s| {
+                crate::memory_skill::preview(
+                    s.connection(),
+                    owner,
+                    m,
+                    self.intelligence.skill_name.text.trim(),
+                    &self.intelligence.skill_body.text,
+                    crate::runs::unix_now() + 300,
+                )
+            });
+        match result{Ok(r)=>{self.intelligence.skill_review=Some(r);self.intelligence.error=None;},Err(_)=>self.intelligence.error=Some("Source changed or suppressed, name conflicts, workspace paused, or invalid instructions. Review current memory.".into())}
+    }
+    pub fn save_memory_skill(&mut self) {
+        if !self.live_allowed() || self.dialog != Dialog::Memories || self.intelligence.personal {
+            return;
+        }
+        let Some(r) = self.intelligence.skill_review.take() else {
+            return;
+        };
+        if self.intelligence.skill_source.as_ref() != Some(&r.memory)
+            || self.intelligence.skill_name.text.trim() != r.name
+            || self.intelligence.skill_body.text != r.body
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let owner = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::memory_skill::save(tx, owner, &r));
+        self.clear_memory_skill();
+        match result {
+            Ok(id) => {
+                self.refresh_registry();
+                self.intelligence.error = Some(format!(
+                    "Skill candidate #{id} saved locally. Open Goals to create controlled paired evaluations. No preferred selection or execution."
+                ));
+            }
+            Err(_) => {
+                self.intelligence.error =
+                    Some("Review expired, changed or duplicate; no skill created.".into())
+            }
+        }
     }
     pub fn edit_memory(&mut self, id: i64) {
+        self.clear_memory_skill();
         self.intelligence.learning_source = None;
         if let Some(m) = self.intelligence.memories.iter().find(|m| m.id == id) {
             self.intelligence.topic.replace_text(&m.topic);
@@ -181,9 +273,12 @@ impl State {
         self.memory_result(result);
     }
     fn memory_result(&mut self, result: rusqlite::Result<()>) {
-        match result{Ok(())=>{self.intelligence.error=None;self.clear_memory_draft();self.refresh_memories();},Err(_)=>self.intelligence.error=Some("Change rejected: conflict, stale revision, forgotten content, secret-like input, or unavailable storage. Review the current record.".into())}
+        match result{Ok(())=>{self.intelligence.error=None;self.clear_memory_draft();self.refresh_memories();self.refresh_registry();},Err(_)=>self.intelligence.error=Some("Change rejected: conflict, stale revision, forgotten content, secret-like input, or unavailable storage. Review the current record.".into())}
     }
     pub fn begin_run_learning(&mut self, run: &crate::runs::Run) {
+        if self.is_memory_skill_run(run.id) {
+            return;
+        }
         if !self.live_allowed()
             || self.active_bot_id() != run.bot
             || run.status != crate::runs::Status::Completed

@@ -812,6 +812,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             if run.operation == crate::runs::Operation::Reason
                 && run.status == crate::runs::Status::Completed
                 && run.chat == state.current().id
+                && !state.is_memory_skill_run(run.id)
             {
                 let learn = run.clone();
                 card = card.child(

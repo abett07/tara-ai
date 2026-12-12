@@ -81,6 +81,26 @@ fn save(
     tx.execute("INSERT INTO reusable_procedures(bot_id,name,revision,kind,body,source_id) VALUES(?,?,?,?,?,?)",params![bot,name,revision,kind,body,source])?;
     Ok(())
 }
+// Only the exact reviewed memory conversion path may create this lineage.
+pub(crate) fn save_memory_skill(
+    tx: &Transaction<'_>,
+    bot: i64,
+    name: &str,
+    body: &str,
+    source: i64,
+) -> rusqlite::Result<i64> {
+    let rows = list(tx, bot)?;
+    if rows.len() >= 100 {
+        return Err(invalid());
+    }
+    let revision = rows
+        .iter()
+        .find(|p| p.kind == "skill" && p.name == name)
+        .map_or(Some(1), |p| p.revision.checked_add(1))
+        .ok_or_else(invalid)?;
+    tx.execute("INSERT INTO reusable_procedures(bot_id,name,revision,kind,body,source_id) VALUES(?,?,?,'skill',?,?)",params![bot,name,revision,body,source])?;
+    Ok(tx.last_insert_rowid())
+}
 pub fn save_workflow(
     tx: &Transaction<'_>,
     bot: i64,
@@ -124,7 +144,8 @@ pub fn save_skill(
     name: &str,
     body: &str,
 ) -> rusqlite::Result<()> {
-    if r.bot != bot
+    if crate::memory_skill::linked(tx, r.id)?
+        || r.bot != bot
         || r.status != Status::Completed
         || r.operation != Operation::Reason
         || runs::find(tx, r.id)?.as_ref() != Some(r)
@@ -143,6 +164,14 @@ pub fn save_skill(
         source_ids: &src,
     })
     .map_err(|_| invalid())?;
+    for p in list(tx, bot)?
+        .iter()
+        .filter(|p| p.kind == "skill" && p.name == name)
+    {
+        if crate::memory_skill::source(tx, p)?.is_some() {
+            return Err(invalid());
+        }
+    }
     save(tx, bot, name, "skill", body, r.id)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

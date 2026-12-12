@@ -1250,17 +1250,51 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .filter(|p| p.bot == state.active_bot_id())
             .take(30)
         {
+            let derived = state.memory_skill_sources.get(&proc.id);
+            if let Some(src) = derived {
+                body = body.child(p(
+                    &format!(
+                        "Memory-derived skill {} v{} · source memory #{} r{} · {}",
+                        proc.name,
+                        proc.revision,
+                        src.memory,
+                        src.revision,
+                        if src.current {
+                            "current"
+                        } else {
+                            "invalidated; no future use"
+                        }
+                    ),
+                    k,
+                ));
+                if !src.current {
+                    continue;
+                }
+            }
             let snapshot = proc.clone();
             body = body.child(
                 Button::new(format!(
-                    "Reuse {} · {} v{}",
-                    proc.kind, proc.name, proc.revision
+                    "{} {} · {} v{}",
+                    if derived.is_some() {
+                        "Propose task using"
+                    } else {
+                        "Reuse"
+                    },
+                    proc.kind,
+                    proc.name,
+                    proc.revision
                 ))
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut State| s.reuse_procedure(&snapshot))
                 .build(k)
                 .key(format!("procedure-{}", proc.id)),
             );
+            if derived.is_some() && state.memory_skill_reuse.as_ref() == Some(proc) {
+                body=body.child(p("The skill and task are sent only after a separate Reason approval. No memory or personal context is added.",k))
+                    .child(TextInput::new(&state.memory_skill_task).label("Task for reviewed skill").width(None).height(80.).on_edit(|s:&mut State|&mut s.memory_skill_task).build(k).key("memory-skill-task"))
+                    .child(Button::new("Propose skill task for review").variant(ButtonVariant::Outline).on_press(State::propose_memory_skill_reuse).build(k).key("memory-skill-task-propose"))
+                    .child(Button::new("Discard task").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.memory_skill_reuse=None).build(k));
+            }
             if let Some(label) = state.skill_evaluations.get(&proc.id) {
                 body = body.child(p(label, k));
             }
@@ -1271,6 +1305,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 body = body.child(p(
                     if preferred {
                         "Preferred revision · explicit reuse only"
+                    } else if derived.is_some() {
+                        "Candidate · controlled live benchmark required before reuse"
                     } else {
                         "Saved skill reference · not preferred"
                     },
@@ -1301,7 +1337,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .key(format!("preferred-skill-{}", proc.id)),
                     );
                 }
-                if !preferred && state.skill_evidence.contains_key(&proc.id) {
+                if derived.is_none() && !preferred && state.skill_evidence.contains_key(&proc.id) {
                     let snapshot = proc.clone();
                     body = body.child(
                         Button::new("Review promotion eligibility")
@@ -1352,7 +1388,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         );
                 }
             }
-            if proc.kind == "skill" {
+            if proc.kind == "skill" && derived.is_none() {
                 let snapshot = proc.clone();
                 body = body.child(
                     Button::new("Record paired skill evaluation")
@@ -1372,7 +1408,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .key(format!("benchmark-new-{}", proc.id)),
                 );
                 if state.benchmark_edit.as_ref() == Some(proc) {
-                    body=body.child(p("Enter 1–6 reviewed case objects with label, input, source. Rubric is your explicit scoring standard. Both arms use the saved skill/context contract; review actual provider/model separately.",k))
+                    body=body.child(p("Enter 1–6 reviewed case objects with label, input, source. Rubric is your explicit scoring standard. Both arms use the saved skill/context contract; memory-derived pairs exclude Soul, memory and personal context. Review actual provider/model separately.",k))
                         .child(TextInput::new(&state.benchmark_cases).label("Case JSON array").width(None).height(100.).on_edit(|s:&mut State|&mut s.benchmark_cases).build(k).key("benchmark-cases"))
                         .child(TextInput::new(&state.benchmark_rubric).label("Scoring rubric").width(None).height(80.).on_edit(|s:&mut State|&mut s.benchmark_rubric).build(k).key("benchmark-rubric"))
                         .child(Button::new("Save cases and propose paired runs").variant(ButtonVariant::Outline).on_press(State::save_controlled_benchmark).build(k))

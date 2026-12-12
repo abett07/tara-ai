@@ -253,6 +253,9 @@ pub struct State {
     pub team_plan_edit: Option<crate::runs::Run>,
     pub team_plan_text: TextEdit,
     pub procedures: Vec<crate::team_registry::Procedure>,
+    pub memory_skill_sources: std::collections::HashMap<i64, crate::memory_skill::Source>,
+    pub memory_skill_reuse: Option<crate::team_registry::Procedure>,
+    pub memory_skill_task: rune::TextEdit,
     pub skill_evaluations: std::collections::HashMap<i64, String>,
     pub evaluation_edit: Option<crate::team_registry::Procedure>,
     pub controlled_benchmarks: Vec<crate::benchmark_store::Record>,
@@ -530,6 +533,9 @@ impl Default for State {
             team_plan_edit: None,
             team_plan_text: TextEdit::default(),
             procedures: Vec::new(),
+            memory_skill_sources: Default::default(),
+            memory_skill_reuse: None,
+            memory_skill_task: Default::default(),
             skill_evaluations: Default::default(),
             evaluation_edit: None,
             controlled_benchmarks: Vec::new(),
@@ -4143,6 +4149,7 @@ impl State {
         self.team_batches.clear();
         self.team_assists.clear();
         self.procedures.clear();
+        self.memory_skill_sources.clear();
         self.skill_evaluations.clear();
         self.skill_selections.clear();
         self.skill_evidence.clear();
@@ -4172,6 +4179,25 @@ impl State {
                 self.skill_evaluations = v;
             }
             if let Ok(v) = s.procedures(bot) {
+                for p in &v {
+                    match crate::memory_skill::source(s.connection(), p) {
+                        Ok(Some(source)) => {
+                            self.memory_skill_sources.insert(p.id, source);
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            self.memory_skill_sources.insert(
+                                p.id,
+                                crate::memory_skill::Source {
+                                    memory: p.source,
+                                    revision: 0,
+                                    owner: p.bot,
+                                    current: false,
+                                },
+                            );
+                        }
+                    }
+                }
                 self.procedures = v;
             }
             if let Ok(v) = s.shared_results(bot) {
@@ -4757,7 +4783,16 @@ impl State {
         );
         self.refresh_registry();
     }
+    pub fn is_memory_skill_run(&self, id: i64) -> bool {
+        self.store
+            .as_ref()
+            .is_some_and(|s| crate::memory_skill::linked(s.connection(), id).unwrap_or(true))
+    }
     pub fn begin_skill(&mut self, r: &crate::runs::Run) {
+        if self.is_memory_skill_run(r.id) {
+            self.personal_error=Some("Derived output retains its original source; recursive extraction is not supported.".into());
+            return;
+        }
         if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
             return;
         }
@@ -4801,6 +4836,29 @@ impl State {
         if !self.live_allowed() || p.bot != self.active_bot_id() || !self.procedures.contains(p) {
             return;
         }
+        match self
+            .store
+            .as_ref()
+            .map(|s| crate::memory_skill::source(s.connection(), p))
+        {
+            Some(Ok(Some(src))) => {
+                if src.current
+                    && self.section == Some(Section::Goals)
+                    && self
+                        .skill_selections
+                        .get(&p.name)
+                        .is_some_and(|s| s.active && s.procedure == p.id)
+                {
+                    self.memory_skill_reuse = Some(p.clone());
+                    self.memory_skill_task.replace_text("");
+                } else {
+                    self.personal_error=Some("Memory-derived skill needs current source and controlled preferred selection.".into());
+                }
+                return;
+            }
+            Some(Ok(None)) => {}
+            _ => return,
+        }
         if !self.current().draft.text.trim().is_empty() {
             self.personal_error = Some("Existing draft kept.".into());
             return;
@@ -4812,6 +4870,38 @@ impl State {
             p.kind, p.body
         ));
         self.mark_dirty();
+    }
+    pub fn propose_memory_skill_reuse(&mut self) {
+        let Some(p) = self.memory_skill_reuse.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.bot != self.active_bot_id()
+            || self.current().archived
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let chat = self.current().id;
+        let task = self.memory_skill_task.text.clone();
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::memory_skill::propose_reuse(tx, p.bot, chat, &p, &task)
+        });
+        self.personal_error = Some(
+            if result.is_ok() {
+                self.memory_skill_reuse = None;
+                self.memory_skill_task.replace_text("");
+                "Skill task proposed; review and approve separately in Activity."
+            } else {
+                "Skill source, selection or task changed; no proposal."
+            }
+            .into(),
+        );
+        self.refresh_runs();
     }
     pub fn begin_handoff_share(&mut self, r: &crate::runs::Run) {
         if !self.live_allowed()
@@ -5070,6 +5160,9 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.clear_memory_skill();
+        self.memory_skill_reuse = None;
+        self.memory_skill_task.replace_text("");
         if section != Section::Connectors {
             self.calendar_read = Default::default();
         }
@@ -5175,6 +5268,9 @@ impl State {
         self.library_rename = None;
         self.team_spec.replace_text("");
         self.skill_edit = None;
+        self.clear_memory_skill();
+        self.memory_skill_reuse = None;
+        self.memory_skill_task.replace_text("");
         self.specialist_task.replace_text("");
         self.discard_coordinator_edit();
         self.table_edit = None;
@@ -5532,6 +5628,7 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.clear_memory_skill();
         if self.return_to_bot
             && matches!(
                 self.dialog,

@@ -108,8 +108,37 @@ pub fn change(
     action: Action,
     review: Option<(&Evidence, &Policy)>,
 ) -> rusqlite::Result<()> {
+    change_inner(tx, bot, p, expected, action, review, false)
+}
+pub(crate) fn change_controlled(
+    tx: &Transaction<'_>,
+    bot: i64,
+    p: &Procedure,
+    expected: Option<&Selection>,
+    action: Action,
+    review: Option<(&Evidence, &Policy)>,
+) -> rusqlite::Result<()> {
+    change_inner(tx, bot, p, expected, action, review, true)
+}
+fn change_inner(
+    tx: &Transaction<'_>,
+    bot: i64,
+    p: &Procedure,
+    expected: Option<&Selection>,
+    action: Action,
+    review: Option<(&Evidence, &Policy)>,
+    controlled: bool,
+) -> rusqlite::Result<()> {
     if p.bot != bot || p.kind != "skill" || !team_registry::list(tx, bot)?.contains(p) {
         return Err(invalid());
+    }
+    if let Some(source) = crate::memory_skill::source(tx, p)? {
+        if action != Action::Deactivate && !source.current {
+            return Err(invalid());
+        }
+        if action == Action::Promote && !controlled {
+            return Err(invalid());
+        }
     }
     let active = current(tx, bot)?;
     let before = active.get(&p.name);

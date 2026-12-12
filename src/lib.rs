@@ -691,3 +691,5 @@ mod routine_occurrence_attempt_history;
 mod calendar_connector;
 
 mod desktop_deadline_alert;
+
+mod memory_skill;

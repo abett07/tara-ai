@@ -143,3 +143,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[P1 Runtime Intelligence]] — SDK typed integration, durable monitoring, observed skill runs, reviewed learning, project shares and Calendar preview
 
 - [[P1 Phase 1 Completion]] — official MCP transport, desktop alerts, Calendar connector, deployed P1 baseline and acceptance limits
+
+- [[Reviewed Memory Skill]] — reviewed source-bound conversion and controlled SkillLens activation/reuse.

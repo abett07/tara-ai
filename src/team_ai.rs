@@ -116,7 +116,8 @@ fn prompt(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusqlite:
         }
         Input::ExtractSkill { source } => {
             let r = runs::find(tx, *source)?.ok_or_else(invalid)?;
-            if r.bot != bot
+            if crate::memory_skill::linked(tx, r.id)?
+                || r.bot != bot
                 || r.chat != chat
                 || r.status != Status::Completed
                 || r.operation != Operation::Reason

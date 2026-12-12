@@ -403,6 +403,9 @@ pub fn suggest_from_run(
     excerpt: &str,
 ) -> rusqlite::Result<i64> {
     use crate::runs::{self, Operation, Status};
+    if crate::memory_skill::linked(tx, expected.id)? {
+        return Err(invalid());
+    }
     if expected.bot != owner
         || expected.operation != Operation::Reason
         || expected.status != Status::Completed
@@ -602,6 +605,19 @@ pub fn edit(
     tx.execute("UPDATE memories SET topic=?,body=?,revision=revision+1,updated=CURRENT_TIMESTAMP WHERE id=?",params![topic.trim().to_lowercase(),body.trim(),id])?;
     audit(tx, &get(tx, id)?, "corrected")?;
     Ok(())
+}
+/// Accepted, agent-owned memory with no suppressed source alias.
+pub fn skill_source_current(c: &Connection, m: &Memory) -> rusqlite::Result<bool> {
+    if !matches!(m.owner, Owner::Agent(_))
+        || m.status != "accepted"
+        || !safe_text(&m.body)
+        || m.body.trim().is_empty()
+    {
+        return Ok(false);
+    }
+    let own = owner_key(m.owner);
+    let suppressed:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM memory_sources s JOIN memory_suppressed_sources f ON f.digest=s.digest AND f.owner=? WHERE s.id=?) OR EXISTS(SELECT 1 FROM memory_suppressed_sources WHERE owner=? AND digest IN (?,?))",params![own,m.id,own,m.source_digest,fingerprint(&m.body)],|r|r.get(0))?;
+    Ok(!suppressed)
 }
 pub fn source_suppressed(c: &Connection, owner: Owner, source: &str) -> rusqlite::Result<bool> {
     c.query_row(

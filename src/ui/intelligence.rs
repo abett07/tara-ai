@@ -196,6 +196,53 @@ pub fn memories(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key(format!("memory-{id}-forget")),
             );
+        if !s.intelligence.personal
+            && m.owner == crate::context_access::Owner::Agent(s.active_bot_id())
+            && m.status == "accepted"
+        {
+            let snap = m.clone();
+            actions = actions.child(
+                button("Prepare skill from this memory")
+                    .on_press(move |s: &mut State| s.begin_memory_skill(&snap))
+                    .build(k)
+                    .key(format!("memory-{id}-skill")),
+            );
+        }
+        if s.intelligence.skill_source.as_ref() == Some(m)
+            && !s.intelligence.personal
+            && m.owner == crate::context_access::Owner::Agent(s.active_bot_id())
+        {
+            actions=actions.child(text("Candidate only · author general reusable instructions (1–12 lines), no private facts. Source correction or forgetting blocks future use.").font(k.ty.small).wrap_anywhere())
+            .child(TextInput::new(&s.intelligence.skill_name).label("Skill name").width(None).on_edit(|s:&mut State|{s.intelligence.skill_review=None;&mut s.intelligence.skill_name}).build(k).key("memory-skill-name"))
+            .child(TextInput::new(&s.intelligence.skill_body).label("Reviewed instructions").height(90.).width(None).on_edit(|s:&mut State|{s.intelligence.skill_review=None;&mut s.intelligence.skill_body}).build(k).key("memory-skill-body"))
+            .child(button("Preview exact skill candidate").on_press(State::preview_memory_skill).build(k).key("memory-skill-preview"))
+            .child(button("Discard candidate").on_press(State::clear_memory_skill).build(k).key("memory-skill-discard"));
+            if let Some(r) = s
+                .intelligence
+                .skill_review
+                .as_ref()
+                .filter(|r| r.memory == *m)
+            {
+                actions = actions
+                    .child(
+                        text(format!(
+                            "Source memory #{} r{} · {}
+{}
+Five-minute review. Local save only; controlled live benchmark required before reuse.",
+                            r.memory.id, r.memory.revision, r.name, r.body
+                        ))
+                        .font(k.ty.small)
+                        .wrap_anywhere(),
+                    )
+                    .child(
+                        Button::new("Save exact skill candidate")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_memory_skill)
+                            .build(k)
+                            .key("memory-skill-save"),
+                    );
+            }
+        }
         if m.status == "pending" {
             actions = actions
                 .child(

@@ -325,3 +325,7 @@ Pinned rmcp 3.13.0 typed model layer in production raw bounded MCP transport. Pe
 ## P1 phase 1 continuation
 
 Deployed 320e068 on actual workspace with private verified backup, row preservation and active worker heartbeat. Retained both Batch 12 deliveries (20 modules, 48 additional passing tests). Official rmcp transport/lifecycle integrated with strict raw review backend, no replay or redirects. Generic opt-in desktop deadline alerts and separate scope-specific Calendar OAuth reviewed read connector implemented. Full ordinary Rust 619/619, six opt-in skipped; Node 24/24; check/build clean. Disposable systemd alert test accepted once, no repeat and no operation execution. Eight native synthetic screen renders passed. Live benchmark/Calendar, direct memory-to-skill, wider coordination and independent acceptance still open. See [[P1 Phase 1 Completion]]. Release HOLD.
+
+## Reviewed memory-to-skill slice
+
+Agent-owned accepted memory conversion, exact source and selection fences, isolated controlled pairs, manual activation bypass prevention and reviewed Reason reuse implemented. Rust 623/623, Node 24/24, build and actual native synthetic conversion passed. No live benchmark or production install. See [[Reviewed Memory Skill]]. Release HOLD.

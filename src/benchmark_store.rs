@@ -167,6 +167,23 @@ fn create_inner(
     {
         return Err(invalid());
     }
+    let derived = crate::memory_skill::source(tx, p)?;
+    if derived.as_ref().is_some_and(|s| !s.current) {
+        return Err(invalid());
+    }
+    if derived.is_some()
+        && (rubric_text.is_none()
+            || cases.iter().any(|c| {
+                !crate::intelligence::safe_text(&c.input)
+                    || !crate::intelligence::safe_text(&c.source)
+                    || !crate::intelligence::safe_text(&c.label)
+            })
+            || rubric_text
+                .as_ref()
+                .is_some_and(|r| !crate::intelligence::safe_text(r)))
+    {
+        return Err(invalid());
+    }
     // A target skill already selected in common context would contaminate the baseline.
     if crate::skill_selection::current(tx, bot)?
         .values()
@@ -189,9 +206,18 @@ fn create_inner(
             "Reviewed skill revision {} (reference only):\n{}\n\nCase input:\n{}",
             p.revision, p.body, case.input
         );
-        let baseline =
-            runs::insert_proposal(tx, bot, chat, runs::Operation::Reason, &case.input, None)?;
-        let skill = runs::insert_proposal(tx, bot, chat, runs::Operation::Reason, &assisted, None)?;
+        let (baseline, skill) = if derived.is_some() {
+            let a = runs::insert_isolated_reason(tx, bot, chat, &case.input)?;
+            let z = runs::insert_isolated_reason(tx, bot, chat, &assisted)?;
+            crate::memory_skill::bind_run(tx, p, &a, None)?;
+            crate::memory_skill::bind_run(tx, p, &z, None)?;
+            (a, z)
+        } else {
+            (
+                runs::insert_proposal(tx, bot, chat, runs::Operation::Reason, &case.input, None)?,
+                runs::insert_proposal(tx, bot, chat, runs::Operation::Reason, &assisted, None)?,
+            )
+        };
         // Identical context is required; query-dependent retrieval must not confound a pair.
         if baseline.context != skill.context {
             return Err(invalid());
@@ -438,6 +464,10 @@ pub fn summary(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<b::S
     Ok(load(tx, bot, id)?.summarize())
 }
 pub fn score(tx: &Transaction<'_>, bot: i64, id: i64, review: b::Review) -> rusqlite::Result<()> {
+    let r = runs::find(tx, review.run_id)?.ok_or_else(invalid)?;
+    if !crate::memory_skill::can_dispatch(tx, &r)? {
+        return Err(invalid());
+    }
     let mut benchmark = load(tx, bot, id)?;
     benchmark.review(review.clone()).map_err(|_| invalid())?;
     tx.execute(
@@ -641,6 +671,18 @@ pub fn activation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<A
                 && sha(p.body.as_bytes()) == spec.skill.body_hash
         })
         .ok_or_else(invalid)?;
+    if !crate::memory_skill::available(tx, &procedure)? {
+        return Err(invalid());
+    }
+    if crate::memory_skill::source(tx, &procedure)?.is_some() {
+        for pair in pairs(tx, bot, id)? {
+            if !crate::memory_skill::linked(tx, pair.run.id)?
+                || !crate::memory_skill::can_dispatch(tx, &pair.run)?
+            {
+                return Err(invalid());
+            }
+        }
+    }
     let evidence = runtime_evidence(tx, bot, id)?;
     if evidence.len() != spec.cases.len() * 2
         || evidence
@@ -683,7 +725,7 @@ pub fn activate(tx: &Transaction<'_>, bot: i64, expected: &Activation) -> rusqli
     let evidence = crate::skill_selection::evidence(tx, bot)?
         .remove(&expected.procedure.id)
         .ok_or_else(invalid)?;
-    crate::skill_selection::change(
+    crate::skill_selection::change_controlled(
         tx,
         bot,
         &expected.procedure,

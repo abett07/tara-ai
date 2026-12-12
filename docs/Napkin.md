@@ -121,3 +121,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - SDK-managed lifecycle does not replace exact raw argument/schema checks; reject unrequested messages and forbid implicit retries and session recovery.
 - Desktop notification submission is not human receipt. Claim before I/O and never replay unknown delivery; send only generic text.
 - Calendar and Gmail tokens have separate exact scopes and local grants; no cross-use or live connection claim without verified consent/read.
+
+- Memory-derived skills need durable source revision and exact selection binding through approval, dispatch and completion; block manual promotion bypass and unsupported recursive extraction. Historical retention is not erasure.
