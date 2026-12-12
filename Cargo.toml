@@ -9,6 +9,7 @@ hot = ["rune/hot"]
 [dependencies]
 base64 = "=0.22.1"
 ring = "=0.17.14"
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
 zeroize = "=1.9.2"
 directories = "6"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }

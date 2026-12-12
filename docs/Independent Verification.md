@@ -62,3 +62,6 @@ The source register contains 262 unique SR IDs; only SR-032 is checked in that r
 
 ## Integration follow-up
 The development branch incorporated this patch as 7436cf8 and implemented the two prioritized mitigations described in [[Progress]]. TARA-QA-001 and TARA-QA-002 now have resolver and SQLite state-level regression evidence, including a real delayed wake and restart. Full native-window re-verification of these new mitigations remains open. The two strict Clippy failures were corrected; the integrated suite passes 57 library tests and strict all-target Clippy. Findings QA-004, QA-005 and QA-006 remain open. This follow-up does not change the original independent baseline or claim live service acceptance.
+
+## 2026-12-11 follow-up
+Implemented and locally tested identity/vault, shared registered operations, durable approvals/claims and demo separation. Independent Codex review findings were addressed. The current final checkpoint has not yet been independently accepted by the Dot. See [[Independent Verification Request]] for the exact acceptance procedure and [[Progress]] for local evidence.

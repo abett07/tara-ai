@@ -17,11 +17,12 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Message replies, reactions, collections, local tasks and text attachments | Implemented locally |
 | Bot profiles, avatar customization and independent chat histories | Implemented locally |
 | Specialist marketplace: 268 templates across 18 divisions | Offline discovery, review and import implemented |
-| Feed, ideas, goals and Spaces | Local workflows and sample content; live integrations incomplete |
+| Feed, ideas, goals and Spaces | Local workflows; sample content restricted to demo mode; live feed incomplete |
 | SQLite persistence | Implemented for supported local state |
 | OpenAI-compatible provider | API-key streaming, error handling and cancellation implemented |
 | Job application capability | Tested in-memory application lifecycle; resume parsing, discovery and submission not connected |
-| Sign in with ChatGPT | Protocol foundation only; live OAuth and subscription inference not connected |
+| Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; live consent/exchange/inference not yet verified |
+| Shared approvals and durable execution | Typed checklist, note and reasoning commands; persisted review, deny, revoke, stop, restart and expired-claim recovery |
 | Agent coordination, long-term memory, browser/computer execution, tools and scheduled automation | Planned or incomplete |
 
 Imported specialist instructions are stored locally and editable. The selected conversation’s bot instructions are passed as system context to the configured OpenAI-compatible provider in live mode. Import does not grant tool access. The offline mock remains scripted. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
@@ -32,13 +33,15 @@ Imported specialist instructions are stored locally and editable. The selected c
 flowchart TD
     UI["Native Rune interface"] --> State["Application state and commands"]
     State --> Storage["Local SQLite"]
-    State --> Provider["Mock or OpenAI-compatible provider"]
+    State --> Provider["Mock, API key or ChatGPT plan provider"]
     State --> Catalog["Offline specialist catalog"]
     State -. planned .-> Coordinator["Shared agent coordinator"]
     Coordinator -. planned .-> Capabilities["Capability services"]
     Capabilities -. planned .-> Tools["Memory, computer, browser and connectors"]
     Capabilities -. planned .-> Jobs["Job discovery and application workflows"]
-    Capabilities -. planned .-> Runs["Durable runs and approvals"]
+    State --> Runs["Durable runs and approvals"]
+    Runs --> Storage
+    Runs --> Provider
 ```
 
 Solid connections describe current implementation; dotted connections represent the intended platform. External capabilities will use existing chat, contextual native UI, approvals, activity, Spaces and computer controls where appropriate. No separate app-like dashboard is required unless a demonstrated use case demands it.
@@ -52,7 +55,7 @@ cargo build --locked
 cargo run --locked -- --demo
 ```
 
-The demo uses synthetic conversations and in-memory state. For normal local persistence, run:
+The demo uses synthetic conversations and in-memory state. Normal persistent workspaces start with one empty conversation, preserve existing user data, and do not seed sample conversations, activity, feed or Spaces documents. For normal local persistence, run:
 
 ```sh
 cargo run --locked
@@ -76,7 +79,17 @@ For live text generation, set `STILLROOM_API_KEY` in the launching process envir
 
 Live requests send only the active conversation and its owning bot’s instructions to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. The API key is bound to the canonical endpoint derived from STILLROOM_API_BASE_URL (default: https://api.openai.com/v1). For a custom provider, set the matching base URL and key before launching. A Settings URL change cannot send the previous key to a different endpoint. System HTTP proxies are disabled for provider requests. See [environment configuration](.env.example).
 
-**ChatGPT subscription authorization is not available in the running app yet.** The documented official authorization flow is being developed separately from API-key billing. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
+**ChatGPT subscription authorization:** In the new development build, open **Settings → Provider settings → ChatGPT subscription → Continue with ChatGPT**. Complete the official browser sign-in and plan-sharing consent yourself, then select an eligible model and save. Account registration is verified cryptographically before protected credentials are saved. This provider uses official endpoints only and never falls back to a paid API key. Account eligibility, consent, usage limits and actual remote responses are controlled by OpenAI. The implementation is locally tested with synthetic identity and protocol fixtures; live OAuth and subscription inference are not yet verified. Linux credential records are separate owner-only files (0700 directory, 0600 files, locked and atomically replaced), not encrypted keyring entries. SQLite retains only the selected registration ID and provider settings, not tokens. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
+
+## Approved execution
+
+Enter a command in the existing chat composer of a saved workspace:
+
+- `/checklist inspect; verify` creates a local checklist proposal.
+- `/note Record this decision` creates a local note proposal.
+- `/reason Summarize this issue` proposes a reasoning task using the selected provider and owning bot instructions.
+
+Review the exact operation, conversation, payload, and (for reasoning) provider and instructions under **Activity → Approvals**. Approve or deny; revoke queued approvals and stop a running local request. The result and event history survive restart. A reasoning claim whose lease expires is marked outcome unknown, never automatically resent. A stop may not undo provider usage. Local mock responses are scripted; network tests use a synthetic loopback provider. Model output cannot authorize or dispatch commands. Unregistered tools and external actions remain unavailable; there is no always-on daemon or hosted execution yet.
 
 ## Development and testing
 
@@ -94,9 +107,9 @@ rune doctor
 rune check --pins-only
 ```
 
-Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. The QA scripts and methodology are described in [QA.md](QA.md).
+Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint  passed **57/57 library tests** with Nextest. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint passed **69/69 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 
@@ -118,6 +131,7 @@ From a second terminal, `rune inspect tree --socket "$PWD/target/inspect/tara.so
 | `src/services/` | Provider integrations and protocol contracts |
 | `src/catalog.rs`, `assets/agency/` | Offline specialist templates and catalog |
 | `src/jobs.rs` | Guarded job application lifecycle |
+| `src/runs.rs` | Default-deny operation registry, approvals, claims and durable events |
 | `docs/` | Git-backed Obsidian knowledge vault |
 | `scripts/` | Verification, catalog generation and starter export |
 

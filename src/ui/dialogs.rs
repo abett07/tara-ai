@@ -232,30 +232,176 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 .build(kit, &mut layer);
         }
         Dialog::ProviderSettings => {
-            let mut fields = col().w_full().padding(16.0).gap(12.0)
-                .child(text("Provider").font(kit.ty.ui_medium).color(kit.c.text_base))
-                .child(row().gap(8.0)
-                    .child(Button::new("Offline mock")
-                        .pressed(!state.settings.live)
-                        .on_press(|state: &mut State| state.settings.live = false)
-                        .build(kit).key("provider-mock"))
-                    .child(Button::new("OpenAI-compatible")
-                        .pressed(state.settings.live)
-                        .on_press(|state: &mut State| state.settings.live = true)
-                        .build(kit).key("provider-live")))
-                .child(text("Base URL").font(kit.ty.ui_medium).color(kit.c.text_base))
-                .child(TextInput::new(&state.settings.base_url)
-                    .label("Provider base URL").width(None)
-                    .on_edit(|state: &mut State| &mut state.settings.base_url)
-                    .build(kit).key("provider-url"))
-                .child(text("Model ID").font(kit.ty.ui_medium).color(kit.c.text_base))
-                .child(TextInput::new(&state.settings.model)
-                    .label("Provider model ID").width(None)
-                    .placeholder("Model name supplied by your provider")
-                    .on_edit(|state: &mut State| &mut state.settings.model)
-                    .build(kit).key("provider-model"))
-                .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch. Custom endpoints require a matching STILLROOM_API_BASE_URL.")
-                    .font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
+            let mut fields = col()
+                .w_full()
+                .padding(16.0)
+                .gap(12.0)
+                .child(
+                    text("Provider")
+                        .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            Button::new("Offline mock")
+                                .pressed(!state.settings.live)
+                                .on_press(|state: &mut State| {
+                                    state.select_provider_mode(false, false)
+                                })
+                                .build(kit)
+                                .key("provider-mock"),
+                        )
+                        .child(
+                            Button::new("OpenAI-compatible")
+                                .pressed(state.settings.live && !state.settings.chatgpt)
+                                .on_press(|state: &mut State| {
+                                    state.select_provider_mode(true, false)
+                                })
+                                .build(kit)
+                                .key("provider-live"),
+                        ),
+                )
+                .child(
+                    Button::new("ChatGPT subscription")
+                        .pressed(state.settings.chatgpt)
+                        .on_press(|s: &mut State| s.select_provider_mode(true, true))
+                        .build(kit)
+                        .key("provider-chatgpt"),
+                );
+            if state.settings.chatgpt {
+                use crate::services::chatgpt::runtime::Action;
+                fields=fields.child(text("Use your eligible ChatGPT plan. Sign-in opens the official system browser. No API-key fallback.").font(kit.ty.small).color(kit.c.text_muted).wrap());
+                if state.auth_busy() {
+                    if state.auth_cancellable() {
+                        fields = fields.child(
+                            Button::new("Cancel account operation")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(State::cancel_auth)
+                                .build(kit)
+                                .key("chatgpt-cancel"),
+                        );
+                    }
+                } else {
+                    fields = fields.child(
+                        Button::new("Continue with ChatGPT")
+                            .on_press(|s: &mut State| s.start_auth(Action::SignIn(None)))
+                            .build(kit)
+                            .key("chatgpt-connect"),
+                    );
+                    for (i, account) in state.auth_accounts.iter().enumerate() {
+                        let mut entry = col().gap(3.0).w_full().child(
+                            text(account.label())
+                                .font(kit.ty.small)
+                                .color(kit.c.text_base)
+                                .wrap(),
+                        );
+                        let id = account.client_id.clone();
+                        let chosen = state.settings.chatgpt_client.as_deref() == Some(&id);
+                        let mut actions = row().gap(5.0);
+                        if account.signed_in && account.plan {
+                            let id = id.clone();
+                            actions = actions.child(
+                                Button::new(if chosen {
+                                    "Selected · refresh"
+                                } else {
+                                    "Use account"
+                                })
+                                .pressed(chosen)
+                                .on_press(move |s: &mut State| {
+                                    s.start_auth(Action::Select(id.clone()))
+                                })
+                                .build(kit)
+                                .key(format!("chatgpt-use-{i}")),
+                            );
+                        }
+                        let reauth = id.clone();
+                        actions = actions.child(
+                            Button::new("Continue")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.start_auth(Action::SignIn(Some(reauth.clone())))
+                                })
+                                .build(kit)
+                                .key(format!("chatgpt-reauth-{i}")),
+                        );
+                        if account.signed_in {
+                            actions = actions.child(
+                                Button::new("Sign out")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| {
+                                        s.start_auth(Action::SignOut(id.clone()))
+                                    })
+                                    .build(kit)
+                                    .key(format!("chatgpt-signout-{i}")),
+                            );
+                        }
+                        entry = entry.child(actions);
+                        fields = fields.child(entry);
+                    }
+                }
+                if let Some(notice) = &state.auth_notice {
+                    fields = fields.child(
+                        text(notice)
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap(),
+                    );
+                }
+                if !state.auth_models.is_empty() {
+                    fields = fields.child(
+                        text("Available models (select or enter exact ID below)")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap(),
+                    );
+                    // Model field accepts every catalog slug, even if the first six shortcuts are shown.
+                    for (i, model) in state.auth_models.iter().take(6).enumerate() {
+                        let slug = model.slug.clone();
+                        fields = fields.child(
+                            Button::new(format!("{} · {}", model.label, model.slug))
+                                .pressed(state.settings.model.text == model.slug)
+                                .on_press(move |s: &mut State| s.choose_chatgpt_model(&slug))
+                                .build(kit)
+                                .key(format!("chatgpt-model-{i}")),
+                        );
+                    }
+                    fields = fields.child(
+                        text(
+                            state
+                                .auth_models
+                                .iter()
+                                .map(|m| m.slug.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted)
+                        .wrap(),
+                    );
+                }
+            } else {
+                fields=fields.child(text("Base URL").font(kit.ty.ui_medium).color(kit.c.text_base))
+                    .child(TextInput::new(&state.settings.base_url).label("Provider base URL").width(None)
+                        .on_edit(|state:&mut State|&mut state.settings.base_url).build(kit).key("provider-url"))
+                    .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch. Custom endpoints require a matching STILLROOM_API_BASE_URL.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
+            }
+            fields = fields
+                .child(
+                    text("Model ID")
+                        .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base),
+                )
+                .child(
+                    TextInput::new(&state.settings.model)
+                        .label("Provider model ID")
+                        .width(None)
+                        .placeholder("Model name supplied by your provider")
+                        .on_edit(|state: &mut State| &mut state.settings.model)
+                        .build(kit)
+                        .key("provider-model"),
+                );
             if let Some(error) = &state.settings_error {
                 fields = fields.child(
                     text(error)
@@ -737,7 +883,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .child(
                             Button::new("Configure")
                                 .variant(ButtonVariant::Ghost)
-                                .on_press(|s: &mut State| s.dialog = Dialog::ProviderSettings)
+                                .on_press(State::open_provider_settings)
                                 .build(k)
                                 .key("provider-settings")
                                 .radius(20.0),

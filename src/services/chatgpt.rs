@@ -14,6 +14,9 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Message, Role};
+pub mod identity;
+#[cfg(unix)]
+pub mod runtime;
 
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
@@ -337,6 +340,16 @@ fn token_client() -> Result<reqwest::Client, ExchangeError> {
 }
 
 impl CodeExchange {
+    pub async fn verify(
+        self,
+        expected_subject: Option<&str>,
+    ) -> Result<identity::VerifiedSession, identity::IdentityError> {
+        let tokens = self
+            .exchange()
+            .await
+            .map_err(|_| identity::IdentityError::Transport)?;
+        identity::verify_exchange(tokens, expected_subject).await
+    }
     fn request(&self, client: &reqwest::Client) -> Result<reqwest::Request, ExchangeError> {
         client
             .post(TOKEN_URL)

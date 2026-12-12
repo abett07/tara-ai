@@ -116,7 +116,7 @@ impl Store {
                 )?;
                 tx.commit()
             }
-            2..=8 => Ok(()),
+            2..=10 => Ok(()),
             _ => Err(rusqlite::Error::InvalidQuery),
         }?;
         if version < 3 {
@@ -149,14 +149,90 @@ impl Store {
             tx.execute_batch("CREATE TABLE feed_preferences(id INTEGER PRIMARY KEY CHECK(id=1), prompt TEXT NOT NULL, liked TEXT NOT NULL, generation INTEGER NOT NULL); PRAGMA user_version=8;")?;
             tx.commit()?;
         }
+        if version < 9 {
+            let tx = self.0.transaction()?;
+            crate::runs::migrate(&tx)?;
+            tx.commit()?;
+        }
+        if version < 10 {
+            let tx = self.0.transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE settings ADD COLUMN chatgpt_client TEXT; PRAGMA user_version=10;",
+            )?;
+            tx.commit()?;
+        }
         Ok(())
+    }
+
+    pub fn runs(&self) -> rusqlite::Result<Vec<crate::runs::Run>> {
+        crate::runs::list(&self.0)
+    }
+    pub fn propose_run(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        operation: crate::runs::Operation,
+        payload: &str,
+        command: &str,
+    ) -> rusqlite::Result<crate::runs::Run> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision: Option<i64> = tx
+            .query_row("SELECT revision FROM settings WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if revision != self.1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let revision = revision.ok_or(rusqlite::Error::InvalidQuery)?;
+        let draft: String = tx.query_row(
+            "SELECT draft FROM chats WHERE id=? AND bot_id=?",
+            params![chat, bot],
+            |row| row.get(0),
+        )?;
+        if draft.trim() != command {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let run = crate::runs::insert_proposal(&tx, bot, chat, operation, payload, Some(revision))?;
+        tx.execute(
+            "UPDATE chats SET draft='' WHERE id=? AND bot_id=?",
+            params![chat, bot],
+        )?;
+        let next_revision = revision
+            .checked_add(1)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        tx.execute("UPDATE settings SET revision=? WHERE id=1", [next_revision])?;
+        tx.commit()?;
+        self.1 = Some(next_revision);
+        Ok(run)
+    }
+    pub fn decide_run(
+        &mut self,
+        bot: i64,
+        run: &crate::runs::Run,
+        decision: crate::runs::Decision,
+    ) -> rusqlite::Result<()> {
+        crate::runs::decide(&mut self.0, bot, run, decision)
+    }
+    pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
+        crate::runs::execute_one(&mut self.0, crate::runs::unix_now())
+    }
+    pub fn finish_run(
+        &mut self,
+        id: i64,
+        claim: &str,
+        outcome: &Result<String, String>,
+    ) -> rusqlite::Result<bool> {
+        crate::runs::finish_reason(&mut self.0, id, claim, outcome, crate::runs::unix_now())
     }
 
     pub fn load(&mut self) -> rusqlite::Result<Option<Saved>> {
         let settings = self
             .0
             .query_row(
-                "SELECT active, appearance, live, base_url, model, revision FROM settings WHERE id=1",
+                "SELECT active, appearance, live, base_url, model, revision, chatgpt_client FROM settings WHERE id=1",
                 [],
                 |row| {
                     Ok((
@@ -166,6 +242,7 @@ impl Store {
                             live: row.get(2)?,
                             base_url: row.get(3)?,
                             model: row.get(4)?,
+                            chatgpt_client: row.get(6)?,
                         },
                         row.get::<_, i64>(5)?,
                     ))
@@ -344,16 +421,17 @@ impl Store {
             }
         }
         tx.execute(
-            "INSERT INTO settings(id,active,appearance,live,base_url,model,revision) VALUES (1,?,?,?,?,?,?)
+            "INSERT INTO settings(id,active,appearance,live,base_url,model,revision,chatgpt_client) VALUES (1,?,?,?,?,?,?,?)
              ON CONFLICT(id) DO UPDATE SET active=excluded.active, appearance=excluded.appearance,
-               live=excluded.live, base_url=excluded.base_url, model=excluded.model, revision=excluded.revision",
+               live=excluded.live, base_url=excluded.base_url, model=excluded.model, revision=excluded.revision, chatgpt_client=excluded.chatgpt_client",
             params![
                 active,
                 appearance.label(),
                 provider.live,
                 provider.base_url,
                 provider.model,
-                next_revision
+                next_revision,
+                provider.chatgpt_client,
             ],
         )?;
         tx.execute("INSERT INTO feed_preferences(id,prompt,liked,generation) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,liked=excluded.liked,generation=excluded.generation",params![feed_prompt,serde_json::to_string(feed_liked).unwrap_or_else(|_|"[]".into()),feed_generation])?;
@@ -486,6 +564,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         {
             let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+            assert!(state.send("First fixture"));
+            assert!(state.send("Second fixture"));
             state.reply_to_message(3);
             state.draft_for(state.current().id).replace_text("Thanks!");
             assert!(state.send_draft());
@@ -587,5 +667,69 @@ mod tests {
         assert_ne!(s.bots[1].id, s.bots[2].id);
         drop(s);
         let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn fresh_workspace_is_empty_and_demo_remains_synthetic() {
+        let path = std::env::temp_dir().join(format!("tara-fresh-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.conversations.len(), 1);
+        assert!(state.current().messages.is_empty());
+        assert!(!state.is_demo());
+        assert!(State::default().is_demo());
+        assert!(State::default().conversations.len() > 1);
+        state.send("actual user content");
+        state.checkpoint();
+        drop(state);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.conversations.len(), 1);
+        assert_eq!(state.current().messages[0].body, "actual user content");
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn command_submission_and_draft_clear_are_atomic_across_restart() {
+        use crate::runs::{Decision, Status};
+        let path =
+            std::env::temp_dir().join(format!("tara-command-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id;
+        {
+            let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+            let chat = state.current().id;
+            state
+                .draft_for(chat)
+                .replace_text("/checklist first; second");
+            assert!(state.send_draft());
+            assert!(state.current().draft.text.is_empty());
+            assert!(!state.send_draft());
+            assert_eq!(state.runs.len(), 1);
+            id = state.runs[0].id;
+            assert_eq!(state.runs[0].status, Status::AwaitingApproval);
+        }
+        {
+            let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+            assert!(state.current().draft.text.is_empty());
+            assert!(!state.send_draft());
+            let proposal = state.runs[0].clone();
+            assert_eq!(proposal.id, id);
+            state.decide_run(&proposal, Decision::Approve);
+            assert_eq!(state.runs[0].status, Status::Approved);
+        }
+        let mut store = Store::open(&path).unwrap();
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            crate::runs::Execution::Changed
+        ));
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            crate::runs::Execution::Idle
+        ));
+        let runs = store.runs().unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, Status::Completed);
+        assert!(runs[0].result.as_ref().unwrap().contains("first"));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
     }
 }

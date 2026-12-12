@@ -169,7 +169,15 @@ pub fn feed(state: &State, k: &Kit) -> El {
                     ),
             ),
     );
-    for offset in 0..FEED.len() {
+    if !state.is_demo() {
+        body = body.child(
+            text("No live feed items yet. Sample articles are available only in demo mode.")
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
+    }
+    for offset in 0..if state.is_demo() { FEED.len() } else { 0 } {
         let i = (offset + state.feed_generation as usize) % FEED.len();
         let (title, description, topic, color) = FEED[i];
         body = body.child(
@@ -629,6 +637,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         for (i, title) in ["Garden planning notes", "A weekend project brief"]
             .into_iter()
             .enumerate()
+            .filter(|_| state.is_demo())
         {
             if !state.search.text.trim().is_empty()
                 && !title
@@ -722,8 +731,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         )
 }
 pub fn artifact(state: &State, k: &Kit) -> El {
-    if state.artifact_title != "Garden planning notes"
-        && state.artifact_title != "A weekend project brief"
+    if !state.is_demo()
+        || (state.artifact_title != "Garden planning notes"
+            && state.artifact_title != "A weekend project brief")
     {
         return page_frame("workspace-artifact",col().gap(18.0)
             .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))

@@ -8,6 +8,10 @@ use rune::{Key, KeyEvent, TextEdit, Tx, Waker};
 use crate::{
     services::{
         Message, MockChat, Role, STARTERS,
+        chatgpt::{
+            identity::AccountInfo,
+            runtime::{self, Action as AuthAction, AuthJob, Model as ChatGptModel},
+        },
         provider::{Completion, Event, ProviderConfig, Stream},
     },
     storage::{SaveError, Store, local_path},
@@ -62,6 +66,8 @@ pub struct SettingsDraft {
     pub live: bool,
     pub base_url: TextEdit,
     pub model: TextEdit,
+    pub chatgpt: bool,
+    pub chatgpt_client: Option<String>,
 }
 
 pub struct Conversation {
@@ -92,6 +98,14 @@ struct Pending {
     chat: i64,
     stream: Stream,
     text: String,
+}
+
+struct PendingRun {
+    id: i64,
+    claim: String,
+    stream: Option<Stream>,
+    text: String,
+    outcome: Option<Result<String, String>>,
 }
 
 pub struct State {
@@ -137,15 +151,23 @@ pub struct State {
     pub rename: TextEdit,
     pub settings: SettingsDraft,
     pub provider: ProviderConfig,
+    pub auth_accounts: Vec<AccountInfo>,
+    pub auth_models: Vec<ChatGptModel>,
+    pub auth_notice: Option<String>,
+    auth_job: Option<AuthJob>,
+    pub runs: Vec<crate::runs::Run>,
+    pub run_error: Option<String>,
     notice: Option<(i64, String)>,
     pub storage_error: Option<String>,
     pub settings_error: Option<String>,
     pending: Option<Pending>,
+    pending_run: Option<PendingRun>,
     wake: Option<Waker>,
     next_id: i64,
     store: Option<Store>,
     dirty: bool,
     storage_retry_at: Option<Instant>,
+    run_retry_at: Option<Instant>,
     storage_blocked: bool,
     detached_edit: TextEdit,
 }
@@ -197,15 +219,23 @@ impl Default for State {
             rename: TextEdit::default(),
             settings: SettingsDraft::default(),
             provider: ProviderConfig::default(),
+            auth_accounts: Vec::new(),
+            auth_models: Vec::new(),
+            auth_notice: None,
+            auth_job: None,
+            runs: Vec::new(),
+            run_error: None,
             notice: None,
             storage_error: None,
             settings_error: None,
             pending: None,
+            pending_run: None,
             wake: None,
             next_id: 1,
             store: None,
             dirty: false,
             storage_retry_at: None,
+            run_retry_at: None,
             storage_blocked: false,
             detached_edit: TextEdit::default(),
         };
@@ -267,6 +297,18 @@ impl Default for State {
 }
 
 impl State {
+    fn empty_workspace() -> Self {
+        let mut state = Self::default();
+        state.conversations.clear();
+        state.next_id = 1;
+        state.active = 0;
+        state.push_chat(UNTITLED, Vec::new());
+        state.dirty = false;
+        state
+    }
+    pub fn is_demo(&self) -> bool {
+        self.store.is_none() && self.storage_error.is_none()
+    }
     pub fn ui_only(&mut self) {
         self.notice = Some((
             self.current().id,
@@ -335,7 +377,7 @@ impl State {
                 storage_error: Some(
                     "Local storage could not be opened. This session is temporary.".into(),
                 ),
-                ..Self::default()
+                ..Self::empty_workspace()
             },
         }
     }
@@ -343,7 +385,7 @@ impl State {
     pub fn from_store(mut store: Store) -> Result<Self, String> {
         let saved = store.load().map_err(|e| e.to_string())?;
         let is_new = saved.is_none();
-        let mut state = Self::default();
+        let mut state = Self::empty_workspace();
         if let Some(saved) = saved {
             state.provider = saved.provider;
             state.workspace_items = saved.items;
@@ -371,6 +413,16 @@ impl State {
             }
             state.load_active_bot_profile();
         }
+        state.runs = store.runs().map_err(|e| e.to_string())?;
+        // Prevent reusing a conversation ID retained in durable run history.
+        state.next_id = state.next_id.max(
+            state
+                .runs
+                .iter()
+                .map(|r| r.chat.saturating_add(1))
+                .max()
+                .unwrap_or(1),
+        );
         state.store = Some(store);
         if is_new {
             state.mark_dirty();
@@ -381,6 +433,23 @@ impl State {
 
     pub fn setup(&mut self, wake: Waker) {
         self.wake = Some(wake);
+        if let Some(at) = self.storage_retry_at
+            && let Some(wake) = self.wake.clone()
+        {
+            std::thread::spawn(move || {
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                wake();
+            });
+        }
+        if self.runs.iter().any(|r| {
+            matches!(
+                r.status,
+                crate::runs::Status::Approved | crate::runs::Status::Running
+            )
+        }) && let Some(wake) = &self.wake
+        {
+            wake();
+        }
     }
 
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
@@ -410,7 +479,7 @@ impl State {
                 tx.scroll_to_bottom_instant(format!("transcript-{id}"));
             }
         }
-        changed | self.checkpoint()
+        changed | self.poll_auth() | self.checkpoint() | self.poll_run_stream() | self.poll_runs()
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -860,7 +929,8 @@ impl State {
     pub fn finish_space(&mut self) {
         let name = self.workspace_input.text.trim().to_owned();
         if name.is_empty()
-            || ["Garden planning notes", "A weekend project brief"].contains(&name.as_str())
+            || (self.is_demo()
+                && ["Garden planning notes", "A weekend project brief"].contains(&name.as_str()))
             || self
                 .workspace_items
                 .iter()
@@ -1004,6 +1074,8 @@ impl State {
 
     pub fn open_settings(&mut self) {
         self.settings.live = self.provider.live;
+        self.settings.chatgpt = self.provider.live && self.provider.chatgpt_client.is_some();
+        self.settings.chatgpt_client = self.provider.chatgpt_client.clone();
         self.settings
             .base_url
             .replace_text(self.provider.base_url.clone());
@@ -1014,13 +1086,154 @@ impl State {
         self.dialog = Dialog::Settings;
     }
 
+    pub fn open_provider_settings(&mut self) {
+        self.dialog = Dialog::ProviderSettings;
+        self.auth_models.clear();
+        self.auth_notice = None;
+        // Fixtures and deterministic scenes must never access the real credential vault.
+        if self.store.is_some() && !cfg!(test) {
+            match runtime::accounts() {
+                Ok(accounts) => self.auth_accounts = accounts,
+                Err(error) => self.auth_notice = Some(error),
+            }
+        }
+    }
+    pub fn auth_cancellable(&self) -> bool {
+        self.auth_job.as_ref().is_some_and(AuthJob::cancellable)
+    }
+    pub fn auth_busy(&self) -> bool {
+        self.auth_job.is_some()
+    }
+    pub fn select_provider_mode(&mut self, live: bool, chatgpt: bool) {
+        if self.auth_busy() {
+            return;
+        }
+        self.settings.live = live;
+        self.settings.chatgpt = chatgpt;
+        self.settings_error = None;
+    }
+    pub fn start_auth(&mut self, action: AuthAction) {
+        if self.store.is_none() || cfg!(test) {
+            self.auth_notice = Some(
+                "Sign in requires a real saved workspace; unavailable in demo or tests.".into(),
+            );
+            return;
+        }
+        if self.auth_busy() || self.busy() {
+            self.auth_notice = Some("Stop the current request before changing accounts.".into());
+            return;
+        }
+        self.settings.chatgpt = true;
+        self.settings.live = true;
+        match runtime::start(action, self.wake.clone()) {
+            Ok(job) => {
+                self.auth_job = Some(job);
+                self.auth_notice=Some("Working on ChatGPT account. Complete any requested authorization in your browser.".into());
+            }
+            Err(error) => self.auth_notice = Some(error),
+        }
+    }
+    pub fn cancel_auth(&mut self) {
+        if let Some(job) = &self.auth_job
+            && job.cancellable()
+        {
+            job.request_cancel();
+            self.auth_notice =
+                Some("Cancellation requested. Waiting for the account operation to finish.".into());
+        }
+    }
+    pub fn choose_chatgpt_model(&mut self, slug: &str) {
+        if self.auth_models.iter().any(|m| m.slug == slug) {
+            self.settings.model.replace_text(slug);
+        }
+    }
+    fn poll_auth(&mut self) -> bool {
+        let Some(result) = self.auth_job.as_ref().and_then(AuthJob::poll) else {
+            return false;
+        };
+        self.auth_job.take();
+        match result {
+            Ok(result) => {
+                self.auth_accounts = result.accounts;
+                self.auth_notice = Some(result.notice);
+                if let Some(id) = result.signed_out {
+                    if self.provider.chatgpt_client.as_deref() == Some(&id) {
+                        self.provider.live = false;
+                        self.provider.chatgpt_client = None;
+                        self.mark_dirty();
+                    }
+                    if self.settings.chatgpt_client.as_deref() == Some(&id) {
+                        self.settings.chatgpt_client = None;
+                        self.auth_models.clear();
+                    }
+                }
+                if let Some(id) = result.selected {
+                    self.settings.chatgpt_client = Some(id);
+                    self.auth_models = result.models;
+                    if !self
+                        .auth_models
+                        .iter()
+                        .any(|m| m.slug == self.settings.model.text)
+                    {
+                        self.settings.model.replace_text(
+                            self.auth_models
+                                .first()
+                                .map(|m| m.slug.as_str())
+                                .unwrap_or(""),
+                        );
+                    }
+                }
+            }
+            Err(error) => self.auth_notice = Some(error),
+        }
+        true
+    }
+
     pub fn save_settings(&mut self) {
         let base_url = self.settings.base_url.text.trim();
         let model = self.settings.model.text.trim();
+        if self.auth_busy() {
+            self.settings_error =
+                Some("Wait for the account operation to finish or cancel it.".into());
+            return;
+        }
+        if self.settings.live && self.settings.chatgpt {
+            let Some(id) = self.settings.chatgpt_client.clone() else {
+                self.settings_error = Some("Connect or select a ChatGPT account first.".into());
+                return;
+            };
+            if model.is_empty()
+                || !self
+                    .auth_accounts
+                    .iter()
+                    .any(|a| a.client_id == id && a.signed_in && a.plan)
+            {
+                self.settings_error =
+                    Some("An authorized ChatGPT account and model are required.".into());
+                return;
+            }
+            let verified_choice = self.auth_models.iter().any(|m| m.slug == model)
+                || (self.provider.chatgpt_client.as_deref() == Some(&id)
+                    && self.provider.model == model);
+            if !verified_choice {
+                self.settings_error = Some("Select an available ChatGPT model.".into());
+                return;
+            }
+            self.provider = ProviderConfig {
+                live: true,
+                base_url: "https://api.openai.com/v1".into(),
+                model: model.into(),
+                chatgpt_client: Some(id),
+            };
+            self.close_dialog();
+            self.mark_dirty();
+            return;
+        }
         let settings = ProviderConfig {
             live: self.settings.live,
             base_url: base_url.into(),
             model: model.into(),
+            chatgpt_client: None,
         };
         // Validate a saved endpoint even in mock mode to keep embedded credentials out of SQLite.
         let validated = ProviderConfig {
@@ -1141,15 +1354,28 @@ impl State {
 
     pub fn send_draft(&mut self) -> bool {
         let prompt = self.current().draft.text.trim().to_owned();
+        if self.busy() || prompt.is_empty() {
+            return false;
+        }
+        for (prefix, operation) in [
+            ("/checklist ", crate::runs::Operation::DraftChecklist),
+            ("/note ", crate::runs::Operation::DraftNote),
+            ("/reason ", crate::runs::Operation::Reason),
+        ] {
+            if let Some(payload) = prompt.strip_prefix(prefix) {
+                return self.propose_run(operation, payload.trim(), &prompt);
+            }
+        }
         if !self.send(&prompt) {
             return false;
         }
         self.conversations[self.active].draft.replace_text("");
+        self.mark_dirty();
         true
     }
 
     pub fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.pending_run.is_some()
     }
 
     pub fn busy_current(&self) -> bool {
@@ -1170,6 +1396,224 @@ impl State {
             .as_ref()
             .filter(|(id, _)| *id == self.current().id)
             .map(|(_, message)| message.as_str())
+    }
+
+    fn refresh_runs(&mut self) {
+        if let Some(store) = &self.store {
+            match store.runs() {
+                Ok(runs) => self.runs = runs,
+                Err(_) => self.run_error = Some("Could not load durable runs.".into()),
+            }
+        }
+    }
+    fn propose_run(
+        &mut self,
+        operation: crate::runs::Operation,
+        payload: &str,
+        command: &str,
+    ) -> bool {
+        self.show_activity = true;
+        self.activity_tab = 1;
+        self.mobile_pane = MobilePane::Activity;
+        // Save the exact draft snapshot, then consume it atomically with the proposal.
+        self.mark_dirty();
+        self.checkpoint();
+        if self.dirty || self.storage_blocked || self.store.is_none() {
+            self.run_error = Some("A saved workspace is required for durable execution.".into());
+            return false;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .propose_run(bot, chat, operation, payload, command);
+        self.show_activity = true;
+        self.activity_tab = 1;
+        self.mobile_pane = MobilePane::Activity;
+        self.run_error = if result.is_err() {
+            Some("Could not create proposal. Use nonempty text up to 4096 bytes (checklists: up to 100 items).".into())
+        } else {
+            None
+        };
+        if result.is_ok() {
+            self.conversations[self.active].draft.replace_text("");
+        }
+        self.refresh_runs();
+        result.is_ok()
+    }
+    pub fn decide_run(&mut self, run: &crate::runs::Run, decision: crate::runs::Decision) {
+        let bot = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .ok_or(())
+            .and_then(|s| s.decide_run(bot, run, decision).map_err(|_| ()));
+        self.run_error = if result.is_err() {
+            Some("Approval changed or is unavailable. Review the current run.".into())
+        } else {
+            None
+        };
+        self.refresh_runs();
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+    fn run_wake_after(&mut self, delay: Duration) {
+        self.run_retry_at = Some(Instant::now() + delay);
+        if let Some(wake) = self.wake.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                wake();
+            });
+        }
+    }
+    pub fn can_stop_run(&self, id: i64) -> bool {
+        self.pending_run
+            .as_ref()
+            .is_some_and(|p| p.id == id && p.stream.is_some())
+    }
+    pub fn stop_run(&mut self, id: i64) {
+        if self
+            .runs
+            .iter()
+            .any(|r| r.id == id && r.bot == self.active_bot_id())
+            && let Some(p) = &mut self.pending_run
+            && p.id == id
+            && p.stream.is_some()
+        {
+            p.stream.take();
+            p.outcome = Some(Err(
+                "Stopped by user; provider usage may have occurred.".into()
+            ));
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+    fn poll_run_stream(&mut self) -> bool {
+        let Some(p) = &mut self.pending_run else {
+            return false;
+        };
+        if let Some(stream) = &p.stream {
+            loop {
+                match stream.events.try_recv() {
+                    Ok(Event::Delta(text)) => p.text.push_str(&text),
+                    Ok(Event::Done(result)) => {
+                        p.outcome = Some(result.map(|_| std::mem::take(&mut p.text)));
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        p.outcome = Some(Err("Reasoning worker stopped unexpectedly.".into()));
+                        break;
+                    }
+                }
+            }
+        }
+        if p.outcome.is_none() {
+            return false;
+        }
+        p.stream.take();
+        if self.run_retry_at.is_some_and(|at| Instant::now() < at) {
+            return false;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .map(|s| s.finish_run(p.id, &p.claim, p.outcome.as_ref().unwrap()));
+        match result {
+            Some(Ok(saved)) => {
+                self.pending_run.take();
+                self.run_retry_at = None;
+                self.refresh_runs();
+                self.run_error = if saved {
+                    None
+                } else {
+                    Some("Run ownership expired; late result was not saved.".into())
+                };
+                if let Some(wake) = &self.wake {
+                    wake();
+                }
+                true
+            }
+            _ => {
+                self.run_error = Some("Reasoning result is unsaved; retrying storage.".into());
+                self.run_wake_after(Duration::from_millis(750));
+                true
+            }
+        }
+    }
+    fn poll_runs(&mut self) -> bool {
+        if !self.runs.iter().any(|r| {
+            matches!(
+                r.status,
+                crate::runs::Status::Approved | crate::runs::Status::Running
+            )
+        }) || self.dirty
+            || self.storage_blocked
+            || self.busy()
+            || self.auth_busy()
+            || self.run_retry_at.is_some_and(|at| Instant::now() < at)
+        {
+            return false;
+        }
+        self.run_retry_at = None;
+        let result = self.store.as_mut().map(|s| s.execute_run());
+        match result {
+            Some(Ok(crate::runs::Execution::Changed)) => {
+                self.run_error = None;
+                self.refresh_runs();
+                if let Some(wake) = &self.wake {
+                    wake();
+                }
+                true
+            }
+            Some(Ok(crate::runs::Execution::Reason { run, claim })) => {
+                let context = run.context.as_ref().expect("validated reasoning context");
+                let history = [Message::new(Role::User, &run.payload)];
+                let completion =
+                    context
+                        .provider
+                        .start(&history, &context.instructions, self.wake.clone());
+                let (stream, outcome) = match completion {
+                    Ok(Completion::Immediate(m)) => (None, Some(Ok(m.body))),
+                    Ok(Completion::Streaming(s)) => (Some(s), None),
+                    Err(e) => (None, Some(Err(e))),
+                };
+                self.pending_run = Some(PendingRun {
+                    id: run.id,
+                    claim,
+                    stream,
+                    text: String::new(),
+                    outcome,
+                });
+                self.refresh_runs();
+                if let Some(wake) = &self.wake {
+                    wake();
+                }
+                true
+            }
+            Some(Ok(crate::runs::Execution::Idle)) => {
+                self.refresh_runs();
+                if self
+                    .runs
+                    .iter()
+                    .any(|r| r.status == crate::runs::Status::Running)
+                {
+                    self.run_wake_after(Duration::from_secs(2));
+                }
+                true
+            }
+            Some(Err(_)) => {
+                self.run_error =
+                    Some("Run remains queued; storage unavailable. Retrying automatically.".into());
+                self.run_wake_after(Duration::from_millis(750));
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn send(&mut self, prompt: &str) -> bool {

@@ -1,0 +1,30 @@
+# Independent Dot acceptance request
+
+**Branch:** feat/verified-identity-and-execution
+**Source:** local repository ~/Documents/Projects/muse-inspired-agent-platform. Review the exact committed branch tip containing this document; record its full SHA. Do not modify main, push, reuse private session credentials, or inspect personal workspace data. Use a separate worktree/clone and disposable SQLite/vault paths. This is a request, not a completed Dot report.
+
+## Required verification
+
+1. Identity and protected credentials: independently inspect the official ChatGPT OAuth contracts, issuer/JWKS and claim verification, registration/subject binding, refresh/revoke, file mode/ownership/no-follow/descriptor-relative operations, atomic persistence/locking, account selection and cancellation. Run synthetic signing and vault tests. Look for token leakage and unintended API-key fallback. Confirm owner-only plaintext is not represented as encrypted storage. Browser sign-in/live exchange and inference only after the owner explicitly authorizes their own account; if not performed, mark live acceptance blocked.
+2. Permissions: independently try denied/stale/altered/revoked approval snapshots, wrong bot/chat, changed provider or instructions, model-output injection, unregistered operation and duplicate submit. Confirm only native explicit command actions create proposals; approval records are not arbitrary permissions.
+3. Durable execution: exercise checklist, note and reason; atomic draft consumption, exactly one local result, loopback one request, stop/failure, interrupted/expired claim and late result rejection, restart, SQLite contention. Do not equate unknown remote outcome with exactly-once remote effects. Confirm no automatic replay and no execution while app is closed.
+4. Demo separation: verify normal new DB has one empty chat, no seeded messages or sample artifacts/feed/activity; existing DB preserves saved user data; explicit demo stays synthetic. Verify native Settings and Activity UI.
+5. Run tests and review independently. Report pass/fail for each gate, commit SHA, reproduction, test count, evidence paths, severity and open blockers. Do not mark acceptance complete based solely on implementation-agent logs.
+
+## Reproduction commands
+
+From a separate checkout of the exact committed branch:
+
+```sh
+cargo fmt --check
+cargo nextest run --locked --offline --lib
+cargo clippy --locked --offline --all-targets -- -D warnings
+rune check --pins-only
+git diff --check
+cargo build --locked --offline
+python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/dot-execution-qa-new
+```
+
+The native script uses a fresh synthetic database, synthetic loopback key/endpoint, isolated credential directory and Rune Inspector. It does not open a real sign-in browser or use an existing credential vault. Output paths are untracked. Review the live-account gate separately.
+
+Current implementation-agent evidence: 69/69 library tests, strict Clippy and native synthetic journey passed. Independent intermediate Codex review found five issues which have been addressed; final independent Dot result is pending. See [[Progress]], [[ChatGPT Provider]] and [[Independent Verification]].

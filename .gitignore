@@ -13,3 +13,8 @@
 # Obsidian local UI state (never commit)
 /docs/.obsidian/
 /docs/.trash/
+
+# Local credential and Python QA artifacts
+/.tara-credentials/
+__pycache__/
+*.pyc

@@ -1,0 +1,611 @@
+//! Durable default-deny execution. Registered local artifacts and approved text
+//! inference only; no shell, browser, filesystem, or external-write adapters.
+use crate::services::provider::ProviderConfig;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub id: i64,
+    pub bot: i64,
+    pub chat: i64,
+    pub operation: Operation,
+    pub payload: String,
+    pub status: Status,
+    pub result: Option<String>,
+    pub context: Option<ReasonContext>,
+    pub error: Option<String>,
+    pub lease_until: Option<u64>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    AwaitingApproval,
+    Approved,
+    Denied,
+    Revoked,
+    Completed,
+    Cancelled,
+    Running,
+    Failed,
+    OutcomeUnknown,
+}
+impl Status {
+    fn key(self) -> &'static str {
+        match self {
+            Self::AwaitingApproval => "awaiting",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Revoked => "revoked",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Running => "running",
+            Self::Failed => "failed",
+            Self::OutcomeUnknown => "unknown",
+        }
+    }
+    fn parse(value: &str) -> rusqlite::Result<Self> {
+        match value {
+            "awaiting" => Ok(Self::AwaitingApproval),
+            "approved" => Ok(Self::Approved),
+            "denied" => Ok(Self::Denied),
+            "revoked" => Ok(Self::Revoked),
+            "completed" => Ok(Self::Completed),
+            "cancelled" => Ok(Self::Cancelled),
+            "running" => Ok(Self::Running),
+            "failed" => Ok(Self::Failed),
+            "unknown" => Ok(Self::OutcomeUnknown),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AwaitingApproval => "Awaiting approval",
+            Self::Approved => "Approved · queued",
+            Self::Denied => "Denied",
+            Self::Revoked => "Revoked",
+            Self::Completed => "Completed",
+            Self::Cancelled => "Cancelled · owner or context changed",
+            Self::Running => "Running",
+            Self::Failed => "Failed · no complete result",
+            Self::OutcomeUnknown => "Interrupted · outcome unknown",
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub enum Decision {
+    Approve,
+    Deny,
+    Revoke,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    DraftChecklist,
+    DraftNote,
+    Reason,
+}
+impl Operation {
+    fn key(self) -> &'static str {
+        match self {
+            Self::DraftChecklist => "draft_checklist",
+            Self::DraftNote => "draft_note",
+            Self::Reason => "reason",
+        }
+    }
+    fn parse(value: &str) -> rusqlite::Result<Self> {
+        match value {
+            "draft_checklist" => Ok(Self::DraftChecklist),
+            "draft_note" => Ok(Self::DraftNote),
+            "reason" => Ok(Self::Reason),
+            _ => Err(rusqlite::Error::InvalidQuery),
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DraftChecklist => "Checklist",
+            Self::DraftNote => "Note",
+            Self::Reason => "Reasoning task",
+        }
+    }
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::DraftChecklist => "local checklist artifact",
+            Self::DraftNote => "local note artifact",
+            Self::Reason => "selected text provider",
+        }
+    }
+    fn execute(self, payload: &str) -> Option<String> {
+        if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD {
+            return None;
+        }
+        match self {
+            Self::DraftChecklist => checklist(payload),
+            Self::DraftNote => Some(payload.trim().to_owned()),
+            Self::Reason => None,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReasonContext {
+    pub provider: ProviderConfig,
+    pub instructions: String,
+}
+impl ReasonContext {
+    pub fn destination(&self) -> String {
+        if !self.provider.live {
+            return "Offline scripted mock (no network)".into();
+        }
+        if let Some(id) = &self.provider.chatgpt_client {
+            return format!(
+                "ChatGPT plan · https://api.openai.com/v1/responses · registration {} · model {}",
+                id, self.provider.model
+            );
+        }
+        format!("{} · model {}", self.provider.base_url, self.provider.model)
+    }
+    fn encode(&self) -> String {
+        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions}).to_string()
+    }
+    fn decode(value: &str) -> rusqlite::Result<Self> {
+        let v: Value = serde_json::from_str(value).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let field = |key: &str| {
+            v[key]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(rusqlite::Error::InvalidQuery)
+        };
+        let context = Self {
+            provider: ProviderConfig {
+                live: v["live"].as_bool().ok_or(rusqlite::Error::InvalidQuery)?,
+                base_url: field("base_url")?,
+                model: field("model")?,
+                chatgpt_client: if v["client_id"].is_null() {
+                    None
+                } else {
+                    Some(field("client_id")?)
+                },
+            },
+            instructions: field("instructions")?,
+        };
+        context.validate()?;
+        Ok(context)
+    }
+    fn validate(&self) -> rusqlite::Result<()> {
+        if self.instructions.len() > 64 * 1024 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        if self.provider.live {
+            if self.provider.model.trim().is_empty() {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            if let Some(id) = &self.provider.chatgpt_client {
+                if id.trim().is_empty() || self.provider.base_url != "https://api.openai.com/v1" {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            } else {
+                self.provider
+                    .endpoint()
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            }
+        }
+        Ok(())
+    }
+}
+fn reason_context(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<ReasonContext> {
+    let provider = tx.query_row(
+        "SELECT live,base_url,model,chatgpt_client FROM settings WHERE id=1",
+        [],
+        |r| {
+            Ok(ProviderConfig {
+                live: r.get(0)?,
+                base_url: r.get(1)?,
+                model: r.get(2)?,
+                chatgpt_client: r.get(3)?,
+            })
+        },
+    )?;
+    let instructions = tx.query_row("SELECT instructions FROM bots WHERE id=?", [bot], |r| {
+        r.get(0)
+    })?;
+    let ctx = ReasonContext {
+        provider,
+        instructions,
+    };
+    ctx.validate()?;
+    Ok(ctx)
+}
+pub enum Execution {
+    Idle,
+    Changed,
+    Reason { run: Box<Run>, claim: String },
+}
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+const LEASE_SECONDS: u64 = 300;
+const MAX_PAYLOAD: usize = 4096;
+
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE agent_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+      operation TEXT NOT NULL CHECK(operation IN ('draft_checklist','draft_note','reason')),
+      target TEXT NOT NULL CHECK((operation='draft_checklist' AND target='local checklist artifact') OR (operation='draft_note' AND target='local note artifact') OR (operation='reason' AND target='selected text provider')),
+      payload TEXT NOT NULL CHECK(length(payload)>0),
+      status TEXT NOT NULL CHECK(status IN ('awaiting','approved','denied','revoked','completed','cancelled','running','failed','unknown')),
+      result TEXT, submission_revision INTEGER, context TEXT, error TEXT, claim TEXT, lease_until INTEGER, UNIQUE(chat_id,submission_revision), CHECK((status='completed')=(result IS NOT NULL)), CHECK((operation='reason')=(context IS NOT NULL)), CHECK((status='running')=(claim IS NOT NULL AND lease_until IS NOT NULL))
+    );
+    CREATE TABLE agent_run_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+      event TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ); PRAGMA user_version=9;")
+}
+fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
+    let operation = Operation::parse(&r.get::<_, String>(3)?)?;
+    if r.get::<_, String>(4)? != operation.target() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(Run {
+        id: r.get(0)?,
+        bot: r.get(1)?,
+        chat: r.get(2)?,
+        operation,
+        payload: r.get(5)?,
+        status: Status::parse(&r.get::<_, String>(6)?)?,
+        result: r.get(7)?,
+        context: r
+            .get::<_, Option<String>>(8)?
+            .map(|s| ReasonContext::decode(&s))
+            .transpose()?,
+        error: r.get(9)?,
+        lease_until: r.get(10)?,
+    })
+}
+const COLUMNS: &str =
+    "id,bot_id,chat_id,operation,target,payload,status,result,context,error,lease_until";
+pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Run>> {
+    let mut q = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM agent_runs ORDER BY id DESC"
+    ))?;
+    q.query_map([], row)?.collect()
+}
+fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
+    tx.query_row(
+        &format!("SELECT {COLUMNS} FROM agent_runs WHERE id=?"),
+        [id],
+        row,
+    )
+    .optional()
+}
+fn owner_exists(tx: &Transaction<'_>, bot: i64, chat: i64) -> rusqlite::Result<bool> {
+    tx.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=? AND bots.id=?)",params![chat,bot],|r|r.get(0))
+}
+fn event(tx: &Transaction<'_>, id: i64, kind: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO agent_run_events(run_id,event) VALUES (?,?)",
+        params![id, kind],
+    )?;
+    Ok(())
+}
+fn checklist(payload: &str) -> Option<String> {
+    if payload.len() > MAX_PAYLOAD {
+        return None;
+    }
+    let lines: Vec<_> = payload
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > 100 {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
+            .map(|line| format!("- [ ] {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+pub fn insert_proposal(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    operation: Operation,
+    payload: &str,
+    submission_revision: Option<i64>,
+) -> rusqlite::Result<Run> {
+    if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD || !owner_exists(tx, bot, chat)? {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let context = if operation == Operation::Reason {
+        Some(reason_context(tx, bot)?.encode())
+    } else {
+        if operation.execute(payload).is_none() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        None
+    };
+    tx.execute("INSERT INTO agent_runs(bot_id,chat_id,operation,target,payload,status,submission_revision,context) VALUES (?,?,?,?,?,'awaiting',?,?)",params![bot,chat,operation.key(),operation.target(),payload,submission_revision,context])?;
+    let id = tx.last_insert_rowid();
+    event(tx, id, "proposed")?;
+    find(tx, id)?.ok_or(rusqlite::Error::InvalidQuery)
+}
+#[cfg(test)]
+fn propose(
+    conn: &mut Connection,
+    bot: i64,
+    chat: i64,
+    operation: Operation,
+    payload: &str,
+) -> rusqlite::Result<Run> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let run = insert_proposal(&tx, bot, chat, operation, payload, None)?;
+    tx.commit()?;
+    Ok(run)
+}
+// Only the trusted native UI calls this method; model output is not dispatched here.
+// Exact snapshot equality includes owner, operation/target (typed constants), payload and state.
+pub fn decide(
+    conn: &mut Connection,
+    active_bot: i64,
+    snapshot: &Run,
+    decision: Decision,
+) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current = find(&tx, snapshot.id)?.ok_or(rusqlite::Error::InvalidQuery)?;
+    if &current != snapshot
+        || current.bot != active_bot
+        || !owner_exists(&tx, current.bot, current.chat)?
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let next = match (current.status, decision) {
+        (Status::AwaitingApproval, Decision::Approve) => Status::Approved,
+        (Status::AwaitingApproval, Decision::Deny) => Status::Denied,
+        (Status::Approved, Decision::Revoke) => Status::Revoked,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    tx.execute(
+        "UPDATE agent_runs SET status=? WHERE id=?",
+        params![next.key(), current.id],
+    )?;
+    event(&tx, current.id, next.key())?;
+    tx.commit()
+}
+// Local operations commit result and execution atomically. Reasoning claims
+// commit before any remote call; expired/uncertain claims never auto-retry.
+pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let expired: Vec<i64> = {
+        let mut q =
+            tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
+        q.query_map([at], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for id in &expired {
+        tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
+        event(&tx, *id, "unknown")?;
+    }
+    let id: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM agent_runs WHERE status='approved' ORDER BY id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(id) = id else {
+        tx.commit()?;
+        return Ok(if expired.is_empty() {
+            Execution::Idle
+        } else {
+            Execution::Changed
+        });
+    };
+    let run = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
+    if !owner_exists(&tx, run.bot, run.chat)? {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
+        event(&tx, id, "cancelled")?;
+    } else if run.operation == Operation::Reason {
+        if run.context.as_ref() != reason_context(&tx, run.bot).ok().as_ref() {
+            tx.execute("UPDATE agent_runs SET status='cancelled',error='Provider or agent instructions changed; propose and review again.' WHERE id=?",[id])?;
+            event(&tx, id, "cancelled")?;
+        } else {
+            let claim: String =
+                tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+            let lease = at
+                .checked_add(LEASE_SECONDS)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.execute("UPDATE agent_runs SET status='running',claim=?,lease_until=? WHERE id=? AND status='approved'",params![claim,lease,id])?;
+            event(&tx, id, "running")?;
+            let claimed = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
+            tx.commit()?;
+            return Ok(Execution::Reason {
+                run: Box::new(claimed),
+                claim,
+            });
+        }
+    } else {
+        let result = run
+            .operation
+            .execute(&run.payload)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        event(&tx, id, "running")?;
+        tx.execute(
+            "UPDATE agent_runs SET status='completed',result=? WHERE id=? AND status='approved'",
+            params![result, id],
+        )?;
+        event(&tx, id, "completed")?;
+    }
+    tx.commit()?;
+    Ok(Execution::Changed)
+}
+pub fn finish_reason(
+    conn: &mut Connection,
+    id: i64,
+    claim: &str,
+    outcome: &Result<String, String>,
+    at: u64,
+) -> rusqlite::Result<bool> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (status, result, error) = match outcome {
+        Ok(text) if !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024 => {
+            ("completed", Some(text.as_str()), None)
+        }
+        Ok(_) => (
+            "failed",
+            None,
+            Some("Provider returned no usable complete text."),
+        ),
+        Err(e) => ("failed", None, Some(e.as_str())),
+    };
+    let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation='reason' AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
+    if updated == 1 {
+        event(&tx, id, status)?;
+    }
+    tx.commit()?;
+    Ok(updated == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(path: &std::path::Path) -> Connection {
+        let mut c = Connection::open(path).unwrap();
+        c.execute_batch("CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
+        if c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap()
+            == 0
+        {
+            let t = c.transaction().unwrap();
+            migrate(&t).unwrap();
+            t.commit().unwrap();
+        }
+        c
+    }
+    #[test]
+    fn durable_approval_scope_replay_revoke_and_restart() {
+        let path = std::env::temp_dir().join(format!("tara-runs-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut c = fixture(&path);
+        let r = propose(&mut c, 0, 10, Operation::DraftChecklist, "First; Second").unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Idle
+        ));
+        assert!(propose(&mut c, 1, 10, Operation::DraftChecklist, "invalid owner").is_err());
+        assert!(decide(&mut c, 1, &r, Decision::Approve).is_err());
+        let mut forged = r.clone();
+        forged.payload = "Changed".into();
+        assert!(decide(&mut c, 0, &forged, Decision::Approve).is_err());
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        assert!(decide(&mut c, 0, &r, Decision::Approve).is_err());
+        let denied = propose(&mut c, 0, 10, Operation::DraftChecklist, "Deny").unwrap();
+        decide(&mut c, 0, &denied, Decision::Deny).unwrap();
+        let revoke = propose(&mut c, 1, 11, Operation::DraftChecklist, "Revoke").unwrap();
+        decide(&mut c, 1, &revoke, Decision::Approve).unwrap();
+        let approved = list(&c)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == revoke.id)
+            .unwrap();
+        decide(&mut c, 1, &approved, Decision::Revoke).unwrap();
+        drop(c);
+        let mut c = fixture(&path);
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Idle
+        ));
+        let done = list(&c)
+            .unwrap()
+            .into_iter()
+            .find(|run| run.id == r.id)
+            .unwrap();
+        assert_eq!(done.status, Status::Completed);
+        assert_eq!(done.result.as_deref(), Some("- [ ] First\n- [ ] Second"));
+        let count: i64 = c
+            .query_row(
+                "SELECT count(*) FROM agent_run_events WHERE run_id=? AND event='completed'",
+                [r.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn note_operation_is_bound_and_committed_once() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let note = propose(&mut c, 0, 10, Operation::DraftNote, "A saved note").unwrap();
+        let mut wrong = note.clone();
+        wrong.operation = Operation::DraftChecklist;
+        assert!(decide(&mut c, 0, &wrong, Decision::Approve).is_err());
+        decide(&mut c, 0, &note, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Idle
+        ));
+        assert_eq!(list(&c).unwrap()[0].result.as_deref(), Some("A saved note"));
+    }
+    #[test]
+    fn reasoning_claim_is_single_use_and_interrupted_runs_never_repeat() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let run = propose(&mut c, 0, 10, Operation::Reason, "Plan a fixture").unwrap();
+        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        let Execution::Reason {
+            run: claimed,
+            claim,
+        } = execute_one(&mut c, 1000).unwrap()
+        else {
+            panic!("reason not claimed")
+        };
+        assert_eq!(claimed.id, run.id);
+        assert!(matches!(
+            execute_one(&mut c, 1001).unwrap(),
+            Execution::Idle
+        ));
+        assert!(matches!(
+            execute_one(&mut c, 1300).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].status, Status::OutcomeUnknown);
+        assert!(!finish_reason(&mut c, run.id, &claim, &Ok("late reply".into()), 1301).unwrap());
+        assert!(matches!(
+            execute_one(&mut c, 1302).unwrap(),
+            Execution::Idle
+        ));
+    }
+    #[test]
+    fn reasoning_context_is_immutable_and_completion_is_claim_bound() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let old = propose(&mut c, 0, 10, Operation::Reason, "Old context").unwrap();
+        decide(&mut c, 0, &old, Decision::Approve).unwrap();
+        c.execute("UPDATE bots SET instructions='updated' WHERE id=0", [])
+            .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].status, Status::Cancelled);
+        let run = propose(&mut c, 0, 10, Operation::Reason, "New context").unwrap();
+        assert_eq!(run.context.as_ref().unwrap().instructions, "updated");
+        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1001).unwrap() else {
+            panic!()
+        };
+        assert!(!finish_reason(&mut c, run.id, "wrong", &Ok("complete".into()), 1002).unwrap());
+        assert!(finish_reason(&mut c, run.id, &claim, &Ok("complete".into()), 1002).unwrap());
+        assert!(!finish_reason(&mut c, run.id, &claim, &Ok("duplicate".into()), 1003).unwrap());
+        assert_eq!(list(&c).unwrap()[0].result.as_deref(), Some("complete"));
+    }
+}

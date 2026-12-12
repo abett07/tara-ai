@@ -7,11 +7,12 @@ use tokio::sync::oneshot;
 
 use super::{Message, MockChat, Role};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderConfig {
     pub live: bool,
     pub base_url: String,
     pub model: String,
+    pub chatgpt_client: Option<String>,
 }
 
 impl Default for ProviderConfig {
@@ -20,6 +21,7 @@ impl Default for ProviderConfig {
             live: false,
             base_url: "https://api.openai.com/v1".into(),
             model: String::new(),
+            chatgpt_client: None,
         }
     }
 }
@@ -49,7 +51,9 @@ impl Drop for Stream {
 
 impl ProviderConfig {
     pub fn label(&self) -> &'static str {
-        if self.live {
+        if self.live && self.chatgpt_client.is_some() {
+            "ChatGPT subscription"
+        } else if self.live {
             "Live provider"
         } else {
             MockChat::LABEL
@@ -108,6 +112,15 @@ impl ProviderConfig {
         if !self.live {
             return Ok(Completion::Immediate(MockChat.reply(history)));
         }
+        if let Some(client_id) = &self.chatgpt_client {
+            let body = super::chatgpt::responses_body(&self.model, history, instructions)
+                .ok_or("Choose a ChatGPT model in Settings.")?;
+            return Ok(Completion::Streaming(spawn_chatgpt(
+                client_id.clone(),
+                body,
+                wake,
+            )?));
+        }
         let endpoint = self.endpoint()?;
         let bound_url = match std::env::var("STILLROOM_API_BASE_URL") {
             Ok(value) => Some(value),
@@ -137,6 +150,7 @@ fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<()
         live: true,
         model: "binding".into(),
         base_url: bound_base.unwrap_or("https://api.openai.com/v1").into(),
+        chatgpt_client: None,
     }
     .endpoint()
     .map_err(|_| "Invalid STILLROOM_API_BASE_URL.".to_owned())?;
@@ -144,6 +158,39 @@ fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<()
         return Err("The API key is not bound to this provider. Set STILLROOM_API_BASE_URL to the approved base URL with its matching key and relaunch.".into());
     }
     Ok(())
+}
+
+fn spawn_chatgpt(client_id: String, body: Value, wake: Option<Waker>) -> Result<Stream, String> {
+    let (events, receiver) = mpsc::channel();
+    let (cancel, canceled) = oneshot::channel();
+    thread::Builder::new()
+        .name("tara-chatgpt-inference".into())
+        .spawn(move || {
+            let publish = |event| {
+                let _ = events.send(event);
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            };
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start ChatGPT worker.".to_owned())
+                .and_then(|runtime| {
+                    runtime.block_on(super::chatgpt::runtime::inference(
+                        &client_id,
+                        &body,
+                        canceled,
+                        |part| publish(Event::Delta(part)),
+                    ))
+                });
+            publish(Event::Done(result));
+        })
+        .map_err(|_| "Could not start ChatGPT worker.".to_owned())?;
+    Ok(Stream {
+        events: receiver,
+        cancel: Some(cancel),
+    })
 }
 
 fn spawn(
@@ -401,6 +448,7 @@ mod tests {
                 live: true,
                 model: "sample".into(),
                 base_url: invalid.into(),
+                chatgpt_client: None,
             };
             assert!(config.endpoint().is_err());
         }
@@ -408,6 +456,7 @@ mod tests {
             live: true,
             model: "sample".into(),
             base_url: "http://[::1]:8000/v1/".into(),
+            chatgpt_client: None,
         };
         assert_eq!(config.endpoint().unwrap().path(), "/v1/chat/completions");
     }
@@ -609,6 +658,7 @@ mod tests {
                 live: true,
                 model: "fixture".into(),
                 base_url: base.into(),
+                chatgpt_client: None,
             }
             .endpoint()
             .unwrap()

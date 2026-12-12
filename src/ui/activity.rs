@@ -114,7 +114,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         );
         for &(title, detail, time) in ACTIVITY
             .iter()
-            .filter(|_| !state.activity_collapsed && state.active_bot_id() == 0)
+            .filter(|_| !state.activity_collapsed && state.active_bot_id() == 0 && state.is_demo())
         {
             entries = entries.child(
                 row()
@@ -160,6 +160,127 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .font(TextStyle::new(16.0, 500.0))
                 .color(kit.c.text_base),
         );
+        if let Some(error) = &state.run_error {
+            entries = entries.child(text(error).role("alert").color(kit.c.danger.fg).wrap());
+        }
+        let mut count = 0;
+        for run in state.runs.iter().filter(|r| r.bot == state.active_bot_id()) {
+            count += 1;
+            let mut card = col()
+                .w_full()
+                .gap(8.0)
+                .padding(12.0)
+                .radius(12.0)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!("{} #{}", run.operation.label(), run.id))
+                        .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base),
+                )
+                .child(
+                    text(format!(
+                        "Conversation: {} (#{})",
+                        state
+                            .conversations
+                            .iter()
+                            .find(|c| c.id == run.chat && c.bot_id == run.bot)
+                            .map(|c| c.title.as_str())
+                            .unwrap_or("Unavailable"),
+                        run.chat
+                    ))
+                    .font(kit.ty.small)
+                    .color(kit.c.text_muted)
+                    .wrap(),
+                )
+                .child(
+                    text(run.operation.target())
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted),
+                )
+                .child(
+                    text(&run.payload)
+                        .font(kit.ty.ui)
+                        .color(kit.c.text_base)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(
+                    text(run.status.label())
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted),
+                );
+            if let Some(context) = &run.context {
+                card = card
+                    .child(
+                        text(context.destination())
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(
+                        text("Exact bot instructions sent with this prompt:")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap(),
+                    )
+                    .child(
+                        text(if context.instructions.is_empty() {
+                            "None"
+                        } else {
+                            &context.instructions
+                        })
+                        .font(kit.ty.ui)
+                        .color(kit.c.text_base)
+                        .w_full()
+                        .wrap(),
+                    );
+            }
+            if let Some(error) = &run.error {
+                card = card.child(text(error).font(kit.ty.small).color(kit.c.danger.fg).wrap());
+            }
+            if state.can_stop_run(run.id) {
+                let id = run.id;
+                card = card.child(
+                    Button::new("Stop run")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.stop_run(id))
+                        .build(kit)
+                        .key(format!("run-{id}-stop")),
+                );
+            }
+            if let Some(result) = &run.result {
+                card = card.child(
+                    text(result)
+                        .font(kit.ty.ui)
+                        .color(kit.c.text_base)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            let actions = match run.status {
+                crate::runs::Status::AwaitingApproval => vec![
+                    ("Approve", crate::runs::Decision::Approve),
+                    ("Deny", crate::runs::Decision::Deny),
+                ],
+                crate::runs::Status::Approved => vec![("Revoke", crate::runs::Decision::Revoke)],
+                _ => Vec::new(),
+            };
+            for (label, decision) in actions {
+                let snapshot = run.clone();
+                card = card.child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.decide_run(&snapshot, decision))
+                        .build(kit)
+                        .key(format!("run-{}-{}", run.id, label.to_lowercase())),
+                );
+            }
+            entries = entries.child(card);
+        }
+        if count == 0 && !state.is_demo() {
+            entries=entries.child(text("No recorded approvals. In chat, use /checklist followed by items separated by semicolons, /note followed by text, or /reason followed by a reasoning task. Review the proposal here.").font(kit.ty.ui).color(kit.c.text_muted).wrap());
+        }
         for (title, detail) in [
             (
                 "Access local workspace",
@@ -173,7 +294,10 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 "Connect a provider",
                 "External services require configuration and explicit actions.",
             ),
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| state.is_demo())
+        {
             entries = entries.child(
                 row()
                     .w_full()

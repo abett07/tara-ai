@@ -4,6 +4,7 @@ mod app;
 mod catalog;
 pub mod jobs;
 mod profile;
+mod runs;
 mod services;
 mod storage;
 pub mod theme;
