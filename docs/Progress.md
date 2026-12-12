@@ -240,3 +240,13 @@ claimed. Root disk remains constrained; use secondary-drive evidence.
 ## Reviewed team planning
 
 Implemented editable AI-generated team dependency plans with candidate/graph validation, exact completed-run review, one-use source lineage and manual-mode batch creation. All-target offline check and 5 focused tests passed; 238 not selected. Codex browser auth draft produced in isolated worktree before timeout; syntax passes, tests not created. Lead integration command blocked by tool safety checks, no bypass or integration. Existing browser transport unchanged. See [[Reviewed Team Plans]].
+
+## Controlled skill benchmark backend
+
+Added bounded case manifests, exact input/configuration/skill provenance, paired run
+references, immutable missing/failed/unknown/completed outcomes and independently
+reviewed score comparison in src/skill_benchmark.rs. Three focused tests pass with
+synthetic fixtures; log at tara-build/evidence/backend-20261212/benchmark-tests.log
+on the secondary SSD. No inference, invented real scores, procedure writes or skill
+promotion. See [[Controlled Skill Benchmark Backend]] for lead registry/storage/UI
+ownership and integration gates. Full review remains deferred.
