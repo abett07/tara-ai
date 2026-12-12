@@ -117,3 +117,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Computer Job and Intelligence Research]] — primary-source browser, ATS and learning architecture
 - [[Computer Job and Intelligence Integration]] — cumulative Codex port, authenticated browser acceptance, ATS review, project dependencies and benchmarks
 - [[assignments/Dot-Batch-08]] and [[assignments/Muse-Batch-08]] — next bounded contracts
+
+- [[assignments/Owner-Readiness-Update]] — verified owner setup, reference archive and next acceptance gates
