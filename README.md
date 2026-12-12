@@ -28,7 +28,8 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Job application capability | Tested in-memory application lifecycle; resume parsing, discovery and submission not connected |
 | Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; live consent/exchange/inference not yet verified |
 | Shared approvals and durable execution | Typed checklist, note and reasoning commands; persisted review, deny, revoke, stop, restart and expired-claim recovery |
-| Agent coordination, long-term memory, browser/computer execution, tools and scheduled automation | Planned or incomplete |
+| Persistent intelligence | Versioned Soul, scoped memory CRUD/review/retrieval and provider context; see verification below |
+| Agent coordination, browser/computer execution, tools and scheduled automation | Planned or incomplete |
 
 Imported specialist instructions are stored locally and editable. The selected conversation’s bot instructions are passed as system context to the configured OpenAI-compatible provider in live mode. Import does not grant tool access. The offline mock remains scripted. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
 
@@ -82,7 +83,7 @@ T.A.R.A defaults to the local scripted mock; no API key is required to explore t
 
 For live text generation, set `STILLROOM_API_KEY` in the launching process environment using a secure local method. In **Settings**, select the OpenAI-compatible provider and configure its API base URL and model ID. The base URL includes the version prefix, e.g. `https://api.openai.com/v1`.
 
-Live requests send only the active conversation and its owning bot’s instructions to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. The API key is bound to the canonical endpoint derived from STILLROOM_API_BASE_URL (default: https://api.openai.com/v1). For a custom provider, set the matching base URL and key before launching. A Settings URL change cannot send the previous key to a different endpoint. System HTTP proxies are disabled for provider requests. See [environment configuration](.env.example).
+Live requests send a bounded window of the active conversation, its owning bot’s versioned Soul, and relevant authorized memory data to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. The API key is bound to the canonical endpoint derived from STILLROOM_API_BASE_URL (default: https://api.openai.com/v1). For a custom provider, set the matching base URL and key before launching. A Settings URL change cannot send the previous key to a different endpoint. System HTTP proxies are disabled for provider requests. See [environment configuration](.env.example).
 
 **ChatGPT subscription authorization:** In the new development build, open **Settings → Provider settings → ChatGPT subscription → Continue with ChatGPT**. Complete the official browser sign-in and plan-sharing consent yourself, then select an eligible model and save. Account registration is verified cryptographically before protected credentials are saved. This provider uses official endpoints only and never falls back to a paid API key. Account eligibility, consent, usage limits and actual remote responses are controlled by OpenAI. The implementation is locally tested with synthetic identity and protocol fixtures; live OAuth and subscription inference are not yet verified. Linux credential records are separate owner-only files (0700 directory, 0600 files, locked and atomically replaced), not encrypted keyring entries. SQLite retains only the selected registration ID and provider settings, not tokens. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
 
@@ -116,7 +117,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint passed **82/82 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+Separate checkpoints passed 85 reliability tests and 92 intelligence tests; combined acceptance results are tracked in Progress.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 
@@ -161,3 +162,29 @@ T.A.R.A is independently implemented and is not affiliated with or endorsed by a
 The bundled [Agency Agents](https://github.com/msitarzewski/agency-agents) templates are sourced from revision `dca2ec4dfad654e7e0b355786aa79566ecdeb7d1`; their upstream [MIT notice](assets/agency/LICENSE) is included. That notice applies to the upstream template content, not automatically to the entire T.A.R.A project. Other dependencies retain their respective licenses.
 
 **Repository status:** private development. A project-wide distribution license has not been selected. Public release requires a separate review of third-party licensing, trademark/branding, visual design and private reference documentation.
+
+### Persistent intelligence (feature branch)
+
+Open **Identity → Soul** or **Bots → Soul and personality** to edit the selected
+agent's name, role, purpose, personality, communication style, values and instructions.
+Preview and reset affect the draft; Save creates a version. Existing bot/profile
+edits also become Soul versions. These settings affect actual provider context.
+
+Open **Identity → Memory** to remember, search, correct, review suggestions or forget.
+`/remember garden: I grow basil` saves an explicit fact privately for the current
+agent. **Personal private** records are excluded from every agent until you select
+**Share with this agent**; switching to another agent does not share them. Corrections
+invalidate previous sharing grants. **Suggest from this chat** makes an explicit
+request to your configured text provider; suggestions need acceptance and remain
+labeled inferences. Mock mode supports remembering and CRUD without invented AI output.
+
+**Inspect request context** shows current selection, provenance/revisions/grants,
+last prepared request and recent persisted preparation metadata. Memory is quoted
+data, never tool permission. Durable reasoning revalidates its approved context.
+Secret syntax is filtered, but arbitrary secret detection is inherently heuristic:
+never enter credentials. Forget redacts the memory and revision bodies and suppresses
+known source aliases; it cannot recall already transmitted prompts or prior chats.
+
+Architecture, API/migration coordination and precise limitations are in
+[the intelligence contract](docs/Persistent%20Intelligence%20Contract.md) and
+[verification evidence](docs/Persistent%20Intelligence%20Verification.md).

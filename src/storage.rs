@@ -12,7 +12,7 @@ use crate::{
     workspace::{Item, Section},
 };
 
-pub struct Store(Connection, Option<i64>);
+pub struct Store(Connection, Option<i64>, bool);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SaveError {
@@ -76,7 +76,7 @@ impl Store {
                 .map_err(|e| e.to_string())?;
         }
         let connection = Connection::open(path).map_err(|e| e.to_string())?;
-        let mut store = Self(connection, None);
+        let mut store = Self(connection, None, true);
         store.migrate().map_err(|e| e.to_string())?;
         Ok(store)
     }
@@ -87,7 +87,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=6 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=16 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 10 && components {
             return Ok(());
         }
@@ -167,10 +167,49 @@ impl Store {
             crate::runs::cancel_orphans(&tx)?;
             tx.execute("INSERT INTO core_reliability_migrations VALUES(1)", [])?;
         }
+        crate::intelligence::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
 
+    pub(crate) fn persistent(&self) -> bool {
+        self.2
+    }
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.0
+    }
+    pub(crate) fn memory() -> Result<Self, String> {
+        let mut s = Self(
+            Connection::open_in_memory().map_err(|e| e.to_string())?,
+            None,
+            false,
+        );
+        s.migrate().map_err(|e| e.to_string())?;
+        Ok(s)
+    }
+    pub(crate) fn intelligence_write<T>(
+        &mut self,
+        write: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision: Option<i64> = tx
+            .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r.get(0))
+            .optional()?;
+        if revision != self.1 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let next = revision
+            .ok_or(rusqlite::Error::InvalidQuery)?
+            .checked_add(1)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let result = write(&tx)?;
+        tx.execute("UPDATE settings SET revision=? WHERE id=1", [next])?;
+        tx.commit()?;
+        self.1 = Some(next);
+        Ok(result)
+    }
     pub fn library(&self, bot: i64) -> rusqlite::Result<Vec<crate::library::Entry>> {
         crate::library::list(&self.0, bot)
     }
@@ -500,6 +539,7 @@ impl Store {
             }
         }
         crate::runs::cancel_orphans(&tx)?;
+        crate::intelligence::sync_souls(&tx, bots)?;
         tx.commit()?;
         self.1 = Some(next_revision);
         Ok(())
@@ -968,6 +1008,138 @@ mod tests {
         assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
         drop(store);
         drop(lock);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod intelligence_tests {
+    use super::*;
+    use crate::{app::State, context_access::Owner, intelligence};
+    fn path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tara-memory-{label}-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+    #[test]
+    fn v10_upgrade_restart_preserves_user_data_soul_memory_and_grants() {
+        let path = path("upgrade");
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        state.send("existing user transcript");
+        state.checkpoint();
+        drop(state);
+        // Simulate a v10 workspace with the other component's permission table already installed.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE intelligence_migrations;DROP TABLE agent_souls;DROP TABLE soul_versions;DROP TABLE memories;DROP TABLE memory_versions;DROP TABLE memory_fingerprints;DROP TABLE memory_sources;DROP TABLE memory_suppressed_sources; CREATE TABLE personal_context_migrations(version INTEGER PRIMARY KEY);INSERT INTO personal_context_migrations VALUES(1); PRAGMA user_version=10;").unwrap();
+        drop(db);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.current().messages[0].body, "existing user transcript");
+        state.open_soul();
+        state.intelligence.fields[3].replace_text("Calm and analytical");
+        state.save_soul_draft();
+        let store = state.store.as_mut().unwrap();
+        let id = store
+            .intelligence_write(|tx| {
+                let id =
+                    intelligence::create(tx, Owner::User, "garden", "Personal garden basil", None)?;
+                intelligence::set_share(tx, id, 1, 0, true)?;
+                Ok(id)
+            })
+            .unwrap();
+        drop(state);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let db = state.store.as_ref().unwrap().connection();
+        assert_eq!(
+            intelligence::soul(db, 0).unwrap().personality,
+            "Calm and analytical"
+        );
+        assert_eq!(intelligence::get(db, id).unwrap().revision, 1);
+        assert!(
+            intelligence::retrieve(db, 0, "garden", 2048)
+                .unwrap()
+                .0
+                .contains("Personal garden basil")
+        );
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            10
+        );
+        drop(state);
+        let mut store = Store::open(&path).unwrap();
+        store.load().unwrap();
+        store
+            .intelligence_write(|tx| intelligence::forget(tx, id, 1))
+            .unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(
+            intelligence::retrieve(store.connection(), 0, "garden", 2048)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn migration_seeds_original_identity_before_legacy_first_edit() {
+        let path = path("soul-history");
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.edit_bot();
+        s.bot_instructions
+            .replace_text("Original legacy instructions");
+        s.save_bot_edit();
+        s.checkpoint();
+        drop(s);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("DROP TABLE agent_souls;DROP TABLE soul_versions;")
+            .unwrap();
+        drop(c);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.edit_bot();
+        s.bot_instructions.replace_text("First post-upgrade edit");
+        s.save_bot_edit();
+        s.checkpoint();
+        let c = s.store.as_ref().unwrap().connection();
+        let original: String = c
+            .query_row(
+                "SELECT snapshot FROM soul_versions WHERE bot=0 AND revision=0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(original.contains("Original legacy instructions"));
+        assert!(!original.contains("First post-upgrade edit"));
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn future_component_schema_is_rejected_without_downgrading_it() {
+        let path = path("future");
+        let store = Store::open(&path).unwrap();
+        store
+            .connection()
+            .execute("INSERT INTO intelligence_migrations VALUES(2)", [])
+            .unwrap();
+        drop(store);
+        assert!(Store::open(&path).is_err());
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT max(version) FROM intelligence_migrations",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        drop(db);
         std::fs::remove_file(path).unwrap();
     }
 }

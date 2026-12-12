@@ -264,3 +264,18 @@ Source: ai_agent_features_and_functions.md, user-provided. Original wording and 
 - [ ] SR-260 — Meta AI glasses integration — Muse AI (announced; availability varies).
 - [ ] SR-261 — Real-time voice technology — Muse AI.
 - [ ] SR-262 — Real-time animated avatar technology — Muse AI (announced).
+
+## Persistent intelligence acceptance slice
+
+These statuses refine the source register; they do not assert whole-product parity.
+
+| IDs | Local implementation | Remaining boundary |
+|---|---|---|
+| SR-005, SR-010, SR-011, SR-023 | Independent persistent names, seven-field Soul, existing profile/bot editing, version history and provider context | Cross-device identity synchronization unimplemented |
+| SR-006, SR-024 | SQLite user/private agent memories, restart, CRUD, provenance, revisions, dedup/conflict handling | Single local workspace, no distributed/tenant service |
+| SR-007–009, SR-019 | Opt-in reviewed inference and lexical cross-conversation retrieval to selected agent | Preferences/goals/planning branch must be integrated separately; recommendations depend on provider quality |
+| SR-025 | Explicit revision-specific personal grants/revocation to named agents | No global sharing; team directory/multi-user access not implemented |
+| SR-243 | Native memory search/review/edit/reject/forget, source suppression, context inspection | Logical redaction cannot recall prior transcripts/provider data or guarantee physical disk erasure |
+| SR-014 | No claim | Existing ChatGPT Memory import is not connected |
+
+See [[Persistent Intelligence Verification]] for actual test evidence and open gates.

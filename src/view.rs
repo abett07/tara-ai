@@ -892,7 +892,11 @@ mod tests {
         );
         r.frame(0.35);
         click(&mut r, "catalog-import");
-        assert!(r.state.dialog == Dialog::BotDetails);
+        assert!(
+            r.state.dialog == Dialog::BotDetails,
+            "import error {:?}",
+            r.state.settings_error
+        );
         assert_eq!(r.state.bots.len(), count + 1);
         assert_eq!(r.state.conversations.len(), chat_count + 1);
         assert_eq!(r.state.current().bot_id, r.state.bots.last().unwrap().id);
@@ -996,5 +1000,65 @@ mod tests {
         r.frame(0.);
         assert!(!r.state.connector_connected);
         assert!(r.find("connector-provider").is_some());
+    }
+}
+
+#[cfg(test)]
+mod intelligence_native_tests {
+    use super::*;
+    use crate::{app::State, storage::Store};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    fn click(r: &mut Runtime<State>, key: &str) {
+        let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        r.pointer_move(x, y);
+        r.pointer_down(x, y);
+        r.pointer_up(x, y);
+        for _ in 0..3 {
+            r.frame(0.1);
+        }
+    }
+    fn type_text(r: &mut Runtime<State>, key: &str, value: &str) {
+        click(r, key);
+        r.key(KeyEvent {
+            key: Key::Text(value.into()),
+            mods: Mods::default(),
+        });
+        r.frame(0.1);
+    }
+    #[test]
+    fn native_identity_soul_memory_search_correct_forget_and_context_trace() {
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = Runtime::new(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        click(&mut r, "activity-tab-2");
+        click(&mut r, "identity-soul");
+        type_text(&mut r, "soul-field-3", "Patient and precise");
+        click(&mut r, "soul-save");
+        assert!(r.state.dialog == crate::app::Dialog::None);
+        click(&mut r, "identity-soul");
+        assert_eq!(r.state.intelligence.fields[3].text, "Patient and precise");
+        click(&mut r, "soul-reset");
+        click(&mut r, "soul-cancel");
+        click(&mut r, "identity-soul");
+        assert_eq!(r.state.intelligence.fields[3].text, "Patient and precise");
+        click(&mut r, "soul-cancel");
+        click(&mut r, "identity-memory");
+        type_text(&mut r, "memory-topic", "garden");
+        type_text(&mut r, "memory-body", "I grow basil");
+        click(&mut r, "memory-save");
+        assert_eq!(r.state.intelligence.memories.len(), 1);
+        let id = r.state.intelligence.memories[0].id;
+        click(&mut r, &format!("memory-{id}-edit"));
+        r.state.intelligence.body.replace_text("I grow mint");
+        r.frame(0.0);
+        click(&mut r, "memory-save");
+        assert_eq!(r.state.intelligence.memories[0].revision, 2);
+        type_text(&mut r, "memory-search", "mint");
+        assert_eq!(r.state.intelligence.memories.len(), 1);
+        click(&mut r, &format!("memory-{id}-forget"));
+        assert!(r.state.intelligence.memories.is_empty());
+        click(&mut r, "intelligence-back");
+        click(&mut r, "identity-context");
+        assert!(r.find("context-trace-text").is_some());
     }
 }

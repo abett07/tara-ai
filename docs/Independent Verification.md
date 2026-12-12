@@ -76,3 +76,20 @@ The remediation branch fix/independent-acceptance (separate worktree tara-accept
 - Atomic cancellation/exchange phase boundary. Existing-registration reauthorization, token refresh and sign-out write an owner-protected nonsecret pending marker before possible remote credential rotation/revocation. An interrupted or failed write blocks inference until reauthorization or explicit local sign-out; UI reports reconciliation. Brand-new registration save failure reports uncertainty; no real remote reconciliation was exercised.
 - SHA256 approval receipt binds canonical run owner, operation, target, payload and context; stored atomically with approval, checked before execution. Existing queued approvals without receipts cancel rather than inheriting authority. Receipts use a component migration without changing core v10. Invalid run rows are omitted from actionable list, retained with visible count; valid chats stay available. This does not protect against an attacker who can rewrite the entire DB and schema.
 - 75/75 library tests, strict all-target Clippy. Actual live account authorization, refresh/revocation interoperability and independent final acceptance are not yet verified. See [[Release Hold Retest]].
+
+## Persistent intelligence independent review
+
+Feature implementation 28b5bbe, based on 174ffd4. Independent read-only agent reviewed
+Soul/memory/storage/provider/native integration, then reran targeted tests (19 and 20
+passed). Final direct current compiled test-binary execution: 22 passed, 0 failed;
+the parallel Cargo wrapper was terminated while waiting on shared locks. Report these
+as distinct evidence, not a final successful Cargo invocation by that reviewer.
+
+Review findings drove regressions for baseline history, new-input validation,
+profile/identity projection, serialized budgets including temporary sessions, source
+aliases/in-flight suppression, unrelated draft preservation, future-schema rejection,
+durable context binding and exact revalidation inside normal preparation transactions.
+Final source review found no remaining blocker. Review did not test an actual live
+ChatGPT account and does not assert complete application security or feature parity.
+See [[Persistent Intelligence Verification]] for primary-agent full/native/coverage/
+mutation/starter results and explicit external limitations.

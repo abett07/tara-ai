@@ -13,3 +13,5 @@ pub mod bots;
 pub mod catalog;
 
 pub mod library;
+
+pub mod intelligence;

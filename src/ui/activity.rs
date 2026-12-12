@@ -218,6 +218,17 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .color(kit.c.text_muted),
                 );
             if let Some(context) = &run.context {
+                if !context.memory_data.is_empty() {
+                    card = card.child(
+                        text(format!(
+                            "Exact memory context: {}\nTrace: {}",
+                            context.memory_data, context.memory_trace
+                        ))
+                        .font(kit.ty.ui)
+                        .w_full()
+                        .wrap(),
+                    );
+                }
                 card = card
                     .child(
                         text(context.destination())
@@ -339,72 +350,29 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
     } else if state.activity_tab == 2 {
-        let card = |title: &str, color: &str| {
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .h(118.0)
-                .radius(18.0)
-                .padding(12.0)
-                .fill(rune::color::hex(color).unwrap())
-                .gap(5.0)
-                .child(
-                    text(title)
-                        .font(TextStyle::new(14.0, 650.0))
-                        .color(rune::Color::WHITE),
-                )
-                .child(
-                    text("ACCESS WITH CARE")
-                        .font(TextStyle::new(9.0, 500.0))
-                        .color(rune::Color::WHITE),
-                )
-                .child(col().grow(1.0))
-                .child(
-                    text("Local preview")
-                        .font(kit.ty.small)
-                        .color(rune::Color::WHITE),
-                )
-        };
         entries = entries
             .child(
-                col()
-                    .w_full()
-                    .padding(14.0)
-                    .radius(18.0)
-                    .fill(kit.c.layer_01)
-                    .gap(8.0)
-                    .child(
-                        text(&state.profile.name)
-                            .font(kit.ty.ui_medium)
-                            .color(kit.c.text_base),
-                    )
-                    .child(
-                        text("Your personal companion")
-                            .font(kit.ty.ui)
-                            .color(kit.c.text_muted),
-                    )
-                    .child(text("VIBE").font(kit.ty.small).color(kit.c.text_muted))
-                    .child(
-                        text("Friendly, thoughtful, and practical.")
-                            .font(kit.ty.body)
-                            .color(kit.c.text_base)
-                            .wrap(),
-                    )
-                    .child(
-                        Button::new("Edit")
-                            .variant(ButtonVariant::Ghost)
-                            .on_press(State::edit_profile)
-                            .build(kit)
-                            .key("identity-edit")
-                            .radius(18.0),
-                    ),
+                text(&state.profile.name)
+                    .font(kit.ty.body_medium)
+                    .color(kit.c.text_base),
             )
             .child(
-                row()
-                    .gap(10.0)
-                    .w_full()
-                    .child(card("SOUL", "#bd3956"))
-                    .child(card("MEMORY", "#304bc0")),
+                Button::new("Soul — edit identity and personality")
+                    .on_press(State::open_soul)
+                    .build(kit)
+                    .key("identity-soul"),
+            )
+            .child(
+                Button::new("Memory — review and remember")
+                    .on_press(State::open_memories)
+                    .build(kit)
+                    .key("identity-memory"),
+            )
+            .child(
+                Button::new("Inspect request context")
+                    .on_press(State::preview_context)
+                    .build(kit)
+                    .key("identity-context"),
             );
     } else {
         entries = entries

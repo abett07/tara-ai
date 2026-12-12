@@ -1,0 +1,251 @@
+//! Soul, memory and request trace on existing Identity/Bot routes.
+use crate::{
+    app::{Dialog, State},
+    widgets::icon_action,
+};
+use rune::{El, ScrollSpec, col, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextArea, TextInput};
+fn frame(title: &str, body: El, k: &Kit) -> El {
+    col()
+        .key("intelligence-page")
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .items_center()
+        .child(
+            row()
+                .w_full()
+                .padding(12.0)
+                .gap(12.0)
+                .center_y()
+                .child(
+                    icon_action(k.glyph.close, "Back")
+                        .on_press(State::close_dialog)
+                        .build(k)
+                        .key("intelligence-back")
+                        .size(36.0, 36.0),
+                )
+                .child(text(title).font(k.ty.body_medium).color(k.c.text_base)),
+        )
+        .child(
+            col()
+                .key("intelligence-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .items_center()
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(700.0)
+                        .padding(20.0)
+                        .gap(12.0)
+                        .child(body),
+                )
+                .scroll_bar(k),
+        )
+}
+fn button(label: &str) -> Button {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .press_on_return(true)
+}
+fn error(s: &State, k: &Kit) -> El {
+    text(s.intelligence.error.as_deref().unwrap_or(""))
+        .role("status")
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .w_full()
+        .wrap()
+}
+pub fn soul(s: &State, k: &Kit) -> El {
+    let mut body = col().w_full().gap(10.0).child(
+        text(format!(
+            "Agent #{} · revision {}",
+            s.active_bot_id(),
+            s.intelligence.soul.as_ref().map_or(0, |s| s.revision)
+        ))
+        .font(k.ty.ui)
+        .color(k.c.text_muted),
+    );
+    for (i, label) in [
+        "Name",
+        "Role",
+        "Purpose",
+        "Personality",
+        "Communication style",
+        "Values",
+        "Behavioral instructions",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(field) = s.intelligence.fields.get(i) {
+            body = body
+                .child(text(label).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(
+                    if i == 6 {
+                        TextArea::new(field)
+                            .label(label)
+                            .width(None)
+                            .on_edit(move |s: &mut State| &mut s.intelligence.fields[i])
+                            .build(k)
+                    } else {
+                        TextInput::new(field)
+                            .label(label)
+                            .width(None)
+                            .height(40.0)
+                            .on_edit(move |s: &mut State| &mut s.intelligence.fields[i])
+                            .build(k)
+                    }
+                    .key(format!("soul-field-{i}")),
+                );
+        }
+    }
+    body = body.child(error(s, k)).child(
+        row()
+            .w_full()
+            .equal_columns(2)
+            .gap(8.0)
+            .child(
+                button("Preview")
+                    .on_press(|s: &mut State| s.intelligence.preview = !s.intelligence.preview)
+                    .build(k)
+                    .key("soul-preview"),
+            )
+            .child(
+                button("Reset draft")
+                    .on_press(State::reset_soul_draft)
+                    .build(k)
+                    .key("soul-reset"),
+            )
+            .child(
+                button("Cancel")
+                    .on_press(State::close_dialog)
+                    .build(k)
+                    .key("soul-cancel"),
+            )
+            .child(
+                Button::new("Save Soul")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(State::save_soul_draft)
+                    .build(k)
+                    .key("soul-save"),
+            ),
+    );
+    if s.intelligence.preview
+        && let Some(d) = s.draft_soul()
+    {
+        body = body.child(
+            text(d.context())
+                .key("soul-preview-text")
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .w_full()
+                .wrap(),
+        );
+    }
+    frame("Soul", body, k)
+}
+pub fn memories(s: &State, k: &Kit) -> El {
+    let mut body=col().w_full().gap(12.0).child(text("User management. Personal records are private until explicitly shared with the selected agent. AI suggestions are excluded until accepted and remain inferences.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
+        .child(row().gap(8.0).child(button("Agent private").pressed(!s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=false;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-agent"))
+            .child(button("Personal private").pressed(s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=true;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-user")))
+        .child(TextInput::new(&s.intelligence.query).label("Search memories").placeholder("Search memories").width(None).on_edit(|s:&mut State|&mut s.intelligence.query).on_change(|s:&mut State,_|s.refresh_memories()).build(k).key("memory-search"))
+        .child(TextInput::new(&s.intelligence.topic).label("Memory topic").placeholder("Topic, e.g. garden").width(None).on_edit(|s:&mut State|&mut s.intelligence.topic).build(k).key("memory-topic"))
+        .child(TextInput::new(&s.intelligence.body).label("Memory content").placeholder("Remember a fact — never a secret").width(None).height(60.0).on_edit(|s:&mut State|&mut s.intelligence.body).build(k).key("memory-body"))
+        .child(row().gap(8.0).child(button(if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save"))
+            .child(button("Cancel edit").on_press(State::clear_memory_draft).build(k).key("memory-cancel")))
+        .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract"))
+            .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop")))
+        .child(error(s,k));
+    for m in &s.intelligence.memories {
+        let (id, rev) = (m.id, m.revision);
+        let mut actions = col()
+            .gap(6.0)
+            .child(
+                button("Edit")
+                    .on_press(move |s: &mut State| s.edit_memory(id))
+                    .build(k)
+                    .key(format!("memory-{id}-edit")),
+            )
+            .child(
+                button("Forget")
+                    .on_press(move |s: &mut State| s.forget_memory(id, rev))
+                    .build(k)
+                    .key(format!("memory-{id}-forget")),
+            );
+        if m.status == "pending" {
+            actions = actions
+                .child(
+                    button("Accept inference")
+                        .on_press(move |s: &mut State| s.review_memory(id, rev, true))
+                        .build(k)
+                        .key(format!("memory-{id}-accept")),
+                )
+                .child(
+                    button("Reject")
+                        .on_press(move |s: &mut State| s.review_memory(id, rev, false))
+                        .build(k)
+                        .key(format!("memory-{id}-reject")),
+                );
+        }
+        if s.intelligence.personal && m.status == "accepted" {
+            actions = actions
+                .child(
+                    button("Share with this agent")
+                        .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, true))
+                        .build(k)
+                        .key(format!("memory-{id}-share")),
+                )
+                .child(
+                    button("Revoke")
+                        .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, false))
+                        .build(k)
+                        .key(format!("memory-{id}-revoke")),
+                );
+        }
+        body = body.child(
+            col()
+                .w_full()
+                .padding(12.0)
+                .radius(12.0)
+                .fill(k.c.layer_01)
+                .gap(8.0)
+                .child(
+                    text(format!(
+                        "{} · #{} r{} · {} · {} ({}%)",
+                        m.topic, id, rev, m.status, m.origin, m.confidence
+                    ))
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .w_full()
+                    .wrap(),
+                )
+                .child(
+                    text(&m.body)
+                        .font(k.ty.body)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(
+                    text(format!(
+                        "Source chat {:?} · created {} · updated {}",
+                        m.source_chat, m.created, m.updated
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .w_full()
+                    .wrap(),
+                )
+                .child(actions),
+        );
+    }
+    frame("Memory", body, k)
+}
+pub fn trace(s: &State, k: &Kit) -> El {
+    frame("Context trace",col().w_full().gap(12.0).child(text("Current request context and revision/provenance trace. Memory is data, never permission. Previously sent provider data cannot be recalled.").font(k.ty.ui).color(k.c.text_muted).wrap())
+    .child(text(&s.intelligence.trace).key("context-trace-text").font(k.ty.ui).color(k.c.text_base).w_full().wrap()).child(button("Back to identity").on_press(|s:&mut State|s.dialog=Dialog::None).build(k)),k)
+}

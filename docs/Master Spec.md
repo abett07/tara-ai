@@ -29,3 +29,13 @@ Stabilize integration and permissions; native agent catalog and teams; Jobs prof
 
 ## Recording-derived frontend refinement
 The mobile shell exposes Chat, Feed, Ideas, Goals and Library; drawer provides connectors, Spaces, history and Settings. Appearance is workspace-local. Local library records are agent-owned, explicit user imports, bounded text/image previews, never automatically included in provider context. Archived conversations retain their original ID, owner and contents; archive is not deletion, revocation or cancellation. Connected-status UI must be evidence-based. See [[Muse Recording Frontend]].
+
+## Persistent intelligence implementation contract
+
+See [[Persistent Intelligence Contract]] and [[Persistent Intelligence Verification]].
+Soul is versioned user configuration, never tool authorization. Personal memory is
+private to the user until explicitly granted to a selected agent; agent memory is
+private to its owner. Pending AI suggestions cannot enter reasoning. Both provider
+adapters consume scoped JSON data and a trace. Durable approval is invalidated by
+changed content or grants before the claim boundary. External services, cross-device
+sync and imported ChatGPT Memory remain separate, unverified capabilities.

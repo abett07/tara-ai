@@ -2,6 +2,9 @@
 
 mod app;
 mod catalog;
+mod context_access;
+mod intelligence;
+mod intelligence_app;
 pub mod jobs;
 mod library;
 mod profile;
@@ -44,6 +47,12 @@ pub fn run() {
                 s.mobile_pane = app::MobilePane::Activity;
                 s.show_activity = true;
             }),
+            ("soul", |s: &mut State| s.open_soul()),
+            ("memory", |s: &mut State| s.open_memories()),
+            ("memory-demo", |s: &mut State| {
+                s.remember_from_chat("garden: I grow basil on the balcony");
+            }),
+            ("context-trace", |s: &mut State| s.preview_context()),
             ("bots", |s: &mut State| s.open_bots()),
             ("marketplace", |s: &mut State| s.open_marketplace()),
             ("template-review", |s: &mut State| {

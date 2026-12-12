@@ -32,3 +32,9 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
    Do instead: review imported data, use explicit permissions and approvals.
 3. **[2026-12-11] Documentation and code move together.**  
    Do instead: update relevant vault notes and Git in the same milestone; never claim untested functionality.
+
+## Persistent intelligence boundaries
+1. **[2026-12-11] Snapshot writers delete/reinsert parent rows.** Use stable IDs without cascading memory/Soul/grant foreign keys to those parents; seed legacy identity versions before the first edit.
+2. **[2026-12-11] A changed transcript hash is not a forget barrier.** Track source aliases and suppress them transactionally, including in-flight extraction; pending suggestions never auto-promote.
+3. **[2026-12-11] Raw text size differs from serialized context size.** Measure JSON/POLICY output and apply the same limits in persistent and temporary sessions.
+4. **[2026-12-11] Background results must preserve unrelated drafts.** Refresh suggestion records without resetting a user's current edit.
