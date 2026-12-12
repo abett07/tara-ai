@@ -24,6 +24,14 @@ fn slug(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+fn workable_account(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.as_bytes()[s.len() - 1].is_ascii_alphanumeric()
+}
 impl Source {
     pub fn command(raw: &str) -> Option<Self> {
         let (adapter, board) = raw.split_once(' ')?;
@@ -42,6 +50,10 @@ impl Source {
             "lever-eu" => (
                 "lever-eu",
                 format!("https://api.eu.lever.co/v0/postings/{board}?mode=json"),
+            ),
+            "workable" if workable_account(board) => (
+                "workable",
+                format!("https://www.workable.com/api/accounts/{board}"),
             ),
             _ => return None,
         };
@@ -62,6 +74,7 @@ impl Source {
             ),
             "api.lever.co" => ("lever", u.path().strip_prefix("/v0/postings/")?),
             "api.eu.lever.co" => ("lever-eu", u.path().strip_prefix("/v0/postings/")?),
+            "www.workable.com" => ("workable", u.path().strip_prefix("/api/accounts/")?),
             _ => return None,
         };
         let source = Self::command(&format!("{adapter} {board}"))?;
@@ -90,12 +103,67 @@ fn field(v: &Value, max: usize, required: bool) -> rusqlite::Result<String> {
     }
     Ok(s.into())
 }
+fn workable_posting(
+    source: &Source,
+    v: &Value,
+) -> rusqlite::Result<(String, String, String, String)> {
+    let id = field(&v["shortcode"], 80, true)?;
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(invalid());
+    }
+    let title = field(&v["title"], 512, true)?;
+    // Missing location is unknown. Telecommuting/workplace_type never invent
+    // a location or imply that the employer hires in a particular country.
+    let mut parts = Vec::new();
+    for key in ["city", "state", "country"] {
+        if let Some(value) = v.get(key).filter(|v| !v.is_null()) {
+            let part = field(value, 512, false)?;
+            if !part.is_empty() {
+                parts.push(part);
+            }
+        }
+    }
+    let location = parts.join(", ");
+    if location.len() > 512 {
+        return Err(invalid());
+    }
+    // Prefer the supplied public listing, falling back only when absent.
+    // Never manufacture a listing URL or follow application/redirect URLs.
+    let value = v
+        .get("url")
+        .filter(|v| !v.is_null())
+        .unwrap_or(&v["shortlink"]);
+    let raw = field(value, 2048, true)?;
+    let url = crate::tools::website(&raw).ok_or_else(invalid)?;
+    if url.as_str() != raw
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let path = url.path().strip_suffix('/').unwrap_or(url.path());
+    let short = format!("/j/{id}");
+    let board_job = format!("/{}/j/{id}", source.board);
+    let legacy = format!("{}.workable.com", source.board);
+    let safe = match url.host_str() {
+        Some("apply.workable.com") => path == short || path == board_job,
+        Some(host) if host == legacy => {
+            path == short || path.strip_prefix("/jobs/").is_some_and(slug)
+        }
+        _ => false,
+    };
+    if !safe {
+        return Err(invalid());
+    }
+    Ok((id, title, location, raw))
+}
 fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
     if body.len() > 256 * 1024 {
         return Err(invalid());
     }
     let v: Value = serde_json::from_str(body).map_err(|_| invalid())?;
-    let rows = if source.adapter == "greenhouse" {
+    let rows = if matches!(source.adapter, "greenhouse" | "workable") {
         v["jobs"].as_array()
     } else {
         v.as_array()
@@ -121,6 +189,8 @@ fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
                 field(&v["location"]["name"], 512, false)?,
                 field(&v["absolute_url"], 2048, true)?,
             )
+        } else if source.adapter == "workable" {
+            workable_posting(source, v)?
         } else {
             let location = match v["categories"].get("location") {
                 Some(loc) => field(loc, 512, false)?,
@@ -267,6 +337,137 @@ pub fn save(tx: &Transaction<'_>, bot: i64, snapshot: &Run) -> rusqlite::Result<
 mod tests {
     use super::*;
     use serde_json::json;
+    fn workable_job() -> Value {
+        json!({"title":"Engineer", "code":"ENG-1", "shortcode":"AB12CD",
+            "country":"US", "state":"Illinois", "city":"Chicago",
+            "department":"Engineering", "telecommuting":false,
+            "published_on":"2026-12-12", "created_at":"2026-12-11",
+            "url":"https://apply.workable.com/demo/j/AB12CD/",
+            "application_url":"https://apply.workable.com/demo/j/AB12CD/apply/",
+            "shortlink":"https://apply.workable.com/j/AB12CD", "workplace_type":"on_site"})
+    }
+    fn workable_body(job: Value) -> String {
+        json!({"name":"Demo", "description":"Public board", "jobs":[job]}).to_string()
+    }
+    #[test]
+    fn workable_sources_are_fixed_canonical_account_endpoints() {
+        let source = Source::command("workable demo-team").unwrap();
+        assert_eq!(
+            source.url,
+            "https://www.workable.com/api/accounts/demo-team"
+        );
+        assert_eq!(Source::from_url(&source.url), Some(source));
+        for account in [
+            "",
+            "../demo",
+            "demo/x",
+            "demo?x",
+            "demo_team",
+            "Demo",
+            "-demo",
+            "demo-",
+            &"a".repeat(64),
+        ] {
+            assert!(Source::command(&format!("workable {account}")).is_none());
+        }
+        for url in [
+            "http://www.workable.com/api/accounts/demo",
+            "https://www.workable.com/api/accounts/demo?details=true",
+            "https://www.workable.com/api/accounts/demo/",
+            "https://www.workable.com/api/accounts/demo#x",
+            "https://user@www.workable.com/api/accounts/demo",
+            "https://www.workable.com.evil.invalid/api/accounts/demo",
+        ] {
+            assert!(Source::from_url(url).is_none(), "{url}");
+        }
+    }
+    #[test]
+    fn workable_public_jobs_preserve_supplied_identity_and_location() {
+        let source = Source::command("workable demo").unwrap();
+        let mut job = workable_job();
+        let rows = parse(&source, &workable_body(job.clone())).unwrap();
+        assert_eq!(rows[0].external_id, "AB12CD");
+        assert_eq!(rows[0].title, "Engineer");
+        assert_eq!(rows[0].location, "Chicago, Illinois, US");
+        assert_eq!(rows[0].url, job["url"].as_str().unwrap());
+        job["url"] = json!("https://demo.workable.com/jobs/12345");
+        assert!(parse(&source, &workable_body(job.clone())).is_ok());
+        job.as_object_mut().unwrap().remove("url");
+        for key in ["city", "state", "country"] {
+            job[key] = Value::Null;
+        }
+        job["telecommuting"] = json!(true);
+        job["workplace_type"] = json!("remote");
+        let rows = parse(&source, &workable_body(job)).unwrap();
+        assert_eq!(rows[0].location, "");
+        assert_eq!(rows[0].url, "https://apply.workable.com/j/AB12CD");
+        assert!(
+            parse(&source, r#"{"name":"Demo","description":"","jobs":[]}"#)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    #[test]
+    fn workable_rejects_malformed_unbounded_and_duplicate_batches() {
+        let source = Source::command("workable demo").unwrap();
+        for body in ["{", "[]", "{}", r#"{"jobs":null}"#, r#"{"jobs":[null]}"#] {
+            assert!(parse(&source, body).is_err(), "{body}");
+        }
+        for (key, value) in [
+            ("shortcode", json!("")),
+            ("shortcode", json!("a/b")),
+            ("shortcode", json!(12)),
+            ("title", json!(null)),
+            ("city", json!({"name":"Chicago"})),
+            ("state", json!("bad\nvalue")),
+            ("title", json!("x".repeat(513))),
+        ] {
+            let mut job = workable_job();
+            job[key] = value;
+            assert!(parse(&source, &workable_body(job)).is_err(), "{key}");
+        }
+        let job = workable_job();
+        assert!(
+            parse(
+                &source,
+                &json!({"jobs":[job.clone(),job.clone()]}).to_string()
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                &source,
+                &json!({"jobs":vec![job; MAX_RECORDS + 1]}).to_string()
+            )
+            .is_err()
+        );
+        assert!(parse(&source, &" ".repeat(256 * 1024 + 1)).is_err());
+    }
+    #[test]
+    fn workable_rejects_unsafe_or_unrelated_public_destinations() {
+        let source = Source::command("workable demo").unwrap();
+        for url in [
+            "http://apply.workable.com/j/AB12CD",
+            "https://apply.workable.com/j/OTHER",
+            "https://apply.workable.com/other/j/AB12CD/",
+            "https://apply.workable.com/demo/j/AB12CD/apply/",
+            "https://apply.workable.com/j/AB12CD?redirect=https://evil.invalid",
+            "https://apply.workable.com/j/AB12CD#fragment",
+            "https://apply.workable.com:8443/j/AB12CD",
+            "https://user@apply.workable.com/j/AB12CD",
+            "https://apply.workable.com.evil.invalid/j/AB12CD",
+            "https://other.workable.com/jobs/123",
+            "https://demo.workable.com/redirect",
+            "https://demo.workable.com/jobs/a/b",
+            "https://evil.invalid/job",
+            "javascript:alert(1)",
+        ] {
+            let mut job = workable_job();
+            job["url"] = json!(url);
+            // A valid shortlink must not rescue an unsafe supplied listing URL.
+            assert!(parse(&source, &workable_body(job)).is_err(), "{url}");
+        }
+    }
     #[test]
     fn strict_sources_and_payloads() {
         for raw in [

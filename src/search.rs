@@ -147,6 +147,33 @@ pub struct Hit {
     pub board: Option<String>,
 }
 fn board_command(url: &reqwest::Url) -> Option<String> {
+    if url.host_str() == Some("apply.workable.com") {
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        let path = url.path().strip_suffix('/').unwrap_or(url.path());
+        let parts: Vec<_> = path.strip_prefix('/')?.split('/').collect();
+        let board = *parts.first()?;
+        // Global /j/SHORTCODE links contain no account identity. Only a board
+        // root or the documented account-scoped job path can propose a fetch.
+        if matches!(board, "j" | "api" | "accounts")
+            || !(parts.len() == 1
+                || (parts.len() == 3
+                    && parts[1] == "j"
+                    && !parts[2].is_empty()
+                    && parts[2].len() <= 80
+                    && parts[2].bytes().all(|b| b.is_ascii_alphanumeric())))
+        {
+            return None;
+        }
+        let source = crate::records::Source::command(&format!("workable {board}"))?;
+        return Some(format!("/jobs {} {}", source.adapter, source.board));
+    }
     let adapter = match url.host_str()? {
         "job-boards.greenhouse.io" | "boards.greenhouse.io" => "greenhouse",
         "jobs.lever.co" => "lever",
@@ -296,7 +323,33 @@ mod tests {
             ),
             ("https://jobs.lever.co.evil.invalid/demo/fixture", None),
             ("https://jobs.lever.co/a%2Fb/fixture", None),
-            ("https://apply.workable.com/demo", None),
+            (
+                "https://apply.workable.com/demo",
+                Some("/jobs workable demo"),
+            ),
+            (
+                "https://apply.workable.com/demo-team/",
+                Some("/jobs workable demo-team"),
+            ),
+            (
+                "https://apply.workable.com/demo/j/AB12CD/?ref=search",
+                Some("/jobs workable demo"),
+            ),
+            ("https://apply.workable.com/j/AB12CD", None),
+            ("https://apply.workable.com/j/", None),
+            ("https://apply.workable.com/", None),
+            ("https://apply.workable.com/demo/jobs/AB12CD", None),
+            ("https://apply.workable.com/demo/j/AB12CD/apply", None),
+            ("https://apply.workable.com/demo/j/a%2Fb", None),
+            ("https://apply.workable.com/de%6Do", None),
+            ("https://apply.workable.com/demo_team", None),
+            ("https://apply.workable.com/api/accounts/demo", None),
+            ("https://apply.workable.com.evil.invalid/demo", None),
+            ("https://user@apply.workable.com/demo", None),
+            ("https://apply.workable.com:8443/demo", None),
+            ("http://apply.workable.com/demo", None),
+            ("https://apply.workable.com/demo#j/AB12CD", None),
+            ("https://wellfound.com/company/demo/jobs", None),
         ] {
             assert_eq!(
                 board_command(&reqwest::Url::parse(url).unwrap()).as_deref(),
