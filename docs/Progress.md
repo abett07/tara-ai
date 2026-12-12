@@ -273,3 +273,7 @@ Prepared DOT-42–51, MUSE-42–51 and direct-owner Codex integration prompt at 
 ## Native text artifacts and local controls
 
 Implemented revisioned local text documents/report drafts/presentation outlines, guarded text export; dashboard ordered stack and mutation history; opt-in local deadline inbox; reviewed agent-local MCP block/restore with queued-run invalidation and proposal/approval/claim gates. 18/18 combined focused tests passed (310 not selected), all-target compile clean. PDF/slide rendering, scheduled refresh/briefings, third-party connection and native/live/independent acceptance open. See [[Native Text Artifacts and Local Controls]].
+
+## Reviewed formula batches and Batch 06
+
+Both Batch 06 sets received and retained: Dot 2a2a537, Muse 090f364 (20/21 individual evidence-log passes). Two Muse formula modules wired into local table preview/application with deterministic dependency order, finite arithmetic and exact table/input validation. Final combined 28/28 focused tests passed, 307 not selected; all-target compile clean. Formula outputs static numeric text, not persistent formula definitions. Other eighteen modules retained but not yet wired. No full/native/live/independent acceptance. See [[Reviewed Formula Batches]].

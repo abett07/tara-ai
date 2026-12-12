@@ -2298,6 +2298,33 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                 if let Some(notice) = &state.calc_notice {
                     body = body.child(p(notice, k));
                 }
+                body=body.child(sub("Reviewed formula batch",k))
+                    .child(p(r#"Enter JSON objects with cell and expression, e.g. [{"cell":"C1","expression":"(A1+B1)*2"}]. Local A1 references, finite arithmetic, no leading =, functions or external links. Preview resolves dependencies; applying stores numeric text, not a persistent formula."#,k))
+                    .child(TextInput::new(&state.formula_input).label("Formula batch JSON").width(None).height(110.).on_edit(|s:&mut State|&mut s.formula_input).build(k).key("formula-input"))
+                    .child(Button::new("Preview formula calculation").variant(ButtonVariant::Outline).on_press(State::preview_formula_batch).build(k).key("formula-preview"));
+                if let Some(preview) = &state.formula_preview {
+                    for v in &preview.values {
+                        body = body.child(
+                            text(format!("{} ← {} = {}", v.cell, v.expression, v.result))
+                                .font(k.ty.small)
+                                .wrap_anywhere(),
+                        );
+                    }
+                    body = body
+                        .child(
+                            Button::new("Apply reviewed formula values")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::apply_formula_batch)
+                                .build(k)
+                                .key("formula-apply"),
+                        )
+                        .child(
+                            Button::new("Discard formula preview")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.formula_preview = None)
+                                .build(k),
+                        );
+                }
                 body=body.child(sub("Cell range tools",k)).child(p("A1 references are based on data rows, excluding headers. Select a rectangle to summarize or paste text into existing cells.",k))
                     .child(TextInput::new(&state.range_first).label("First cell").width(None).on_edit(|s:&mut State|&mut s.range_first).build(k).key("range-first"))
                     .child(TextInput::new(&state.range_last).label("Last cell").width(None).on_edit(|s:&mut State|&mut s.range_last).build(k).key("range-last"));

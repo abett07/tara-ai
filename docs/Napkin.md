@@ -70,3 +70,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 
 - Local MCP access restoration is not approval: blocking must terminalize old queued work and claim must recheck policy before cache/dispatch.
 - Inbox records are historical source snapshots, not proof the deadline is still open.
+
+- Formula preview must bind exact input text and full table draft; validate all local references and dependencies before evaluating, then reject the entire batch on any invalid result.

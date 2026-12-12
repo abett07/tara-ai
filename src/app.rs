@@ -222,6 +222,8 @@ pub struct State {
     pub calc_right: TextEdit,
     pub calc_target: TextEdit,
     pub calc_notice: Option<String>,
+    pub formula_input: TextEdit,
+    pub formula_preview: Option<crate::table_formula::Preview>,
     pub plans: Vec<crate::plans::Plan>,
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
@@ -434,6 +436,8 @@ impl Default for State {
             calc_right: TextEdit::default(),
             calc_target: TextEdit::default(),
             calc_notice: None,
+            formula_input: TextEdit::default(),
+            formula_preview: None,
             plans: Vec::new(),
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
@@ -1787,6 +1791,8 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.formula_preview = None;
+        self.formula_input.replace_text("[]");
         self.document_edit = None;
         self.document_remove = None;
         self.domain_template = None;
@@ -1846,6 +1852,50 @@ impl State {
                 self.table_notice = Some("Local draft changed. Save table to persist.".into());
             }
             Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn preview_formula_batch(&mut self) {
+        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        {
+            self.calc_notice = Some("Apply or discard pending cell/range edits first.".into());
+            return;
+        }
+        match self
+            .table_draft()
+            .and_then(|t| crate::table_formula::Preview::prepare(&t, &self.formula_input.text))
+        {
+            Ok(p) => {
+                self.formula_preview = Some(p);
+                self.calc_notice = Some("Review evaluated values below before applying.".into());
+            }
+            Err(e) => {
+                self.formula_preview = None;
+                self.calc_notice = Some(e);
+            }
+        }
+    }
+    pub fn apply_formula_batch(&mut self) {
+        let Some(p) = self.formula_preview.clone() else {
+            return;
+        };
+        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        {
+            self.calc_notice = Some("Apply or discard pending edits first.".into());
+            return;
+        }
+        match self
+            .table_draft()
+            .and_then(|t| p.apply(&t, &self.formula_input.text))
+        {
+            Ok(t) => {
+                self.formula_preview = None;
+                self.replace_table_draft(Ok(t));
+                self.calc_notice = Some("Reviewed numeric results applied to draft only.".into());
+            }
+            Err(e) => {
+                self.calc_notice = Some(e);
+                self.formula_preview = None;
+            }
         }
     }
     pub fn calculate_table_value(&mut self, op: crate::numeric_operation::Operation) {
@@ -2033,10 +2083,15 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn save_table(&mut self) {
-        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        if self.table_cell.is_some()
+            || self.table_header.is_some()
+            || self.range_preview.is_some()
+            || self.formula_preview.is_some()
         {
-            self.table_notice =
-                Some("Apply or discard the pending cell, header or range paste edit first.".into());
+            self.table_notice = Some(
+                "Apply or discard the pending cell, header, range paste or formula edit first."
+                    .into(),
+            );
             return;
         }
         let Some((bot, expected)) = self.table_edit.clone() else {
@@ -3934,6 +3989,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.formula_preview = None;
+        self.formula_input.replace_text("");
         self.connector_policy = None;
         self.connector_policy_review = None;
         self.connector_policy_notice = None;

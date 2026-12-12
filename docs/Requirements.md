@@ -349,3 +349,5 @@ SR-078, SR-136–137, SR-141, SR-143–149, SR-152–153, SR-167, SR-183, SR-204
 SR-008, SR-017, SR-080–082 and SR-188 gain partial evidence for persistent agent-owned projects, milestones, responsibilities, deadline summaries and activity history. No full closure. See [[Agent Projects and Responsibilities]].
 
 SR-074–076, SR-079–082, SR-086, SR-133–135, SR-141, SR-144 and SR-239 gain partial evidence for local document editing/export, dashboard ordering/history, deadline inbox and local MCP access fence. No full closure or external OAuth/PDF claim. See [[Native Text Artifacts and Local Controls]].
+
+SR-136–137 and SR-151 gain partial evidence for bounded local arithmetic formula batches, dependency validation and reviewed static-value application. Persistent formula definitions, automated recalculation and workbook support remain open. See [[Reviewed Formula Batches]].

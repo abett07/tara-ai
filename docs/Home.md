@@ -105,3 +105,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Agent Projects and Responsibilities]] — persistent agent projects, milestone and responsibility lifecycle and local activity history
 
 - [[Native Text Artifacts and Local Controls]] — documents, dashboard ordering, deadline inbox and MCP access fence
+
+- [[Reviewed Formula Batches]] — bounded local formula preview, dependency evaluation and Batch 06 integration
