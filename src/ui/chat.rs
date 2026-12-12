@@ -271,8 +271,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .child(if layout.handheld {
             icon_action(&widgets::MENU, "Open history")
                 .on_press(|s: &mut State, tx: &mut rune::Tx| {
-                    s.mobile_pane = MobilePane::History;
-                    tx.focus_when_shown("history-search", true);
+                    s.open_mobile_history("open-history", tx);
                 })
                 .build(kit)
                 .key("open-history")

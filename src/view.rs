@@ -36,8 +36,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                             .key("history-scrim")
                             .label("Dismiss history")
                             .on_press(|s: &mut State, tx: &mut rune::Tx| {
-                                s.mobile_pane = MobilePane::Chat;
-                                tx.focus_when_shown("open-history", true);
+                                s.dismiss_mobile_history(tx);
                             }),
                     )
                     .child(

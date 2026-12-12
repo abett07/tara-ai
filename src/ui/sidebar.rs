@@ -337,17 +337,17 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
 pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let mobile = layout.handheld;
     let chats = icon_action(&widgets::CHAT, "Conversations")
-        .on_press(move |s: &mut State| {
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if s.section.take().is_some() {
                 s.mobile_pane = MobilePane::Chat;
                 return;
             }
             if mobile {
-                s.mobile_pane = if s.mobile_pane == MobilePane::History {
-                    MobilePane::Chat
+                if s.mobile_pane == MobilePane::History {
+                    s.dismiss_mobile_history(tx);
                 } else {
-                    MobilePane::History
-                };
+                    s.open_mobile_history("show-chats", tx);
+                }
             } else {
                 s.show_history = !s.show_history;
             }

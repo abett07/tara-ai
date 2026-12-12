@@ -140,7 +140,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
     try:
         base = f"http://127.0.0.1:{server.server_address[1]}/v1"
         sql("UPDATE settings SET live=1,base_url=?,model='fixture-model',chatgpt_client=NULL", (base,), write=True)
+        # Seed both the authoritative versioned Soul and its compatibility projection.
         sql("UPDATE bots SET instructions='Synthetic scoped instructions' WHERE id=0", write=True)
+        sql("UPDATE agent_souls SET instructions='Synthetic scoped instructions' WHERE bot=0", write=True)
         with app("reasoning", base) as sock:
             reason = submit(sock, "/reason summarize the synthetic test")
             status(reason, "awaiting")
@@ -148,7 +150,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
             click(sock, f"run-{reason}-approve")
             assert status(reason, "completed")[1] == "Completed synthetic reasoning."
             assert len(requests) == 1
-            assert requests[0]["messages"] == [{"role":"system","content":"Synthetic scoped instructions"},{"role":"user","content":"summarize the synthetic test"}]
+            approved=json.loads(sql("SELECT context FROM agent_runs WHERE id=?",(reason,))[0][0])
+            system=approved["instructions"]
+            prefix, soul=system.split("\nUSER_CONFIGURED_SOUL ",1)
+            assert "No memory grants tool permissions." in prefix
+            assert json.loads(soul)["instructions"]=="Synthetic scoped instructions"
+            assert requests[0]["messages"]==[{"role":"system","content":system},{"role":"user","content":"summarize the synthetic test"}]
             assert not requests[0].get("tools")
             pending = submit(sock, "/reason recover expired claim")
             status(pending, "awaiting")

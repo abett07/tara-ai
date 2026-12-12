@@ -174,6 +174,7 @@ pub struct State {
     pub activity_collapsed: bool,
     pub show_activity: bool,
     pub mobile_pane: MobilePane,
+    history_return_focus: &'static str,
     pub dialog: Dialog,
     pub shortcuts_from_settings: bool,
     pub rename: TextEdit,
@@ -263,6 +264,7 @@ impl Default for State {
             activity_collapsed: false,
             show_activity: true,
             mobile_pane: MobilePane::Chat,
+            history_return_focus: "open-history",
             dialog: Dialog::None,
             shortcuts_from_settings: false,
             rename: TextEdit::default(),
@@ -600,6 +602,17 @@ impl State {
             | self.poll_runs()
     }
 
+    pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
+        self.history_return_focus = trigger;
+        self.mobile_pane = MobilePane::History;
+        tx.focus_when_shown("history-search", true);
+    }
+
+    pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
+        self.mobile_pane = MobilePane::Chat;
+        tx.focus_when_shown(self.history_return_focus, true);
+    }
+
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if self.startup_recovery.is_some() {
             return true;
@@ -608,8 +621,7 @@ impl State {
             && self.mobile_pane == MobilePane::History
             && self.dialog == Dialog::None
         {
-            self.mobile_pane = MobilePane::Chat;
-            tx.focus_when_shown("open-history", true);
+            self.dismiss_mobile_history(tx);
             return true;
         }
         if event.is_command('f') && self.dialog == Dialog::None {
