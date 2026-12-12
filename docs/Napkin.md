@@ -110,3 +110,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Unknown context creation or close must retain capacity/quarantine. Never free it just because close was requested.
 - Connector receipts must match stored review and pause revision, including pause/resume cycles; expired approvals cannot dispatch.
 - Employer name is owner-asserted, not proven by ATS board identifier. Local application review is not transfer/submission authority.
+
+- Treat contributor evidence contracts as test-only until mapped to trusted runtime evidence. Do not substitute an evidence classifier for enforcement or self-certify independently.

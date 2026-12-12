@@ -136,3 +136,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[assignments/Dot-Batch-11]] and [[assignments/Muse-Batch-11]] — next bounded contributor contracts
 
 - [[P0 External Readiness]] — full regression, actual local acceptance, Gmail receipt fences and real employer review preparation
+
+- [[Batch 12 Integration Plan]] — Batch 11 intake and next lead integration priorities
+- [[assignments/Dot-Batch-12]] and [[assignments/Muse-Batch-12]] — MCP, routines and intelligence contracts

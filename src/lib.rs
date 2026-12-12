@@ -524,3 +524,65 @@ mod workspace_upgrade_evidence;
 mod profile_fixture;
 
 mod external_job_review;
+
+// Batch 11 evidence contracts: integrated regression only until trusted runtime inputs exist.
+#[cfg(test)]
+#[allow(dead_code)]
+mod active_worker_status_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_origin_allowlist_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_redirect_hop_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_subresource_evidence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod emergency_stop_scope;
+#[cfg(test)]
+#[allow(dead_code)]
+mod emergency_stop_summary_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod external_application_consent;
+#[cfg(test)]
+#[allow(dead_code)]
+mod external_application_review_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod fixture_profile_history;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_grant_move_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_grant_move_outcome;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_header_receipt_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_metadata_review_expiry;
+#[cfg(test)]
+#[allow(dead_code)]
+mod profile_pause_generation_fence;
+#[cfg(test)]
+#[allow(dead_code)]
+mod quarantine_export_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod quarantine_export_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod redirect_observation_timeline;
+#[cfg(test)]
+#[allow(dead_code)]
+mod reviewed_navigation_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod subresource_boundary_summary;
+#[cfg(test)]
+#[allow(dead_code)]
+mod worker_activation_evidence;

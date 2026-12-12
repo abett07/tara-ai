@@ -313,3 +313,7 @@ Batch 10 retained (Dot 22, Muse 21 standalone passes). Applied selected default 
 ## P0 external readiness
 
 Full normal Rust regression 524/524, all four opt-in local browser/ATS tests passed separately, Node 24/24, all-target check clean. Infrastructure smoke and read-only Docker boundary audit passed; external browser network remains internal-only. Added exact employer-specific local review in existing Library, no submission authority. Connector read review expires in five minutes, binds workspace pause revision and exact receipt; old unbound approvals cancelled, running unknown. ATS uncertain context creation/cleanup retains quarantine and blocks reuse. Real Internet navigation/profiles/transfers, authorized employer submissions, native live Gmail adoption/read and independent signoff open. See [[P0 External Readiness]]. Release HOLD.
+
+## Batch 11 intake and Batch 12 handoff
+
+Retained Dot 6e7d446 as 5cf4168 and Muse b1244c2 as 6044114 (20 standalone passes each, ten files each). All twenty modules registered test-only, full ordinary Rust regression 564/564, six opt-in excluded, all-target locked offline check clean. Batch 12 tasks 102–111 for both agents prepared. Lead next priorities production MCP SDK, reviewed routines/notification delivery, controlled learning and scoped project sharing. No production executable or DB changes. P0 external acceptance gates remain open. See [[Batch 12 Integration Plan]]. Release HOLD.
