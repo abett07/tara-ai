@@ -195,6 +195,7 @@ pub struct State {
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
     pub specialist_task: TextEdit,
     pub team_batches: Vec<crate::team_batches::Batch>,
+    pub team_assists: Vec<crate::team_ai::Request>,
     pub team_spec: TextEdit,
     pub procedures: Vec<crate::team_registry::Procedure>,
     pub shared_results: Vec<crate::team_registry::Shared>,
@@ -324,6 +325,7 @@ impl Default for State {
             coordinator_handoffs: Vec::new(),
             specialist_task: TextEdit::default(),
             team_batches: Vec::new(),
+            team_assists: Vec::new(),
             team_spec: TextEdit::default(),
             procedures: Vec::new(),
             shared_results: Vec::new(),
@@ -1932,10 +1934,14 @@ impl State {
     }
     pub fn refresh_registry(&mut self) {
         self.team_batches.clear();
+        self.team_assists.clear();
         self.procedures.clear();
         self.shared_results.clear();
         let bot = self.active_bot_id();
         if let Some(s) = &self.store {
+            if let Ok(v) = s.team_assists(bot) {
+                self.team_assists = v;
+            }
             if let Ok(v) = s.team_batches(bot) {
                 self.team_batches = v;
             }
@@ -1944,6 +1950,76 @@ impl State {
             }
             if let Ok(v) = s.shared_results(bot) {
                 self.shared_results = v;
+            }
+        }
+    }
+    pub fn request_team_assist(&mut self, input: crate::team_ai::Input) {
+        if !self.live_allowed() || self.current().archived {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        match self
+            .store
+            .as_mut()
+            .unwrap()
+            .request_team_assist(bot, chat, &input)
+        {
+            Ok(_) => {
+                self.show_chat();
+                self.show_activity = true;
+                self.activity_tab = 1;
+                self.mobile_pane = MobilePane::Activity;
+                self.run_error = None;
+            }
+            Err(_) => {
+                self.run_error=Some("Cannot prepare reviewed AI assistance: input exceeds bounds, no eligible source, or workspace changed.".into());
+                self.personal_error = self.run_error.clone();
+            }
+        }
+        self.refresh_runs();
+    }
+    pub fn request_specialist_ai(&mut self) {
+        self.request_team_assist(crate::team_ai::Input::Select {
+            task: self.specialist_task.text.trim().to_owned(),
+        });
+    }
+    pub fn review_specialist_ai(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        match self.store.as_ref().unwrap().team_selection(r.bot, r) {
+            Ok(Some((bot, chat, task))) => {
+                self.specialist_task.replace_text(&task);
+                self.prepare_specialist_handoff(bot, chat);
+            }
+            Ok(None) => {
+                self.run_error = Some("No specialist recommended. Choose manually in Goals.".into())
+            }
+            Err(_) => {
+                self.run_error =
+                    Some("Recommendation invalid or available specialists changed.".into())
+            }
+        }
+    }
+    pub fn review_extracted_skill(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        match self.store.as_ref().unwrap().team_skill_draft(r.bot, r) {
+            Ok((name, body)) => {
+                self.skill_edit = Some(r.clone());
+                self.skill_name.replace_text(&name);
+                self.skill_text.replace_text(&body);
+                self.run_error = None;
+            }
+            Err(_) => {
+                self.run_error =
+                    Some("Skill suggestion invalid or source changed. No skill saved.".into())
             }
         }
     }
@@ -1972,6 +2048,19 @@ impl State {
             }
             .into(),
         );
+        self.refresh_registry();
+    }
+    pub fn set_team_auto(&mut self, b: &crate::team_batches::Batch, enabled: bool) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() || b.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.personal_error=Some(if self.store.as_mut().unwrap().set_team_auto(b.bot,b,enabled).is_ok(){
+            if enabled{"Automatic proposal progression enabled. Every handoff and recipient still needs separate approval."}else{"Automatic progression paused. Existing proposals are unchanged."}
+        }else{"Batch changed; reopen and try again."}.into());
         self.refresh_registry();
     }
     pub fn queue_team_batch(&mut self, b: &crate::team_batches::Batch) {
@@ -3162,11 +3251,27 @@ impl State {
             self.run_error = Some("Scheduled proposal pending; retrying storage.".into());
             return true;
         }
+        let queued = match store.tick_team_auto() {
+            Ok(n) => n,
+            Err(_) => {
+                self.run_error = Some(
+                    "Automatic batch proposal check failed; no new batch tasks queued.".into(),
+                );
+                return true;
+            }
+        };
         let Ok(schedules) = store.schedules() else {
             return false;
         };
         if schedules.valid == self.schedules && schedules.unreadable == self.unreadable_schedules {
-            return false;
+            if queued > 0 {
+                self.refresh_runs();
+                return true;
+            }
+            // Refresh only if a batch changed (e.g. automatically paused).
+            let old = self.team_batches.clone();
+            self.refresh_registry();
+            return old != self.team_batches;
         }
         let ready = schedules.valid.iter().any(|s| {
             s.bot == self.active_bot_id()

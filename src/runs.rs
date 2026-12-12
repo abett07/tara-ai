@@ -575,6 +575,7 @@ pub fn decide(
         || (matches!(decision, Decision::Approve) && !crate::plans::can_dispatch(&tx, current.id)?)
         || (matches!(decision, Decision::Approve)
             && !crate::coordinator::can_dispatch(&tx, &current)?)
+        || (matches!(decision, Decision::Approve) && !crate::team_ai::can_dispatch(&tx, &current)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -686,6 +687,7 @@ pub fn execute_with_capacity(
     } else if !owner_exists(&tx, run.bot, run.chat)?
         || !crate::plans::can_dispatch(&tx, id)?
         || !crate::coordinator::can_dispatch(&tx, &run)?
+        || !crate::team_ai::can_dispatch(&tx, &run)?
     {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;

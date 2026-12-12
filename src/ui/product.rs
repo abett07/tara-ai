@@ -647,6 +647,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
         }
         body=body.child(sub("Specialist handoff",k)).child(p("Choose an existing specialist conversation and enter the exact task to transfer. No private goal or memory is copied automatically; both source and recipient require review.",k))
             .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
+        body=body.child(Button::new("Request AI specialist recommendation").variant(ButtonVariant::Outline).disabled(state.specialist_task.text.trim().is_empty()||!state.live_allowed()).on_press(State::request_specialist_ai).build(k).key("specialist-ai"))
+            .child(p("AI recommendation sends the explicit task and up to 20 existing conversation IDs and agent display names after approval. No other agents' private instructions are included.",k));
         let mut choices = state
             .conversations
             .iter()
@@ -710,6 +712,12 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     k,
                 ));
             }
+            let auto_snapshot = b.clone();
+            let enabled = !b.auto_queue;
+            body=body.child(Button::new(if b.auto_queue{"Pause automatic proposal progression"}else{"Enable automatic proposal progression"}).variant(ButtonVariant::Outline)
+                .disabled(b.chat!=state.current().id||!state.live_allowed())
+                .on_press(move|s:&mut State|s.set_team_auto(&auto_snapshot,enabled)).build(k).key(format!("team-auto-{}",b.id)))
+                .child(p(if b.auto_queue{"Automatic mode: ready handoffs are queued for review while the app is running. Errors and uncertain outcomes pause the batch."}else{"Manual mode: queue each set of ready tasks yourself."},k));
             let snapshot = b.clone();
             body = body.child(
                 Button::new(format!(
@@ -797,6 +805,15 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     .on_press(State::aggregate_shared_results)
                     .build(k)
                     .key("aggregate-shared-results"),
+            );
+            body = body.child(
+                Button::new("Prepare AI synthesis of shared results")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|s: &mut State| {
+                        s.request_team_assist(crate::team_ai::Input::Synthesize)
+                    })
+                    .build(k)
+                    .key("synthesize-shared-results"),
             );
         }
         for shared in state

@@ -26,6 +26,7 @@ mod services;
 mod skill_metadata;
 mod storage;
 mod suggestions;
+mod team_ai;
 mod team_batches;
 mod team_dependencies;
 mod team_registry;

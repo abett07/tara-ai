@@ -559,10 +559,55 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 }
             }
+            if let Some(req) = state.team_assists.iter().find(|q| q.run == run.id) {
+                card = card.child(
+                    text("Reviewed AI assistance · output is inert")
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                );
+                if run.status == crate::runs::Status::Completed && run.chat == state.current().id {
+                    let snapshot = run.clone();
+                    match req.input {
+                        crate::team_ai::Input::Select { .. } => {
+                            card = card.child(
+                                Button::new("Prepare recommended handoff")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.review_specialist_ai(&snapshot)
+                                    })
+                                    .build(kit)
+                                    .key(format!("assist-select-{}", run.id)),
+                            );
+                        }
+                        crate::team_ai::Input::ExtractSkill { .. } => {
+                            card = card.child(
+                                Button::new("Review extracted skill draft")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.review_extracted_skill(&snapshot)
+                                    })
+                                    .build(kit)
+                                    .key(format!("assist-skill-{}", run.id)),
+                            );
+                        }
+                        crate::team_ai::Input::Synthesize => {}
+                    }
+                }
+            }
             if run.operation == crate::runs::Operation::Reason
                 && run.status == crate::runs::Status::Completed
                 && run.chat == state.current().id
             {
+                let source = run.id;
+                card = card.child(
+                    Button::new("Prepare AI skill extraction")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.request_team_assist(crate::team_ai::Input::ExtractSkill { source })
+                        })
+                        .build(kit)
+                        .key(format!("extract-skill-{}", run.id)),
+                );
                 let snapshot = run.clone();
                 card = card.child(
                     Button::new("Draft reusable skill from experience")

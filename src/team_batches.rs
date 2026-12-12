@@ -13,7 +13,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,spec TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS coordinator_batch_runs(
       batch_id INTEGER NOT NULL REFERENCES coordinator_batches(id),task_id INTEGER NOT NULL,
-      parent_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(batch_id,task_id));")
+      parent_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(batch_id,task_id));
+    CREATE TABLE IF NOT EXISTS coordinator_auto_queue(batch_id INTEGER PRIMARY KEY REFERENCES coordinator_batches(id), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)));")
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +33,7 @@ pub struct Batch {
     pub tasks: Vec<Task>,
     pub nodes: Vec<graph::Node>,
     pub ready: graph::Readiness,
+    pub auto_queue: bool,
 }
 fn node(t: &Task, state: graph::TaskState) -> graph::Node {
     graph::Node {
@@ -154,7 +156,18 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
             };
             nodes.push(node(t, st));
         }
-        let ready = graph::execution_readiness(&nodes, 4).map_err(|_| invalid())?;
+        let occupied = nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    n.state,
+                    graph::TaskState::AwaitingApproval | graph::TaskState::Running
+                )
+            })
+            .count();
+        let ready = graph::execution_readiness(&nodes, 4usize.saturating_sub(occupied))
+            .map_err(|_| invalid())?;
+        let auto_queue = auto_enabled(c, id)?;
         out.push(Batch {
             id,
             bot,
@@ -162,9 +175,97 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
             tasks,
             nodes,
             ready,
+            auto_queue,
         });
     }
     Ok(out)
+}
+fn auto_enabled(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM coordinator_auto_queue WHERE batch_id=? AND enabled=1)",
+        [id],
+        |r| r.get(0),
+    )
+}
+pub fn set_auto(
+    tx: &Transaction<'_>,
+    bot: i64,
+    snapshot: &Batch,
+    enabled: bool,
+) -> rusqlite::Result<()> {
+    let current = list(tx, bot)?
+        .into_iter()
+        .find(|b| b.id == snapshot.id)
+        .ok_or_else(invalid)?;
+    if current != *snapshot
+        || current.bot != bot
+        || current.auto_queue == enabled
+        || !runs::owner_exists(tx, bot, current.chat)?
+    {
+        return Err(invalid());
+    }
+    tx.execute("INSERT INTO coordinator_auto_queue(batch_id,enabled) VALUES(?,?) ON CONFLICT(batch_id) DO UPDATE SET enabled=excluded.enabled",params![current.id,enabled])?;
+    Ok(())
+}
+/// Queue at most one eligible batch per tick. No approval or remote dispatch.
+/// Missing recipient or malformed batch is paused, not retried indefinitely.
+pub fn tick_auto(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
+    let mut q=tx.prepare("SELECT b.id,b.bot_id FROM coordinator_auto_queue a JOIN coordinator_batches b ON b.id=a.batch_id WHERE a.enabled=1 ORDER BY b.id")?;
+    let enabled = q
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    for (id, bot) in enabled {
+        let b = match list(tx, bot) {
+            Ok(v) => v.into_iter().find(|b| b.id == id),
+            Err(rusqlite::Error::InvalidQuery) => None,
+            Err(e) => return Err(e),
+        };
+        let Some(b) = b else {
+            tx.execute(
+                "UPDATE coordinator_auto_queue SET enabled=0 WHERE batch_id=?",
+                [id],
+            )?;
+            continue;
+        };
+        if !runs::owner_exists(tx, bot, b.chat)?
+            || b.nodes.iter().any(|n| {
+                matches!(
+                    n.state,
+                    graph::TaskState::Unknown
+                        | graph::TaskState::Failed
+                        | graph::TaskState::Denied
+                        | graph::TaskState::Cancelled
+                )
+            })
+        {
+            tx.execute(
+                "UPDATE coordinator_auto_queue SET enabled=0 WHERE batch_id=?",
+                [id],
+            )?;
+            continue;
+        }
+        if b.ready.ready_ids.is_empty() {
+            continue;
+        }
+        // Preflight every recipient to avoid partial work.
+        let mut valid = true;
+        for t in b.tasks.iter().filter(|t| b.ready.ready_ids.contains(&t.id)) {
+            if !runs::owner_exists(tx, t.bot, t.chat)? {
+                valid = false;
+                break;
+            }
+        }
+        if !valid {
+            tx.execute(
+                "UPDATE coordinator_auto_queue SET enabled=0 WHERE batch_id=?",
+                [id],
+            )?;
+            continue;
+        }
+        return propose_ready(tx, bot, &b);
+    }
+    Ok(0)
 }
 pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqlite::Result<usize> {
     let b = list(tx, bot)?
@@ -278,7 +379,9 @@ mod tests {
         let b = store.team_batches(0).unwrap().remove(0);
         assert_eq!(b.ready.ready_ids, [1]);
         assert!(store.propose_ready_tasks(1, &b).is_err());
-        assert_eq!(store.propose_ready_tasks(0, &b).unwrap(), 1);
+        store.set_team_auto(0, &b, true).unwrap();
+        assert_eq!(store.tick_team_auto().unwrap(), 1);
+        assert_eq!(store.tick_team_auto().unwrap(), 0);
         assert!(store.propose_ready_tasks(0, &b).is_err());
         let parent = store.runs().unwrap().remove(0);
         store.decide_run(0, &parent, Decision::Approve).unwrap();
@@ -326,7 +429,10 @@ mod tests {
         let b = store.team_batches(0).unwrap().remove(0);
         assert_eq!(b.ready.ready_ids, [2]);
         assert_eq!(b.ready.completed_count, 1);
-        assert_eq!(store.propose_ready_tasks(0, &b).unwrap(), 1);
+        assert!(b.auto_queue);
+        assert_eq!(store.tick_team_auto().unwrap(), 1);
+        assert_eq!(store.tick_team_auto().unwrap(), 0);
+        assert_eq!(store.runs().unwrap()[0].status, Status::AwaitingApproval);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }
