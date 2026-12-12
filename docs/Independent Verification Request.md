@@ -50,3 +50,7 @@ Review the committed feat/job-preparation tip based on 21e86f4. Check profile re
 ## Manual application field review
 
 Review the feat/job-field-review tip for bounded field validation, stale snapshots, scope, missing/optional unconfirmed answers, revision/confirmation invalidation, changed pinned inputs, restart, migration, and no dispatch. Run scripts/qa-job-preparation.py --field-review against disposable synthetic QA data. Native browser/ATS and all prior independent gates remain HOLD. See [[Job Field Review]].
+
+## Shared search and desktop milestone
+
+Review feat/shared-search-desktop exact committed tip. Check approval/definition binding, search input/output bounds, public query disclosure, denied calls, untrusted board handoff, document extraction failures/limits, title-only matching, fixed noVNC launch and Playwright fixture-only scope with no real user data. Reproduce scripts/qa-shared-tools.py --live-search with isolated data and owner desktop. Provider source/lock unchanged; no live account retest. All prior gates and independent HOLD remain.

@@ -173,6 +173,7 @@ pub struct State {
     pub bot_routine: TextEdit,
     pub bot_library: bool,
     pub computer_from_details: bool,
+    pub computer_notice: Option<String>,
     pub bot_suggestions: bool,
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
@@ -274,6 +275,7 @@ impl Default for State {
             bot_routine: TextEdit::default(),
             bot_library: false,
             computer_from_details: false,
+            computer_notice: None,
             bot_suggestions: true,
             return_to_bot: false,
             profile_draft: TextEdit::default(),
@@ -945,8 +947,18 @@ impl State {
         }
     }
     pub fn open_computer(&mut self) {
+        self.computer_notice = None;
         self.computer_from_details = self.dialog == Dialog::BotDetails;
         self.dialog = Dialog::BotComputer;
+    }
+    pub fn open_fixture_desktop(&mut self) {
+        if self.dialog != Dialog::BotComputer || !self.live_allowed() {
+            return;
+        }
+        self.computer_notice = Some(match crate::desktop::open_fixture() {
+            Ok(()) => "System browser handoff started. Enter the local noVNC password there. Screen and login state are not verified.".into(),
+            Err(error) => error,
+        });
     }
     pub fn edit_bot(&mut self) {
         self.bot_name.replace_text(self.profile.name.clone());
@@ -2234,6 +2246,29 @@ impl State {
                 self.mark_dirty();
             }
             return done;
+        }
+        if prompt == "/browser fixture" {
+            return self.propose_run(
+                crate::runs::Operation::McpCall,
+                &crate::desktop::fixture_proposal(),
+                &prompt,
+            );
+        }
+        for (prefix, mode) in [
+            ("/jobs search ", "jobs"),
+            ("/scout search ", "scout"),
+            ("/search-web ", "web"),
+        ] {
+            if let Some(query) = prompt.strip_prefix(prefix) {
+                let Some(payload) = crate::search::proposal(mode, query) else {
+                    self.notice = Some((
+                        self.current().id,
+                        "Enter an explicit public search query of 1–512 bytes.".into(),
+                    ));
+                    return false;
+                };
+                return self.propose_run(crate::runs::Operation::McpCall, &payload, &prompt);
+            }
         }
         if let Some(raw) = prompt.strip_prefix("/jobs ") {
             let Some(source) = crate::records::Source::command(raw) else {

@@ -164,3 +164,7 @@ credentials changed. Google Gemini and OpenAI/ChatGPT selected for inference,
 retaining native provider abstraction and official SIWC authorization. See
 [[Local Infrastructure]] and [[Six Product References]]. Independent release
 HOLD unchanged.
+
+## Shared search, desktop and resume preparation — 2026-12-12
+
+Owner assigned PostgreSQL/Redis to Muse; neither service nor existing ChatGPT provider code/lock changed. feat/shared-search-desktop implements reviewed shared SearXNG job/Scout/web search, board handoff, explicit noVNC handoff, restricted real Playwright synthetic form validation, bounded PDF/DOCX text extraction and local title/skill overlap. 152/152 Nextest tests (two skipped), strict Clippy, native denial/job/Scout/browser/real SearXNG (20 hits)/restart/integrity passed. Test processes stopped. Real ATS application, original resume upload, structured extraction, live egress, per-agent desktop and independent release gates open. See [[Shared Search and Browser]].

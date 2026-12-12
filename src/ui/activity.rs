@@ -422,7 +422,53 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key(format!("run-{}-export", run.id)),
                 );
             }
-            if let Some(result) = &run.result {
+            if let Some(hits) = crate::search::results(run) {
+                card = card.child(
+                    text(format!(
+                        "{} public search snapshots · unverified results",
+                        hits.len()
+                    ))
+                    .font(kit.ty.small)
+                    .color(kit.c.text_muted)
+                    .wrap(),
+                );
+                for (i, hit) in hits.into_iter().enumerate() {
+                    let mut item = col()
+                        .gap(5.)
+                        .padding(8.)
+                        .radius(8.)
+                        .fill(kit.c.layer_02)
+                        .child(
+                            text(&hit.title)
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base)
+                                .wrap(),
+                        )
+                        .child(
+                            text(&hit.url)
+                                .font(kit.ty.small)
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        )
+                        .child(
+                            text(&hit.snippet)
+                                .font(kit.ty.small)
+                                .color(kit.c.text_base)
+                                .wrap(),
+                        );
+                    if let Some(command) = hit.board {
+                        item = item.child(
+                            Button::new("Prepare reviewed board retrieval")
+                                .variant(ButtonVariant::Outline)
+                                .disabled(!state.live_allowed() || run.chat != state.current().id)
+                                .on_press(move |s: &mut State| s.prepare_tool(&command))
+                                .build(kit)
+                                .key(format!("search-board-{}-{i}", run.id)),
+                        );
+                    }
+                    card = card.child(item.key(format!("search-result-{}-{i}", run.id)));
+                }
+            } else if let Some(result) = &run.result {
                 card = card.child(
                     text(result)
                         .font(kit.ty.ui)

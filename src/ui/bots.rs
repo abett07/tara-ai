@@ -398,7 +398,7 @@ pub fn computer_card(k: &Kit) -> El {
                 .min_w(0.0)
                 .gap(4.0)
                 .child(title("Bot’s computer", k))
-                .child(p("Asleep · not connected", k)),
+                .child(p("Shared fixture desktop · manual handoff", k)),
         )
         .child(
             el().size(72.0, 45.0)
@@ -414,11 +414,13 @@ pub fn computer(s: &State, k: &Kit) -> El {
             .child(row().w_full().padding(12.0).gap(7.0).center_y().children(["#f46a65","#e8bb53","#64bc7b"].map(|c|el().size(8.0,8.0).radius(4.0).fill(rune::color::hex(c).unwrap())))
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
-                .child(widgets::profile_avatar(s,68.0,k)).child(h("Asleep",k)).child(p("No computer session connected",k))))
-        .child(title("Status",k)).child(p("Approved local launchers and MCP calls are available. No screen-control, shell or remote desktop session is attached.",k))
+                .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
+        .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
+        .child(Button::new("Open local fixture desktop").disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(State::open_fixture_desktop).build(k).key("computer-open-fixture"))
+        .child(p(s.computer_notice.as_deref().unwrap_or("Enter the noVNC password in the browser. No provider credential is shared."),k))
         .child(col().padding(14.).radius(18.).fill(k.c.layer_01).gap(8.).child(title("Prepare a reviewed action",k))
           .child(p("Edit the command in chat, Send to create a proposal, then approve the exact action in Activity.",k))
-          .children([("Open website","/open-web https://example.com/"),("Read public website","/read-web https://example.com/"),("Launch Calculator","/open-app calculator"),("Discover local MCP","/mcp-list http://127.0.0.1:8765/mcp"),("Schedule proposal","/schedule 60 note: Review the task"),("Delegate","/delegate ")].into_iter().enumerate().map(|(i,(label,command))|Button::new(label).disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.prepare_tool(command)).build(k).key(format!("computer-tool-{i}")).h(40.)))
+          .children([("Open website","/open-web https://example.com/"),("Read public website","/read-web https://example.com/"),("Search public web","/search-web "),("Discover jobs","/jobs search "),("Scout research","/scout search "),("Validate synthetic browser form","/browser fixture"),("Launch Calculator","/open-app calculator"),("Discover local MCP","/mcp-list http://127.0.0.1:8765/mcp"),("Schedule proposal","/schedule 60 note: Review the task"),("Delegate","/delegate ")].into_iter().enumerate().map(|(i,(label,command))|Button::new(label).disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.prepare_tool(command)).build(k).key(format!("computer-tool-{i}")).h(40.)))
           .child(p("Only trusted local MCP servers. Calls use /mcp-call with a JSON endpoint, name and arguments. Delegation uses recipient bot ID/chat ID and task text; the recipient must approve separately.",k))),k)
 }
 pub fn routine(s: &State, k: &Kit) -> El {

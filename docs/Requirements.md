@@ -315,3 +315,7 @@ JB03/JB05–06/JB13–14/JB22 gain partial local evidence: user-authored candida
 ## 2026-12-12 — durable manual fields
 
 JB14/JB16/JB19/JB22 gain partial local preparation and review evidence; no full requirement closure. Owner six-product chapter notes preserved in [[Six Product References]]. See [[Job Field Review]].
+
+## 2026-12-12 — shared discovery, local resume extraction, desktop
+
+Partial evidence only: reviewed SearXNG search reused by Job Buddy, Scout and general chat, native noVNC handoff, Playwright synthetic fixture, PDF/DOCX text extraction and title/skill overlap. No full requirement closure. See [[Shared Search and Browser]].

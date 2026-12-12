@@ -56,3 +56,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local Infrastructure]] — separate prepared local service stack and installation gates
 
 - [[Job Field Review]] — durable local missing-information and confirmation workflow
+
+- [[Shared Search and Browser]] — SearXNG, isolated Playwright fixture, PDF/DOCX extraction and matching

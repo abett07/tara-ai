@@ -91,8 +91,26 @@ pub fn read(path: &Path, media: bool) -> Result<Import, String> {
             height,
         })
     } else {
-        let data = bytes(path, MAX_TEXT)?;
-        let text = std::str::from_utf8(&data).map_err(|_| "Only UTF-8 text is supported.")?;
+        let ext = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let document = matches!(ext.as_str(), "pdf" | "docx");
+        let (name, data) = if document {
+            let data = crate::resume::extract(&ext, bytes(path, crate::resume::MAX_DOCUMENT)?)?;
+            (
+                format!(
+                    "{}.extracted.txt",
+                    name.chars().take(100).collect::<String>()
+                ),
+                data,
+            )
+        } else {
+            (name, bytes(path, MAX_TEXT)?)
+        };
+        let text =
+            std::str::from_utf8(&data).map_err(|_| "Only UTF-8 text, PDF or DOCX is supported.")?;
         if text.contains('\0') || text.trim().is_empty() {
             return Err("Choose a nonempty plain text file.".into());
         }

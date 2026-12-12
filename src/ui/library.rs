@@ -40,7 +40,7 @@ pub fn file_options(media: bool) -> rune::file_dialog::FileDialogOptions {
         title: if media {
             "Import a local image"
         } else {
-            "Import a text file"
+            "Import text or extract PDF/DOCX"
         }
         .into(),
         filters: if media {
@@ -50,13 +50,15 @@ pub fn file_options(media: bool) -> rune::file_dialog::FileDialogOptions {
             )]
         } else {
             vec![(
-                "Text".into(),
+                "Text or document".into(),
                 vec![
                     "txt".into(),
                     "md".into(),
                     "csv".into(),
                     "json".into(),
                     "log".into(),
+                    "pdf".into(),
+                    "docx".into(),
                 ],
             )]
         },
@@ -262,9 +264,15 @@ pub fn page(s: &State, k: &Kit) -> El {
             .record_offset
             .min(records.len().saturating_sub(1) / 20 * 20);
         body=body.child(heading("Saved source records",k)).child(detail(&format!("{} matching public job listings · source snapshots, not verified availability",records.len()),k))
-            .child(detail("In chat use /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
+            .child(detail("In chat use /jobs search QUERY to discover boards, or /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
         for r in records.iter().skip(offset).take(20) {
             let record = (*r).clone();
+            let overlap = s
+                .job_data
+                .candidate
+                .as_ref()
+                .and_then(|c| crate::job_match::title_overlap(&r.title, &c.facts[2]));
+            let match_text=overlap.map_or_else(||"Title overlap unavailable — add comma-separated candidate skills.".to_owned(), |m|format!("Title overlap: {}/{} listed skills{} · title only, not a qualification or hiring score",m.matched.len(),m.total,if m.matched.is_empty(){String::new()}else{format!(" ({})",m.matched.join(", "))}));
             let versions = s.job_data.candidate.as_ref().map(|c| c.id).zip(
                 s.job_data
                     .resume
@@ -311,6 +319,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                         ),
                         k,
                     ))
+                    .child(detail(&match_text,k))
                     .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })
                         .disabled(exists || versions.is_none())
                         .variant(ButtonVariant::Outline)
@@ -343,7 +352,7 @@ pub fn page(s: &State, k: &Kit) -> El {
             );
         }
     }
-    body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · image previews up to 384 pixels. No automatic provider upload.",k))
+    body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · PDF/DOCX up to 8 MiB, stored as extracted text only · image previews up to 384 pixels. No automatic provider upload.",k))
         .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
     frame("library-page", body, k)
 }
@@ -422,7 +431,7 @@ fn job_panel(s: &State, k: &Kit) -> El {
             k,
         ));
     } else {
-        panel=panel.child(detail("No resume selected for this agent. Import a plain text resume and choose Use as text resume.",k));
+        panel=panel.child(detail("No resume selected for this agent. Import a text resume or extract PDF/DOCX, then choose Use as text resume.",k));
     }
     for draft in s.job_data.drafts.iter().filter(|d| d.bot == bot) {
         let mut card=col().gap(6.).padding(8.).radius(8.).fill(k.c.page)

@@ -1,0 +1,77 @@
+// Explicit, same-user, loopback MCP bridge. Never exposes browser credentials.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+const host='127.0.0.1',port=8767,version='2025-11-25';
+const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
+function token(){
+  const dir=path.join(os.homedir(),'Documents/Projects/tara-local-infra/.private');
+  const d=fs.lstatSync(dir);
+  if(!d.isDirectory()||d.uid!==process.getuid()||(d.mode&0o077)!==0)throw Error('unsafe credential directory');
+  const file=fs.openSync(path.join(dir,'playwright-token'),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try {
+    const stat=fs.fstatSync(file);
+    if(!stat.isFile()||stat.uid!==process.getuid()||stat.nlink!==1||stat.size>128)throw Error('unsafe credential file');
+    const value=fs.readFileSync(file,'utf8').trim();
+    if(!/^[a-f0-9]{64}$/.test(value))throw Error('invalid credential');
+    return value;
+  } finally {fs.closeSync(file);}
+}
+let active=false;
+async function exercise(args){
+  if(!args||typeof args!=='object'||Object.keys(args).length!==1||args.fixture!=='job-application-v1'||active)throw Error('invalid or busy fixture');
+  active=true;
+  let browser,context;
+  try {
+    browser=await chromium.connect('ws://127.0.0.1:9223/'+token(),{timeout:4000});
+    context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
+    context.setDefaultTimeout(3000);
+    // No browser requests to any network. Test page is only in-memory markup.
+    await context.route('**/*',route=>route.abort());
+    const page=await context.newPage();
+    await page.setContent('<form id="fixture"><label>Name <input name="name" required></label><label>Experience <select name="experience" required><option value="">Select</option><option value="three">Three years</option></select></label><label><input type="checkbox" name="reviewed" required> Reviewed fixture</label><button type="button" id="check">Validate fixture</button><output id="receipt"></output></form>');
+    const schema=await page.locator('form input,form select').evaluateAll(nodes=>nodes.map(n=>({name:n.name,kind:n.tagName==='SELECT'?'select':n.type,required:n.required})));
+    const expected=[{name:'name',kind:'text',required:true},{name:'experience',kind:'select',required:true},{name:'reviewed',kind:'checkbox',required:true}];
+    if(JSON.stringify(schema)!==JSON.stringify(expected))throw Error('fixture schema changed');
+    const missingBefore=await page.locator('form').evaluate(f=>!f.checkValidity());
+    if(!missingBefore)throw Error('fixture missing state absent');
+    await page.getByRole('textbox',{name:'Name'}).fill('Synthetic Candidate');
+    await page.getByLabel('Experience').selectOption('three');
+    await page.getByRole('checkbox',{name:'Reviewed fixture'}).check();
+    await page.locator('#check').evaluate(btn=>btn.addEventListener('click',()=>{if(document.querySelector('form').checkValidity())document.querySelector('#receipt').textContent='fixture-validation-only';}));
+    await page.getByRole('button',{name:'Validate fixture'}).click();
+    const receipt=await page.locator('#receipt').textContent();
+    if(receipt!=='fixture-validation-only')throw Error('fixture receipt absent');
+    const data={fixture:'job-application-v1',fields:schema,missing_before:missingBefore,receipt,external_submission:false};
+    return {content:[{type:'text',text:'Synthetic form detected, filled, and locally validated; no website or application was submitted.'}],structuredContent:data};
+  } finally {
+    try{if(context)await context.close();}finally{try{if(browser)await browser.close();}finally{active=false;}}
+  }
+}
+const server=http.createServer(async(req,res)=>{
+  const reply=(status,data)=>{const out=data===undefined?'':JSON.stringify(data);res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(out),'Connection':'close'});res.end(out);};
+  if(req.method!=='POST'||req.url!=='/mcp'||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
+  if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||req.headers['transfer-encoding']){reply(415);return;}
+  try{
+    const length=Number(req.headers['content-length']);if(!Number.isSafeInteger(length)||length<1||length>8192){reply(413);return;}
+    const chunks=[];let count=0;
+    for await(const chunk of req){count+=chunk.length;if(count>8192){reply(413);return;}chunks.push(chunk);}
+    if(count!==length)throw Error('size');
+    const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if(q.jsonrpc!=='2.0')throw Error('protocol');
+    if(q.method==='notifications/initialized'&&q.id===undefined){reply(202);return;}
+    if(!Number.isSafeInteger(q.id)||q.id<0)throw Error('id');
+    let result;
+    if(q.method==='initialize'&&q.params?.protocolVersion===version)result={protocolVersion:version,capabilities:{tools:{}},serverInfo:{name:'tara-fixture-browser',version:'1'}};
+    else if(q.method==='tools/list')result={tools:[definition]};
+    else if(q.method==='tools/call'&&q.params?.name===definition.name){
+      try{result=await exercise(q.params.arguments);}catch{result={isError:true,content:[{type:'text',text:'Fixture failed or unavailable. No verified fixture receipt; inspect the local worker.'}]};}
+    }else throw Error('method');
+    reply(200,{jsonrpc:'2.0',id:q.id,result});
+  }catch{if(!res.headersSent)reply(400);else res.end();}
+});
+server.requestTimeout=10000;
+server.headersTimeout=5000;
+server.listen(port,host,()=>console.log('Trusted fixture-only browser MCP listening on 127.0.0.1:8767/mcp'));
