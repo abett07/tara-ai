@@ -265,3 +265,7 @@ Integrated Codex Ashby 1b5e212; source-observation plain descriptions and local 
 ## Domain workflows and native grid
 
 Batch 05 all twenty staged files received and committed. Native paginated table grid, eight reviewed local tracker template inputs, exact-source card duplication, private local briefing preview and exact pinned profile-value copy into unconfirmed manual job fields implemented. Combined final targeted 67/67 passed (242 not selected), all-target offline check clean. Full/native/live/independent acceptance deferred; Codex auth/worker/benchmark integration remains open. See [[Domain Workflows and Native Grid]].
+
+## Batch 06 and project registry
+
+Prepared DOT-42–51, MUSE-42–51 and direct-owner Codex integration prompt at 0ab9a4c. Integrated Dot project, milestone, commitment and activity models into four additive SQLite tables and Goals. Scoped create/edit/lifecycle, explicit deadline/progress, history, no implicit dispatch/context. 14/14 focused tests passed (304 not selected), all-target compile clean. No contributor process launched; no full/native/live/independent acceptance. See [[Agent Projects and Responsibilities]].

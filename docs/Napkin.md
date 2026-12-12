@@ -65,3 +65,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A pause fence must be checked within the claim transaction; expiry reconciliation must still run while paused.
 
 - A local profile suggestion must not overwrite a recorded answer or become confirmed by copying. Revalidate the exact pinned profile value and all draft inputs.
+
+- Project records and private goals have different ownership; never silently migrate or share private goal data. Project completion is explicit, not inferred from milestone counts.

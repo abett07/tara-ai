@@ -101,3 +101,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[assignments/Dot-Batch-06]] and [[assignments/Muse-Batch-06]] — connector, notification, ATS and artifact contracts
 - [[assignments/Codex-Integration-Next]] — next backend integration handoff
+
+- [[Agent Projects and Responsibilities]] — persistent agent projects, milestone and responsibility lifecycle and local activity history

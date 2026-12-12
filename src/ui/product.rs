@@ -754,6 +754,281 @@ pub fn goals(state: &State, k: &Kit) -> El {
             }
             body = body.child(card);
         }
+        {
+            use crate::{
+                commitment_record::{CommitmentAction as A, CommitmentState as C},
+                goal_tracking::ItemKind as I,
+                project_record::ProjectState as P,
+            };
+            let bot = state.active_bot_id();
+            let now = crate::runs::unix_now() as i64;
+            body=body.child(sub("Agent projects and responsibilities",k))
+                .child(p(&format!("Local records for selected agent #{}. Separate from private personal goals. No automatic sharing or dispatch.",bot),k))
+                .child(Button::new("New project").variant(ButtonVariant::Outline).disabled(!state.live_allowed()).on_press(|s:&mut State|s.begin_project(None)).build(k).key("new-project"));
+            if let Some(note) = &state.project_notice {
+                body = body.child(p(note, k));
+            }
+            if let Some((owner, old)) = &state.project_edit
+                && *owner == bot
+            {
+                body = body
+                    .child(sub(
+                        if old.is_some() {
+                            "Edit project"
+                        } else {
+                            "Create project"
+                        },
+                        k,
+                    ))
+                    .child(
+                        TextInput::new(&state.project_title)
+                            .label("Title")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.project_title)
+                            .build(k)
+                            .key("project-title"),
+                    )
+                    .child(
+                        TextInput::new(&state.project_objective)
+                            .label("Objective")
+                            .width(None)
+                            .height(100.)
+                            .on_edit(|s: &mut State| &mut s.project_objective)
+                            .build(k)
+                            .key("project-objective"),
+                    )
+                    .child(
+                        TextInput::new(&state.project_hours)
+                            .label("Due in hours · blank preserves · clear removes")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.project_hours)
+                            .build(k)
+                            .key("project-due"),
+                    );
+                if old.is_some() {
+                    for status in [P::Active, P::Paused, P::Completed] {
+                        body = body.child(
+                            Button::new(format!("{status:?}"))
+                                .variant(ButtonVariant::Outline)
+                                .pressed(state.project_state == status)
+                                .on_press(move |s: &mut State| s.project_state = status)
+                                .build(k)
+                                .key(format!("project-state-{status:?}")),
+                        );
+                    }
+                }
+                body = body
+                    .child(
+                        Button::new("Save project")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_project)
+                            .build(k)
+                            .key("project-save"),
+                    )
+                    .child(
+                        Button::new("Discard project edit")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.project_edit = None)
+                            .build(k),
+                    );
+            }
+            for project in state
+                .projects
+                .iter()
+                .filter(|p| p.record.key.owner_agent == bot)
+            {
+                let r = &project.record;
+                let id = r.key.id;
+                let snap = r.clone();
+                let mut card = col()
+                    .w_full()
+                    .gap(8.)
+                    .padding(12.)
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .child(sub(&format!("{} · {:?}", r.title, r.state), k))
+                    .child(text(&r.objective).font(k.ty.small).wrap_anywhere())
+                    .child(p(
+                        &format!(
+                            "Project #{id} · revision {} · {}",
+                            r.key.revision,
+                            crate::goal_tracking::due_label(now, r.due)
+                        ),
+                        k,
+                    ))
+                    .child(
+                        Button::new("Edit project")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.begin_project(Some(&snap)))
+                            .build(k)
+                            .key(format!("project-edit-{id}")),
+                    );
+                if let Ok(v) = crate::project_store::progress(project, now) {
+                    card = card.child(p(
+                        &format!(
+                            "{} of {} milestones complete · {} overdue",
+                            v.complete,
+                            v.total,
+                            v.overdue_ids.len()
+                        ),
+                        k,
+                    ));
+                }
+                if let Ok(v) = crate::project_store::attention(project, now) {
+                    card = card.child(p(
+                        &format!(
+                            "{} open commitments overdue or due within seven days",
+                            v.len()
+                        ),
+                        k,
+                    ));
+                }
+                for m in &project.milestones {
+                    let snapshot = m.clone();
+                    card = card
+                        .child(p(
+                            &format!(
+                                "Milestone · {} · {}",
+                                m.title,
+                                if m.completed_at.is_some() {
+                                    "Complete".into()
+                                } else {
+                                    crate::goal_tracking::due_label(now, m.due)
+                                }
+                            ),
+                            k,
+                        ))
+                        .child(
+                            Button::new(if m.completed_at.is_some() {
+                                "Reopen milestone"
+                            } else {
+                                "Complete milestone"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.change_project_milestone(&snapshot))
+                            .build(k)
+                            .key(format!("project-milestone-{}", m.key.id)),
+                        );
+                }
+                for m in &project.commitments {
+                    let snapshot = m.clone();
+                    let cancel = m.clone();
+                    card = card
+                        .child(p(
+                            &format!(
+                                "Responsibility · {} · {:?} · source chat #{} · {}",
+                                m.statement,
+                                m.state,
+                                m.key.source_chat,
+                                crate::goal_tracking::due_label(now, m.due)
+                            ),
+                            k,
+                        ))
+                        .child(
+                            Button::new(if m.state == C::Open {
+                                "Resolve responsibility"
+                            } else {
+                                "Reopen responsibility"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.change_project_commitment(
+                                    id,
+                                    &snapshot,
+                                    if snapshot.state == C::Open {
+                                        A::Resolve
+                                    } else {
+                                        A::Reopen
+                                    },
+                                )
+                            })
+                            .build(k)
+                            .key(format!("project-commitment-{}", m.key.id)),
+                        );
+                    if m.state == C::Open {
+                        card = card.child(
+                            Button::new("Cancel responsibility")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(move |s: &mut State| {
+                                    s.change_project_commitment(id, &cancel, A::Cancel)
+                                })
+                                .build(k)
+                                .key(format!("project-cancel-{}", m.key.id)),
+                        );
+                    }
+                }
+                if r.state == P::Active {
+                    let a = r.clone();
+                    let b = r.clone();
+                    card = card
+                        .child(
+                            Button::new("Add milestone")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.begin_project_item(&a, I::Milestone)
+                                })
+                                .build(k)
+                                .key(format!("project-add-m-{id}")),
+                        )
+                        .child(
+                            Button::new("Record responsibility")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.begin_project_item(&b, I::Commitment)
+                                })
+                                .build(k)
+                                .key(format!("project-add-c-{id}")),
+                        );
+                }
+                if let Some((p, kind)) = &state.project_item
+                    && p == r
+                {
+                    card = card
+                        .child(sub(&format!("New {kind:?}"), k))
+                        .child(
+                            TextInput::new(&state.project_item_title)
+                                .label("Description")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.project_item_title)
+                                .build(k)
+                                .key("project-item-title"),
+                        )
+                        .child(
+                            TextInput::new(&state.project_item_hours)
+                                .label("Due in hours (optional)")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.project_item_hours)
+                                .build(k)
+                                .key("project-item-hours"),
+                        )
+                        .child(
+                            Button::new("Save item")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::save_project_item)
+                                .build(k)
+                                .key("project-item-save"),
+                        )
+                        .child(
+                            Button::new("Discard item")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.project_item = None)
+                                .build(k),
+                        );
+                }
+                body = body.child(card.key(format!("agent-project-{id}")));
+            }
+            if !state.project_events.is_empty() {
+                body = body.child(sub("Recent project history", k)).child(p(
+                    "Latest 20 of up to 100 loaded events. Recorded UTC epoch times.",
+                    k,
+                ));
+                if let Ok(rows) = crate::project_store::rows(&state.project_events) {
+                    for line in rows.iter().take(20) {
+                        body = body.child(p(line, k));
+                    }
+                }
+            }
+        }
         body = body.child(sub("Commitments needing attention", k)).child(p(
             "Private local review · overdue and next seven days. No automatic notifications.",
             k,

@@ -236,3 +236,9 @@ mod content_calendar;
 mod fitness_summary;
 #[allow(dead_code)]
 mod study_progress;
+
+mod commitment_record;
+mod milestone_record;
+mod project_activity_rows;
+mod project_record;
+mod project_store;

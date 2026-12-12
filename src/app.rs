@@ -194,6 +194,20 @@ pub struct State {
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
     pub tracking: Vec<crate::goal_tracking::Item>,
+    pub projects: Vec<crate::project_store::Project>,
+    pub project_events: Vec<crate::project_store::Event>,
+    pub project_edit: Option<(i64, Option<crate::project_record::ProjectRecord>)>,
+    pub project_title: TextEdit,
+    pub project_objective: TextEdit,
+    pub project_hours: TextEdit,
+    pub project_state: crate::project_record::ProjectState,
+    pub project_item: Option<(
+        crate::project_record::ProjectRecord,
+        crate::goal_tracking::ItemKind,
+    )>,
+    pub project_item_title: TextEdit,
+    pub project_item_hours: TextEdit,
+    pub project_notice: Option<String>,
     pub tracking_edit: Option<(crate::personal::Record, crate::goal_tracking::ItemKind)>,
     pub tracking_body: TextEdit,
     pub tracking_hours: TextEdit,
@@ -378,6 +392,17 @@ impl Default for State {
             goal_category: String::new(),
             personal: Vec::new(),
             tracking: Vec::new(),
+            projects: Vec::new(),
+            project_events: Vec::new(),
+            project_edit: None,
+            project_title: TextEdit::default(),
+            project_objective: TextEdit::default(),
+            project_hours: TextEdit::default(),
+            project_state: crate::project_record::ProjectState::Active,
+            project_item: None,
+            project_item_title: TextEdit::default(),
+            project_item_hours: TextEdit::default(),
+            project_notice: None,
             tracking_edit: None,
             tracking_body: TextEdit::default(),
             tracking_hours: TextEdit::default(),
@@ -2452,7 +2477,230 @@ impl State {
         self.open_section(Section::Connectors);
     }
 
+    pub fn refresh_projects(&mut self) {
+        let bot = self.active_bot_id();
+        self.projects.clear();
+        self.project_events.clear();
+        if let Some(s) = &self.store {
+            match (s.projects(bot), s.project_events(bot)) {
+                (Ok(p), Ok(e)) => {
+                    self.projects = p;
+                    self.project_events = e;
+                }
+                _ => {
+                    self.project_notice = Some("Could not load project records or history.".into())
+                }
+            }
+        }
+    }
+    pub fn begin_project(&mut self, p: Option<&crate::project_record::ProjectRecord>) {
+        let bot = self.active_bot_id();
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.is_some_and(|p| {
+                p.key.owner_agent != bot || !self.projects.iter().any(|v| v.record == *p)
+            })
+        {
+            return;
+        }
+        self.project_edit = Some((bot, p.cloned()));
+        self.project_title
+            .replace_text(p.map_or("", |p| p.title.as_str()));
+        self.project_objective
+            .replace_text(p.map_or("", |p| p.objective.as_str()));
+        self.project_hours.replace_text("");
+        self.project_state = p.map_or(crate::project_record::ProjectState::Active, |p| p.state);
+        self.project_item = None;
+        self.project_notice = None;
+    }
+    pub fn save_project(&mut self) {
+        use crate::project_record::ProjectEdit;
+        let Some((bot, old)) = self.project_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || bot != self.active_bot_id()
+            || self.section != Some(Section::Goals)
+            || self.current().archived
+        {
+            return;
+        }
+        let now = crate::runs::unix_now() as i64;
+        // Blank keeps existing due date; the explicit word clear removes it.
+        let raw = self.project_hours.text.trim();
+        let due = if raw == "clear" {
+            None
+        } else if raw.is_empty() {
+            old.as_ref().and_then(|p| p.due)
+        } else {
+            let Ok(due) = crate::goal_tracking::due_after(now, raw) else {
+                self.project_notice =
+                    Some("Use 1–8760 hours, clear, or blank to preserve deadline.".into());
+                return;
+            };
+            due
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        let edit = ProjectEdit {
+            title: self.project_title.text.trim(),
+            objective: self.project_objective.text.trim(),
+            state: self.project_state,
+            due,
+        };
+        self.project_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .save_project(bot, chat, old.as_ref(), edit, now)
+                .is_ok()
+            {
+                self.project_edit = None;
+                "Project saved locally. No task dispatched."
+            } else {
+                "Project save rejected: invalid input, stale revision or capacity."
+            }
+            .into(),
+        );
+        self.refresh_projects();
+    }
+    pub fn begin_project_item(
+        &mut self,
+        p: &crate::project_record::ProjectRecord,
+        kind: crate::goal_tracking::ItemKind,
+    ) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.key.owner_agent != self.active_bot_id()
+            || p.state != crate::project_record::ProjectState::Active
+            || !self.projects.iter().any(|v| v.record == *p)
+        {
+            return;
+        }
+        self.project_edit = None;
+        self.project_item = Some((p.clone(), kind));
+        self.project_item_title.replace_text("");
+        self.project_item_hours.replace_text("");
+    }
+    pub fn save_project_item(&mut self) {
+        let Some((p, kind)) = self.project_item.clone() else {
+            return;
+        };
+        let bot = self.active_bot_id();
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.key.owner_agent != bot
+            || self.current().archived
+        {
+            return;
+        }
+        let now = crate::runs::unix_now() as i64;
+        let Ok(due) = crate::goal_tracking::due_after(now, &self.project_item_hours.text) else {
+            self.project_notice = Some("Invalid item deadline.".into());
+            return;
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.project_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .add_project_item(
+                    bot,
+                    chat,
+                    &p,
+                    kind,
+                    self.project_item_title.text.trim(),
+                    due,
+                    now,
+                )
+                .is_ok()
+            {
+                self.project_item = None;
+                "Project responsibility recorded."
+            } else {
+                "Cannot add item: changed project, invalid entry or capacity."
+            }
+            .into(),
+        );
+        self.refresh_projects();
+    }
+    pub fn change_project_milestone(&mut self, m: &crate::milestone_record::MilestoneRecord) {
+        use crate::milestone_record::MilestoneAction;
+        let bot = self.active_bot_id();
+        if !self.live_allowed() || self.section != Some(Section::Goals) || m.key.owner_agent != bot
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.project_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .change_project_milestone(
+                    bot,
+                    m,
+                    if m.completed_at.is_some() {
+                        MilestoneAction::Reopen
+                    } else {
+                        MilestoneAction::Complete
+                    },
+                    crate::runs::unix_now() as i64,
+                )
+                .is_ok()
+            {
+                "Milestone updated."
+            } else {
+                "Milestone changed or unavailable."
+            }
+            .into(),
+        );
+        self.refresh_projects();
+    }
+    pub fn change_project_commitment(
+        &mut self,
+        project: i64,
+        m: &crate::commitment_record::CommitmentRecord,
+        action: crate::commitment_record::CommitmentAction,
+    ) {
+        let bot = self.active_bot_id();
+        if !self.live_allowed() || self.section != Some(Section::Goals) || m.key.agent != bot {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.project_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .change_project_commitment(bot, project, m, action, crate::runs::unix_now() as i64)
+                .is_ok()
+            {
+                "Responsibility updated."
+            } else {
+                "Responsibility changed or unavailable."
+            }
+            .into(),
+        );
+        self.refresh_projects();
+    }
     pub fn refresh_personal(&mut self) {
+        self.refresh_projects();
         if let Some(store) = &self.store {
             self.tracking.clear();
             if let Ok(v) = store.goal_tracking() {
@@ -3354,6 +3602,11 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.project_edit = None;
+        self.project_item = None;
+        self.projects.clear();
+        self.project_events.clear();
+        self.project_notice = None;
         self.domain_template = None;
         self.tracking_edit = None;
         self.dashboard_edit = None;

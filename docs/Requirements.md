@@ -345,3 +345,5 @@ SR-007, SR-070–071, SR-136, SR-139–141, SR-143–144 gain partial evidence f
 SR-008, SR-016–017, SR-080–082, SR-136, SR-151, SR-188, SR-214 and SR-241 gain partial integrated evidence for private goal tracking, finite arithmetic, description-aware job matching and workspace pause. No full closure. See [[Workflow Integration]].
 
 SR-078, SR-136–137, SR-141, SR-143–149, SR-152–153, SR-167, SR-183, SR-204, SR-207, SR-210, SR-214 and SR-216 gain partial evidence from local briefing, native grid, domain table drafts, card duplication and exact profile copy. No full closure; see [[Domain Workflows and Native Grid]].
+
+SR-008, SR-017, SR-080–082 and SR-188 gain partial evidence for persistent agent-owned projects, milestones, responsibilities, deadline summaries and activity history. No full closure. See [[Agent Projects and Responsibilities]].
