@@ -22,9 +22,11 @@ files=(
     src/app.rs src/coordinator.rs src/team_registry.rs src/team_batches.rs src/team_ai.rs src/team_dependencies.rs src/skill_metadata.rs src/responsibility_summary.rs src/artifact_table.rs src/table_store.rs src/resume_review.rs src/job_match.rs src/job_saved.rs src/resume.rs assets/tools/resume-fixture.pdf assets/tools/resume-fixture.docx src/desktop.rs src/search.rs assets/tools/search-definition.json assets/tools/browser-fixture-definition.json assets/tools/browser-preview-definition.json tools/browser/package.json tools/browser/package-lock.json tools/browser/server.mjs tools/browser/.gitignore scripts/search-mcp.py scripts/qa-shared-tools.py scripts/qa-session-bridge.py src/catalog.rs src/library.rs src/tools.rs src/suggestions.rs src/schedule.rs src/workflows.rs src/jobs.rs src/job_store.rs src/records.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
     "docs/Persistent Intelligence Contract.md" "docs/Persistent Intelligence Verification.md" examples/intelligence_native.rs scripts/qa-intelligence.py src/context_access.rs src/intelligence.rs src/intelligence_app.rs src/ui/intelligence.rs
     scripts/qa-personal.py src/personal.rs src/plans.rs "docs/Memory Access Contract.md" "docs/Personal Goals and Planning.md"
+    scripts/qa-avatars.py scripts/build-avatar-pack.py src/avatar3d.rs "docs/Native 3D Avatars.md"
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
     src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs src/ui/catalog.rs src/ui/library.rs
 )
+for avatar in "$source_dir"/assets/avatars/*.glb; do files+=("assets/avatars/$(basename "$avatar")"); done
 for file in "${files[@]}"; do
     mkdir -p -- "$destination/$(dirname "$file")"
     cp -- "$source_dir/$file" "$destination/$file"

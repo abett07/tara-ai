@@ -5,7 +5,7 @@ Reference: user-supplied 130749.mp4, approximately 2m47s. Visual workflow refere
 | Observed workflow | Current implementation |
 |---|---|
 | Profile tabs, avatar/header, computer entry | Native profile; five visible access points, computer remains unconnected |
-| 0–33s Avatar sharing, intros/dances and agent mail | Not implemented; no fake animations, share destinations or email connections |
+| 0–33s Avatar creation, animation and agent mail | Native animated 3D pack added on feat/native-3d-avatars; sharing deferred by owner. Agent mail and dance/introduction flows not connected. |
 | 72–108s Goals, Library Files/Media, drawer and connectors | Mobile drawer/navigation revised; persistent per-agent text imports and resized image previews; available/connected connector directory with unavailable states; goals branch awaiting integration |
 | 120–141s Settings and Appearance | Grouped native settings, preview, five chat palettes, three avatar sizes, three backdrops, Light/Dark/System and reset |
 | Data controls, archive | Archive and restore active agent conversations; keep original ID, messages, draft and owner; exclude from active history, search and bot library |

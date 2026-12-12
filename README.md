@@ -16,6 +16,7 @@ As of 2026-12-13 (CST), the verified code checkpoint is `8d537cd` on `integratio
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
+| Native 3D avatars | Nine animated bundled GLB characters, persistent per-agent selection, local static image uploads (ported candidate; current-base gates in evidence) |
 
 These results are from the build-first integration gates, not certification of all functionality. The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Owner/Muse scope reconciliation (STATE rev204) treats SR-157 and SR-256–260 as Missing→Deferred: **22 completed, 125 partial, 102 missing, 13 deferred; 249 active requirements**. These six owner exclusions are not implementation completion; the original audit IDs remain. Dot independently audited Batch A/B evidence and accepted SR-141, SR-142, SR-144, SR-210 and SR-216 as Completed. The planning roll-forward is **27 completed, 120 partial, 102 missing, 13 deferred** (249 active). Dot’s separately reproducible desk rows (22/139/93/8) use a different basis; the newer exact Muse per-ID ledger remains unavailable, so the planning counts are not a reconciled independent row ledger. No Batch C reclassification is inferred. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
@@ -184,6 +185,12 @@ Demo mode uses synthetic data and in-memory state. Normal saved workspaces start
 
 ### Provider and execution boundaries
 
+## Native 3D avatars
+
+Open the companion profile → change avatar. Characters uses one animated native viewport and a cached static thumbnail grid; select a character and palette, preview idle/talking/happy/thinking clips, pause/resume preview, and save or cancel. Create offers local shape/color variations; Custom imports a static image. The avatar ID and color persist per agent, and the same selection appears in chat/profile and the explicitly unconnected full-screen call preview. Nine original local GLB assets (~1.5 MiB total) are bundled; no CDN or generation API is needed. The native Rust renderer uses actual mesh geometry, depth and morph animation with Rune pixel surfaces. It is a bounded bundled-asset renderer, not a general GLB importer, GPU 3D engine or voice lip-sync implementation. Avatar sharing, external generation, accessory swapping and animated arbitrary custom images are deferred. See [Native 3D Avatars](docs/Native%203D%20Avatars.md).
+
+## AI provider configuration
+
 The default scripted mock requires no API key. Live text generation requires explicitly configuring an eligible provider, account and model. For an OpenAI-compatible provider, use secure local environment configuration such as `STILLROOM_API_KEY`; do not put secrets in the repository. For official ChatGPT plan authorization, use the native Settings consent flow. See [ChatGPT Provider](docs/ChatGPT%20Provider.md) and [.env.example](.env.example). Provider consent is never tool authorization.
 
 In a saved development workspace, commands such as `/note Record this decision`, `/checklist inspect; verify`, `/reason Summarize this issue` and `/delegate <bot-id>/<chat-id> <task>` create reviewable proposals. Activity exposes the exact review, deny/revoke and relevant stop controls. Model output cannot approve itself. Unknown remote outcomes are not automatically replayed; stopping or revoking does not recall prior effects.
@@ -203,6 +210,8 @@ cargo nextest run --locked --offline --all-targets --no-fail-fast
 These commands assume dependencies have already been cached. Use an isolated build target and disposable SQLite data. Optional live tests require separate explicit authorization and must not be enabled as part of routine regression. Independent native inspector, visual, security and performance gates are additional to these commands.
 
 See [QA.md](QA.md), [Development Process](docs/Development%20Process.md) and [Progress](docs/Progress.md). Keep screenshots, private data, databases, generated evidence and credentials outside Git.
+
+## Project structure
 
 | Path | Responsibility |
 |---|---|

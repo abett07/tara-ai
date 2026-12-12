@@ -2785,6 +2785,7 @@ mod tests {
         ] {
             click(&mut r, key_id);
             assert!(r.state.dialog == expected);
+            r.frame(0.35);
             click(&mut r, "dialog-cancel");
             assert!(r.state.dialog == Dialog::None);
         }

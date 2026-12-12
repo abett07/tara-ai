@@ -31,6 +31,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         Dialog::BotComputer => return super::bots::computer(state, kit),
         Dialog::BotRoutine => return super::bots::routine(state, kit),
         Dialog::AvatarStudio => return avatar_studio(state, kit, width),
+        Dialog::CallPreview => return call_preview(state, kit),
         Dialog::Settings => return settings_page(state, kit, width),
         Dialog::AppearanceSettings => {
             return settings_subpage("Appearance", presentation_settings(state, kit), kit, width);
@@ -169,18 +170,11 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 8.0,
             ));
         }
-        Dialog::VoicePreview
-        | Dialog::EmailPreview
-        | Dialog::CallPreview
-        | Dialog::InvitePreview => {
+        Dialog::VoicePreview | Dialog::EmailPreview | Dialog::InvitePreview => {
             let (title, message) = match state.dialog {
                 Dialog::VoicePreview => (
                     "Voice",
                     "Voice recording and selection require a connected audio provider.",
-                ),
-                Dialog::CallPreview => (
-                    "Call companion",
-                    "Calls require a connected voice service. No call has been placed.",
                 ),
                 Dialog::InvitePreview => (
                     "Invite",
@@ -1274,6 +1268,21 @@ fn presentation_settings(state: &State, k: &Kit) -> El {
             ),
         );
     preview = preview.child(
+        text(format!(
+            "{} · {}",
+            state.profile.render_type(),
+            state
+                .profile
+                .avatar_id()
+                .chars()
+                .take(22)
+                .collect::<String>()
+        ))
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap(),
+    );
+    preview = preview.child(
         text("Appearance preview · no message sent")
             .font(k.ty.small)
             .color(k.c.text_muted),
@@ -1394,8 +1403,47 @@ fn presentation_settings(state: &State, k: &Kit) -> El {
         )
 }
 
+fn call_preview(state: &State, k: &Kit) -> El {
+    col()
+        .key("call-avatar-preview")
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .items_center()
+        .justify_center()
+        .gap(20.)
+        .padding(24.)
+        .instant_changes()
+        .child(crate::widgets::profile_avatar(state, 220., k))
+        .child(
+            text(&state.profile.name)
+                .font(rune::TextStyle::new(28., 600.))
+                .color(k.c.text_base),
+        )
+        .child(
+            text("Call preview")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(
+            text("No voice service is connected. No call has been placed.")
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(
+            Button::new("Close preview")
+                .on_press(State::close_dialog)
+                .build(k)
+                .key("dialog-cancel")
+                .h(44.)
+                .radius(22.),
+        )
+}
+
 fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
     let a = &state.avatar_studio;
+    let bot = state.active_bot_id();
     let mut card = col()
         .w_full()
         .max_w(580.0)
@@ -1408,24 +1456,27 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .w_full()
                 .center_y()
                 .gap(5.0)
-                .children(["Bot", "Generate", "Upload"].into_iter().enumerate().map(
-                    |(i, label)| {
-                        Button::new(label)
-                            .variant(ButtonVariant::Ghost)
-                            .pressed(a.tab == i)
-                            .on_press(move |s: &mut State| s.avatar_studio.tab = i)
-                            .build(k)
-                            .key(format!("avatar-tab-{i}"))
-                            .grow(1.0)
-                            .h(38.0)
-                            .radius(20.0)
-                            .fill(if a.tab == i {
-                                k.c.layer_02
-                            } else {
-                                k.c.layer_01
-                            })
-                    },
-                ))
+                .children(
+                    ["Characters", "Create", "Custom"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            Button::new(label)
+                                .variant(ButtonVariant::Ghost)
+                                .pressed(a.tab == i)
+                                .on_press(move |s: &mut State| s.avatar_studio.tab = i)
+                                .build(k)
+                                .key(format!("avatar-tab-{i}"))
+                                .grow(1.0)
+                                .h(38.0)
+                                .radius(20.0)
+                                .fill(if a.tab == i {
+                                    k.c.layer_02
+                                } else {
+                                    k.c.layer_01
+                                })
+                        }),
+                )
                 .child(
                     Button::new("Reset")
                         .variant(ButtonVariant::Ghost)
@@ -1466,7 +1517,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(palette)
             .child(crate::widgets::horizontal_rule(k));
         let mut grid = col().gap(10.0);
-        for group in 0..2 {
+        for group in 0..3 {
             let mut line = row().w_full().gap(10.0);
             for i in group * 3..group * 3 + 3 {
                 line = line.child(
@@ -1490,7 +1541,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 if width < 500.0 { 75.0 } else { 105.0 },
                                 if width < 500.0 { 75.0 } else { 105.0 },
                             )
-                            .pixels_fit(&a.presets[i], rune::SurfaceFit::Fit),
+                            .pixels_fit(&crate::avatar3d::thumbnails()[i], rune::SurfaceFit::Fit),
                         )
                         .child(
                             text(crate::profile::SHAPES[i])
@@ -1505,9 +1556,9 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(text("Characters").font(k.ty.ui_medium).color(k.c.text_base))
             .child(grid);
     } else if a.tab == 1 {
-        card=card.child(text("Generate a unique character").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
-            .child(text("Create an original shaded character locally. Try a new shape, color and expression.").font(k.ty.body).color(k.c.text_muted).wrap())
-            .child(Button::new("Generate new avatar").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.generate()).build(k).key("avatar-generate").w_full().h(42.0).radius(22.0));
+        card=card.child(text("Create a local 3D variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
+            .child(text("Create an original 3D character locally using the bundled meshes and palette. No AI service or paid generation.").font(k.ty.body).color(k.c.text_muted).wrap())
+            .child(Button::new("Create variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.generate()).build(k).key("avatar-generate").w_full().h(42.0).radius(22.0));
     } else {
         card = card
             .child(
@@ -1524,7 +1575,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(
                 Button::new("Choose image")
                     .variant(ButtonVariant::Submit)
-                    .on_press(|_: &mut State, tx: &mut rune::Tx| {
+                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
                         tx.open_file(
                             rune::file_dialog::FileDialogOptions {
                                 title: "Choose avatar image".into(),
@@ -1534,8 +1585,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 )],
                                 ..Default::default()
                             },
-                            |s: &mut State, r, _| {
-                                if let Ok(Some(path)) = r {
+                            move |s: &mut State, r, _| {
+                                if s.active_bot_id() == bot
+                                    && s.dialog == Dialog::AvatarStudio
+                                    && let Ok(Some(path)) = r
+                                {
                                     s.upload_avatar_studio(&path)
                                 }
                             },
@@ -1605,13 +1659,66 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 if width < 500.0 { 170.0 } else { 200.0 },
                                 if width < 500.0 { 170.0 } else { 200.0 },
                             )
-                            .pixels_fit(&a.pixels, rune::SurfaceFit::Fit),
+                            .pixels_fit(
+                                if !a.custom && a.animate {
+                                    state.live_avatar(a.selection()).unwrap_or(&a.pixels)
+                                } else {
+                                    &a.pixels
+                                },
+                                rune::SurfaceFit::Fit,
+                            )
+                            .key("avatar-live-viewport"),
                         )
                         .child(
                             text(&state.profile.name)
                                 .font(rune::TextStyle::new(25.0, 600.0))
                                 .color(k.c.text_base),
                         )
+                        .child(if !a.custom {
+                            col()
+                                .w_full()
+                                .max_w(580.)
+                                .gap(6.)
+                                .items_center()
+                                .child(
+                                    text("Live 3D · Animation preview")
+                                        .font(k.ty.small)
+                                        .color(k.c.text_muted),
+                                )
+                                .child(row().w_full().gap(4.).children(
+                                    crate::avatar3d::Pose::ALL.into_iter().map(|pose| {
+                                        Button::new(pose.name())
+                                            .pressed(a.pose == pose)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_press(move |s: &mut State| {
+                                                s.avatar_studio.pose = pose
+                                            })
+                                            .build(k)
+                                            .key(format!("avatar-pose-{}", pose.name()))
+                                            .grow(1.)
+                                            .h(38.)
+                                    }),
+                                ))
+                                .child(
+                                    Button::new(if a.animate {
+                                        "Pause preview"
+                                    } else {
+                                        "Resume preview"
+                                    })
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(|s: &mut State| {
+                                        s.avatar_studio.animate = !s.avatar_studio.animate
+                                    })
+                                    .build(k)
+                                    .key("avatar-motion"),
+                                )
+                        } else {
+                            col().child(
+                                text("Custom image · Static 2D")
+                                    .font(k.ty.small)
+                                    .color(k.c.text_muted),
+                            )
+                        })
                         .child(card)
                         .child(
                             text("How your companion looks everywhere")

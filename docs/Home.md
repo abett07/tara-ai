@@ -448,3 +448,4 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-029 Specialist Execution Evidence]] — exact shared specialist claims and receipts
 
 - [[SR-055 Installed Skill Evidence]] — reviewed local inventory inspection and unavailable-runner gate
+- [[Native 3D Avatars]] — local avatar model, animation and verification

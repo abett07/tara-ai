@@ -3,6 +3,7 @@
 mod app;
 #[allow(dead_code)]
 mod ats_backend;
+mod avatar3d;
 #[allow(dead_code)]
 mod backend_worker;
 #[allow(dead_code)]

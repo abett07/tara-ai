@@ -241,6 +241,14 @@ pub struct State {
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
     pub avatar_studio: crate::profile::AvatarStudio,
+    pub avatar_live: Option<rune::Pixels>,
+    avatar_live_selection: Option<crate::avatar3d::Selection>,
+    avatar_live_pose: crate::avatar3d::Pose,
+    avatar_live_started: Instant,
+    avatar_last_frame: Option<Instant>,
+    avatar_snapshot: bool,
+    avatar_ticker: std::sync::Arc<std::sync::atomic::AtomicBool>,
+
     pub feed_prompt: TextEdit,
     pub feed_draft: TextEdit,
     pub feed_liked: Vec<usize>,
@@ -675,6 +683,14 @@ impl Default for State {
             return_to_bot: false,
             profile_draft: TextEdit::default(),
             avatar_studio: crate::profile::AvatarStudio::default(),
+            avatar_live: None,
+            avatar_live_selection: None,
+            avatar_live_pose: crate::avatar3d::Pose::Idle,
+            avatar_live_started: Instant::now(),
+            avatar_last_frame: None,
+            avatar_snapshot: false,
+            avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+
             feed_prompt: TextEdit::new(
                 "Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.",
             ),
@@ -1061,7 +1077,14 @@ impl State {
                 _ => None,
             });
         if deterministic {
-            let mut state = Self::default();
+            let mut state = Self {
+                avatar_snapshot: args.iter().any(|arg| {
+                    ["--snap", "--tree", "--list-scenes"]
+                        .iter()
+                        .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
+                }),
+                ..Self::default()
+            };
             if let Some(appearance) = theme {
                 state.appearance = appearance;
             }
@@ -1174,16 +1197,27 @@ impl State {
     }
 
     pub fn setup(&mut self, wake: Waker) {
-        if self.wake.is_none() && self.live_allowed() {
+        if self.wake.is_none() {
+            // One sleeping clock per app state, stopped when the state is dropped:
+            // avatar frames at ~12/s while animating, schedule wake every ~2s.
             let clock = std::sync::Arc::downgrade(&self.schedule_clock);
+            let ticking = std::sync::Arc::downgrade(&self.avatar_ticker);
+            let schedule_live = self.live_allowed();
             let tick = wake.clone();
             std::thread::spawn(move || {
+                let mut elapsed_ms = 0u64;
                 loop {
-                    std::thread::sleep(Duration::from_secs(2));
-                    if clock.upgrade().is_none() {
+                    std::thread::sleep(Duration::from_millis(83));
+                    elapsed_ms += 83;
+                    let (Some(_clock), Some(flag)) = (clock.upgrade(), ticking.upgrade()) else {
                         break;
+                    };
+                    if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                        tick();
+                    } else if schedule_live && elapsed_ms >= 2000 {
+                        elapsed_ms = 0;
+                        tick();
                     }
-                    tick();
                 }
             });
         }
@@ -1289,6 +1323,7 @@ impl State {
             | self.poll_briefings()
             | self.poll_dashboard_refresh()
             | self.poll_runs()
+            | self.poll_avatar()
     }
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
@@ -1316,6 +1351,74 @@ impl State {
         tx.focus_when_shown(self.history_return_focus, true);
     }
 
+    fn poll_avatar(&mut self) -> bool {
+        use crate::avatar3d::Pose;
+        if self.avatar_snapshot {
+            return false;
+        }
+        let studio = self.dialog == Dialog::AvatarStudio;
+        let selection = if studio {
+            (!self.avatar_studio.custom && self.avatar_studio.animate)
+                .then(|| self.avatar_studio.selection())
+        } else if matches!(self.dialog, Dialog::CallPreview | Dialog::BotDetails)
+            || (self.dialog == Dialog::None
+                && self.section.is_none()
+                && self.mobile_pane != MobilePane::History)
+        {
+            self.profile.character
+        } else {
+            None
+        };
+        self.avatar_ticker
+            .store(selection.is_some(), std::sync::atomic::Ordering::Relaxed);
+        let Some(selection) = selection else {
+            self.avatar_live_selection = None;
+            return self.avatar_live.take().is_some();
+        };
+        let pose = if studio {
+            self.avatar_studio.pose
+        } else if self.busy_current()
+            || self.pending_runs.iter().any(|p| {
+                self.runs
+                    .iter()
+                    .any(|r| r.id == p.id && r.bot == self.active_bot_id())
+            })
+        {
+            Pose::Thinking
+        } else {
+            Pose::Idle
+        };
+        let now = Instant::now();
+        if self.avatar_live_selection != Some(selection) || self.avatar_live_pose != pose {
+            self.avatar_live_selection = Some(selection);
+            self.avatar_live_pose = pose;
+            self.avatar_live_started = now;
+            self.avatar_last_frame = None;
+        }
+        if self
+            .avatar_last_frame
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(83))
+        {
+            return false;
+        }
+        self.avatar_last_frame = Some(now);
+        let size = if studio { 224 } else { 128 };
+        let bytes = crate::avatar3d::render(
+            selection,
+            pose,
+            now.duration_since(self.avatar_live_started).as_secs_f32(),
+            size,
+        );
+        self.avatar_live = Some(rune::Pixels::from_rgba(size, size, bytes));
+        true
+    }
+    pub fn live_avatar(&self, selection: crate::avatar3d::Selection) -> Option<&rune::Pixels> {
+        if self.avatar_live_selection == Some(selection) {
+            self.avatar_live.as_ref()
+        } else {
+            None
+        }
+    }
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if self.startup_recovery.is_some() {
             return true;
@@ -1515,14 +1618,22 @@ impl State {
 
     pub fn open_avatar_studio(&mut self) {
         self.avatar_studio = crate::profile::AvatarStudio::default();
-        if !self.profile.bytes.is_empty() {
+        if let Some(selection) = self.profile.character {
+            self.avatar_studio.select_character(selection);
+        } else if !self.profile.bytes.is_empty() {
             self.avatar_studio.set_image(self.profile.bytes.clone());
         }
         self.settings_error = None;
         self.dialog = Dialog::AvatarStudio;
     }
     pub fn save_avatar_studio(&mut self) {
-        self.profile.set_avatar(self.avatar_studio.bytes.clone());
+        if self.avatar_studio.custom {
+            self.profile.set_avatar(self.avatar_studio.bytes.clone());
+        } else {
+            self.profile.set_character(self.avatar_studio.selection());
+        }
+        self.avatar_live_selection = None;
+        self.avatar_live = None;
         self.mark_dirty();
         self.close_dialog();
     }
@@ -1576,7 +1687,9 @@ impl State {
     pub fn sync_bot_profile(&mut self) {
         let id = self.active_bot_id();
         if let Some(bot) = self.bots.iter_mut().find(|b| b.id == id)
-            && (bot.profile.name != self.profile.name || bot.profile.bytes != self.profile.bytes)
+            && (bot.profile.name != self.profile.name
+                || bot.profile.bytes != self.profile.bytes
+                || bot.profile.character != self.profile.character)
         {
             bot.profile = self.profile.duplicate();
         }
@@ -1766,12 +1879,10 @@ impl State {
             name.clone(),
             self.bot_instructions.text.trim().to_owned(),
         );
-        let avatar = crate::profile::render(
-            id as usize % 6,
-            (id as usize + 2) % crate::profile::COLORS.len(),
-            id as u32,
-        );
-        bot.profile.set_avatar(avatar);
+        bot.profile.set_character(crate::avatar3d::Selection {
+            shape: id as usize % crate::avatar3d::NAMES.len(),
+            color: (id as usize + 2) % crate::profile::COLORS.len(),
+        });
         self.bots.push(bot);
         let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
         chat.bot_id = id;
@@ -10524,6 +10635,34 @@ mod provider_context_tests {
         state.open_library();
         state.import_library(0, std::path::Path::new("/nonexistent"), false);
         assert!(state.library_entries.is_empty());
+    }
+    #[test]
+    fn one_live_avatar_tracks_selection_pose_and_pause() {
+        use crate::avatar3d::{Pose, Selection};
+        let mut s = State::default();
+        s.open_avatar_studio();
+        assert!(s.poll_avatar());
+        let initial = s.avatar_live.as_ref().unwrap().rgba();
+        s.avatar_live_started = Instant::now() - Duration::from_millis(1680);
+        s.avatar_last_frame = None;
+        assert!(s.poll_avatar());
+        assert_ne!(initial, s.avatar_live.as_ref().unwrap().rgba());
+        let selection = Selection { shape: 7, color: 4 };
+        s.avatar_studio.select_character(selection);
+        s.avatar_studio.pose = Pose::Talking;
+        assert!(s.poll_avatar());
+        assert!(s.live_avatar(selection).is_some());
+        assert!(s.live_avatar(Selection::default()).is_none());
+        s.avatar_studio.animate = false;
+        assert!(s.poll_avatar());
+        assert!(s.avatar_live.is_none());
+        assert!(!s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed));
+        s.avatar_studio.animate = true;
+        assert!(s.poll_avatar());
+        s.close_dialog();
+        s.open_settings();
+        assert!(s.poll_avatar());
+        assert!(s.avatar_live.is_none());
     }
     #[test]
     fn demo_and_temporary_dispatch_are_mock_only_even_with_live_config() {

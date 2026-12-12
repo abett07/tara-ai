@@ -322,6 +322,7 @@ impl Store {
         }
         crate::runs::migrate_receipts(&tx)?;
         crate::library::migrate(&tx)?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS avatar_selections(bot_id INTEGER PRIMARY KEY,avatar_id TEXT NOT NULL,color INTEGER NOT NULL CHECK(color>=0 AND color<8));")?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS presentation_preferences(id INTEGER PRIMARY KEY CHECK(id=1),palette TEXT NOT NULL,avatar_scale TEXT NOT NULL,avatar_backdrop TEXT NOT NULL); CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);")?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS core_reliability_migrations(version INTEGER PRIMARY KEY);",
@@ -1799,7 +1800,7 @@ impl Store {
         let mut bot_query = self.0.prepare(
             "SELECT id,name,avatar,instructions,notifications,routine,hidden FROM bots ORDER BY id",
         )?;
-        let bots = bot_query
+        let mut bots = bot_query
             .query_map([], |row| {
                 Ok(crate::profile::Bot {
                     id: row.get(0)?,
@@ -1811,6 +1812,21 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        for bot in &mut bots {
+            let selected = self
+                .0
+                .query_row(
+                    "SELECT avatar_id,color FROM avatar_selections WHERE bot_id=?",
+                    [bot.id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)),
+                )
+                .optional()?;
+            if let Some((id, color)) = selected
+                && let Some(selection) = crate::avatar3d::Selection::from_id(&id, color)
+            {
+                bot.profile.character = Some(selection);
+            }
+        }
         let (feed_prompt,feed_liked,feed_generation)=self.0.query_row("SELECT prompt,liked,generation FROM feed_preferences WHERE id=1",[],|r| {
             let raw:String=r.get(1)?;
             Ok((r.get(0)?,serde_json::from_str::<Vec<usize>>(&raw).unwrap_or_default(),r.get(2)?))
@@ -1936,9 +1952,16 @@ impl Store {
         )?;
         tx.execute("INSERT INTO feed_preferences(id,prompt,liked,generation) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET prompt=excluded.prompt,liked=excluded.liked,generation=excluded.generation",params![feed_prompt,serde_json::to_string(feed_liked).unwrap_or_else(|_|"[]".into()),feed_generation])?;
         tx.execute("INSERT INTO presentation_preferences VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET palette=excluded.palette,avatar_scale=excluded.avatar_scale,avatar_backdrop=excluded.avatar_backdrop",params![presentation.palette.label(),presentation.avatar_scale.label(),presentation.avatar_backdrop.label()])?;
+        tx.execute("DELETE FROM avatar_selections", [])?;
         tx.execute("DELETE FROM bots", [])?;
         for bot in bots {
             tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine,hidden) VALUES(?,?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine,bot.hidden])?;
+            if let Some(selection) = bot.profile.character {
+                tx.execute(
+                    "INSERT INTO avatar_selections(bot_id,avatar_id,color) VALUES(?,?,?)",
+                    params![bot.id, selection.id(), selection.color],
+                )?;
+            }
             if bot.id == 0 {
                 tx.execute("INSERT INTO profile(id,name,avatar) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, avatar=excluded.avatar",params![bot.profile.name,bot.profile.bytes])?;
             }
@@ -3077,6 +3100,54 @@ mod intelligence_tests {
             2
         );
         drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn avatar_ids_colors_and_legacy_images_are_agent_scoped_on_restart() {
+        use crate::avatar3d::Selection;
+        let path =
+            std::env::temp_dir().join(format!("tara-avatar-3d-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let selected = Selection { shape: 7, color: 4 };
+        s.open_avatar_studio();
+        s.avatar_studio.select_character(selected);
+        s.save_avatar_studio();
+        s.start_bot();
+        s.bot_name.replace_text("Second fixture");
+        s.create_bot();
+        let bot = s.active_bot_id();
+        assert_ne!(bot, 0);
+        let second = Selection { shape: 8, color: 2 };
+        s.open_avatar_studio();
+        s.avatar_studio.select_character(second);
+        s.save_avatar_studio();
+        s.choose_bot(0);
+        assert_eq!(s.profile.character, Some(selected));
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.profile.avatar_id(), selected.id());
+        assert_eq!(s.profile.character, Some(selected));
+        s.choose_bot(bot);
+        assert_eq!(s.profile.avatar_id(), second.id());
+        assert_eq!(s.profile.character, Some(second));
+        let custom = vec![123; crate::profile::AVATAR_BYTES];
+        s.open_avatar_studio();
+        s.avatar_studio.set_image(custom.clone());
+        s.save_avatar_studio();
+        assert_eq!(s.profile.render_type(), "2d_sprite");
+        let id = s.profile.avatar_id();
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.profile.avatar_id(), id);
+        assert_eq!(s.profile.bytes, custom);
+        assert!(s.profile.character.is_none());
+        s.choose_bot(0);
+        assert_eq!(s.profile.character, Some(selected));
+        drop(s);
         std::fs::remove_file(path).unwrap();
     }
 }

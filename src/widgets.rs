@@ -100,6 +100,15 @@ symbol!(
     r#"<path d="M12 3v13m-5-5 5 5 5-5M4 13v8h16v-8"/>"#
 );
 pub fn profile_avatar(state: &crate::app::State, size: f32, _kit: &Kit) -> El {
+    if state.dialog != crate::app::Dialog::AvatarStudio
+        && let Some(selection) = state.profile.character
+        && let Some(pixels) = state.live_avatar(selection)
+    {
+        return el()
+            .size(size, size)
+            .pixels_fit(pixels, rune::SurfaceFit::Fit)
+            .a11y_hidden();
+    }
     if let Some(pixels) = &state.profile.pixels {
         return el()
             .size(size, size)
