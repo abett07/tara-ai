@@ -16,14 +16,15 @@ export function createNativeTransport({auth, manager, clock=Date.now}) {
       }
       const now=clock();
       if(!Number.isSafeInteger(now)||now<0)throw Error('Invalid transport clock');
-      for(const [id,entry] of receipts)if(now>=entry.expires)receipts.delete(id);
+
       const binding=createHash('sha256').update(JSON.stringify(request.body)).digest('hex');
       const existing=receipts.get(requestId);
       if(existing) {
         if(existing.binding!==binding)throw Error('Request ID already bound');
+        if(existing.captureCompleted)throw Error('Capture request already consumed');
         return existing.result;
       }
-      if(receipts.size>=64)throw Error('Receipt capacity reached');
+      if(receipts.size>=2048)throw Error('Receipt capacity reached');
       // Reserve before dispatch. A rejected/unknown operation remains consumed.
       const result=(async()=>{
         const q=request.body;
@@ -43,15 +44,23 @@ export function createNativeTransport({auth, manager, clock=Date.now}) {
         return { ...data, receipt:{id:randomBytes(16).toString('hex'),request:requestId,
           agent:q.agent,action:q.action,status:'completed',fixture_only:true} };
       })();
-      receipts.set(requestId,{binding,result,expires:now+300_000});
-      return result;
+      const entry={binding,result,captureCompleted:false};
+      receipts.set(requestId,entry);
+      try {
+        return await result;
+      } finally {
+        // Retain the consumed ID but never retain completed frame pixels in the replay ledger.
+        if(request.body.action==='capture') {
+          entry.captureCompleted=true;
+          entry.result=null;
+        }
+      }
     },
     async shutdown() {
       stopped=true;
       // Wait for already reserved operations before closing owned contexts.
-      await Promise.allSettled([...receipts.values()].map(entry=>entry.result));
-      const m=await manager();
-      await m.shutdown();
+      await Promise.allSettled([...receipts.values()].map(entry=>entry.result).filter(Boolean));
+      // Only the host owns context cleanup; stopping transport must never create a browser.
       receipts.clear();
     },
   });

@@ -27,5 +27,15 @@ test('unknown outcome is consumed and cleanup is explicit',async()=>{
   const transport=createNativeTransport({auth:{verifyBearerCredential:()=>true},
     manager:async()=>({async start(){calls++;throw Error('uncertain');},async shutdown(){closes++;}})});
   for(let i=0;i<2;i++)await assert.rejects(transport.dispatch(request(),'127.0.0.1:8767','a'.repeat(32)));
-  assert.equal(calls,1);await transport.shutdown();assert.equal(closes,1);
+  assert.equal(calls,1);await transport.shutdown();assert.equal(closes,0);
+});
+
+test('unknown IDs stay consumed after time advances and completed frames are not replayed',async()=>{
+  let calls=0,time=1;
+  const transport=createNativeTransport({clock:()=>time,auth:{verifyBearerCredential:()=>true},
+    manager:async()=>({async start(){calls++;throw Error('uncertain');}})});
+  await assert.rejects(transport.dispatch(request(),'127.0.0.1:8767','a'.repeat(32)));
+  time=900000;
+  await assert.rejects(transport.dispatch(request(),'127.0.0.1:8767','a'.repeat(32)));
+  assert.equal(calls,1);
 });

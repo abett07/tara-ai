@@ -61,11 +61,12 @@ async function exercise(args,preview=false){
 }
 // User-only native fixture viewer. Handles stay out of MCP, run history and
 // model context. Same trusted loopback boundary as the fixture bridge.
-let sessionManager, sessionConnection;
+let sessionManager, sessionConnection, sessionBrowser;
 async function manager(){
   if(!sessionConnection){
     sessionConnection=(async()=>{
       const browser=await chromium.connect('ws://127.0.0.1:9223/'+token(),{timeout:4000});
+      sessionBrowser=browser;
       sessionManager=createSessionManager({browser,ttlMs:300_000});
       return sessionManager;
     })();
@@ -127,7 +128,8 @@ async function shutdown() {
   server.close();
   try {
     if(nativeTransport)await nativeTransport.shutdown();
-    else if(sessionManager)await sessionManager.shutdown();
+    if(sessionManager)await sessionManager.shutdown();
+    if(sessionBrowser)await sessionBrowser.close();
   } catch { process.exitCode=1; }
 }
 process.once('SIGINT',shutdown);

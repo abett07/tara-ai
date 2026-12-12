@@ -33,8 +33,9 @@ Body operations retain the existing exact fields:
 A successful response includes receipt with random id, request ID, action, agent,
 status completed and fixture_only true, plus the existing operation result.
 A reserved request ID binds the full body. Repetition shares the original outcome;
-changing its body is refused. Unknown outcomes remain consumed. The cache is bounded
-to 64 requests for five minutes and refuses new requests at capacity. Receipts are
+changing its body is refused. Unknown outcomes remain consumed. The ledger is bounded
+to 2048 requests for the bridge lifetime and refuses new requests at capacity. Completed
+frame pixels are dropped; frame request IDs remain consumed and cannot replay. Receipts are
 ephemeral, not durable evidence of an external action. Restart does not authorize replay.
 Authentication happens before accessing the browser manager.
 
