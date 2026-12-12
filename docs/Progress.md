@@ -217,3 +217,7 @@ Implemented reviewed AI goal decomposition and editable plan acceptance, exact g
 ## Team coordination implementation
 
 Retained both Batch 02 sets (20 modules); wired responsibility and skill metadata helpers. Codex delivered dependency graph a76fac8 with seven standalone tests; integrated with persistent dependency batches and explicit queue. Added local specialist ranking, two-slot distinct-agent reasoning claim/runtime, explicit shared result aggregation, versioned local workflow/skill references and synthetic native Computer still preview. All-target check and 22 focused tests passed (178 not selected); full/native/live verification deferred. See [[Team Coordination]].
+
+## Batch 03 assignments
+
+Prepared ten Dot tasks for desktop validation, specialist selection, exact result excerpts, procedure/version helpers and run summaries; ten Muse tasks for bounded CSV import, table editing/filtering/sorting, chart series and skill evaluation. Separate secondary-drive worktrees at 09cc06c. Assignments prepared, owner must dispatch; no claimed completion.

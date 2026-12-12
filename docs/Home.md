@@ -79,3 +79,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Adaptive Coordinator]] — reviewed model planning, blocked-plan revision, specialist handoffs and plan trackers
 
 - [[Team Coordination]] — dependency batches, bounded parallel reasoning, responsibilities, procedure registry and fixture still viewer
+
+- [[assignments/Dot-Batch-03]] and [[assignments/Muse-Batch-03]] — twenty focused next-step modules

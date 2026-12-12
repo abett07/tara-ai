@@ -84,3 +84,7 @@ Store revision; corrected to normal State::from_store. No full suite,
 native visual acceptance, actual live provider concurrency, actual bridge
 capture, or independent audit. Existing provider source and dependencies
 unchanged; no infrastructure or owner data touched. Release HOLD.
+
+## Next contributor batch
+
+See [[assignments/Dot-Batch-03]] and [[assignments/Muse-Batch-03]]. Codex dependency implementation completed; next larger work packet should focus on isolated per-agent browser sessions and native streaming transport, without broadening egress or copying credentials. Not dispatched in this checkpoint.
