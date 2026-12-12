@@ -24,12 +24,32 @@ pub struct Review {
     pub disclosure: String,
 }
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL REFERENCES bots(id),revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
- CREATE TABLE IF NOT EXISTS connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT, result TEXT,deadline INTEGER);")
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
+ CREATE TABLE IF NOT EXISTS connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT, result TEXT,deadline INTEGER);")?;
+    let legacy = {
+        let mut q = c.prepare("PRAGMA foreign_key_list(connector_sessions)")?;
+        let refs = q
+            .query_map([], |r| r.get::<_, String>(2))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        refs.iter().any(|v| v == "bots")
+    };
+    if legacy {
+        // Caller already owns the Store migration transaction. Preserve rows and
+        // parent/child history; never disable foreign_keys for a rebuild.
+        c.execute_batch("CREATE TABLE rebuilt_connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
+        CREATE TABLE rebuilt_connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES rebuilt_connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT,result TEXT,deadline INTEGER);
+        INSERT INTO rebuilt_connector_sessions SELECT * FROM connector_sessions;
+        INSERT INTO rebuilt_connector_read_reviews SELECT * FROM connector_read_reviews;
+        DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;
+        ALTER TABLE rebuilt_connector_sessions RENAME TO connector_sessions;
+        ALTER TABLE rebuilt_connector_read_reviews RENAME TO connector_read_reviews;")?;
+    }
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_auth_schema_v1(id INTEGER PRIMARY KEY CHECK(id=1));INSERT OR IGNORE INTO connector_auth_schema_v1 VALUES(1);")?;
+    Ok(())
 }
 fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
     c.query_row(
-        "SELECT id,bot_id,revision,binding,status FROM connector_sessions WHERE id=? AND bot_id=?",
+        "SELECT id,bot_id,revision,binding,status FROM connector_sessions WHERE id=? AND bot_id=? AND EXISTS(SELECT 1 FROM bots WHERE bots.id=connector_sessions.bot_id)",
         params![id, owner],
         |r| {
             Ok(Grant {
@@ -216,6 +236,25 @@ impl crate::storage::Store {
     }
     /// Foreground only. Caller retains its own independently consented OAuth Session.
     /// Persist the consumed claim before I/O. Unknown results are never reset/replayed.
+    pub(crate) fn begin_connector_read(
+        &mut self,
+        owner: i64,
+        id: i64,
+        r: &Review,
+        session: &Session,
+    ) -> rusqlite::Result<String> {
+        self.intelligence_write(|tx| claim(tx, owner, id, r, session))
+    }
+    pub(crate) fn finish_connector_read(
+        &mut self,
+        owner: i64,
+        id: i64,
+        r: &Review,
+        claim: &str,
+        result: &Result<String, ()>,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| finish(tx, owner, id, r, claim, result))
+    }
     pub async fn execute_connector_read(
         &mut self,
         owner: i64,
@@ -412,5 +451,48 @@ mod migration_tests {
         );
         drop(store);
         std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod snapshot_compatibility_tests {
+    use super::*;
+    #[test]
+    fn inherited_grant_rows_survive_snapshot_bot_replacement_with_foreign_keys_on() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON;CREATE TABLE bots(id INTEGER PRIMARY KEY);INSERT INTO bots VALUES(0);CREATE TABLE connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL REFERENCES bots(id),revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL);CREATE TABLE connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL,claim TEXT,result TEXT,deadline INTEGER);INSERT INTO connector_sessions VALUES(1,0,1,'synthetic-binding','active');INSERT INTO connector_read_reviews VALUES(1,1,0,'synthetic-review','unknown',NULL,NULL,1);").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.execute("DELETE FROM bots", []).unwrap();
+        tx.execute("INSERT INTO bots VALUES(0)", []).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM connector_sessions", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT status FROM connector_read_reviews WHERE id=1",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "unknown"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            c.pragma_query_value(None, "foreign_keys", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 }

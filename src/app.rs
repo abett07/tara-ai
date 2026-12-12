@@ -134,6 +134,7 @@ pub struct JobFieldEdit {
     pub answer: TextEdit,
 }
 pub struct State {
+    pub backend: crate::backend_app::BackendState,
     pub intelligence: crate::intelligence_app::IntelligenceUi,
     pub conversations: Vec<Conversation>,
     pub active: usize,
@@ -375,6 +376,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let mut state = Self {
+            backend: crate::backend_app::BackendState::default(),
             intelligence: crate::intelligence_app::IntelligenceUi::default(),
             conversations: Vec::new(),
             active: 0,
@@ -890,6 +892,29 @@ impl State {
             }
         }
     }
+    pub(crate) fn foreground_step(&mut self, execute: bool) -> bool {
+        let due = self
+            .store
+            .as_mut()
+            .and_then(|s| s.tick_timezone(crate::runs::unix_now() as i64).ok())
+            .unwrap_or(false);
+        let changed = due | self.poll_schedules() | self.poll_briefings() | self.poll_run_stream();
+        if execute {
+            changed | self.poll_runs()
+        } else {
+            changed
+        }
+    }
+    pub(crate) fn foreground_stop(&mut self) {
+        for p in &mut self.pending_runs {
+            p.stream.take();
+            p.uncertain = true;
+            p.outcome = Some(Err(
+                "Foreground supervisor stopped; review unknown outcome.".into(),
+            ));
+        }
+        self.poll_run_stream();
+    }
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
         if self.startup_recovery.is_some() {
             return self.poll_startup();
@@ -930,6 +955,7 @@ impl State {
             | self.poll_deadlines()
             | self.poll_briefings()
             | self.poll_runs()
+            | self.poll_backend()
     }
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
@@ -3144,6 +3170,7 @@ impl State {
         self.refresh_runs();
     }
     pub fn open_connectors(&mut self) {
+        self.refresh_backend();
         self.refresh_connector_policy();
         self.connector_policy_review = None;
         self.connector_policy_notice = None;
@@ -5042,7 +5069,7 @@ impl State {
             .map(|(_, message)| message.as_str())
     }
 
-    fn refresh_runs(&mut self) {
+    pub(crate) fn refresh_runs(&mut self) {
         self.refresh_calendar();
         self.refresh_registry();
         self.refresh_personal();
@@ -5378,6 +5405,10 @@ impl State {
         );
     }
     fn poll_schedules(&mut self) -> bool {
+        if let Some(store) = &mut self.store {
+            let _ = store.tick_timezone(crate::runs::unix_now() as i64);
+        }
+
         if !self.live_allowed()
             || self.dirty
             || self.storage_blocked
@@ -5602,7 +5633,14 @@ impl State {
         }
     }
     fn poll_run_stream(&mut self) -> bool {
-        let mut changed = false;
+        let recovered = self
+            .store
+            .as_mut()
+            .is_some_and(|s| s.recover_workers().unwrap_or(false));
+        if recovered {
+            self.refresh_runs();
+        }
+        let mut changed = recovered;
         // A lost lease, pause or durable cancellation stops local streams. No replay.
         for p in &mut self.pending_runs {
             if p.outcome.is_none()
@@ -6207,6 +6245,36 @@ mod provider_context_tests {
         let reopened = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(reopened.current().messages[0].body, "newer saved turn");
         drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod backend_snapshot_tests {
+    use super::*;
+    #[test]
+    fn native_snapshot_save_preserves_connector_grants() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-connector-snapshot-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut state = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let session = crate::connector_oauth::Session::synthetic();
+        let grant = state
+            .store
+            .as_mut()
+            .unwrap()
+            .register_connector(0, &session)
+            .unwrap();
+        state.mark_dirty();
+        state.checkpoint();
+        assert!(!state.dirty);
+        assert!(!state.storage_blocked);
+        assert_eq!(
+            state.store.as_ref().unwrap().connector_grants(0).unwrap()[0],
+            grant
+        );
+        drop(state);
         std::fs::remove_file(path).unwrap();
     }
 }

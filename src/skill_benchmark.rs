@@ -24,6 +24,7 @@ fn sha(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Case {
     pub label: String,
     pub input: String,
@@ -255,6 +256,23 @@ impl Benchmark {
         }
         self.reviews.insert(review.run_id, review);
         Ok(())
+    }
+    pub fn explicit_pairs(&self) -> Result<Vec<(String, u16, u16)>, &'static str> {
+        let mut out = Vec::new();
+        for case in self.cases.keys() {
+            let a = self
+                .runs
+                .get(&(case.clone(), Arm::Baseline))
+                .ok_or("missing baseline")?;
+            let b = self
+                .runs
+                .get(&(case.clone(), Arm::Skill))
+                .ok_or("missing assisted")?;
+            let a = self.reviews.get(&a.id).ok_or("unreviewed baseline")?;
+            let b = self.reviews.get(&b.id).ok_or("unreviewed assisted")?;
+            out.push((case.clone(), a.score, b.score));
+        }
+        Ok(out)
     }
     pub fn summarize(&self) -> Summary {
         let mut summary = Summary::default();

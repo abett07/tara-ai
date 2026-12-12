@@ -1187,6 +1187,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ),
             );
     }
+    if state.activity_tab == 1 {
+        entries = entries.child(crate::backend_ui::reviews(state, kit));
+    }
     let panel = col()
         .key("activity")
         .role("complementary")

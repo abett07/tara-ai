@@ -98,7 +98,7 @@ impl Store {
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
         let components:bool=self.0.query_row("SELECT count(*)=66 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        let backend_ready:bool=self.0.query_row("SELECT count(*)=10 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations')",[],|r|r.get(0))?;
+        let backend_ready:bool=self.0.query_row("SELECT count(*)=14 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','named_timezone_recurrences','named_timezone_occurrences','controlled_benchmark_activations','connector_auth_schema_v1')",[],|r|r.get(0))?;
         if version == 11 && components && backend_ready {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -212,6 +212,7 @@ impl Store {
         crate::benchmark_store::migrate(&tx)?;
         crate::ats_backend::migrate(&tx)?;
         crate::connector_backend::migrate(&tx)?;
+        crate::timezone_schedule::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -1257,6 +1258,9 @@ impl Store {
         review: crate::skill_benchmark::Review,
     ) -> rusqlite::Result<()> {
         self.intelligence_write(|tx| crate::benchmark_store::score(tx, bot, id, review))
+    }
+    pub fn recover_workers(&mut self) -> rusqlite::Result<bool> {
+        crate::runs::recover_expired(&mut self.0, crate::runs::unix_now())
     }
     pub fn worker_quarantines(
         &self,
@@ -2479,6 +2483,101 @@ mod intelligence_tests {
             2
         );
         drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod batch07_upgrade_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    fn rows(c: &Connection) -> BTreeMap<String, Vec<String>> {
+        let names=c.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap().query_map([],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        names
+            .into_iter()
+            .map(|name| {
+                let sql = format!("SELECT * FROM \"{}\"", name.replace('"', "\"\""));
+                let mut q = c.prepare(&sql).unwrap();
+                let count = q.column_count();
+                let mut result = q
+                    .query_map([], |row| {
+                        let fields = (0..count)
+                            .map(|i| {
+                                use rusqlite::types::ValueRef;
+                                match row.get_ref(i).unwrap() {
+                                    ValueRef::Null => "NULL".into(),
+                                    ValueRef::Integer(v) => format!("i:{v}"),
+                                    ValueRef::Real(v) => format!("r:{v:?}"),
+                                    ValueRef::Text(v) => format!("t:{v:?}"),
+                                    ValueRef::Blob(v) => format!("b:{v:?}"),
+                                }
+                            })
+                            .collect::<Vec<String>>();
+                        Ok(format!("{fields:?}"))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                result.sort();
+                (name, result)
+            })
+            .collect()
+    }
+    #[test]
+    #[ignore = "Explicit synthetic database produced by the actual ac6f6a2 application required"]
+    fn actual_ac6_database_upgrade_preserves_rows_documents_formulas_geometry_calendar_policy() {
+        let source = std::path::PathBuf::from(
+            std::env::var_os("TARA_AC6_MIGRATION_FIXTURE").expect("Set synthetic fixture path"),
+        );
+        assert!(source.is_absolute());
+        let original =
+            Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+        let before = rows(&original);
+        assert!(before.len() >= 66);
+        drop(original);
+        let path = std::env::temp_dir().join(format!(
+            "tara-ac6-upgrade-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::copy(&source, &path).unwrap();
+        let store = Store::open(&path).unwrap();
+        let after = rows(store.connection());
+        for (name, expected) in &before {
+            assert_eq!(
+                after.get(name),
+                Some(expected),
+                "Migration altered pre-existing table {name}"
+            );
+        }
+        assert_eq!(
+            store
+                .connection()
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            11
+        );
+        assert_eq!(
+            store
+                .connection()
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
+        assert_eq!(store.documents(0).unwrap().len(), 1);
+        assert_eq!(store.structured_artifacts(0).unwrap().len(), 1);
+        assert!(store.tables(0).unwrap()[0].formulas.is_some());
+        assert!(store.local_mcp_policy(0).unwrap().blocked);
+        assert_eq!(store.briefings(0).unwrap().len(), 1);
+        let widgets = store.dashboard_widgets(0).unwrap();
+        assert_eq!(store.dashboard_layout(0, &widgets).unwrap().rects[0].row, 1);
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(rows(store.connection()), after);
+        drop(store);
         std::fs::remove_file(path).unwrap();
     }
 }

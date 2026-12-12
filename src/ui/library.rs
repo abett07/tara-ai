@@ -967,8 +967,9 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             body = body.child(detail(note, k));
         }
     }
+    body = body.child(crate::backend_ui::connectors(s, k));
     // A configured provider is not proof of a verified external connection.
-    if s.connector_connected {
+    if s.connector_connected && s.backend.identity.is_none() {
         body=body.child(detail("No external connector sessions verified. AI inference settings are managed separately.",k));
     } else {
         if query.is_empty() || "github public repository metadata".contains(&query) {

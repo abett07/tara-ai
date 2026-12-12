@@ -324,3 +324,20 @@ on SSD; no secret output. Docker membership/no-new-privileges blocker persists.
 Native create/score/ATS/connector review UI is lead-owned; no real browser/site,
 submission, upload, OAuth account acceptance, service install, push or merge.
 See Read-only Connector Integration.md and integration handoff.
+
+## Codex Batch 07 — cumulative backend integration
+Reconciled six cumulative backend checkpoints onto ac6f6a2 in an isolated SSD
+worktree, preserving the lead's 66-component schema catalog, artifacts, formulas,
+geometry, calendar and local MCP policy. Added native backend review controls,
+finite named-timezone/DST recurrence, bounded foreground supervisor, controlled
+SkillLens scoring/activation with existing rollback, GitHub consent/identity UI,
+and synthetic ATS manifests. Fixed connector snapshot-parent FK compatibility
+without disabling foreign keys; expiry reconciliation now runs while paused.
+386 Rust tests passed; three ignored includes the separately executed/passing
+actual-ac6 synthetic database upgrade test. 17 Node tests passed; locked offline
+all-target check and fmt/diff checks passed. Native inspector/tree/action/capture
+performed on synthetic state; no OAuth account request. Existing private native
+viewer credential validated without exposure. Docker and absent registered OAuth
+configuration remain genuine gates. Google/Slack contracts are not enabled account
+connections; real-site browsing/upload/submission and unattended services remain
+disabled. No lead/contributor edits, push or merge. See Batch 07 Backend Integration.

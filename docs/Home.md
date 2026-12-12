@@ -109,3 +109,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Formula Batches]] — bounded local formula preview, dependency evaluation and Batch 06 integration
 
 - [[Structured Artifacts and Calendar Workflows]] — structured editing, actual PDF/ODP exports, durable formulas, 2D layout, scheduled briefings and GitHub public adapter
+
+- [[Batch 07 Backend Integration]] — cumulative backend port, native reviews,
+  finite timezone recurrence, foreground supervisor and verified migration evidence

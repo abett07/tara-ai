@@ -353,3 +353,13 @@ SR-074–076, SR-079–082, SR-086, SR-133–135, SR-141, SR-144 and SR-239 gain
 SR-136–137 and SR-151 gain partial evidence for bounded local arithmetic formula batches, dependency validation and reviewed static-value application. Persistent formula definitions, automated recalculation and workbook support remain open. See [[Reviewed Formula Batches]].
 
 SR-061–064, SR-078–079, SR-133–137, SR-140–141, SR-143–144, SR-074 and SR-151 gain partial evidence for fixed-offset calendar dates, persistent local briefings, structured document and slide editing, actual PDF/ODP exports, persistent reviewed formulas, 2D rectangle layout and reviewed public GitHub retrieval. No full closure; see [[Structured Artifacts and Calendar Workflows]].
+
+## Codex Batch 07 — cumulative backend evidence
+SR-043–049, SR-061–064, SR-069–077, SR-087, SR-214, SR-239 and SR-241 gain
+partial integrated backend/native evidence for authenticated synthetic Computer,
+lease recovery/reconciliation, finite named-timezone proposals, controlled case
+pairs and reviewed preference activation/rollback, GitHub consent/identity/local
+revocation controls and local synthetic ATS manifests. Existing approvals remain;
+actual browser sandbox/egress, registered third-party OAuth/live acceptance and
+real upload/submission are gated. No full requirement closure. See [[Batch 07
+Backend Integration]].

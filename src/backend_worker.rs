@@ -517,6 +517,19 @@ pub(crate) fn capacity(c: &Connection) -> rusqlite::Result<bool> {
     c.query_row("SELECT count(*)<2 FROM backend_worker_leases w WHERE status IN ('running','cancel_requested','unknown') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id)",[],|r|r.get(0))
 }
 pub(crate) fn pulse(c: &mut Connection, run: i64, claim: &str, now: u64) -> rusqlite::Result<bool> {
+    // Native frames may poll at 60 Hz. Preserve ownership/pause checks while
+    // renewing at most every ten seconds instead of writing on every frame.
+    {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let fresh:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_leases w JOIN agent_runs r ON r.id=w.run_id WHERE w.run_id=? AND w.worker=? AND w.run_claim=? AND w.status='running' AND w.lease_until>?+10 AND w.last_at>?-10 AND w.last_at<=? AND r.status='running' AND r.claim=w.run_claim AND r.lease_until>?)",params![run,process_worker(),claim,now,now,now,now],|r|r.get(0))?;
+        if crate::dispatch_pause::get(&tx)?.paused {
+            return Ok(false);
+        }
+        if fresh {
+            tx.commit()?;
+            return Ok(true);
+        }
+    }
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if crate::dispatch_pause::get(&tx)?.paused {
         return Ok(false);

@@ -12,15 +12,19 @@ mod catalog;
 mod connector_backend;
 
 #[allow(dead_code)]
+mod connector_contracts;
+#[allow(dead_code)]
 mod connector_oauth;
 
-
+mod backend_app;
+mod backend_ui;
 mod context_access;
 mod coordinator;
 mod desktop;
 mod desktop_frame_meta;
 mod desktop_live;
 mod desktop_session_status;
+mod foreground_worker;
 mod intelligence;
 mod intelligence_app;
 mod job_match;
@@ -50,6 +54,7 @@ mod team_batches;
 mod team_dependencies;
 mod team_registry;
 pub mod theme;
+mod timezone_schedule;
 mod tools;
 mod ui;
 mod view;
@@ -73,6 +78,36 @@ pub fn run() {
         println!(
             "Created dedicated native viewer credential. Configure TARA_NATIVE_AUTH_FILE for app and bridge."
         );
+        return;
+    }
+    if args.iter().any(|a| a == "--foreground-worker") {
+        let seconds = if let Some(i) = args.iter().position(|v| v == "--seconds") {
+            match args.get(i + 1).and_then(|v| v.parse::<u64>().ok()) {
+                Some(v) => v,
+                None => {
+                    eprintln!("Invalid foreground supervisor duration.");
+                    std::process::exit(2);
+                }
+            }
+        } else {
+            60
+        };
+        let result = std::env::var_os("STILLROOM_DB_PATH")
+            .ok_or(())
+            .and_then(|p| {
+                foreground_worker::run(
+                    std::path::Path::new(&p),
+                    seconds,
+                    args.iter().any(|v| v == "--once"),
+                    args.iter().any(|v| v == "--execute-approved"),
+                )
+            });
+        if result.is_err() {
+            eprintln!(
+                "Foreground supervisor failed. Use an existing absolute workspace path and a 1–3600 second budget."
+            );
+            std::process::exit(1);
+        }
         return;
     }
     if args.iter().any(|a| a == "--scheduler-worker") {

@@ -1187,6 +1187,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             );
         }
         body=body.child(sub("Reusable procedures",k)).child(p("Local, owner-reviewed workflow and skill references. Reuse copies text to chat; it does not execute or grant tools.",k));
+        body = body.child(crate::backend_ui::skill_lens(state, k));
         for proc in state
             .procedures
             .iter()
@@ -1208,6 +1209,15 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 body = body.child(p(label, k));
             }
             if proc.kind == "skill" {
+                let exact = proc.clone();
+                body = body.child(
+                    Button::new("Create controlled case pairs")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_benchmark(exact.clone()))
+                        .build(k)
+                        .key(format!("skilllens-start-{}", proc.id)),
+                );
+
                 use crate::skill_selection::Action;
                 let current = state.skill_selections.get(&proc.name);
                 let preferred = current.is_some_and(|s| s.active && s.procedure == proc.id);

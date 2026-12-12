@@ -625,6 +625,33 @@ pub fn execute_one_scoped(
 }
 /// A second slot is for independently approved reasoning by a different
 /// agent only. External and local tool operations never overlap a live run.
+fn reconcile_expired_tx(tx: &Transaction<'_>, at: u64) -> rusqlite::Result<Vec<i64>> {
+    let mut expired: Vec<i64> = {
+        let mut q =
+            tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
+        q.query_map([at], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    expired.extend(crate::backend_worker::expired(tx, at)?);
+    expired.sort_unstable();
+    expired.dedup();
+    for id in &expired {
+        tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
+        event(tx, *id, "unknown")?;
+        crate::plans::terminal(tx, *id, Status::OutcomeUnknown)?;
+    }
+    Ok(expired)
+}
+pub(crate) fn recover_expired(conn: &mut Connection, at: u64) -> rusqlite::Result<bool> {
+    let due:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE status='running' AND lease_until<=?) OR EXISTS(SELECT 1 FROM backend_worker_leases WHERE status IN ('running','cancel_requested') AND (lease_until<=? OR status='cancel_requested'))",params![at,at],|r|r.get(0))?;
+    if !due {
+        return Ok(false);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let ids = reconcile_expired_tx(&tx, at)?;
+    tx.commit()?;
+    Ok(!ids.is_empty())
+}
 pub fn execute_with_capacity(
     conn: &mut Connection,
     at: u64,
@@ -635,20 +662,7 @@ pub fn execute_with_capacity(
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut expired: Vec<i64> = {
-        let mut q =
-            tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
-        q.query_map([at], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    expired.extend(crate::backend_worker::expired(&tx, at)?);
-    expired.sort_unstable();
-    expired.dedup();
-    for id in &expired {
-        tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
-        event(&tx, *id, "unknown")?;
-        crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
-    }
+    let expired = reconcile_expired_tx(&tx, at)?;
     if crate::dispatch_pause::get(&tx)?.paused || !crate::backend_worker::capacity(&tx)? {
         tx.commit()?;
         return Ok(if expired.is_empty() {
