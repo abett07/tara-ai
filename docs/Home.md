@@ -71,3 +71,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Saved Job Controls]] — reversible unsave/restore and local filtering
 
 - [[Historical Partial Closure]] — exact 108 historical partial IDs, seven workstreams and parallel build assignments
+
+- [[Native Table Artifacts]] — Muse table model and native Spaces integration

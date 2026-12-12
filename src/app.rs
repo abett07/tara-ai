@@ -197,6 +197,11 @@ pub struct State {
     pub space_select: bool,
     pub selected_spaces: Vec<String>,
     pub artifact_title: String,
+    pub tables: Vec<crate::table_store::Table>,
+    pub table_title: TextEdit,
+    pub table_data: TextEdit,
+    pub table_edit: Option<(i64, Option<crate::table_store::Table>)>,
+    pub table_notice: Option<String>,
     pub activity_collapsed: bool,
     pub show_activity: bool,
     pub mobile_pane: MobilePane,
@@ -308,6 +313,11 @@ impl Default for State {
             space_select: false,
             selected_spaces: Vec::new(),
             artifact_title: "Garden planning notes".into(),
+            tables: Vec::new(),
+            table_title: TextEdit::default(),
+            table_data: TextEdit::default(),
+            table_edit: None,
+            table_notice: None,
             activity_collapsed: false,
             show_activity: true,
             mobile_pane: MobilePane::Chat,
@@ -1209,7 +1219,88 @@ impl State {
         self.close_dialog();
         self.open_section(Section::Spaces);
     }
+    pub fn refresh_tables(&mut self) {
+        self.tables.clear();
+        if let Some(store) = &self.store {
+            match store.tables(self.active_bot_id()) {
+                Ok(t) => self.tables = t,
+                Err(_) => self.table_notice = Some("Unable to read local tables.".into()),
+            }
+        }
+    }
+    pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        if !self.live_allowed() || table.is_some_and(|t| t.bot != self.active_bot_id()) {
+            return;
+        }
+        self.table_title
+            .replace_text(table.map_or("", |t| t.title.as_str()));
+        self.table_data.replace_text(table.map_or_else(
+            || r#"{"columns":["Task","Status"],"rows":[["Example","Open"]]}"#.to_owned(),
+            |t| crate::table_store::encode(&t.data),
+        ));
+        self.table_edit = Some((self.active_bot_id(), table.cloned()));
+        self.table_notice = None;
+        self.open_section(Section::Artifact);
+    }
+    pub fn save_table(&mut self) {
+        let Some((bot, expected)) = self.table_edit.clone() else {
+            return;
+        };
+        if bot != self.active_bot_id() || !self.live_allowed() {
+            return;
+        }
+        let data = match crate::table_store::parse(&self.table_data.text) {
+            Ok(d) => d,
+            Err(e) => {
+                self.table_notice = Some(e);
+                return;
+            }
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        let result = self.store.as_mut().unwrap().save_table(
+            bot,
+            chat,
+            expected.as_ref(),
+            self.table_title.text.trim(),
+            &data,
+        );
+        if result.is_ok() {
+            self.table_edit = None;
+            self.table_data.replace_text("");
+            self.table_title.replace_text("");
+            self.open_section(Section::Spaces);
+            self.table_notice = Some("Table saved locally.".into());
+        } else {
+            self.table_notice =
+                Some("Table changed, is invalid or exceeds the workspace limit.".into());
+        }
+    }
+    pub fn export_table(&mut self, snapshot: &crate::table_store::Table, path: &std::path::Path) {
+        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
+            return;
+        }
+        let current = self.store.as_ref().unwrap().tables(snapshot.bot);
+        if !current.is_ok_and(|v| v.contains(snapshot)) {
+            self.table_notice = Some("Table changed; reopen before export.".into());
+            return;
+        }
+        self.table_notice = Some(
+            match snapshot
+                .data
+                .to_csv()
+                .and_then(|s| crate::tools::export_new(path, &s))
+            {
+                Ok(()) => "CSV exported as a new local file. Formula-like text is escaped.".into(),
+                Err(e) => e,
+            },
+        );
+    }
     pub fn open_artifact(&mut self, title: &str) {
+        self.table_edit = None;
         if self.space_select {
             if self.selected_spaces.iter().any(|s| s == title) {
                 self.selected_spaces.retain(|s| s != title);
@@ -1861,6 +1952,10 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        if section == Section::Spaces {
+            self.table_edit = None;
+            self.refresh_tables();
+        }
         if section == Section::Goals {
             self.refresh_personal();
         }
@@ -1877,6 +1972,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.table_edit = None;
+        self.tables.clear();
         self.discard_schedule_edit();
         if self.section == Some(Section::Search) {
             self.search.replace_text("");

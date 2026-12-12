@@ -160,11 +160,7 @@ fn is_formula_like(value: &str) -> bool {
     if value.starts_with('\t') || value.starts_with('\r') {
         return true;
     }
-    match value
-        .trim_start_matches([' ', '\t', '\r', '\n'])
-        .chars()
-        .next()
-    {
+    match value.trim_start().chars().next() {
         Some(first) => matches!(first, '=' | '+' | '-' | '@'),
         None => false,
     }
@@ -264,6 +260,7 @@ mod tests {
         assert!(csv.contains("\"'\n@cmd\",a=b\r\n"), "{csv}");
         // Stored values are unchanged; only the export is transformed.
         assert_eq!(t.rows[0][0], "=SUM(A1:A2)");
+        assert!(is_formula_like("\u{a0}=1+1"));
     }
 
     #[test]

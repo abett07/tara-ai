@@ -201,3 +201,7 @@ Codex implementation checkpoint: 0e72f9b on feat/workable-public-adapter. Four f
 ## Historical partial closure wave 1
 
 Recovered all 108 historical partial IDs from four Muse analysis slices. Owner directs ChatGPT and Codex to share larger implementation work, with Dot and Muse assigned smaller coding tasks. Integrated Workable dd45443 and Codex schedule preview/edit 29a7d68; native Activity editor and Store wiring implemented. All-target check and 13 focused schedule/Workable tests passed; 155 not selected. Dot-01 and Muse-01 worktrees/assignments prepared, not dispatched. Full review/native QA deferred; release HOLD. See [[Historical Partial Closure]].
+
+## MUSE-01 integration
+
+Muse bounded table primitive integrated, with agent-scoped revisioned table storage, native Spaces JSON editor/preview and guarded CSV export. All-target compile and 11 focused tests passed. Full native QA and spreadsheet parity remain open. See [[Native Table Artifacts]].

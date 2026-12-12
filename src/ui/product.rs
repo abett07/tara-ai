@@ -804,6 +804,80 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .color(k.c.text_muted),
             ),
     );
+    if state.space_filter < 2 && state.live_allowed() {
+        body = body.child(
+            Button::new("Create local table")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| s.begin_table(None))
+                .build(k)
+                .key("table-create"),
+        );
+        if let Some(notice) = &state.table_notice {
+            body = body.child(p(notice, k));
+        }
+        for table in state.tables.iter().filter(|t| {
+            t.bot == state.active_bot_id()
+                && t.title
+                    .to_lowercase()
+                    .contains(&state.search.text.trim().to_lowercase())
+        }) {
+            let edit = table.clone();
+            let export = table.clone();
+            body = body.child(
+                col()
+                    .w_full()
+                    .gap(8.)
+                    .padding(12.)
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .child(
+                        text(&table.title)
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .wrap_anywhere(),
+                    )
+                    .child(p(
+                        &format!(
+                            "{} columns · {} rows · revision {}",
+                            table.data.columns.len(),
+                            table.data.rows.len(),
+                            table.revision
+                        ),
+                        k,
+                    ))
+                    .child(
+                        Button::new("Open table")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.begin_table(Some(&edit)))
+                            .build(k)
+                            .key(format!("table-open-{}", table.id)),
+                    )
+                    .child(
+                        Button::new("Export CSV")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                let snapshot = export.clone();
+                                tx.save_file(
+                                    rune::file_dialog::FileDialogOptions {
+                                        title: "Export table as a new CSV file".into(),
+                                        file_name: Some("table.csv".into()),
+                                        ..Default::default()
+                                    },
+                                    move |s: &mut State, result, _| match result {
+                                        Ok(Some(path)) => s.export_table(&snapshot, &path),
+                                        Ok(None) => {}
+                                        Err(_) => {
+                                            s.table_notice = Some("Save dialog unavailable.".into())
+                                        }
+                                    },
+                                );
+                            })
+                            .build(k)
+                            .key(format!("table-export-{}", table.id)),
+                    ),
+            );
+        }
+    }
     if state.space_filter < 2 {
         let mut cards = if handheld {
             col().gap(14.0)
@@ -907,6 +981,54 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         )
 }
 pub fn artifact(state: &State, k: &Kit) -> El {
+    if state
+        .table_edit
+        .as_ref()
+        .is_some_and(|(bot, _)| *bot == state.active_bot_id())
+    {
+        let parsed = crate::table_store::parse(&state.table_data.text);
+        let mut body=col().gap(14.)
+            .child(h("Local table",k))
+            .child(p("Edit the table as structured JSON. Cells are text, not executable formulas. Save to keep it in this agent's Spaces.",k))
+            .child(TextInput::new(&state.table_title).label("Table title").width(None).on_edit(|s:&mut State|&mut s.table_title).build(k).key("table-title"))
+            .child(TextInput::new(&state.table_data).label("Columns and rows (JSON)").width(None).height(140.).on_edit(|s:&mut State|&mut s.table_data).build(k).key("table-json"))
+            .child(Button::new("Save table").variant(ButtonVariant::Submit).disabled(parsed.is_err()||!state.live_allowed()).on_press(State::save_table).build(k).key("table-save"))
+            .child(Button::new("Back to Spaces · discard edit").variant(ButtonVariant::Outline).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("table-discard"));
+        if let Some(notice) = &state.table_notice {
+            body = body.child(p(notice, k));
+        }
+        match parsed {
+            Ok(t) => {
+                body = body.child(sub(&format!("Preview · {} rows", t.rows.len()), k));
+                for (i, r) in t.rows.iter().take(12).enumerate() {
+                    let mut entry = col()
+                        .gap(4.)
+                        .padding(10.)
+                        .radius(8.)
+                        .fill(k.c.layer_01)
+                        .child(sub(&format!("Row {}", i + 1), k));
+                    for (header, cell) in t.columns.iter().zip(r) {
+                        entry = entry.child(
+                            text(format!("{header}: {cell}"))
+                                .font(k.ty.small)
+                                .color(k.c.text_base)
+                                .wrap_anywhere(),
+                        );
+                    }
+                    body = body.child(entry.key(format!("table-preview-{i}")));
+                }
+                if t.rows.len() > 12 {
+                    body = body.child(p(
+                        "First 12 rows shown. CSV exports the entire saved table.",
+                        k,
+                    ));
+                }
+            }
+            Err(e) => body = body.child(p(&e, k)),
+        }
+        return page_frame("workspace-table", body, k);
+    }
+
     if !state.is_demo()
         || (state.artifact_title != "Garden planning notes"
             && state.artifact_title != "A weekend project brief")

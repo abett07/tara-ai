@@ -168,3 +168,6 @@ pub fn run() {
         ..AppSpec::new("T.A.R.A", theme::WINDOW_SIZE, State::start, view::view)
     });
 }
+
+mod artifact_table;
+mod table_store;
