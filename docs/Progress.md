@@ -301,3 +301,10 @@ separate ordinary Reason proposals and authoritative outputs. Store create,
 summary and explicit scoring APIs; no grants or promotion. Four focused tests
 passed including approvals and restart. Native benchmark UI remains lead-owned.
 See Controlled Benchmark Integration.md.
+
+## Backend integration: synthetic ATS review
+Existing source/job/resume contracts now back bounded synthetic detection,
+grounded values, exact original-byte proofs, separate reviewed manifests and
+single-use local fixture receipts. One focused integrated test passed. No real
+submission/upload or Chromium acceptance claimed. Wellfound remains disabled
+pending authorized access; official terms/robots assessed. See ATS Backend Integration.md.

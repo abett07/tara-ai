@@ -209,6 +209,7 @@ impl Store {
         crate::team_ai::migrate(&tx)?;
         crate::backend_worker::migrate(&tx)?;
         crate::benchmark_store::migrate(&tx)?;
+        crate::ats_backend::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -1185,6 +1186,47 @@ impl Store {
     #[cfg(test)]
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
         crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
+    }
+    pub fn prepare_ats_manifest(
+        &mut self,
+        bot: i64,
+        draft: &crate::job_store::Draft,
+        detection: i64,
+        answers: Vec<crate::ats_backend::Answer>,
+    ) -> rusqlite::Result<crate::ats_backend::Manifest> {
+        let tx = self.0.transaction()?;
+        crate::ats_backend::prepare(&tx, bot, draft, detection, answers)
+    }
+    pub fn propose_ats_manifest(
+        &mut self,
+        bot: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<i64> {
+        self.intelligence_write(|tx| crate::ats_backend::propose(tx, bot, m))
+    }
+    pub fn approve_ats_manifest(
+        &mut self,
+        bot: i64,
+        id: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| crate::ats_backend::approve(tx, bot, id, m))
+    }
+    pub fn validate_ats_fixture(
+        &mut self,
+        bot: i64,
+        id: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<crate::ats_backend::Receipt> {
+        self.intelligence_write(|tx| crate::ats_backend::validate_fixture(tx, bot, id, m))
+    }
+    pub fn ats_receipt(
+        &mut self,
+        bot: i64,
+        id: i64,
+    ) -> rusqlite::Result<crate::ats_backend::Receipt> {
+        let tx = self.0.transaction()?;
+        crate::ats_backend::receipt(&tx, bot, id)
     }
     pub fn create_benchmark(
         &mut self,
