@@ -96,3 +96,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[assignments/Dot-Batch-05]] and [[assignments/Muse-Batch-05]] — twenty project, routine, research, tracker and dashboard tasks
 
 - [[Workflow Integration]] — Ashby, source description matching, private goal tracking, safe arithmetic and workspace pause
+
+- [[Domain Workflows and Native Grid]] — eight tracker builders, grid view, local briefing, card duplication and exact profile copying

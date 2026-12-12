@@ -181,6 +181,60 @@ pub fn due_label(now: i64, due: Option<i64>) -> String {
         format!("Due in {}h", delta.saturating_add(3599) / 3600)
     }
 }
+pub fn briefing(now: i64, items: &[Item]) -> Result<String, &'static str> {
+    use crate::briefing_sections::{BriefingItem, draft_briefing};
+    let mut upcoming = items
+        .iter()
+        .filter(|i| {
+            !i.done
+                && i.due
+                    .is_some_and(|due| due >= now && due <= now.saturating_add(7 * 86400))
+        })
+        .collect::<Vec<_>>();
+    let mut overdue = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Commitment && !i.done && i.due.is_some_and(|due| due < now))
+        .collect::<Vec<_>>();
+    upcoming.sort_by_key(|i| (i.due, i.id));
+    overdue.sort_by_key(|i| (i.due, i.id));
+    // Use explicit labels and mark excerpts; no run records included.
+    let summaries = |rows: Vec<&Item>| {
+        rows.into_iter()
+            .take(12)
+            .map(|i| {
+                let mut body = i.body.clone();
+                if body.len() > 160 {
+                    let mut end = 157;
+                    while !body.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    body.truncate(end);
+                    body.push_str("…");
+                }
+                (i.id, body, i.due)
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = summaries(upcoming);
+    let b = summaries(overdue);
+    let a = a
+        .iter()
+        .map(|(id, text, due)| BriefingItem {
+            source_id: *id,
+            text,
+            recorded_seconds: *due,
+        })
+        .collect::<Vec<_>>();
+    let b = b
+        .iter()
+        .map(|(id, text, due)| BriefingItem {
+            source_id: *id,
+            text,
+            recorded_seconds: *due,
+        })
+        .collect::<Vec<_>>();
+    draft_briefing(&a, &b, &[])
+}
 #[cfg(test)]
 mod tests {
     use super::*;

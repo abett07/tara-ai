@@ -632,6 +632,17 @@ impl Store {
             crate::dashboard_store::save(tx, bot, chat, old, source, config)
         })
     }
+    pub fn duplicate_dashboard_widget(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        w: &crate::dashboard_store::Widget,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::dashboard_store::duplicate(tx, bot, chat, w))
+    }
     pub fn remove_dashboard_widget(
         &mut self,
         bot: i64,

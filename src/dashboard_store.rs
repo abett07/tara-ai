@@ -48,7 +48,10 @@ fn validate(w: &Widget) -> rusqlite::Result<()> {
     if w.revision <= 0 || w.config.column >= 16 || w.config.title.trim() != w.config.title {
         return Err(invalid());
     }
-    meta::validate_widget(&meta::WidgetMetadata {
+    meta::validate_widget(&metadata(w)).map_err(|_| invalid())
+}
+fn metadata(w: &Widget) -> meta::WidgetMetadata<'_> {
+    meta::WidgetMetadata {
         id: w.id,
         title: &w.config.title,
         kind: match w.config.kind {
@@ -64,8 +67,7 @@ fn validate(w: &Widget) -> rusqlite::Result<()> {
         },
         source_id: Some(w.source),
         source_revision: Some(w.source_revision),
-    })
-    .map_err(|_| invalid())
+    }
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Widget>> {
     let mut q=c.prepare("SELECT id,bot_id,revision,source_id,source_revision,config FROM local_dashboard_widgets WHERE bot_id=? ORDER BY id LIMIT 25")?;
@@ -133,6 +135,36 @@ pub fn save(
         }
         tx.execute("INSERT INTO local_dashboard_widgets(bot_id,revision,source_id,source_revision,config) VALUES(?,1,?,?,?)",params![bot,source.id,source.revision,raw])?;
     }
+    Ok(())
+}
+pub fn duplicate(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: &Widget,
+) -> rusqlite::Result<()> {
+    let widgets = list(tx, bot)?;
+    if expected.bot != bot || !widgets.contains(expected) {
+        return Err(invalid());
+    }
+    let tables = table_store::list(tx, bot)?;
+    let source = source(expected, &tables).ok_or_else(invalid)?;
+    let mut config = expected.config.clone();
+    let mut end = config.title.len().min(73);
+    while !config.title.is_char_boundary(end) {
+        end -= 1;
+    }
+    config.title = format!("{} copy", config.title[..end].trim_end());
+    save(tx, bot, chat, None, source, &config)?;
+    let id = tx.last_insert_rowid();
+    let current = widgets.iter().map(metadata).collect::<Vec<_>>();
+    crate::dashboard_card_duplicate::propose_widget_duplicate(
+        metadata(expected),
+        &current,
+        id,
+        &config.title,
+    )
+    .map_err(|_| invalid())?;
     Ok(())
 }
 pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite::Result<()> {
@@ -213,6 +245,12 @@ mod tests {
         assert!(save(&tx, 1, 11, None, &t, &config).is_err());
         save(&tx, 0, 10, None, &t, &config).unwrap();
         let w = list(&tx, 0).unwrap().remove(0);
+        duplicate(&tx, 0, 10, &w).unwrap();
+        let copy = list(&tx, 0).unwrap().pop().unwrap();
+        assert_ne!(copy.id, w.id);
+        assert_eq!(copy.source_revision, w.source_revision);
+        remove(&tx, 0, 10, &copy).unwrap();
+
         assert_eq!(tracker(&t, 0).unwrap().done_percent, Some(50));
         assert!(source(&w, std::slice::from_ref(&t)).is_some());
         table_store::save(&tx, 0, 10, Some(&t), "Updated", &data).unwrap();

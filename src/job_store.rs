@@ -324,11 +324,42 @@ impl FieldReview {
 }
 #[derive(Clone, Debug)]
 pub enum FieldAction {
-    Add { key: String, required: bool },
-    Remove { key: String },
-    Answer { key: String, answer: String },
-    Confirm { key: String },
+    Add {
+        key: String,
+        required: bool,
+    },
+    Remove {
+        key: String,
+    },
+    Answer {
+        key: String,
+        answer: String,
+    },
+    CopyProfileFact {
+        key: String,
+        candidate_version: i64,
+        expected: String,
+    },
+    Confirm {
+        key: String,
+    },
     Review,
+}
+/// Exact, conservative field-label mapping. Never infer eligibility, contact
+/// details, salary, years of experience or sensitive/custom responses.
+pub fn profile_fact<'a>(key: &str, candidate: &'a Candidate) -> Option<(&'static str, &'a str)> {
+    let idx = match key.trim().to_ascii_lowercase().as_str() {
+        "name" | "full name" => 0,
+        "skills" => 2,
+        "experience" => 3,
+        "education" => 4,
+        "projects" => 5,
+        "certifications" => 6,
+        "summary" => 7,
+        _ => return None,
+    };
+    let value = candidate.facts[idx].as_str();
+    (!value.is_empty() && valid_text(value, 2048)).then_some((LABELS[idx], value))
 }
 fn valid_text(v: &str, max: usize) -> bool {
     v.len() <= max && v.trim() == v && !v.chars().any(char::is_control)
@@ -488,6 +519,36 @@ pub fn change_fields(
             let mut lifecycle = form_lifecycle(&current, fields)?;
             lifecycle
                 .set_answer(&key, answer.trim(), jobs::Origin::User)
+                .map_err(|_| invalid())?;
+            fields = lifecycle.fields().to_vec();
+            false
+        }
+        FieldAction::CopyProfileFact {
+            key,
+            candidate_version,
+            expected,
+        } => {
+            let profile = candidate(tx)?.ok_or_else(invalid)?;
+            if profile.id != candidate_version
+                || !pinned_inputs_match(
+                    &current,
+                    Some(&profile),
+                    resume_row(tx, bot)?.as_ref(),
+                    &records::list(tx, bot)?,
+                )
+                || !fields
+                    .iter()
+                    .any(|f| f.key == key && f.answer.is_none() && !f.confirmed)
+            {
+                return Err(invalid());
+            }
+            let (_, value) = profile_fact(&key, &profile).ok_or_else(invalid)?;
+            if value != expected {
+                return Err(invalid());
+            }
+            let mut lifecycle = form_lifecycle(&current, fields)?;
+            lifecycle
+                .set_answer(&key, value, jobs::Origin::User)
                 .map_err(|_| invalid())?;
             fields = lifecycle.fields().to_vec();
             false

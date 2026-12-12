@@ -798,6 +798,96 @@ mod tests {
     }
 
     #[test]
+    fn profile_copy_is_exact_scoped_unconfirmed_and_never_overwrites() {
+        use crate::job_store::{FieldAction as A, profile_fact};
+        let (path, mut state) = fixture("profile-copy");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let source = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; crate::job_store::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        facts[2] = "Rust".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let profile = store.job_snapshot(0).unwrap().candidate.unwrap();
+        assert!(profile_fact("Are you authorized to work?", &profile).is_none());
+        assert!(profile_fact("Email", &profile).is_none());
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        store
+            .prepare_job(0, &source, profile.id, resume.id)
+            .unwrap();
+        let draft = |store: &crate::storage::Store| store.job_snapshot(0).unwrap().drafts.remove(0);
+        let d = draft(store);
+        store
+            .change_job_fields(
+                0,
+                &d,
+                A::Add {
+                    key: "Full name".into(),
+                    required: true,
+                },
+            )
+            .unwrap();
+        let d = draft(store);
+        let copy = |value: &str| A::CopyProfileFact {
+            key: "Full name".into(),
+            candidate_version: profile.id,
+            expected: value.into(),
+        };
+        assert!(
+            store
+                .change_job_fields(1, &d, copy("Synthetic Candidate"))
+                .is_err()
+        );
+        assert!(
+            store
+                .change_job_fields(0, &d, copy("Invented name"))
+                .is_err()
+        );
+        store
+            .change_job_fields(0, &d, copy("Synthetic Candidate"))
+            .unwrap();
+        let d = draft(store);
+        assert_eq!(
+            d.field_review.fields[0].answer.as_deref(),
+            Some("Synthetic Candidate")
+        );
+        assert!(!d.field_review.fields[0].confirmed);
+        assert!(!d.field_review.reviewed);
+        assert!(
+            store
+                .change_job_fields(0, &d, copy("Synthetic Candidate"))
+                .is_err()
+        );
+        assert!(store.change_job_fields(0, &d, A::Review).is_err());
+        store
+            .change_job_fields(
+                0,
+                &d,
+                A::Confirm {
+                    key: "Full name".into(),
+                },
+            )
+            .unwrap();
+        let d = draft(store);
+        store.change_job_fields(0, &d, A::Review).unwrap();
+        assert!(draft(store).field_review.reviewed);
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(resume_path).unwrap();
+    }
+    #[test]
     fn durable_manual_fields_require_confirmations_and_reject_stale_snapshots() {
         use crate::job_store::FieldAction as A;
         let (path, mut state) = fixture("job-fields");

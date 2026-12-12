@@ -761,6 +761,47 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
                     .key(format!("job-answer-edit-{id}-{i}")),
             );
         }
+        if current
+            && field.answer.is_none()
+            && edit.answer_key.is_none()
+            && let Some(profile) = s.job_data.candidate.as_ref()
+            && let Some((label, value)) = crate::job_store::profile_fact(&field.key, profile)
+        {
+            let snap = draft.clone();
+            let key = field.key.clone();
+            let expected = value.to_owned();
+            let candidate_version = profile.id;
+            item = item
+                .child(detail(
+                    &format!(
+                        "Local profile v{candidate_version} · {label} · suggested exact value:"
+                    ),
+                    k,
+                ))
+                .child(
+                    text(value)
+                        .font(k.ty.small)
+                        .color(k.c.text_base)
+                        .wrap_anywhere(),
+                )
+                .child(
+                    Button::new("Copy profile value (unconfirmed)")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.change_job_fields(
+                                bot,
+                                &snap,
+                                FieldAction::CopyProfileFact {
+                                    key: key.clone(),
+                                    candidate_version,
+                                    expected: expected.clone(),
+                                },
+                            )
+                        })
+                        .build(k)
+                        .key(format!("job-copy-profile-{id}-{i}")),
+                );
+        }
         let key = field.key.clone();
         let snap = draft.clone();
         item = item.child(

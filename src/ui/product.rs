@@ -777,6 +777,9 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 }
             }
         }
+        if let Ok(brief) = crate::goal_tracking::briefing(now, &state.tracking) {
+            body=body.child(sub("Local briefing preview",k)).child(p("First 12 dated upcoming items and overdue commitments. Listed seconds are stored deadline timestamps, not completion times. No completed run records or external sources supplied; no background notification.",k)).child(text(brief).font(k.ty.small).wrap_anywhere());
+        }
         for item in state
             .tracking
             .iter()
@@ -1359,6 +1362,55 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             body = body.child(p(notice, k));
         }
         if state.space_filter == 0 {
+            body=body.child(sub("Domain tracker templates",k)).child(p("Create an editable local draft from your supplied data. Empty templates contain headers only; no actual activity or money is invented.",k));
+            for kind in crate::domain_tables::Template::ALL {
+                body = body.child(
+                    Button::new(kind.title())
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_domain_template(kind))
+                        .build(k)
+                        .key(format!("domain-template-{kind:?}")),
+                );
+            }
+            if let Some(kind) = state.domain_template {
+                body = body
+                    .child(sub(kind.title(), k))
+                    .child(p(kind.hint(), k))
+                    .child(
+                        TextInput::new(&state.domain_input)
+                            .label("Explicit template inputs (JSON)")
+                            .width(None)
+                            .height(120.)
+                            .on_edit(|s: &mut State| &mut s.domain_input)
+                            .build(k)
+                            .key("domain-input"),
+                    );
+                let parsed = crate::domain_tables::build(kind, &state.domain_input.text);
+                match &parsed {
+                    Ok(t) => {
+                        body = body.child(p(
+                            &format!("Preview: {} rows · {}", t.rows.len(), t.columns.join(" / ")),
+                            k,
+                        ))
+                    }
+                    Err(e) => body = body.child(p(e, k)),
+                }
+                body = body
+                    .child(
+                        Button::new("Create editable table draft")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(parsed.is_err())
+                            .on_press(State::create_domain_draft)
+                            .build(k)
+                            .key("domain-create"),
+                    )
+                    .child(
+                        Button::new("Discard template")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.domain_template = None)
+                            .build(k),
+                    );
+            }
             use crate::dashboard_store::{Kind, Size};
             body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. If the table changes, edit and save the card to refresh it. No external service or automatic refresh.",k));
             if let Some((old, source)) = state
@@ -1545,6 +1597,15 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key(format!("dashboard-edit-{}", w.id)),
                     );
                 }
+                let duplicate = w.clone();
+                card = card.child(
+                    Button::new("Duplicate card")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(crate::dashboard_store::source(w, &state.tables).is_none())
+                        .on_press(move |s: &mut State| s.duplicate_dashboard_widget(&duplicate))
+                        .build(k)
+                        .key(format!("dashboard-duplicate-{}", w.id)),
+                );
                 let snapshot = w.clone();
                 card = card.child(
                     Button::new("Remove dashboard card")
@@ -1737,7 +1798,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .scroll_bar(k),
         )
 }
-pub fn artifact(state: &State, k: &Kit) -> El {
+pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
     if state
         .table_edit
         .as_ref()
@@ -1948,37 +2009,132 @@ pub fn artifact(state: &State, k: &Kit) -> El {
                             ),
                             k,
                         ));
-                        for &i in &indices[window.start..window.end] {
-                            let r = &t.rows[i];
-                            let mut entry = col()
-                                .gap(5.)
-                                .padding(10.)
-                                .radius(8.)
-                                .fill(k.c.layer_01)
-                                .child(sub(&format!("Row {}", i + 1), k));
-                            for (c, (header, cell)) in t.columns.iter().zip(r).enumerate() {
-                                let old = cell.clone();
-                                entry = entry.child(p(header, k)).child(
-                                    Button::new(format!(
-                                        "{}: {}",
-                                        crate::table_range::address(i, c),
-                                        if cell.is_empty() { "(empty)" } else { cell }
-                                    ))
-                                    .variant(ButtonVariant::Outline)
-                                    .on_press(move |s: &mut State| s.edit_table_cell(i, c, &old))
-                                    .build(k)
-                                    .key(format!("cell-{i}-{c}")),
+                        body = body.child(
+                            Button::new(if state.table_grid {
+                                "Switch to row details"
+                            } else {
+                                "Switch to grid"
+                            })
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| s.table_grid = !s.table_grid)
+                            .build(k)
+                            .key("table-grid-toggle"),
+                        );
+                        if state.table_grid {
+                            let page = if handheld { 2 } else { 4 };
+                            let start = state
+                                .table_column_offset
+                                .min((t.columns.len() - 1) / page * page);
+                            let end = (start + page).min(t.columns.len());
+                            body = body.child(p(
+                                &format!(
+                                    "Columns {}–{} of {} · click a cell to edit full text",
+                                    start + 1,
+                                    end,
+                                    t.columns.len()
+                                ),
+                                k,
+                            ));
+                            let mut grid = col().w_full().gap(4.);
+                            let mut header = row().w_full().gap(4.).child(p("#", k).w(30.));
+                            for c in start..end {
+                                let label = t.columns[c].chars().take(20).collect::<String>();
+                                header = header.child(
+                                    col()
+                                        .grow(1.)
+                                        .min_w(0.)
+                                        .padding(5.)
+                                        .fill(k.c.layer_02)
+                                        .child(text(label).font(k.ty.small).wrap_anywhere()),
                                 );
                             }
-                            let expected = r.clone();
-                            entry = entry.child(
-                                Button::new("Remove row from draft")
-                                    .variant(ButtonVariant::Ghost)
-                                    .on_press(move |s: &mut State| s.remove_table_row(i, &expected))
-                                    .build(k)
-                                    .key(format!("table-remove-row-{i}")),
-                            );
-                            body = body.child(entry.key(format!("table-row-{i}")));
+                            grid = grid.child(header);
+                            for &i in &indices[window.start..window.end] {
+                                let mut line = row()
+                                    .w_full()
+                                    .gap(4.)
+                                    .center_y()
+                                    .child(p(&(i + 1).to_string(), k).w(30.));
+                                for c in start..end {
+                                    let old = t.rows[i][c].clone();
+                                    let preview = old.chars().take(22).collect::<String>();
+                                    let label = if old.is_empty() {
+                                        "—".into()
+                                    } else if old.chars().count() > 22 {
+                                        format!("{preview}…")
+                                    } else {
+                                        preview
+                                    };
+                                    line = line.child(
+                                        Button::new(label)
+                                            .variant(ButtonVariant::Outline)
+                                            .on_press(move |s: &mut State| {
+                                                s.edit_table_cell(i, c, &old)
+                                            })
+                                            .build(k)
+                                            .key(format!("grid-cell-{i}-{c}"))
+                                            .grow(1.)
+                                            .min_w(0.),
+                                    );
+                                }
+                                grid = grid.child(line.key(format!("grid-row-{i}")));
+                            }
+                            body = body.child(grid.key("native-data-grid"));
+                            if start > 0 {
+                                body = body.child(
+                                    Button::new("Previous columns")
+                                        .variant(ButtonVariant::Outline)
+                                        .on_press(move |s: &mut State| {
+                                            s.table_column_offset = start.saturating_sub(page)
+                                        })
+                                        .build(k),
+                                );
+                            }
+                            if end < t.columns.len() {
+                                body = body.child(
+                                    Button::new("Next columns")
+                                        .variant(ButtonVariant::Outline)
+                                        .on_press(move |s: &mut State| s.table_column_offset = end)
+                                        .build(k),
+                                );
+                            }
+                        } else {
+                            for &i in &indices[window.start..window.end] {
+                                let r = &t.rows[i];
+                                let mut entry = col()
+                                    .gap(5.)
+                                    .padding(10.)
+                                    .radius(8.)
+                                    .fill(k.c.layer_01)
+                                    .child(sub(&format!("Row {}", i + 1), k));
+                                for (c, (header, cell)) in t.columns.iter().zip(r).enumerate() {
+                                    let old = cell.clone();
+                                    entry = entry.child(p(header, k)).child(
+                                        Button::new(format!(
+                                            "{}: {}",
+                                            crate::table_range::address(i, c),
+                                            if cell.is_empty() { "(empty)" } else { cell }
+                                        ))
+                                        .variant(ButtonVariant::Outline)
+                                        .on_press(move |s: &mut State| {
+                                            s.edit_table_cell(i, c, &old)
+                                        })
+                                        .build(k)
+                                        .key(format!("cell-{i}-{c}")),
+                                    );
+                                }
+                                let expected = r.clone();
+                                entry = entry.child(
+                                    Button::new("Remove row from draft")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(move |s: &mut State| {
+                                            s.remove_table_row(i, &expected)
+                                        })
+                                        .build(k)
+                                        .key(format!("table-remove-row-{i}")),
+                                );
+                                body = body.child(entry.key(format!("table-row-{i}")));
+                            }
                         }
                         if let Some(previous) = window.previous {
                             body = body.child(

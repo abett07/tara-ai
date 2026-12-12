@@ -250,6 +250,10 @@ pub struct State {
     pub dashboard_column: usize,
     pub table_title: TextEdit,
     pub table_offset: usize,
+    pub table_column_offset: usize,
+    pub table_grid: bool,
+    pub domain_template: Option<crate::domain_tables::Template>,
+    pub domain_input: TextEdit,
     pub table_column: usize,
     pub table_filter_text: TextEdit,
     pub table_filter_exact: bool,
@@ -423,6 +427,10 @@ impl Default for State {
             dashboard_column: 0,
             table_title: TextEdit::default(),
             table_offset: 0,
+            table_column_offset: 0,
+            table_grid: true,
+            domain_template: None,
+            domain_input: TextEdit::default(),
             table_column: 0,
             table_filter_text: TextEdit::default(),
             table_filter_exact: false,
@@ -1481,6 +1489,34 @@ impl State {
         );
         self.refresh_tables();
     }
+    pub fn duplicate_dashboard_widget(&mut self, w: &crate::dashboard_store::Widget) {
+        if !self.live_allowed()
+            || w.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .duplicate_dashboard_widget(w.bot, chat, w)
+                .is_ok()
+            {
+                "Card duplicated with exact saved source revision."
+            } else {
+                "Duplicate rejected: stale source, changed card or capacity."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
     pub fn remove_dashboard_widget(&mut self, w: &crate::dashboard_store::Widget) {
         if !self.live_allowed()
             || w.bot != self.active_bot_id()
@@ -1509,7 +1545,40 @@ impl State {
         );
         self.refresh_tables();
     }
+    pub fn begin_domain_template(&mut self, kind: crate::domain_tables::Template) {
+        if !self.live_allowed() || self.section != Some(Section::Spaces) {
+            return;
+        }
+        self.domain_template = Some(kind);
+        self.domain_input.replace_text(kind.initial());
+        self.space_filter = 0;
+    }
+    pub fn create_domain_draft(&mut self) {
+        let Some(kind) = self.domain_template else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.table_edit.is_some()
+        {
+            return;
+        }
+        match crate::domain_tables::build(kind, &self.domain_input.text) {
+            Ok(t) => {
+                self.begin_table(None);
+                self.table_title.replace_text(kind.title());
+                self.table_data
+                    .replace_text(&crate::table_store::encode(&t));
+                self.table_notice =
+                    Some("Domain table draft created. Review and save explicitly.".into());
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.domain_template = None;
+        self.table_column_offset = 0;
+        self.table_grid = true;
         self.dashboard_edit = None;
         self.table_offset = 0;
         self.table_column = 0;
@@ -3285,6 +3354,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.domain_template = None;
         self.tracking_edit = None;
         self.dashboard_edit = None;
         self.dashboard_widgets.clear();

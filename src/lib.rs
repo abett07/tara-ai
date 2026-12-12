@@ -216,3 +216,23 @@ mod milestone_progress;
 mod numeric_operation;
 
 mod dispatch_pause;
+
+mod briefing_sections;
+mod budget_variance;
+mod content_calendar_template;
+mod dashboard_card_duplicate;
+mod domain_tables;
+mod expense_tracker_template;
+mod fitness_tracker_template;
+mod habit_tracker_template;
+mod inventory_tracker_template;
+mod meal_planner_template;
+mod study_tracker_template;
+mod travel_planner_template;
+// Template builders share these existing bounds and status types; standalone analytics are not wired yet.
+#[allow(dead_code)]
+mod content_calendar;
+#[allow(dead_code)]
+mod fitness_summary;
+#[allow(dead_code)]
+mod study_progress;

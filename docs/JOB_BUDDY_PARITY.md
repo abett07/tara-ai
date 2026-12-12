@@ -82,3 +82,5 @@ JB12/JB11 gain partial local unsave/restore and location/title-skill filter impl
 JB07–08: Codex public Ashby adapter f6a4943 integrated; explicit /jobs ashby BOARD uses existing reviewed fetch and save path. Synthetic responses only; search bridge query unchanged, no Wellfound direct adapter or live ATS action. See [[Ashby Public Adapter]].
 
 JB11: local title and bounded supplied plain-text description overlap on latest saved observation, missing description remains unknown. Existing location filter and save visibility retained. Not full fit score or eligibility; no ATS automation. See [[Workflow Integration]].
+
+JB17 gains partial deterministic local profile suggestions for exact supported manual field labels, explicit copy of pinned facts, separate confirmation and local review. Not AI autofill or ATS interaction. See [[Domain Workflows and Native Grid]].

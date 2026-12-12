@@ -166,7 +166,7 @@ fn section_page(
         Section::Ideas => ui::product::ideas(state, kit),
         Section::Goals => ui::product::goals(state, kit),
         Section::Spaces => ui::product::spaces(state, kit, handheld),
-        Section::Artifact => ui::product::artifact(state, kit),
+        Section::Artifact => ui::product::artifact(state, kit, handheld),
         Section::Library => ui::library::page(state, kit),
         Section::Connectors => ui::library::connectors(state, kit),
         _ => ui::workspace::page(state, kit, section),

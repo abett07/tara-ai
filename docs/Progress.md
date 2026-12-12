@@ -261,3 +261,7 @@ in this review, no independent verdict, release HOLD.
 ## Workflow integration
 
 Integrated Codex Ashby 1b5e212; source-observation plain descriptions and local title/description skill overlap; private goal milestones and commitments, deadline attention; explicit cell arithmetic; persistent workspace dispatch pause fencing claims and automatic proposals. Focused selections 4/4, 8/8, 19/19, 18/18 passed (overlapping), all-target compile passed. Codex browser/worker/benchmark remain separate. No real-site ATS actions, full regression, native visual or independent acceptance. See [[Workflow Integration]].
+
+## Domain workflows and native grid
+
+Batch 05 all twenty staged files received and committed. Native paginated table grid, eight reviewed local tracker template inputs, exact-source card duplication, private local briefing preview and exact pinned profile-value copy into unconfirmed manual job fields implemented. Combined final targeted 67/67 passed (242 not selected), all-target offline check clean. Full/native/live/independent acceptance deferred; Codex auth/worker/benchmark integration remains open. See [[Domain Workflows and Native Grid]].
