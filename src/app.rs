@@ -5581,6 +5581,16 @@ impl State {
                 .iter_mut()
                 .find(|p| p.id == id && p.stream.is_some())
         {
+            if let Some(store) = &mut self.store {
+                let _ = store.cancel_worker(
+                    self.runs
+                        .iter()
+                        .find(|r| r.id == id)
+                        .map(|r| r.bot)
+                        .unwrap_or(-1),
+                    id,
+                );
+            }
             p.stream.take();
             p.uncertain = true;
             p.outcome = Some(Err(
@@ -5593,6 +5603,21 @@ impl State {
     }
     fn poll_run_stream(&mut self) -> bool {
         let mut changed = false;
+        // A lost lease, pause or durable cancellation stops local streams. No replay.
+        for p in &mut self.pending_runs {
+            if p.outcome.is_none()
+                && !self
+                    .store
+                    .as_mut()
+                    .is_some_and(|s| s.heartbeat_run(p.id, &p.claim).unwrap_or(false))
+            {
+                p.stream.take();
+                p.uncertain = true;
+                p.outcome = Some(Err(
+                    "Worker authority lost; outcome unknown. Review before new work.".into(),
+                ));
+            }
+        }
         // Drain every independent stream, even while storage is locked.
         for p in &mut self.pending_runs {
             if p.outcome.is_some() {
