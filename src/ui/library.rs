@@ -626,6 +626,92 @@ fn job_panel(s: &State, k: &Kit) -> El {
                 draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
         if draft.status == crate::jobs::Status::Queued {
             card = card.child(job_fields(s, k, draft));
+            card=card.child(detail("Synthetic ATS review · local validation only. Real uploads and submissions disabled.",k));
+            for run in s
+                .runs
+                .iter()
+                .filter(|r| {
+                    r.bot == bot
+                        && r.status == crate::runs::Status::Completed
+                        && r.operation == crate::runs::Operation::McpCall
+                        && r.payload == crate::desktop::fixture_proposal()
+                })
+                .take(3)
+            {
+                let snap = draft.clone();
+                let rid = run.id;
+                card = card.child(
+                    Button::new(format!("Preview fixture review from run #{rid}"))
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.preview_ats_fixture(&snap, rid))
+                        .build(k)
+                        .key(format!("ats-preview-{}-{rid}", draft.id)),
+                );
+            }
+            if let Some(m) = s
+                .ats_preview
+                .as_ref()
+                .filter(|m| m.draft == draft.id && m.owner == bot)
+            {
+                card=card.child(detail(&format!("Candidate v{} · resume v{} · original {} bytes · SHA256 {} · saved destination {} (not contacted)",m.candidate,m.resume,m.original_size,m.original_sha256,m.destination),k));
+                for a in &m.answers {
+                    card = card.child(detail(&format!("{}: {}", a.field, a.value), k));
+                }
+                card = card
+                    .child(
+                        Button::new("Confirm fixture answers and save manifest")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(State::save_ats_fixture_review)
+                            .build(k)
+                            .key(format!("ats-save-{}", draft.id)),
+                    )
+                    .child(
+                        Button::new("Discard fixture review")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.ats_preview = None)
+                            .build(k),
+                    );
+            }
+            for r in s
+                .ats_reviews
+                .iter()
+                .filter(|r| r.manifest.draft == draft.id && r.manifest.owner == bot)
+                .take(10)
+            {
+                card = card.child(detail(
+                    &format!(
+                        "Fixture #{} · {} · digest {}",
+                        r.id,
+                        r.status,
+                        r.manifest.digest()
+                    ),
+                    k,
+                ));
+                card=card.child(detail(&format!("Candidate v{} · original resume v{} · {} bytes · SHA256 {} · source run #{} · detection run #{} · destination {} (not contacted)",r.manifest.candidate,r.manifest.resume,r.manifest.original_size,r.manifest.original_sha256,r.manifest.source_run,r.manifest.detection_run,r.manifest.destination),k));
+                for a in &r.manifest.answers {
+                    card = card.child(detail(&format!("{}: {}", a.field, a.value), k));
+                }
+                if let Some(action) = &r.action {
+                    card = card.child(detail(
+                        &format!("Local receipt {action}. Not submitted; no uploaded file."),
+                        k,
+                    ));
+                } else {
+                    let snap = r.clone();
+                    card = card.child(
+                        Button::new(if r.status == "proposed" {
+                            "Approve exact fixture manifest"
+                        } else {
+                            "Validate approved fixture locally"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.advance_ats_fixture(&snap))
+                        .build(k)
+                        .key(format!("ats-advance-{}", r.id)),
+                    );
+                }
+            }
+
             let id = draft.id;
             if s.job_cancel_confirm == Some(id) {
                 let draft = draft.clone();

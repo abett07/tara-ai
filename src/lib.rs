@@ -1,7 +1,19 @@
 #![forbid(unsafe_code)]
 
 mod app;
+#[allow(dead_code)]
+mod ats_backend;
+#[allow(dead_code)]
+mod backend_worker;
+#[allow(dead_code)]
+mod benchmark_store;
 mod catalog;
+#[allow(dead_code)]
+mod connector_backend;
+
+#[allow(dead_code)]
+mod connector_oauth;
+
 mod context_access;
 mod coordinator;
 mod desktop;
@@ -15,6 +27,7 @@ mod job_saved;
 mod job_store;
 pub mod jobs;
 mod library;
+mod native_session_auth;
 mod personal;
 mod plans;
 mod profile;
@@ -26,6 +39,8 @@ mod runs;
 mod schedule;
 mod search;
 mod services;
+#[allow(dead_code)]
+mod skill_benchmark;
 mod skill_metadata;
 mod storage;
 mod suggestions;
@@ -46,6 +61,19 @@ use rune::AppSpec;
 
 pub fn run() {
     let args: Vec<_> = std::env::args().collect();
+    if let Some(pair) = args
+        .windows(2)
+        .find(|a| a[0] == "--setup-native-viewer-auth")
+    {
+        if native_session_auth::setup(std::path::Path::new(&pair[1])).is_err() {
+            eprintln!("Could not create the private native viewer credential.");
+            std::process::exit(1);
+        }
+        println!(
+            "Created dedicated native viewer credential. Configure TARA_NATIVE_AUTH_FILE for app and bridge."
+        );
+        return;
+    }
     if args.iter().any(|a| a == "--scheduler-worker") {
         let Some(path) = std::env::var_os("STILLROOM_DB_PATH") else {
             eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
@@ -279,3 +307,5 @@ mod github_public;
 mod office_export;
 
 mod dashboard_refresh;
+
+mod project_links;

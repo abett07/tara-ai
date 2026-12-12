@@ -183,6 +183,57 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .key("workspace-dispatch-pause"),
             );
         }
+        if !state.worker_quarantines.is_empty() {
+            entries=entries.child(text("Unknown worker outcomes · capacity held").font(kit.ty.ui_medium))
+                .child(text("Do not reconcile until you have verified the worker has stopped. This releases capacity only; it does not mark the action successful or authorize another attempt.").font(kit.ty.small).wrap_anywhere());
+            for q in state
+                .worker_quarantines
+                .iter()
+                .filter(|q| q.owner == state.active_bot_id())
+            {
+                let snap = q.clone();
+                entries = entries
+                    .child(
+                        text(format!(
+                            "Run #{} · last recorded UTC epoch {}",
+                            q.run, q.last_at
+                        ))
+                        .font(kit.ty.small),
+                    )
+                    .child(
+                        Button::new("Review worker stop evidence")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.review_worker_reconciliation(&snap))
+                            .build(kit)
+                            .key(format!("worker-review-{}", q.run)),
+                    );
+                if state.worker_reconcile_review.as_ref() == Some(q) {
+                    entries = entries
+                        .child(
+                            TextInput::new(&state.worker_stop_evidence)
+                                .label("How you verified the worker stopped")
+                                .width(None)
+                                .height(70.)
+                                .on_edit(|s: &mut State| &mut s.worker_stop_evidence)
+                                .build(kit)
+                                .key("worker-stop-evidence"),
+                        )
+                        .child(
+                            Button::new("I verified stop — release capacity only")
+                                .variant(ButtonVariant::Outline)
+                                .disabled(state.worker_stop_evidence.text.trim().is_empty())
+                                .on_press(State::confirm_worker_stopped)
+                                .build(kit),
+                        )
+                        .child(
+                            Button::new("Keep quarantined")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.worker_reconcile_review = None)
+                                .build(kit),
+                        );
+                }
+            }
+        }
         if let Some(error) = &state.run_error {
             entries = entries.child(
                 text(error)

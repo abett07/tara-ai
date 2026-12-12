@@ -97,8 +97,9 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=67 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        if version == 11 && components {
+        let components:bool=self.0.query_row("SELECT count(*)=68 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let backend_ready:bool=self.0.query_row("SELECT count(*)=10 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations')",[],|r|r.get(0))?;
+        if version == 11 && components && backend_ready {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
                 Ok(())
@@ -186,6 +187,7 @@ impl Store {
         crate::personal::migrate(&tx)?;
         crate::goal_tracking::migrate(&tx)?;
         crate::project_store::migrate(&tx)?;
+        crate::project_links::migrate(&tx)?;
         crate::deadline_inbox::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
         if version < 11 {
@@ -207,6 +209,10 @@ impl Store {
         crate::skill_selection::migrate(&tx)?;
         crate::team_batches::migrate(&tx)?;
         crate::team_ai::migrate(&tx)?;
+        crate::backend_worker::migrate(&tx)?;
+        crate::benchmark_store::migrate(&tx)?;
+        crate::ats_backend::migrate(&tx)?;
+        crate::connector_backend::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -332,6 +338,25 @@ impl Store {
             return Err(rusqlite::Error::InvalidQuery);
         }
         self.intelligence_write(|tx| crate::deadline_inbox::change(tx, bot, item, dismiss))
+    }
+    pub fn project_links(&self, bot: i64) -> rusqlite::Result<Vec<crate::project_links::Edge>> {
+        crate::project_links::list(&self.0, bot)
+    }
+    pub fn change_project_link(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        expected: &[crate::project_links::Edge],
+        dependent: &crate::project_record::ProjectRecord,
+        prerequisite: &crate::project_record::ProjectRecord,
+        add: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::project_links::change(tx, bot, chat, expected, dependent, prerequisite, add)
+        })
     }
     pub fn projects(&self, bot: i64) -> rusqlite::Result<Vec<crate::project_store::Project>> {
         crate::project_store::list(&self.0, bot)
@@ -1221,6 +1246,127 @@ impl Store {
     #[cfg(test)]
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
         crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
+    }
+    pub fn ats_reviews(&self, bot: i64) -> rusqlite::Result<Vec<crate::ats_backend::ReviewRecord>> {
+        crate::ats_backend::list(&self.0, bot)
+    }
+    pub fn prepare_ats_manifest(
+        &mut self,
+        bot: i64,
+        draft: &crate::job_store::Draft,
+        detection: i64,
+        answers: Vec<crate::ats_backend::Answer>,
+    ) -> rusqlite::Result<crate::ats_backend::Manifest> {
+        let tx = self.0.transaction()?;
+        crate::ats_backend::prepare(&tx, bot, draft, detection, answers)
+    }
+    pub fn propose_ats_manifest(
+        &mut self,
+        bot: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<i64> {
+        self.intelligence_write(|tx| crate::ats_backend::propose(tx, bot, m))
+    }
+    pub fn approve_ats_manifest(
+        &mut self,
+        bot: i64,
+        id: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| crate::ats_backend::approve(tx, bot, id, m))
+    }
+    pub fn validate_ats_fixture(
+        &mut self,
+        bot: i64,
+        id: i64,
+        m: &crate::ats_backend::Manifest,
+    ) -> rusqlite::Result<crate::ats_backend::Receipt> {
+        self.intelligence_write(|tx| crate::ats_backend::validate_fixture(tx, bot, id, m))
+    }
+    pub fn ats_receipt(
+        &mut self,
+        bot: i64,
+        id: i64,
+    ) -> rusqlite::Result<crate::ats_backend::Receipt> {
+        let tx = self.0.transaction()?;
+        crate::ats_backend::receipt(&tx, bot, id)
+    }
+    pub fn controlled_benchmarks(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<Vec<crate::benchmark_store::Record>> {
+        crate::benchmark_store::list(&self.0, bot)
+    }
+    pub fn create_reviewed_benchmark(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        skill: &crate::team_registry::Procedure,
+        cases: Vec<crate::skill_benchmark::Case>,
+        rubric: String,
+    ) -> rusqlite::Result<i64> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::benchmark_store::create_reviewed(tx, bot, chat, skill, cases, rubric)
+        })
+    }
+    pub fn create_benchmark(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        skill: &crate::team_registry::Procedure,
+        cases: Vec<crate::skill_benchmark::Case>,
+        rubric: String,
+    ) -> rusqlite::Result<i64> {
+        self.intelligence_write(|tx| {
+            crate::benchmark_store::create(tx, bot, chat, skill, cases, rubric)
+        })
+    }
+    pub fn benchmark_summary(
+        &mut self,
+        bot: i64,
+        id: i64,
+    ) -> rusqlite::Result<crate::skill_benchmark::Summary> {
+        let tx = self.0.transaction()?;
+        crate::benchmark_store::summary(&tx, bot, id)
+    }
+    pub fn score_benchmark(
+        &mut self,
+        bot: i64,
+        id: i64,
+        review: crate::skill_benchmark::Review,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| crate::benchmark_store::score(tx, bot, id, review))
+    }
+    pub fn worker_quarantines(
+        &self,
+        owner: i64,
+    ) -> rusqlite::Result<Vec<crate::backend_worker::Quarantine>> {
+        crate::backend_worker::quarantines(&self.0, owner)
+    }
+    pub fn reconcile_worker(
+        &mut self,
+        owner: i64,
+        expected: &crate::backend_worker::Quarantine,
+        confirmed_stopped: bool,
+        evidence: &str,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| {
+            crate::backend_worker::reconcile(tx, owner, expected, confirmed_stopped, evidence)
+        })
+    }
+    pub fn cancel_worker(&mut self, owner: i64, id: i64) -> rusqlite::Result<bool> {
+        crate::backend_worker::request_cancel(
+            &mut self.0,
+            id,
+            owner,
+            crate::runs::unix_now() as i64,
+        )
+    }
+    pub fn heartbeat_run(&mut self, id: i64, claim: &str) -> rusqlite::Result<bool> {
+        crate::backend_worker::pulse(&mut self.0, id, claim, crate::runs::unix_now())
     }
     pub fn finish_run(
         &mut self,
@@ -2239,6 +2385,36 @@ mod intelligence_tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+    #[test]
+    fn backend_upgrade_preserves_latest_v11_workspace_and_refresh_catalog() {
+        let path = path("backend-upgrade");
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        state.send("existing synthetic transcript");
+        state.checkpoint();
+        drop(state);
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;").unwrap();
+        drop(db);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            s.current().messages[0].body,
+            "existing synthetic transcript"
+        );
+        let store = s.store.as_ref().unwrap();
+        assert!(store.worker_quarantines(0).unwrap().is_empty());
+        assert!(store.ats_reviews(0).unwrap().is_empty());
+        assert!(store.controlled_benchmarks(0).unwrap().is_empty());
+        assert!(store.project_links(0).unwrap().is_empty());
+        assert!(store.dashboard_refresh_policies(0).unwrap().is_empty());
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            s.current().messages[0].body,
+            "existing synthetic transcript"
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn component_upgrade_restart_preserves_user_data_soul_memory_and_grants() {

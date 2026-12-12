@@ -112,6 +112,7 @@ struct Pending {
 }
 
 struct PendingRun {
+    next_heartbeat: Instant,
     id: i64,
     claim: String,
     stream: Option<Stream>,
@@ -150,6 +151,8 @@ pub struct State {
     pub job_edit: Option<CandidateEdit>,
     pub job_field_edit: Option<JobFieldEdit>,
     pub job_notice: Option<String>,
+    pub ats_reviews: Vec<crate::ats_backend::ReviewRecord>,
+    pub ats_preview: Option<crate::ats_backend::Manifest>,
     pub job_cancel_confirm: Option<i64>,
     pub saved_sources: Vec<i64>,
     pub record_offset: usize,
@@ -199,6 +202,9 @@ pub struct State {
     pub personal: Vec<crate::personal::Record>,
     pub tracking: Vec<crate::goal_tracking::Item>,
     pub projects: Vec<crate::project_store::Project>,
+    pub project_links: Vec<crate::project_links::Edge>,
+    pub project_link_review: Option<crate::project_record::ProjectRecord>,
+    pub project_link_id: TextEdit,
     pub deadline_inbox: Vec<crate::deadline_inbox::Item>,
     pub deadline_monitor: Option<i64>,
     deadline_poll_at: Option<Instant>,
@@ -239,6 +245,14 @@ pub struct State {
     pub procedures: Vec<crate::team_registry::Procedure>,
     pub skill_evaluations: std::collections::HashMap<i64, String>,
     pub evaluation_edit: Option<crate::team_registry::Procedure>,
+    pub controlled_benchmarks: Vec<crate::benchmark_store::Record>,
+    pub benchmark_edit: Option<crate::team_registry::Procedure>,
+    pub benchmark_cases: TextEdit,
+    pub benchmark_rubric: TextEdit,
+    pub benchmark_score_edit: Option<(crate::benchmark_store::Record, crate::runs::Run)>,
+    pub benchmark_score: TextEdit,
+    pub benchmark_evidence: TextEdit,
+    pub benchmark_notice: Option<String>,
     pub skill_selections: std::collections::HashMap<String, crate::skill_selection::Selection>,
     pub skill_evidence: std::collections::HashMap<i64, crate::skill_selection::Evidence>,
     pub promoted_skills: Vec<i64>,
@@ -342,6 +356,9 @@ pub struct State {
     auth_job: Option<AuthJob>,
     auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
+    pub worker_quarantines: Vec<crate::backend_worker::Quarantine>,
+    pub worker_reconcile_review: Option<crate::backend_worker::Quarantine>,
+    pub worker_stop_evidence: TextEdit,
     pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
@@ -399,6 +416,8 @@ impl Default for State {
             job_edit: None,
             job_field_edit: None,
             job_notice: None,
+            ats_reviews: Vec::new(),
+            ats_preview: None,
             job_cancel_confirm: None,
             saved_sources: Vec::new(),
             record_offset: 0,
@@ -450,6 +469,9 @@ impl Default for State {
             personal: Vec::new(),
             tracking: Vec::new(),
             projects: Vec::new(),
+            project_links: Vec::new(),
+            project_link_review: None,
+            project_link_id: TextEdit::default(),
             deadline_inbox: Vec::new(),
             deadline_monitor: None,
             deadline_poll_at: None,
@@ -487,6 +509,14 @@ impl Default for State {
             procedures: Vec::new(),
             skill_evaluations: Default::default(),
             evaluation_edit: None,
+            controlled_benchmarks: Vec::new(),
+            benchmark_edit: None,
+            benchmark_cases: TextEdit::default(),
+            benchmark_rubric: TextEdit::default(),
+            benchmark_score_edit: None,
+            benchmark_score: TextEdit::default(),
+            benchmark_evidence: TextEdit::default(),
+            benchmark_notice: None,
             skill_selections: Default::default(),
             skill_evidence: Default::default(),
             promoted_skills: Vec::new(),
@@ -573,6 +603,9 @@ impl Default for State {
             auth_job: None,
             auth_exchange_notified: false,
             runs: Vec::new(),
+            worker_quarantines: Vec::new(),
+            worker_reconcile_review: None,
+            worker_stop_evidence: TextEdit::default(),
             dispatch_pause: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
@@ -2865,6 +2898,8 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.ats_reviews.clear();
+        self.ats_preview = None;
         self.library_entries.clear();
         self.source_records.clear();
         self.job_visibility.clear();
@@ -2883,6 +2918,9 @@ impl State {
                     self.source_records.clear();
                     self.library_error = Some("Unable to read saved-job visibility.".into());
                 }
+            }
+            if let Ok(v) = store.ats_reviews(bot) {
+                self.ats_reviews = v;
             }
             match store.job_snapshot(bot) {
                 Ok(data) => self.job_data = data,
@@ -2911,6 +2949,85 @@ impl State {
             return false;
         }
         true
+    }
+    pub fn preview_ats_fixture(&mut self, draft: &crate::job_store::Draft, detection: i64) {
+        let bot = self.active_bot_id();
+        if !self.job_write_ready(bot) || draft.bot != bot {
+            return;
+        }
+        let Some(answers) = self
+            .job_data
+            .candidate
+            .as_ref()
+            .and_then(crate::ats_backend::preview_answers)
+        else {
+            self.job_notice=Some("Fixture requires an exact saved name and the literal experience option three. No inferred eligibility.".into());
+            return;
+        };
+        match self
+            .store
+            .as_mut()
+            .unwrap()
+            .prepare_ats_manifest(bot, draft, detection, answers)
+        {
+            Ok(m) => {
+                self.ats_preview = Some(m);
+                self.job_notice = Some(
+                    "Review this synthetic manifest. No browser entry, upload or submission."
+                        .into(),
+                );
+            }
+            Err(_) => {
+                self.ats_preview = None;
+                self.job_notice = Some(
+                    "Fixture evidence, original resume or pinned inputs unavailable or changed."
+                        .into(),
+                );
+            }
+        }
+    }
+    pub fn save_ats_fixture_review(&mut self) {
+        let Some(m) = self.ats_preview.clone() else {
+            return;
+        };
+        if !self.job_write_ready(m.owner) {
+            return;
+        }
+        self.job_notice = Some(
+            match self
+                .store
+                .as_mut()
+                .unwrap()
+                .propose_ats_manifest(m.owner, &m)
+            {
+                Ok(id) => format!("Fixture manifest #{id} saved for separate approval."),
+                Err(_) => "Manifest changed, duplicated or invalid.".into(),
+            },
+        );
+        self.refresh_library();
+    }
+    pub fn advance_ats_fixture(&mut self, r: &crate::ats_backend::ReviewRecord) {
+        let bot = self.active_bot_id();
+        if r.manifest.owner != bot || !self.job_write_ready(bot) || !self.ats_reviews.contains(r) {
+            return;
+        }
+        let store = self.store.as_mut().unwrap();
+        let result = match r.status.as_str() {
+            "proposed" => store
+                .approve_ats_manifest(bot, r.id, &r.manifest)
+                .map(|_| "Fixture manifest approved for local validation only.".to_owned()),
+            "approved" => store.validate_ats_fixture(bot, r.id, &r.manifest).map(|v| {
+                format!(
+                    "Local validation receipt {}. No external submission.",
+                    v.action
+                )
+            }),
+            _ => return,
+        };
+        self.job_notice = Some(
+            result.unwrap_or_else(|_| "Fixture review stale, paused or already consumed.".into()),
+        );
+        self.refresh_library();
     }
     pub fn edit_candidate(&mut self) {
         if !self.live_allowed() || self.section != Some(Section::Library) || self.library_media {
@@ -3509,10 +3626,12 @@ impl State {
         self.refresh_deadline_inbox();
         let bot = self.active_bot_id();
         self.projects.clear();
+        self.project_links.clear();
         self.project_events.clear();
         if let Some(s) = &self.store {
-            match (s.projects(bot), s.project_events(bot)) {
-                (Ok(p), Ok(e)) => {
+            match (s.projects(bot), s.project_events(bot), s.project_links(bot)) {
+                (Ok(p), Ok(e), Ok(links)) => {
+                    self.project_links = links;
                     self.projects = p;
                     self.project_events = e;
                 }
@@ -3521,6 +3640,72 @@ impl State {
                 }
             }
         }
+    }
+    pub fn review_project_link(&mut self, p: &crate::project_record::ProjectRecord) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.key.owner_agent != self.active_bot_id()
+            || !self.projects.iter().any(|v| v.record == *p)
+        {
+            return;
+        }
+        self.project_link_review = Some(p.clone());
+        self.project_link_id.replace_text("");
+    }
+    pub fn save_project_link(&mut self) {
+        let Some(p) = self.project_link_review.clone() else {
+            return;
+        };
+        let Ok(id) = self.project_link_id.text.trim().parse::<i64>() else {
+            self.project_notice = Some("Enter an existing project ID.".into());
+            return;
+        };
+        let Some(q) = self
+            .projects
+            .iter()
+            .find(|v| v.record.key.id == id)
+            .map(|v| v.record.clone())
+        else {
+            self.project_notice = Some("Prerequisite project unavailable.".into());
+            return;
+        };
+        self.change_project_link(&p, &q, true);
+    }
+    pub fn change_project_link(
+        &mut self,
+        p: &crate::project_record::ProjectRecord,
+        q: &crate::project_record::ProjectRecord,
+        add: bool,
+    ) {
+        let bot = self.active_bot_id();
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.key.owner_agent != bot
+            || q.key.owner_agent != bot
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.project_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .change_project_link(bot, chat, &self.project_links, p, q, add)
+                .is_ok()
+            {
+                self.project_link_review = None;
+                "Project dependency saved. No automatic dispatch."
+            } else {
+                "Dependency rejected: stale snapshot, cycle, scope or capacity."
+            }
+            .into(),
+        );
+        self.refresh_projects();
     }
     pub fn begin_project(&mut self, p: Option<&crate::project_record::ProjectRecord>) {
         let bot = self.active_bot_id();
@@ -3865,6 +4050,7 @@ impl State {
         }
     }
     pub fn refresh_registry(&mut self) {
+        self.controlled_benchmarks.clear();
         self.team_batches.clear();
         self.team_assists.clear();
         self.procedures.clear();
@@ -3875,6 +4061,9 @@ impl State {
         self.shared_results.clear();
         let bot = self.active_bot_id();
         if let Some(s) = &self.store {
+            if let Ok(v) = s.controlled_benchmarks(bot) {
+                self.controlled_benchmarks = v;
+            }
             if let Ok(v) = s.team_assists(bot) {
                 self.team_assists = v;
             }
@@ -4238,6 +4427,155 @@ impl State {
             .into(),
         );
         self.refresh_registry();
+    }
+    pub fn begin_controlled_benchmark(&mut self, p: &crate::team_registry::Procedure) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.bot != self.active_bot_id()
+            || p.kind != "skill"
+            || !self.procedures.contains(p)
+        {
+            return;
+        }
+        self.benchmark_edit = Some(p.clone());
+        self.benchmark_cases.replace_text("[]");
+        self.benchmark_rubric.replace_text("");
+        self.benchmark_notice = None;
+    }
+    pub fn save_controlled_benchmark(&mut self) {
+        let Some(p) = self.benchmark_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.bot != self.active_bot_id()
+            || self.current().archived
+            || self.benchmark_cases.text.len() > 16384
+        {
+            return;
+        }
+        let Ok(cases) =
+            serde_json::from_str::<Vec<crate::skill_benchmark::Case>>(&self.benchmark_cases.text)
+        else {
+            self.benchmark_notice = Some("Invalid case array.".into());
+            return;
+        };
+        if cases.is_empty() || cases.len() > 6 {
+            self.benchmark_notice = Some("Use 1–6 cases per native review.".into());
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.benchmark_notice = Some(
+            match self.store.as_mut().unwrap().create_reviewed_benchmark(
+                p.bot,
+                chat,
+                &p,
+                cases,
+                self.benchmark_rubric.text.clone(),
+            ) {
+                Ok(id) => {
+                    self.benchmark_edit = None;
+                    format!(
+                        "Benchmark #{id} saved. Each baseline/skill run requires separate approval."
+                    )
+                }
+                Err(_) => {
+                    "Benchmark rejected: invalid case, context mismatch, changed skill or limit."
+                        .into()
+                }
+            },
+        );
+        self.refresh_runs();
+    }
+    pub fn review_benchmark_score(
+        &mut self,
+        b: &crate::benchmark_store::Record,
+        r: &crate::runs::Run,
+    ) {
+        if !self.live_allowed()
+            || b.bot != self.active_bot_id()
+            || r.bot != b.bot
+            || r.status != crate::runs::Status::Completed
+            || !self.controlled_benchmarks.contains(b)
+            || !self.runs.contains(r)
+            || b.rubric.is_none()
+            || b.scored.contains(&r.id)
+            || !b.pairs.iter().any(|(_, a, z)| *a == r.id || *z == r.id)
+        {
+            return;
+        }
+        self.benchmark_score_edit = Some((b.clone(), r.clone()));
+        self.benchmark_score.replace_text("");
+        self.benchmark_evidence.replace_text("");
+    }
+    pub fn save_benchmark_score(&mut self) {
+        let Some((b, r)) = self.benchmark_score_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || b.bot != self.active_bot_id()
+            || !self.controlled_benchmarks.contains(&b)
+            || !self.runs.contains(&r)
+        {
+            return;
+        }
+        let Ok(score) = self.benchmark_score.text.trim().parse::<u16>() else {
+            self.benchmark_notice = Some("Enter integer score 0–10000.".into());
+            return;
+        };
+        let Some(result) = r.result.as_ref() else {
+            return;
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let review = crate::skill_benchmark::Review {
+            run_id: r.id,
+            output_hash: crate::benchmark_store::sha(result.as_bytes()),
+            rubric_hash: b.rubric_hash,
+            reviewer: "owner-reviewer".into(),
+            evidence: self.benchmark_evidence.text.trim().into(),
+            score,
+        };
+        self.benchmark_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .score_benchmark(b.bot, b.id, review)
+                .is_ok()
+            {
+                self.benchmark_score_edit = None;
+                "Explicit owner score recorded. No automatic promotion."
+            } else {
+                "Score rejected: stale or invalid evidence."
+            }
+            .into(),
+        );
+        self.refresh_registry();
+    }
+    pub fn summarize_controlled_benchmark(&mut self, b: &crate::benchmark_store::Record) {
+        if !self.live_allowed()
+            || b.bot != self.active_bot_id()
+            || !self.controlled_benchmarks.contains(b)
+        {
+            return;
+        }
+        self.benchmark_notice = Some(
+            match self.store.as_mut().unwrap().benchmark_summary(b.bot, b.id) {
+                Ok(v) => format!(
+                    "Benchmark #{}: {} scored pairs · {} wins · {} ties · {} losses · {} missing · {} unreviewed. No automatic activation.",
+                    b.id, v.paired, v.wins, v.ties, v.losses, v.missing_pairs, v.unreviewed_pairs
+                ),
+                Err(_) => "Benchmark evidence unavailable or inconsistent.".into(),
+            },
+        );
     }
     pub fn begin_skill_evaluation(&mut self, p: &crate::team_registry::Procedure) {
         if !self.live_allowed()
@@ -4635,6 +4973,16 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.worker_reconcile_review = None;
+        self.worker_quarantines.clear();
+        self.benchmark_edit = None;
+        self.benchmark_score_edit = None;
+        self.controlled_benchmarks.clear();
+        self.benchmark_notice = None;
+        self.project_link_review = None;
+        self.project_links.clear();
+        self.ats_preview = None;
+        self.ats_reviews.clear();
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_policies.clear();
         self.dashboard_refresh_poll_at = None;
@@ -5310,6 +5658,11 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.worker_quarantines = self
+            .store
+            .as_ref()
+            .and_then(|s| s.worker_quarantines(self.active_bot_id()).ok())
+            .unwrap_or_default();
         self.refresh_calendar();
         self.refresh_registry();
         self.refresh_personal();
@@ -5833,6 +6186,34 @@ impl State {
             });
         }
     }
+    pub fn review_worker_reconciliation(&mut self, q: &crate::backend_worker::Quarantine) {
+        if !self.live_allowed()
+            || q.owner != self.active_bot_id()
+            || !self.worker_quarantines.contains(q)
+        {
+            return;
+        }
+        self.worker_reconcile_review = Some(q.clone());
+        self.worker_stop_evidence.replace_text("");
+    }
+    pub fn confirm_worker_stopped(&mut self) {
+        let Some(q) = self.worker_reconcile_review.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || q.owner != self.active_bot_id()
+            || !self.worker_quarantines.contains(&q)
+            || self.pending_runs.iter().any(|p| p.id == q.run)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.run_error=Some(if self.store.as_mut().unwrap().reconcile_worker(q.owner,&q,true,self.worker_stop_evidence.text.trim()).is_ok(){self.worker_reconcile_review=None;"Capacity released after owner-confirmed stop. Original outcome remains unknown; no retry."}else{"Reconciliation rejected: changed evidence or missing confirmation."}.into());
+        self.refresh_runs();
+    }
     pub fn can_stop_run(&self, id: i64) -> bool {
         self.pending_runs
             .iter()
@@ -5848,6 +6229,16 @@ impl State {
                 .iter_mut()
                 .find(|p| p.id == id && p.stream.is_some())
         {
+            if let Some(store) = &mut self.store {
+                let _ = store.cancel_worker(
+                    self.runs
+                        .iter()
+                        .find(|r| r.id == id)
+                        .map(|r| r.bot)
+                        .unwrap_or(-1),
+                    id,
+                );
+            }
             p.stream.take();
             p.uncertain = true;
             p.outcome = Some(Err(
@@ -5860,6 +6251,31 @@ impl State {
     }
     fn poll_run_stream(&mut self) -> bool {
         let mut changed = false;
+        // Bound lease writes independently of rendering/event rate. The final
+        // receipt still rechecks authority transactionally, including cancellation.
+        for p in &mut self.pending_runs {
+            if p.outcome.is_some() || Instant::now() < p.next_heartbeat {
+                continue;
+            }
+            p.next_heartbeat = Instant::now() + Duration::from_secs(2);
+            if !self
+                .store
+                .as_mut()
+                .is_some_and(|s| s.heartbeat_run(p.id, &p.claim).unwrap_or(false))
+            {
+                p.stream.take();
+                p.uncertain = true;
+                p.outcome = Some(Err(
+                    "Worker authority lost; outcome unknown. Review before new work.".into(),
+                ));
+            } else if let Some(wake) = self.wake.clone() {
+                // One timer per live lease per interval, not per frame or delta.
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    wake();
+                });
+            }
+        }
         // Drain every independent stream, even while storage is locked.
         for p in &mut self.pending_runs {
             if p.outcome.is_some() {
@@ -5969,6 +6385,7 @@ impl State {
                     Err(e) => (None, Some(Err(e))),
                 };
                 self.pending_runs.push(PendingRun {
+                    next_heartbeat: Instant::now(),
                     id: run.id,
                     claim,
                     stream,
@@ -6008,6 +6425,7 @@ impl State {
                     Err(e) => (None, Some(Err(e))),
                 };
                 self.pending_runs.push(PendingRun {
+                    next_heartbeat: Instant::now(),
                     id: run.id,
                     claim,
                     stream,

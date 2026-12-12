@@ -113,3 +113,7 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[assignments/Dot-Batch-07]] and [[assignments/Muse-Batch-07]] — bounded runtime and rich artifact contracts
 - [[assignments/Codex-Batch-07-Integration]] — cumulative backend reconciliation and runtime completion
 - [[Office Exports and Scheduled Dashboard Refresh]] — actual Office exports, native structure edits, automatic draft formulas and reviewed local refresh
+
+- [[Computer Job and Intelligence Research]] — primary-source browser, ATS and learning architecture
+- [[Computer Job and Intelligence Integration]] — cumulative Codex port, authenticated browser acceptance, ATS review, project dependencies and benchmarks
+- [[assignments/Dot-Batch-08]] and [[assignments/Muse-Batch-08]] — next bounded contracts

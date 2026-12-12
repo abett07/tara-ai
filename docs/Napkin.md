@@ -80,3 +80,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Do not weaken forbid(unsafe_code) to integrate a PDF renderer. Verify safe binding availability and glyph coverage before claiming Unicode support.
 - XLSX only exports validated arithmetic ASTs as formulas; ordinary input remains inline string. Header-row offset must be applied to references.
 - Scheduled local dashboard refresh binds widget revision and exact table/column; manual edit disables prior policy.
+
+- Authenticated fixture acceptance through the existing approved loopback worker does not establish real-site egress isolation. Do not enable external navigation from a successful synthetic smoke.
+- ATS validation receipt and submission confirmation are distinct. Exact original-byte proof is not an upload.
+- Heartbeat cadence should be bounded independently of rendering and final result must recheck lease authority.

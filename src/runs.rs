@@ -199,7 +199,7 @@ impl ReasonContext {
         }
         format!("{} · model {}", self.provider.base_url, self.provider.model)
     }
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         let mut v = json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"memory_data":self.memory_data,"memory_trace":self.memory_trace,"personal_data":self.personal_data});
         if let Some(text) = &self.resume_data {
             v["resume_data"] = json!(text);
@@ -380,6 +380,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='old_tool_events'),0)) WHERE name='agent_run_events';
     DROP TABLE old_tool_plan_steps; DROP TABLE old_tool_approvals; DROP TABLE old_tool_events; DROP TABLE old_tool_runs;
     PRAGMA user_version=11;")?;
+    crate::backend_worker::migrate(tx)?;
     Ok(())
 }
 /// Independent component migration, avoiding a core schema version collision.
@@ -634,18 +635,21 @@ pub fn execute_with_capacity(
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let expired: Vec<i64> = {
+    let mut expired: Vec<i64> = {
         let mut q =
             tx.prepare("SELECT id FROM agent_runs WHERE status='running' AND lease_until<=?")?;
         q.query_map([at], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
+    expired.extend(crate::backend_worker::expired(&tx, at)?);
+    expired.sort_unstable();
+    expired.dedup();
     for id in &expired {
         tx.execute("UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL,error='Execution was interrupted; review before proposing a new task.' WHERE id=?",[id])?;
         event(&tx, *id, "unknown")?;
         crate::plans::terminal(&tx, *id, Status::OutcomeUnknown)?;
     }
-    if crate::dispatch_pause::get(&tx)?.paused {
+    if crate::dispatch_pause::get(&tx)?.paused || !crate::backend_worker::capacity(&tx)? {
         tx.commit()?;
         return Ok(if expired.is_empty() {
             Execution::Idle
@@ -654,7 +658,7 @@ pub fn execute_with_capacity(
         });
     }
     let running: i64 = tx.query_row(
-        "SELECT count(*) FROM agent_runs WHERE status='running'",
+        "SELECT count(*) FROM agent_runs r WHERE status='running' OR EXISTS(SELECT 1 FROM backend_worker_leases w WHERE w.run_id=r.id AND w.status IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id))",
         [],
         |r| r.get(0),
     )?;
@@ -666,7 +670,7 @@ pub fn execute_with_capacity(
         )
         .optional()?
     } else if running < (capacity as i64) {
-        tx.query_row("SELECT a.id FROM agent_runs a WHERE a.status='approved' AND a.operation='reason' AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE r.status='running' AND (r.operation!='reason' OR r.bot_id=a.bot_id)) ORDER BY a.id LIMIT 1",[],|r|r.get(0)).optional()?
+        tx.query_row("SELECT a.id FROM agent_runs a WHERE a.status='approved' AND a.operation='reason' AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE (r.status='running' OR EXISTS(SELECT 1 FROM backend_worker_leases w WHERE w.run_id=r.id AND w.status IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id))) AND (r.operation!='reason' OR r.bot_id=a.bot_id)) ORDER BY a.id LIMIT 1",[],|r|r.get(0)).optional()?
     } else {
         None
     };
@@ -737,6 +741,7 @@ pub fn execute_with_capacity(
                 .checked_add(LEASE_SECONDS)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute("UPDATE agent_runs SET status='running',claim=?,lease_until=? WHERE id=? AND status='approved'",params![claim,lease,id])?;
+            crate::backend_worker::attach_claim(&tx, id, &claim, at)?;
             event(&tx, id, "running")?;
             let claimed = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.commit()?;
@@ -797,12 +802,16 @@ pub fn finish_reason(
             .as_ref()
             .is_ok_and(|text| crate::search::reserved_result_marker(text));
     let (status, result, error) = match outcome {
+        _ if uncertain => (
+            "unknown",
+            None,
+            Some("Execution outcome is uncertain; review before new work."),
+        ),
         Ok(_) if reserved => (
             "failed",
             None,
             Some("Unexpected local-cache marker in remote result."),
         ),
-        Err(e) if uncertain => ("unknown", None, Some(e.as_str())),
         Ok(text) if !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024 => {
             ("completed", Some(text.as_str()), None)
         }
@@ -813,6 +822,9 @@ pub fn finish_reason(
         ),
         Err(e) => ("failed", None, Some(e.as_str())),
     };
+    if !crate::backend_worker::terminal(&tx, id, claim, status, at)? {
+        return Ok(false);
+    }
     let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation IN ('reason','open_website','fetch_website','open_app','mcp_list','mcp_call') AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
     if updated == 1 {
         event(&tx, id, status)?;
@@ -823,7 +835,9 @@ pub fn finish_reason(
         }
         crate::plans::terminal(&tx, id, Status::parse(status)?)?;
     }
-    tx.commit()?;
+    if updated == 1 {
+        tx.commit()?;
+    }
     Ok(updated == 1)
 }
 
@@ -845,6 +859,7 @@ mod tests {
             crate::plans::migrate(&t).unwrap();
             crate::library::migrate(&t).unwrap();
             migrate_tools(&t).unwrap();
+            crate::backend_worker::migrate(&t).unwrap();
             crate::coordinator::migrate(&t).unwrap();
             crate::search::migrate(&t).unwrap();
             t.commit().unwrap();
@@ -907,6 +922,139 @@ mod tests {
         let fresh = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
         assert_eq!(fresh.status, Status::AwaitingApproval);
     }
+    #[test]
+    fn integrated_worker_expiry_is_unknown_and_never_replayed() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "lease fixture").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(crate::backend_worker::pulse(&mut c, r.id, &claim, 1010).unwrap());
+        assert!(!crate::backend_worker::pulse(&mut c, r.id, &"f".repeat(32), 1011).unwrap());
+        assert!(matches!(
+            execute_one(&mut c, 1040).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == r.id)
+                .unwrap()
+                .status,
+            Status::OutcomeUnknown
+        );
+        assert!(!finish_reason(&mut c, r.id, &claim, &Ok("late".into()), 1041, false).unwrap());
+        assert!(matches!(
+            execute_one(&mut c, 1042).unwrap(),
+            Execution::Idle
+        ));
+    }
+    #[test]
+    fn quarantine_preserves_agent_exclusion_until_exact_owner_reconciliation() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "uncertain first task").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        execute_one(&mut c, 1000).unwrap();
+        execute_one(&mut c, 1030).unwrap();
+        let next = propose(
+            &mut c,
+            0,
+            10,
+            Operation::Reason,
+            "separately reviewed new task",
+        )
+        .unwrap();
+        decide(&mut c, 0, &next, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1031, true, 2).unwrap(),
+            Execution::Idle
+        ));
+        let held = crate::backend_worker::quarantines(&c, 0).unwrap().remove(0);
+        let tx = c.transaction().unwrap();
+        assert!(
+            crate::backend_worker::reconcile(&tx, 1, &held, true, "synthetic stop evidence")
+                .is_err()
+        );
+        assert!(
+            crate::backend_worker::reconcile(&tx, 0, &held, false, "synthetic stop evidence")
+                .is_err()
+        );
+        crate::backend_worker::reconcile(&tx, 0, &held, true, "synthetic stop evidence").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|run| run.id == r.id)
+                .unwrap()
+                .status,
+            Status::OutcomeUnknown
+        );
+        let Execution::Reason { run, .. } = execute_with_capacity(&mut c, 1032, true, 2).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(run.id, next.id);
+    }
+    #[test]
+    fn uncertain_success_is_not_a_completed_receipt() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "uncertain fixture").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(
+            finish_reason(
+                &mut c,
+                r.id,
+                &claim,
+                &Ok("partial apparent success".into()),
+                1001,
+                true
+            )
+            .unwrap()
+        );
+        let saved = list(&c).unwrap().remove(0);
+        assert_eq!(saved.status, Status::OutcomeUnknown);
+        assert!(saved.result.is_none());
+    }
+    #[test]
+    fn integrated_worker_cancel_fences_success_and_retains_history() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "cancel fixture").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(!crate::backend_worker::request_cancel(&mut c, r.id, 1, 1001).unwrap());
+        assert!(crate::backend_worker::request_cancel(&mut c, r.id, 0, 1001).unwrap());
+        assert!(!crate::backend_worker::pulse(&mut c, r.id, &claim, 1002).unwrap());
+        assert!(
+            !finish_reason(
+                &mut c,
+                r.id,
+                &claim,
+                &Ok("racing success".into()),
+                1002,
+                false
+            )
+            .unwrap()
+        );
+        execute_one(&mut c, 1002).unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == r.id)
+                .unwrap()
+                .status,
+            Status::OutcomeUnknown
+        );
+    }
+
     #[test]
     fn paused_workspace_fences_new_claims_without_erasing_approvals() {
         let mut c = fixture(std::path::Path::new(":memory:"));

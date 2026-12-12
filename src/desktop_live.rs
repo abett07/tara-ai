@@ -1,5 +1,5 @@
 //! Explicit foreground owner-only synthetic session preview. No MCP capability,
-//! arbitrary URLs, host desktop access, credentials or durable screenshot history.
+//! arbitrary URLs, host desktop access, website credentials or durable screenshot history.
 use crate::desktop_frame_meta::{FrameMeta, validate_frame};
 use crate::desktop_session_status::{SessionStatus, can_transition};
 use base64::Engine;
@@ -38,10 +38,15 @@ impl Drop for Viewer {
         self.stop.store(true, Ordering::Release);
     }
 }
-async fn request(client: &reqwest::Client, body: Value) -> Result<Value, ()> {
+async fn request(client: &reqwest::Client, key: &str, body: Value) -> Result<Value, ()> {
+    let id = crate::native_session_auth::nonce()?;
+    let action = body["action"].as_str().ok_or(())?.to_owned();
+    let agent = body["agent"].as_i64().ok_or(())?;
     let mut r = client
         .post("http://127.0.0.1:8767/session")
-        .header("x-tara-native-session", "1")
+        .bearer_auth(key)
+        .header("x-tara-request-id", &id)
+        .header(reqwest::header::CONNECTION, "close")
         .json(&body)
         .send()
         .await
@@ -56,7 +61,27 @@ async fn request(client: &reqwest::Client, body: Value) -> Result<Value, ()> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| ())
+    let result: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    verify_receipt(&result, &id, &action, agent)?;
+    Ok(result)
+}
+fn verify_receipt(result: &Value, request_id: &str, action: &str, agent: i64) -> Result<(), ()> {
+    let receipt = &result["receipt"];
+    let hex = |v: &str| {
+        v.len() == 32
+            && v.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if receipt["request"] != request_id
+        || receipt["action"] != action
+        || receipt["agent"] != agent
+        || receipt["status"] != "completed"
+        || receipt["fixture_only"] != true
+        || !receipt["id"].as_str().is_some_and(hex)
+    {
+        return Err(());
+    }
+    Ok(())
 }
 fn decode(value: &Value, previous: Option<u64>) -> Result<(u64, Vec<u8>), ()> {
     let seq = value["frame"].as_u64().ok_or(())?;
@@ -98,6 +123,10 @@ impl Viewer {
         if bot < 0 {
             return Err("Invalid agent.".into());
         }
+        let path = std::env::var_os("TARA_NATIVE_AUTH_FILE")
+            .ok_or("Configure a dedicated native viewer credential first.")?;
+        let key = crate::native_session_auth::load(std::path::Path::new(&path))
+            .map_err(|_| "Private native viewer credential is unavailable.")?;
         let (event_tx, events) = mpsc::sync_channel(4);
         let (frame_tx, frames) = mpsc::sync_channel(1);
         let (commands, cmd_rx) = mpsc::sync_channel(1);
@@ -109,7 +138,7 @@ impl Viewer {
                 let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|())?;
                 rt.block_on(async{
                     let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).connect_timeout(Duration::from_secs(2)).build().map_err(|_|())?;
-                    let started=request(&client,json!({"action":"start","agent":bot})).await?;
+                    let started=request(&client,&key,json!({"action":"start","agent":bot})).await?;
                     let handle=started["handle"].as_str().filter(|v|v.len()==64&&v.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or(())?;
                     let mut human=false;let mut previous=None;
                     publish(Event::State(SessionStatus::ReadOnly));
@@ -118,7 +147,7 @@ impl Viewer {
                             match cmd_rx.try_recv(){
                                 Ok(command)=>{
                                     let action=match (command,human){(Control::Takeover,false)=>"takeover",(Control::Release,true)=>"release",(Control::Click,true)=>"click",_=>return Err(())};
-                                    let v=request(&client,json!({"action":action,"agent":bot,"handle":handle})).await?;
+                                    let v=request(&client,&key,json!({"action":action,"agent":bot,"handle":handle})).await?;
                                     if v["ok"]!=true{return Err(());}
                                     if action=="takeover"{human=true;}else if action=="release"{human=false;}
                                     publish(Event::State(if human{SessionStatus::HumanControl}else{SessionStatus::ReadOnly}));
@@ -127,14 +156,14 @@ impl Viewer {
                                 Err(mpsc::TryRecvError::Empty)=>{}
                             }
                             if worker_stop.load(Ordering::Acquire){break;}
-                            let v=request(&client,json!({"action":"capture","agent":bot,"handle":handle,"actor":if human{"human"}else{"agent"}})).await?;
+                            let v=request(&client,&key,json!({"action":"capture","agent":bot,"handle":handle,"actor":if human{"human"}else{"agent"}})).await?;
                             let (seq,bytes)=decode(&v,previous)?;
                             previous=Some(seq);let _=frame_tx.try_send((seq,bytes));if let Some(w)=&wake{w();}
                             tokio::time::sleep(Duration::from_millis(500)).await;
                         }
                         Ok(())
                     }.await;
-                    let closed=request(&client,json!({"action":"close","agent":bot,"handle":handle})).await.is_ok_and(|v|v["ok"]==true);
+                    let closed=request(&client,&key,json!({"action":"close","agent":bot,"handle":handle})).await.is_ok_and(|v|v["ok"]==true);
                     if result.is_err()||!closed{return Err(());}
                     Ok(())
                 })
@@ -225,6 +254,26 @@ impl Viewer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn receipts_bind_request_action_owner_and_fixture() {
+        use super::*;
+        let id = "a".repeat(32);
+        let value = json!({"receipt":{"id":"b".repeat(32),"request":id,"agent":7,"action":"takeover","status":"completed","fixture_only":true}});
+        assert!(verify_receipt(&value, &id, "takeover", 7).is_ok());
+        assert!(verify_receipt(&value, &"c".repeat(32), "takeover", 7).is_err());
+        assert!(verify_receipt(&value, &id, "click", 7).is_err());
+        assert!(verify_receipt(&value, &id, "takeover", 8).is_err());
+        for (field, replacement) in [
+            ("status", json!("unknown")),
+            ("fixture_only", json!(false)),
+            ("id", json!("invalid")),
+        ] {
+            let mut invalid = value.clone();
+            invalid["receipt"][field] = replacement;
+            assert!(verify_receipt(&invalid, &id, "takeover", 7).is_err());
+        }
+        assert!(verify_receipt(&json!({}), &id, "takeover", 7).is_err());
+    }
     #[test]
     fn decode_rejects_non_fixture_dimensions_and_stale_frames() {
         use super::*;

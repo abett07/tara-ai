@@ -863,6 +863,61 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .build(k)
                             .key(format!("project-edit-{id}")),
                     );
+                let unresolved =
+                    crate::project_links::unresolved(&state.projects, &state.project_links, id);
+                let dependencies = state
+                    .project_links
+                    .iter()
+                    .filter(|e| e.dependent == id)
+                    .collect::<Vec<_>>();
+                if !dependencies.is_empty() {
+                    card = card.child(p(
+                        &format!(
+                            "{} project prerequisites · {} unresolved. Advisory only.",
+                            dependencies.len(),
+                            unresolved.len()
+                        ),
+                        k,
+                    ));
+                }
+                for e in dependencies {
+                    if let Some(q) = state
+                        .projects
+                        .iter()
+                        .find(|q| q.record.key.id == e.prerequisite)
+                    {
+                        let a = r.clone();
+                        let b = q.record.clone();
+                        card = card
+                            .child(p(
+                                &format!("Requires #{} {} · {:?}", b.key.id, b.title, b.state),
+                                k,
+                            ))
+                            .child(
+                                Button::new("Remove dependency")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| {
+                                        s.change_project_link(&a, &b, false)
+                                    })
+                                    .build(k)
+                                    .key(format!("project-unlink-{id}-{}", q.record.key.id)),
+                            );
+                    }
+                }
+                let snap = r.clone();
+                card = card.child(
+                    Button::new("Review project prerequisite")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.review_project_link(&snap))
+                        .build(k)
+                        .key(format!("project-link-{id}")),
+                );
+                if state.project_link_review.as_ref() == Some(r) {
+                    card=card.child(p("Choose another project ID owned by this agent. Cycles rejected. Completion never starts work automatically.",k))
+                        .child(TextInput::new(&state.project_link_id).label("Prerequisite project ID").width(None).on_edit(|s:&mut State|&mut s.project_link_id).build(k).key("project-link-id"))
+                        .child(Button::new("Save reviewed dependency").variant(ButtonVariant::Outline).on_press(State::save_project_link).build(k))
+                        .child(Button::new("Discard dependency review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.project_link_review=None).build(k));
+                }
                 if let Ok(v) = crate::project_store::progress(project, now) {
                     card = card.child(p(
                         &format!(
@@ -1305,6 +1360,23 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .key(format!("evaluate-skill-{}", proc.id)),
                 );
             }
+            if proc.kind == "skill" {
+                let snap = proc.clone();
+                body = body.child(
+                    Button::new("Create controlled benchmark")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_controlled_benchmark(&snap))
+                        .build(k)
+                        .key(format!("benchmark-new-{}", proc.id)),
+                );
+                if state.benchmark_edit.as_ref() == Some(proc) {
+                    body=body.child(p("Enter 1–6 reviewed case objects with label, input, source. Rubric is your explicit scoring standard. Both arms use the saved skill/context contract; review actual provider/model separately.",k))
+                        .child(TextInput::new(&state.benchmark_cases).label("Case JSON array").width(None).height(100.).on_edit(|s:&mut State|&mut s.benchmark_cases).build(k).key("benchmark-cases"))
+                        .child(TextInput::new(&state.benchmark_rubric).label("Scoring rubric").width(None).height(80.).on_edit(|s:&mut State|&mut s.benchmark_rubric).build(k).key("benchmark-rubric"))
+                        .child(Button::new("Save cases and propose paired runs").variant(ButtonVariant::Outline).on_press(State::save_controlled_benchmark).build(k))
+                        .child(Button::new("Discard benchmark draft").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.benchmark_edit=None).build(k));
+                }
+            }
             if state.evaluation_edit.as_ref() == Some(proc) {
                 body=body.child(p("Enter actual owner-scored baseline and skill-assisted results, 0–100, with unique case IDs. Null means missing. This is descriptive evidence, not an automated benchmark or promotion.",k))
                     .child(TextInput::new(&state.evaluation_cases).label("Paired score JSON array").width(None).height(90.).on_edit(|s:&mut State|&mut s.evaluation_cases).build(k).key("skill-eval-cases"));
@@ -1334,6 +1406,108 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .build(k),
                     );
             }
+        }
+        body=body.child(sub("Controlled learning evidence",k)).child(p("Paired approved runs and explicit owner scoring. These scores do not automatically select skills.",k));
+        if let Some(note) = &state.benchmark_notice {
+            body = body.child(p(note, k));
+        }
+        for b in state
+            .controlled_benchmarks
+            .iter()
+            .filter(|b| b.bot == state.active_bot_id())
+            .take(10)
+        {
+            let snap = b.clone();
+            body = body
+                .child(p(
+                    &format!(
+                        "Benchmark #{} · skill #{} v{} · rubric: {}",
+                        b.id,
+                        b.skill,
+                        b.revision,
+                        b.rubric.as_deref().unwrap_or("Legacy hash-only rubric")
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Summarize recorded comparisons")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.summarize_controlled_benchmark(&snap))
+                        .build(k)
+                        .key(format!("bench-summary-{}", b.id)),
+                );
+            for (label, a, z) in &b.pairs {
+                body = body.child(p(label, k));
+                for (arm, id) in [("Baseline", a), ("Skill-assisted", z)] {
+                    let run = state.runs.iter().find(|r| r.id == *id && r.bot == b.bot);
+                    body = body.child(p(
+                        &format!(
+                            "{arm} #{id} · {}",
+                            run.map_or("Not loaded".into(), |r| format!("{:?}", r.status))
+                        ),
+                        k,
+                    ));
+                    if let Some(r) = run.filter(|r| r.status == crate::runs::Status::Completed) {
+                        if b.scored.contains(id) {
+                            body = body.child(p("Owner score recorded", k));
+                        } else if b.rubric.is_some() {
+                            let br = b.clone();
+                            let rr = r.clone();
+                            body = body.child(
+                                Button::new("Review completed output and score")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.review_benchmark_score(&br, &rr)
+                                    })
+                                    .build(k)
+                                    .key(format!("bench-score-{}", r.id)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((b, r)) = &state.benchmark_score_edit {
+            body = body
+                .child(sub(
+                    &format!("Score run #{} · benchmark #{}", r.id, b.id),
+                    k,
+                ))
+                .child(p(b.rubric.as_deref().unwrap_or(""), k))
+                .child(
+                    text(r.result.as_deref().unwrap_or(""))
+                        .font(k.ty.small)
+                        .wrap_anywhere(),
+                )
+                .child(
+                    TextInput::new(&state.benchmark_score)
+                        .label("Score 0–10000 basis points")
+                        .width(None)
+                        .on_edit(|s: &mut State| &mut s.benchmark_score)
+                        .build(k)
+                        .key("benchmark-score"),
+                )
+                .child(
+                    TextInput::new(&state.benchmark_evidence)
+                        .label("Independent review evidence / rationale")
+                        .width(None)
+                        .height(80.)
+                        .on_edit(|s: &mut State| &mut s.benchmark_evidence)
+                        .build(k)
+                        .key("benchmark-evidence"),
+                )
+                .child(
+                    Button::new("Record my reviewed score")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(State::save_benchmark_score)
+                        .build(k),
+                )
+                .child(
+                    Button::new("Discard score review")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.benchmark_score_edit = None)
+                        .build(k),
+                );
         }
         let tasks = state
             .coordinator_handoffs
