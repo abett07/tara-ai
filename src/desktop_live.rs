@@ -1,0 +1,240 @@
+//! Explicit foreground owner-only synthetic session preview. No MCP capability,
+//! arbitrary URLs, host desktop access, credentials or durable screenshot history.
+use crate::desktop_frame_meta::{FrameMeta, validate_frame};
+use crate::desktop_session_status::{SessionStatus, can_transition};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::Duration,
+};
+
+#[derive(Clone, Copy)]
+pub enum Control {
+    Takeover,
+    Release,
+    Click,
+}
+pub enum Event {
+    State(SessionStatus),
+    Error(&'static str),
+}
+pub struct Viewer {
+    pub bot: i64,
+    pub state: SessionStatus,
+    pub frame: Option<(u64, rune::Pixels)>,
+    events: Receiver<Event>,
+    frames: Receiver<(u64, Vec<u8>)>,
+    commands: SyncSender<Control>,
+    stop: Arc<AtomicBool>,
+    pub waiting: bool,
+}
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+async fn request(client: &reqwest::Client, body: Value) -> Result<Value, ()> {
+    let mut r = client
+        .post("http://127.0.0.1:8767/session")
+        .header("x-tara-native-session", "1")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| ())?;
+    if !r.status().is_success() || r.content_length().is_some_and(|n| n > 140 * 1024) {
+        return Err(());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
+        if bytes.len().saturating_add(chunk.len()) > 140 * 1024 {
+            return Err(());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| ())
+}
+fn decode(value: &Value, previous: Option<u64>) -> Result<(u64, Vec<u8>), ()> {
+    let seq = value["frame"].as_u64().ok_or(())?;
+    let encoded = value["png"].as_str().ok_or(())?;
+    if encoded.len() > 132 * 1024 {
+        return Err(());
+    }
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| ())?;
+    if raw.len() > 96 * 1024 {
+        return Err(());
+    }
+    let mut r = image::ImageReader::with_format(std::io::Cursor::new(raw), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(640);
+    limits.max_image_height = Some(360);
+    limits.max_alloc = Some(4 * 1024 * 1024);
+    r.limits(limits);
+    let im = r.decode().map_err(|_| ())?.to_rgba8();
+    if im.dimensions() != (640, 360) {
+        return Err(());
+    }
+    let bytes = im.into_raw();
+    validate_frame(
+        FrameMeta {
+            width: 640,
+            height: 360,
+            rgba_bytes: bytes.len(),
+            sequence: seq,
+        },
+        previous,
+    )
+    .map_err(|_| ())?;
+    Ok((seq, bytes))
+}
+impl Viewer {
+    pub fn start(bot: i64, wake: Option<rune::Waker>) -> Result<Self, String> {
+        if bot < 0 {
+            return Err("Invalid agent.".into());
+        }
+        let (event_tx, events) = mpsc::sync_channel(4);
+        let (frame_tx, frames) = mpsc::sync_channel(1);
+        let (commands, cmd_rx) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        std::thread::Builder::new().name("tara-fixture-viewer".into()).spawn(move||{
+            let publish=|e|{let _=event_tx.try_send(e);if let Some(w)=&wake{w();}};
+            let result=(||->Result<(),()>{
+                let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|())?;
+                rt.block_on(async{
+                    let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).connect_timeout(Duration::from_secs(2)).build().map_err(|_|())?;
+                    let started=request(&client,json!({"action":"start","agent":bot})).await?;
+                    let handle=started["handle"].as_str().filter(|v|v.len()==64&&v.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())).ok_or(())?;
+                    let mut human=false;let mut previous=None;
+                    publish(Event::State(SessionStatus::ReadOnly));
+                    let result=async{
+                        while !worker_stop.load(Ordering::Acquire){
+                            match cmd_rx.try_recv(){
+                                Ok(command)=>{
+                                    let action=match (command,human){(Control::Takeover,false)=>"takeover",(Control::Release,true)=>"release",(Control::Click,true)=>"click",_=>return Err(())};
+                                    let v=request(&client,json!({"action":action,"agent":bot,"handle":handle})).await?;
+                                    if v["ok"]!=true{return Err(());}
+                                    if action=="takeover"{human=true;}else if action=="release"{human=false;}
+                                    publish(Event::State(if human{SessionStatus::HumanControl}else{SessionStatus::ReadOnly}));
+                                }
+                                Err(mpsc::TryRecvError::Disconnected)=>break,
+                                Err(mpsc::TryRecvError::Empty)=>{}
+                            }
+                            if worker_stop.load(Ordering::Acquire){break;}
+                            let v=request(&client,json!({"action":"capture","agent":bot,"handle":handle,"actor":if human{"human"}else{"agent"}})).await?;
+                            let (seq,bytes)=decode(&v,previous)?;
+                            previous=Some(seq);let _=frame_tx.try_send((seq,bytes));if let Some(w)=&wake{w();}
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                        Ok(())
+                    }.await;
+                    let closed=request(&client,json!({"action":"close","agent":bot,"handle":handle})).await.is_ok_and(|v|v["ok"]==true);
+                    if result.is_err()||!closed{return Err(());}
+                    Ok(())
+                })
+            })();
+            if result.is_err(){publish(Event::Error("Session stopped or outcome uncertain. No automatic reconnect; the local worker attempts expiry cleanup."));}
+            else{publish(Event::State(SessionStatus::Closed));}
+        }).map_err(|_|"Could not start fixture viewer.")?;
+        Ok(Self {
+            bot,
+            state: SessionStatus::Connecting,
+            frame: None,
+            events,
+            frames,
+            commands,
+            stop,
+            waiting: false,
+        })
+    }
+    pub fn control(&mut self, action: Control) -> bool {
+        if self.waiting {
+            return false;
+        }
+        let target = match (self.state, action) {
+            (SessionStatus::ReadOnly, Control::Takeover) => SessionStatus::TakeoverRequested,
+            (SessionStatus::HumanControl, Control::Release) => SessionStatus::ReadOnly,
+            (SessionStatus::HumanControl, Control::Click) => SessionStatus::HumanControl,
+            _ => return false,
+        };
+        if !can_transition(self.state, target, true) || self.commands.try_send(action).is_err() {
+            return false;
+        }
+        if matches!(action, Control::Takeover) {
+            self.state = target;
+        }
+        self.waiting = true;
+        true
+    }
+    pub fn poll(&mut self) -> (bool, Option<&'static str>) {
+        let mut changed = false;
+        loop {
+            match self.events.try_recv() {
+                Ok(Event::State(s)) => {
+                    if can_transition(self.state, s, true) {
+                        self.state = s;
+                        if matches!(s, SessionStatus::Closed | SessionStatus::Unknown) {
+                            self.frame = None;
+                        }
+                        self.waiting = false;
+                        changed = true;
+                    } else {
+                        self.state = SessionStatus::Unknown;
+                        self.frame = None;
+                        self.stop.store(true, Ordering::Release);
+                        return (true, Some("Invalid viewer transition."));
+                    }
+                }
+                Ok(Event::Error(e)) => {
+                    self.state = SessionStatus::Unknown;
+                    self.frame = None;
+                    self.waiting = false;
+                    return (true, Some(e));
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    if matches!(
+                        self.state,
+                        SessionStatus::ReadOnly
+                            | SessionStatus::TakeoverRequested
+                            | SessionStatus::HumanControl
+                    ) && let Ok((seq, bytes)) = self.frames.try_recv()
+                    {
+                        self.frame = Some((seq, rune::Pixels::from_rgba(640, 360, bytes)));
+                        changed = true;
+                    }
+                    return (changed, None);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if !matches!(self.state, SessionStatus::Unknown | SessionStatus::Closed) {
+                        self.state = SessionStatus::Unknown;
+                        self.frame = None;
+                        self.waiting = false;
+                        return (true, Some("Viewer worker stopped."));
+                    }
+                    return (changed, None);
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn decode_rejects_non_fixture_dimensions_and_stale_frames() {
+        use super::*;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(640, 360, image::Rgba([0, 0, 0, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let v = json!({"frame":1,"png":base64::engine::general_purpose::STANDARD.encode(png.into_inner())});
+        assert!(decode(&v, None).is_ok());
+        assert!(decode(&v, Some(1)).is_err());
+        assert!(decode(&json!({"frame":2,"png":"x"}), None).is_err());
+    }
+}

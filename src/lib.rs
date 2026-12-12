@@ -5,6 +5,9 @@ mod catalog;
 mod context_access;
 mod coordinator;
 mod desktop;
+mod desktop_frame_meta;
+mod desktop_live;
+mod desktop_session_status;
 mod intelligence;
 mod intelligence_app;
 mod job_match;
@@ -178,3 +181,18 @@ pub fn run() {
 
 mod artifact_table;
 mod table_store;
+
+mod csv_table_import;
+mod skill_evaluation_summary;
+mod table_cell_edit;
+mod table_chart_series;
+mod table_column_edit;
+mod table_filter;
+mod table_pagination;
+mod table_row_edit;
+mod table_sort;
+mod table_summary;
+
+mod artifact_export_name;
+mod handoff_excerpt;
+mod specialist_match;

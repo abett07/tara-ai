@@ -156,6 +156,8 @@ pub struct State {
     pub library_media: bool,
     pub library_query: TextEdit,
     pub library_error: Option<String>,
+    pub library_rename: Option<(i64, i64, String)>,
+    pub library_rename_text: TextEdit,
     pub library_selected: Option<i64>,
     pub library_remove_confirm: Option<i64>,
     pub connector_query: TextEdit,
@@ -180,6 +182,7 @@ pub struct State {
     pub computer_from_details: bool,
     pub computer_notice: Option<String>,
     pub computer_preview: Option<(i64, i64, rune::Pixels)>,
+    pub computer_live: Option<crate::desktop_live::Viewer>,
     pub bot_suggestions: bool,
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
@@ -198,8 +201,13 @@ pub struct State {
     pub team_assists: Vec<crate::team_ai::Request>,
     pub team_spec: TextEdit,
     pub procedures: Vec<crate::team_registry::Procedure>,
+    pub skill_evaluations: std::collections::HashMap<i64, String>,
+    pub evaluation_edit: Option<crate::team_registry::Procedure>,
+    pub evaluation_cases: TextEdit,
     pub shared_results: Vec<crate::team_registry::Shared>,
     pub skill_edit: Option<crate::runs::Run>,
+    pub share_edit: Option<crate::runs::Run>,
+    pub share_text: TextEdit,
     pub skill_name: TextEdit,
     pub skill_text: TextEdit,
     pub coordinator_edit: Option<crate::runs::Run>,
@@ -213,6 +221,15 @@ pub struct State {
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
     pub table_title: TextEdit,
+    pub table_offset: usize,
+    pub table_column: usize,
+    pub table_filter_text: TextEdit,
+    pub table_filter_exact: bool,
+    pub table_cell: Option<(usize, usize, String)>,
+    pub table_cell_text: TextEdit,
+    pub table_header: Option<(usize, String)>,
+    pub table_header_text: TextEdit,
+    pub table_csv: TextEdit,
     pub table_data: TextEdit,
     pub table_edit: Option<(i64, Option<crate::table_store::Table>)>,
     pub table_notice: Option<String>,
@@ -284,6 +301,8 @@ impl Default for State {
             library_media: false,
             library_query: TextEdit::default(),
             library_error: None,
+            library_rename: None,
+            library_rename_text: TextEdit::default(),
             library_selected: None,
             library_remove_confirm: None,
             connector_query: TextEdit::default(),
@@ -308,6 +327,7 @@ impl Default for State {
             computer_from_details: false,
             computer_notice: None,
             computer_preview: None,
+            computer_live: None,
             bot_suggestions: true,
             return_to_bot: false,
             profile_draft: TextEdit::default(),
@@ -328,8 +348,13 @@ impl Default for State {
             team_assists: Vec::new(),
             team_spec: TextEdit::default(),
             procedures: Vec::new(),
+            skill_evaluations: Default::default(),
+            evaluation_edit: None,
+            evaluation_cases: TextEdit::default(),
             shared_results: Vec::new(),
             skill_edit: None,
+            share_edit: None,
+            share_text: TextEdit::default(),
             skill_name: TextEdit::default(),
             skill_text: TextEdit::default(),
             coordinator_edit: None,
@@ -343,6 +368,15 @@ impl Default for State {
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
             table_title: TextEdit::default(),
+            table_offset: 0,
+            table_column: 0,
+            table_filter_text: TextEdit::default(),
+            table_filter_exact: false,
+            table_cell: None,
+            table_cell_text: TextEdit::default(),
+            table_header: None,
+            table_header_text: TextEdit::default(),
+            table_csv: TextEdit::default(),
             table_data: TextEdit::default(),
             table_edit: None,
             table_notice: None,
@@ -715,6 +749,7 @@ impl State {
             | self.poll_auth()
             | self.checkpoint()
             | self.poll_run_stream()
+            | self.poll_computer_live()
             | self.poll_schedules()
             | self.poll_runs()
     }
@@ -1017,6 +1052,54 @@ impl State {
         self.computer_from_details = self.dialog == Dialog::BotDetails;
         self.dialog = Dialog::BotComputer;
     }
+    pub fn start_computer_live(&mut self) {
+        if self.dialog != Dialog::BotComputer
+            || !self.live_allowed()
+            || self.computer_live.is_some()
+        {
+            return;
+        }
+        match crate::desktop_live::Viewer::start(self.active_bot_id(), self.wake.clone()) {
+            Ok(v) => {
+                self.computer_live = Some(v);
+                self.computer_notice = None;
+            }
+            Err(e) => self.computer_notice = Some(e),
+        }
+    }
+    pub fn stop_computer_live(&mut self) {
+        self.computer_live = None;
+        self.computer_notice=Some("Viewer closed locally. Worker requests context closure; if unavailable, wait for session expiry.".into());
+    }
+    pub fn computer_control(&mut self, action: crate::desktop_live::Control) {
+        if self.dialog != Dialog::BotComputer || !self.live_allowed() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        if let Some(v) = &mut self.computer_live
+            && v.bot == bot
+            && !v.control(action)
+        {
+            self.computer_notice = Some("Control request unavailable.".into());
+        }
+    }
+    fn poll_computer_live(&mut self) -> bool {
+        let bot = self.active_bot_id();
+        if self.computer_live.as_ref().is_some_and(|v| {
+            v.bot != bot || self.dialog != Dialog::BotComputer || !self.live_allowed()
+        }) {
+            self.stop_computer_live();
+            return true;
+        }
+        if let Some(v) = &mut self.computer_live {
+            let (changed, err) = v.poll();
+            if let Some(e) = err {
+                self.computer_notice = Some(e.into());
+            }
+            return changed;
+        }
+        false
+    }
     pub fn open_fixture_desktop(&mut self) {
         if self.dialog != Dialog::BotComputer || !self.live_allowed() {
             return;
@@ -1270,6 +1353,13 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.table_offset = 0;
+        self.table_column = 0;
+        self.table_cell = None;
+        self.table_header = None;
+        self.table_filter_text.replace_text("");
+        self.table_filter_exact = false;
+        self.table_csv.replace_text("");
         if !self.live_allowed() || table.is_some_and(|t| t.bot != self.active_bot_id()) {
             return;
         }
@@ -1283,7 +1373,144 @@ impl State {
         self.table_notice = None;
         self.open_section(Section::Artifact);
     }
+    fn table_draft(&self) -> Result<crate::artifact_table::ArtifactTable, String> {
+        if !self.live_allowed()
+            || self
+                .table_edit
+                .as_ref()
+                .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return Err("No active owned table draft.".into());
+        }
+        crate::table_store::parse(&self.table_data.text)
+    }
+    fn replace_table_draft(&mut self, t: Result<crate::artifact_table::ArtifactTable, String>) {
+        match t.and_then(|t| {
+            t.validate()?;
+            Ok(t)
+        }) {
+            Ok(t) => {
+                self.table_data
+                    .replace_text(&crate::table_store::encode(&t));
+                self.table_cell = None;
+                self.table_header = None;
+                self.table_offset = 0;
+                self.table_notice = Some("Local draft changed. Save table to persist.".into());
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn import_table_csv(&mut self) {
+        if self.table_draft().is_err() {
+            return;
+        }
+        let result = crate::csv_table_import::parse_csv(&self.table_csv.text)
+            .map_err(str::to_owned)
+            .and_then(|v| crate::artifact_table::ArtifactTable::new(v.headers, v.rows));
+        self.replace_table_draft(result);
+    }
+    pub fn edit_table_cell(&mut self, r: usize, c: usize, expected: &str) {
+        if self.table_draft().is_ok_and(|t| {
+            t.rows
+                .get(r)
+                .and_then(|row| row.get(c))
+                .is_some_and(|v| v == expected)
+        }) {
+            self.table_cell = Some((r, c, expected.into()));
+            self.table_cell_text.replace_text(expected);
+        }
+    }
+    pub fn apply_table_cell(&mut self) {
+        let Some((r, c, expected)) = self.table_cell.clone() else {
+            return;
+        };
+        let result = self.table_draft().and_then(|mut t| {
+            t.rows = crate::table_cell_edit::edit_cell(
+                &t.rows,
+                r,
+                c,
+                &expected,
+                &self.table_cell_text.text,
+            )
+            .map_err(str::to_owned)?;
+            Ok(t)
+        });
+        self.replace_table_draft(result);
+    }
+    pub fn edit_table_header(&mut self, c: usize, expected: &str) {
+        if self
+            .table_draft()
+            .is_ok_and(|t| t.columns.get(c).is_some_and(|v| v == expected))
+        {
+            self.table_header = Some((c, expected.into()));
+            self.table_header_text.replace_text(expected);
+        }
+    }
+    pub fn apply_table_header(&mut self) {
+        let Some((c, expected)) = self.table_header.clone() else {
+            return;
+        };
+        let result = self.table_draft().and_then(|mut t| {
+            t.columns = crate::table_column_edit::rename_header(
+                &t.columns,
+                c,
+                &expected,
+                &self.table_header_text.text,
+            )
+            .map_err(str::to_owned)?;
+            Ok(t)
+        });
+        self.replace_table_draft(result);
+    }
+    pub fn append_table_row(&mut self) {
+        let result = self.table_draft().and_then(|mut t| {
+            t.rows = crate::table_row_edit::append_row(
+                &t.rows,
+                t.columns.len(),
+                &vec![String::new(); t.columns.len()],
+            )
+            .map_err(str::to_owned)?;
+            Ok(t)
+        });
+        self.replace_table_draft(result);
+    }
+    pub fn remove_table_row(&mut self, r: usize, expected: &[String]) {
+        let result = self.table_draft().and_then(|mut t| {
+            t.rows = crate::table_row_edit::remove_row(&t.rows, t.columns.len(), r, expected)
+                .map_err(str::to_owned)?;
+            Ok(t)
+        });
+        self.replace_table_draft(result);
+    }
+    pub fn sort_table(&mut self, numeric: bool, descending: bool) {
+        use crate::table_sort::{Direction, SortMode};
+        let result = self.table_draft().and_then(|mut t| {
+            let indices = crate::table_sort::sorted_row_indices(
+                &t.rows,
+                self.table_column,
+                if numeric {
+                    SortMode::Numeric
+                } else {
+                    SortMode::Lexicographic
+                },
+                if descending {
+                    Direction::Descending
+                } else {
+                    Direction::Ascending
+                },
+            )
+            .map_err(str::to_owned)?;
+            t.rows = indices.into_iter().map(|i| t.rows[i].clone()).collect();
+            Ok(t)
+        });
+        self.replace_table_draft(result);
+    }
     pub fn save_table(&mut self) {
+        if self.table_cell.is_some() || self.table_header.is_some() {
+            self.table_notice =
+                Some("Apply or discard the pending cell or header edit first.".into());
+            return;
+        }
         let Some((bot, expected)) = self.table_edit.clone() else {
             return;
         };
@@ -1394,6 +1621,7 @@ impl State {
     }
 
     pub fn open_library(&mut self) {
+        self.library_rename = None;
         self.job_edit = None;
         self.job_field_edit = None;
         self.job_notice = None;
@@ -1800,6 +2028,50 @@ impl State {
             self.job_notice = Some("Original document exported locally.".into());
         }
     }
+    pub fn begin_library_rename(&mut self, bot: i64, id: i64, old: &str) {
+        if !self.live_allowed()
+            || self.active_bot_id() != bot
+            || self.section != Some(Section::Library)
+            || !self
+                .library_entries
+                .iter()
+                .any(|e| e.id == id && e.bot == bot && e.name == old)
+        {
+            return;
+        }
+        self.library_rename = Some((bot, id, old.into()));
+        self.library_rename_text.replace_text(old);
+    }
+    pub fn save_library_rename(&mut self) {
+        let Some((bot, id, old)) = self.library_rename.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.active_bot_id() != bot
+            || self.section != Some(Section::Library)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .rename_library(bot, id, &old, &self.library_rename_text.text)
+            .is_ok()
+        {
+            self.library_rename = None;
+            self.refresh_library();
+        } else {
+            self.library_error = Some(
+                "Rename rejected: invalid name, stale item or resume version references this file."
+                    .into(),
+            );
+        }
+    }
     pub fn remove_library(&mut self, id: i64) {
         if self.library_remove_confirm != Some(id) || self.section != Some(Section::Library) {
             return;
@@ -1936,6 +2208,7 @@ impl State {
         self.team_batches.clear();
         self.team_assists.clear();
         self.procedures.clear();
+        self.skill_evaluations.clear();
         self.shared_results.clear();
         let bot = self.active_bot_id();
         if let Some(s) = &self.store {
@@ -1944,6 +2217,9 @@ impl State {
             }
             if let Ok(v) = s.team_batches(bot) {
                 self.team_batches = v;
+            }
+            if let Ok(v) = s.skill_evaluations(bot) {
+                self.skill_evaluations = v;
             }
             if let Ok(v) = s.procedures(bot) {
                 self.procedures = v;
@@ -2136,6 +2412,46 @@ impl State {
             Err(e) => self.personal_error = Some(e),
         }
     }
+    pub fn begin_skill_evaluation(&mut self, p: &crate::team_registry::Procedure) {
+        if !self.live_allowed()
+            || p.bot != self.active_bot_id()
+            || p.kind != "skill"
+            || !self.procedures.contains(p)
+        {
+            return;
+        }
+        self.evaluation_edit = Some(p.clone());
+        self.evaluation_cases.replace_text("");
+    }
+    pub fn save_skill_evaluation(&mut self) {
+        let Some(p) = self.evaluation_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed() || p.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        match self.store.as_mut().unwrap().save_skill_evaluation(
+            p.bot,
+            &p,
+            &self.evaluation_cases.text,
+        ) {
+            Ok(()) => {
+                self.evaluation_edit = None;
+                self.evaluation_cases.replace_text("");
+                self.personal_error =
+                    Some("Owner-scored evaluation saved. No automatic promotion.".into());
+            }
+            Err(_) => {
+                self.personal_error =
+                    Some("Invalid evaluation, stale skill or evaluation limit reached.".into())
+            }
+        }
+        self.refresh_registry();
+    }
     pub fn save_workflow_template(&mut self, p: &crate::plans::Plan) {
         if !self.live_allowed() || p.bot != self.active_bot_id() {
             return;
@@ -2210,7 +2526,27 @@ impl State {
         ));
         self.mark_dirty();
     }
-    pub fn share_handoff_excerpt(&mut self, r: &crate::runs::Run) {
+    pub fn begin_handoff_share(&mut self, r: &crate::runs::Run) {
+        if !self.live_allowed()
+            || r.bot != self.active_bot_id()
+            || r.chat != self.current().id
+            || r.status != crate::runs::Status::Completed
+            || !self.coordinator_handoffs.iter().any(|h| h.child == r.id)
+        {
+            return;
+        }
+        self.share_edit = Some(r.clone());
+        self.share_text.replace_text(
+            r.result
+                .as_deref()
+                .filter(|v| v.len() <= 2000)
+                .unwrap_or(""),
+        );
+    }
+    pub fn save_handoff_share(&mut self) {
+        let Some(r) = self.share_edit.clone() else {
+            return;
+        };
         if !self.live_allowed() || r.bot != self.active_bot_id() || r.chat != self.current().id {
             return;
         }
@@ -2218,24 +2554,18 @@ impl State {
         if self.dirty || self.storage_blocked {
             return;
         }
-        let Some(body) = r.result.as_deref() else {
-            return;
-        };
-        // Button is shown only for a complete short result; no hidden clipping.
-        if body.len() > 2000 {
-            return;
-        }
-        self.run_error = if self
+        let result = self
             .store
             .as_mut()
             .unwrap()
-            .share_handoff(r.bot, r, body)
-            .is_ok()
-        {
-            None
+            .share_handoff(r.bot, &r, &self.share_text.text);
+        if result.is_ok() {
+            self.share_edit = None;
+            self.share_text.replace_text("");
+            self.run_error = None;
         } else {
-            Some("Result already shared or no longer eligible.".into())
-        };
+            self.run_error=Some("Share rejected: use an exact nonempty excerpt up to 2000 bytes, not previously shared.".into());
+        }
         self.refresh_registry();
     }
     pub fn prepare_specialist_handoff(&mut self, bot: i64, chat: i64) {
@@ -2474,6 +2804,9 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.share_edit = None;
+        self.evaluation_edit = None;
+        self.library_rename = None;
         self.team_spec.replace_text("");
         self.skill_edit = None;
         self.specialist_task.replace_text("");
@@ -2857,6 +3190,9 @@ impl State {
         ) {
             self.dialog = Dialog::Bots;
         } else if self.dialog == Dialog::BotComputer {
+            if self.computer_live.is_some() {
+                self.stop_computer_live();
+            }
             self.dialog = if self.computer_from_details {
                 Dialog::BotDetails
             } else {

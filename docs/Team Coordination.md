@@ -88,3 +88,5 @@ unchanged; no infrastructure or owner data touched. Release HOLD.
 ## Next contributor batch
 
 See [[assignments/Dot-Batch-03]] and [[assignments/Muse-Batch-03]]. Codex dependency implementation completed; next larger work packet should focus on isolated per-agent browser sessions and native streaming transport, without broadening egress or copying credentials. Not dispatched in this checkpoint.
+
+Follow-up: [[Reviewed Team Assistance]] supersedes manual-only dependency queueing and text-only skill authoring for new reviewed requests. [[Live Fixture Viewer and Native Tables]] extends the still preview to temporary live synthetic contexts, exact result excerpts and owner-scored skill evidence. Full real-site/browser and independent acceptance remain open.

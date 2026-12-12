@@ -654,18 +654,24 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .iter()
             .filter(|c| c.bot_id != state.active_bot_id() && !c.archived)
             .map(|c| {
-                let score = state.bots.iter().find(|b| b.id == c.bot_id).map_or(0, |b| {
-                    crate::team_registry::rank(
-                        &state.specialist_task.text,
-                        &b.profile.name,
-                        &b.instructions,
-                    )
-                });
+                let score =
+                    state
+                        .bots
+                        .iter()
+                        .find(|b| b.id == c.bot_id)
+                        .map_or_else(Vec::new, |b| {
+                            crate::team_registry::rank_terms(
+                                &state.specialist_task.text,
+                                &b.profile.name,
+                                &b.instructions,
+                            )
+                        });
                 (score, c)
             })
             .collect::<Vec<_>>();
-        choices.sort_by_key(|(score, c)| (std::cmp::Reverse(*score), c.id));
-        for (score, chat) in choices.into_iter().take(20) {
+        choices.sort_by_key(|(terms, c)| (std::cmp::Reverse(terms.len()), c.id));
+        for (terms, chat) in choices.into_iter().take(20) {
+            let score = terms.len();
             let bot = chat.bot_id;
             let id = chat.id;
             let name = state
@@ -684,6 +690,20 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .build(k)
                 .key(format!("specialist-handoff-{id}")),
             );
+            if !terms.is_empty() {
+                body = body.child(p(
+                    &format!(
+                        "Matched terms: {}",
+                        terms
+                            .iter()
+                            .take(12)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    k,
+                ));
+            }
         }
         body=body.child(sub("Dependency batches",k))
             .child(p("Create a bounded team task list as JSON. Each object needs id, bot, chat, dependencies (task ID array), and task (explicit text). Independent ready tasks can be queued together; recipient completion is required before a dependent task becomes ready.",k))
@@ -753,6 +773,48 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .build(k)
                 .key(format!("procedure-{}", proc.id)),
             );
+            if let Some(label) = state.skill_evaluations.get(&proc.id) {
+                body = body.child(p(label, k));
+            }
+            if proc.kind == "skill" {
+                let snapshot = proc.clone();
+                body = body.child(
+                    Button::new("Record paired skill evaluation")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_skill_evaluation(&snapshot))
+                        .build(k)
+                        .key(format!("evaluate-skill-{}", proc.id)),
+                );
+            }
+            if state.evaluation_edit.as_ref() == Some(proc) {
+                body=body.child(p("Enter actual owner-scored baseline and skill-assisted results, 0–100, with unique case IDs. Null means missing. This is descriptive evidence, not an automated benchmark or promotion.",k))
+                    .child(TextInput::new(&state.evaluation_cases).label("Paired score JSON array").width(None).height(90.).on_edit(|s:&mut State|&mut s.evaluation_cases).build(k).key("skill-eval-cases"));
+                let result = crate::team_registry::evaluate(&state.evaluation_cases.text);
+                if let Ok(v) = &result {
+                    body = body.child(p(
+                        &format!(
+                            "{} wins · {} ties · {} losses · {} missing · mean difference {:?}",
+                            v.wins, v.ties, v.losses, v.missing_pairs, v.mean_paired_difference
+                        ),
+                        k,
+                    ));
+                }
+                body = body
+                    .child(
+                        Button::new("Save evaluation evidence")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(result.is_err())
+                            .on_press(State::save_skill_evaluation)
+                            .build(k)
+                            .key("skill-eval-save"),
+                    )
+                    .child(
+                        Button::new("Discard evaluation")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.evaluation_edit = None)
+                            .build(k),
+                    );
+            }
         }
         let tasks = state
             .coordinator_handoffs
@@ -1100,7 +1162,13 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 tx.save_file(
                                     rune::file_dialog::FileDialogOptions {
                                         title: "Export table as a new CSV file".into(),
-                                        file_name: Some("table.csv".into()),
+                                        file_name: Some(
+                                            crate::artifact_export_name::suggest_export_name(
+                                                &snapshot.title,
+                                                "csv",
+                                            )
+                                            .unwrap_or_else(|_| "table.csv".into()),
+                                        ),
                                         ..Default::default()
                                     },
                                     move |s: &mut State, result, _| match result {
@@ -1232,36 +1300,264 @@ pub fn artifact(state: &State, k: &Kit) -> El {
             .child(p("Edit the table as structured JSON. Cells are text, not executable formulas. Save to keep it in this agent's Spaces.",k))
             .child(TextInput::new(&state.table_title).label("Table title").width(None).on_edit(|s:&mut State|&mut s.table_title).build(k).key("table-title"))
             .child(TextInput::new(&state.table_data).label("Columns and rows (JSON)").width(None).height(140.).on_edit(|s:&mut State|&mut s.table_data).build(k).key("table-json"))
-            .child(Button::new("Save table").variant(ButtonVariant::Submit).disabled(parsed.is_err()||!state.live_allowed()).on_press(State::save_table).build(k).key("table-save"))
+            .child(Button::new("Save table").variant(ButtonVariant::Submit).disabled(parsed.is_err()||!state.live_allowed()||state.table_cell.is_some()||state.table_header.is_some()).on_press(State::save_table).build(k).key("table-save"))
             .child(Button::new("Back to Spaces · discard edit").variant(ButtonVariant::Outline).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("table-discard"));
         if let Some(notice) = &state.table_notice {
             body = body.child(p(notice, k));
         }
         match parsed {
             Ok(t) => {
-                body = body.child(sub(&format!("Preview · {} rows", t.rows.len()), k));
-                for (i, r) in t.rows.iter().take(12).enumerate() {
-                    let mut entry = col()
-                        .gap(4.)
-                        .padding(10.)
-                        .radius(8.)
-                        .fill(k.c.layer_01)
-                        .child(sub(&format!("Row {}", i + 1), k));
-                    for (header, cell) in t.columns.iter().zip(r) {
-                        entry = entry.child(
-                            text(format!("{header}: {cell}"))
-                                .font(k.ty.small)
-                                .color(k.c.text_base)
-                                .wrap_anywhere(),
-                        );
-                    }
-                    body = body.child(entry.key(format!("table-preview-{i}")));
+                body=body.child(sub(&format!("Spreadsheet · {} rows × {} columns",t.rows.len(),t.columns.len()),k))
+                    .child(p("Text cells only. Changes below edit the draft; Save persists the complete table. CSV import replaces this draft, not the saved revision.",k))
+                    .child(TextInput::new(&state.table_csv).label("Paste CSV to import").width(None).height(90.).on_edit(|s:&mut State|&mut s.table_csv).build(k).key("table-csv"))
+                    .child(Button::new("Replace draft from CSV").variant(ButtonVariant::Outline).disabled(state.table_csv.text.is_empty()).on_press(State::import_table_csv).build(k).key("table-import-csv"))
+                    .child(Button::new("Add empty row").variant(ButtonVariant::Outline).disabled(t.rows.len()>=200).on_press(State::append_table_row).build(k).key("table-add-row"));
+                let selected = state.table_column.min(t.columns.len() - 1);
+                for (i, header) in t.columns.iter().enumerate() {
+                    let old = header.clone();
+                    body = body.child(
+                        row()
+                            .gap(5.)
+                            .child(
+                                Button::new(format!(
+                                    "{}{}",
+                                    if i == selected { "Selected: " } else { "" },
+                                    header
+                                ))
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.table_column = i;
+                                    s.table_offset = 0;
+                                })
+                                .build(k)
+                                .key(format!("table-select-column-{i}")),
+                            )
+                            .child(
+                                Button::new("Rename")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| s.edit_table_header(i, &old))
+                                    .build(k)
+                                    .key(format!("table-header-{i}")),
+                            ),
+                    );
                 }
-                if t.rows.len() > 12 {
-                    body = body.child(p(
-                        "First 12 rows shown. CSV exports the entire saved table.",
+                if state.table_header.is_some() {
+                    body = body
+                        .child(
+                            TextInput::new(&state.table_header_text)
+                                .label("New column name")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.table_header_text)
+                                .build(k)
+                                .key("table-header-text"),
+                        )
+                        .child(
+                            Button::new("Apply column name")
+                                .on_press(State::apply_table_header)
+                                .build(k),
+                        )
+                        .child(
+                            Button::new("Discard header edit")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.table_header = None)
+                                .build(k),
+                        );
+                }
+                body = body
+                    .child(p(&format!("Filter and sort by {}", t.columns[selected]), k))
+                    .child(
+                        TextInput::new(&state.table_filter_text)
+                            .label(if state.table_filter_exact {
+                                "Exact text"
+                            } else {
+                                "Contains text"
+                            })
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.table_filter_text)
+                            .build(k)
+                            .key("table-filter-text"),
+                    )
+                    .child(
+                        Button::new(if state.table_filter_exact {
+                            "Use contains filter"
+                        } else {
+                            "Use exact filter"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut State| {
+                            s.table_filter_exact = !s.table_filter_exact;
+                            s.table_offset = 0;
+                        })
+                        .build(k),
+                    )
+                    .child(
+                        Button::new("Sort text ascending")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| s.sort_table(false, false))
+                            .build(k),
+                    )
+                    .child(
+                        Button::new("Sort numeric descending")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| s.sort_table(true, true))
+                            .build(k),
+                    );
+                let indices = crate::table_filter::matching_row_indices(
+                    &t.rows,
+                    selected,
+                    &state.table_filter_text.text,
+                    if state.table_filter_exact {
+                        crate::table_filter::FilterMode::Exact
+                    } else {
+                        crate::table_filter::FilterMode::Contains
+                    },
+                );
+                if let Ok(indices) = indices {
+                    let offset = state.table_offset.min(indices.len().saturating_sub(1));
+                    if let Ok(window) =
+                        crate::table_pagination::row_window(indices.len(), offset, 8)
+                    {
+                        body = body.child(p(
+                            &format!(
+                                "Showing {}–{} of {} matching rows",
+                                if indices.is_empty() {
+                                    0
+                                } else {
+                                    window.start + 1
+                                },
+                                window.end,
+                                indices.len()
+                            ),
+                            k,
+                        ));
+                        for &i in &indices[window.start..window.end] {
+                            let r = &t.rows[i];
+                            let mut entry = col()
+                                .gap(5.)
+                                .padding(10.)
+                                .radius(8.)
+                                .fill(k.c.layer_01)
+                                .child(sub(&format!("Row {}", i + 1), k));
+                            for (c, (header, cell)) in t.columns.iter().zip(r).enumerate() {
+                                let old = cell.clone();
+                                entry = entry.child(p(header, k)).child(
+                                    Button::new(if cell.is_empty() { "(empty)" } else { cell })
+                                        .variant(ButtonVariant::Outline)
+                                        .on_press(move |s: &mut State| {
+                                            s.edit_table_cell(i, c, &old)
+                                        })
+                                        .build(k)
+                                        .key(format!("cell-{i}-{c}")),
+                                );
+                            }
+                            let expected = r.clone();
+                            entry = entry.child(
+                                Button::new("Remove row from draft")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| s.remove_table_row(i, &expected))
+                                    .build(k)
+                                    .key(format!("table-remove-row-{i}")),
+                            );
+                            body = body.child(entry.key(format!("table-row-{i}")));
+                        }
+                        if let Some(previous) = window.previous {
+                            body = body.child(
+                                Button::new("Previous rows")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| s.table_offset = previous)
+                                    .build(k),
+                            );
+                        }
+                        if let Some(next) = window.next {
+                            body = body.child(
+                                Button::new("Next rows")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| s.table_offset = next)
+                                    .build(k),
+                            );
+                        }
+                    }
+                } else {
+                    body = body.child(p("Invalid filter.", k));
+                }
+                if let Some((r, c, _)) = &state.table_cell {
+                    body = body
+                        .child(sub(&format!("Edit row {}, column {}", r + 1, c + 1), k))
+                        .child(
+                            TextInput::new(&state.table_cell_text)
+                                .label("Cell text")
+                                .width(None)
+                                .on_edit(|s: &mut State| &mut s.table_cell_text)
+                                .build(k)
+                                .key("table-cell-text"),
+                        )
+                        .child(
+                            Button::new("Apply cell edit")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::apply_table_cell)
+                                .build(k)
+                                .key("table-cell-apply"),
+                        )
+                        .child(
+                            Button::new("Discard cell edit")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.table_cell = None)
+                                .build(k),
+                        );
+                }
+                let nums = t
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let v = r[selected].trim();
+                        if v.is_empty() {
+                            Ok(None)
+                        } else {
+                            v.parse::<f64>().map(Some)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                if let Ok(nums) = nums
+                    && let Ok(summary) = crate::table_summary::summarize(&nums)
+                {
+                    body = body.child(sub("Numeric summary", k)).child(p(
+                        &format!(
+                            "{} present · {} missing · min {:?} · max {:?} · mean {:?}",
+                            summary.count, summary.missing, summary.min, summary.max, summary.mean
+                        ),
                         k,
                     ));
+                }
+                if t.columns.len() > 1
+                    && let Ok(series) = crate::table_chart_series::to_series(
+                        &t.rows,
+                        if selected == 0 { 1 } else { 0 },
+                        selected,
+                    )
+                {
+                    let scale = series
+                        .iter()
+                        .filter_map(|v| v.value)
+                        .map(f64::abs)
+                        .fold(0.0, f64::max)
+                        .max(1.0);
+                    body = body.child(sub("Numeric series preview · magnitude bars", k));
+                    for v in series.iter().take(25) {
+                        let label = format!(
+                            "{}: {}",
+                            v.label,
+                            v.value.map_or_else(|| "missing".into(), |x| x.to_string())
+                        );
+                        body = body.child(p(&label, k));
+                        if let Some(x) = v.value {
+                            body = body.child(
+                                el().w(180.0 * (x.abs() / scale) as f32)
+                                    .h(8.)
+                                    .radius(4.)
+                                    .fill(k.c.text_base),
+                            );
+                        }
+                    }
                 }
             }
             Err(e) => body = body.child(p(&e, k)),

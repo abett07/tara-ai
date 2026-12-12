@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=45 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=46 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -267,6 +267,18 @@ impl Store {
         crate::library::insert(&tx, bot, item)?;
         tx.commit()
     }
+    pub fn rename_library(
+        &mut self,
+        bot: i64,
+        id: i64,
+        old: &str,
+        new: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::library::rename(tx, bot, id, old, new))
+    }
     pub fn remove_library(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
         let tx = self
             .0
@@ -385,6 +397,23 @@ impl Store {
             return Err(rusqlite::Error::InvalidQuery);
         }
         self.intelligence_write(|tx| crate::team_batches::propose_ready(tx, bot, b))
+    }
+    pub fn skill_evaluations(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<std::collections::HashMap<i64, String>> {
+        crate::team_registry::evaluation_labels(&self.0, bot)
+    }
+    pub fn save_skill_evaluation(
+        &mut self,
+        bot: i64,
+        proc: &crate::team_registry::Procedure,
+        raw: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::team_registry::save_evaluation(tx, bot, proc, raw))
     }
     pub fn procedures(&self, bot: i64) -> rusqlite::Result<Vec<crate::team_registry::Procedure>> {
         crate::team_registry::list(&self.0, bot)

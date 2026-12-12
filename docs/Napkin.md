@@ -52,3 +52,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 
 - When reopening a Store for an integration write test, initialize its optimistic revision through the normal State load path.
 - A completed delegation receipt is not a completed specialist task; dependency readiness follows the recipient run.
+
+- Separate bounded frame data from session status messages so slow rendering cannot discard takeover acknowledgements.
+- Treat agent-to-agent result sharing and AI synthesis as separate explicit data transfers; only selected shared text enters the synthesis prompt.
+- Label user-scored skill comparisons separately from controlled empirical evaluation.

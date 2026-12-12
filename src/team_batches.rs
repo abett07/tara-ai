@@ -433,6 +433,10 @@ mod tests {
         assert_eq!(store.tick_team_auto().unwrap(), 1);
         assert_eq!(store.tick_team_auto().unwrap(), 0);
         assert_eq!(store.runs().unwrap()[0].status, Status::AwaitingApproval);
+        let denied = store.runs().unwrap().remove(0);
+        store.decide_run(0, &denied, Decision::Deny).unwrap();
+        assert_eq!(store.tick_team_auto().unwrap(), 0);
+        assert!(!store.team_batches(0).unwrap()[0].auto_queue);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

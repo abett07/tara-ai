@@ -180,6 +180,42 @@ pub fn page(s: &State, k: &Kit) -> El {
                 .justify_start(),
         );
         if open {
+            let old = entry.name.clone();
+            card = card.child(
+                Button::new("Rename local copy")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.begin_library_rename(bot, id, &old))
+                    .build(k)
+                    .key(format!("library-rename-{id}")),
+            );
+            if s.library_rename
+                .as_ref()
+                .is_some_and(|(owner, item, _)| *owner == bot && *item == id)
+            {
+                card = card
+                    .child(
+                        TextInput::new(&s.library_rename_text)
+                            .label("Local display name")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.library_rename_text)
+                            .build(k)
+                            .key("library-rename-text"),
+                    )
+                    .child(
+                        Button::new("Save name")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_library_rename)
+                            .build(k)
+                            .key("library-rename-save"),
+                    )
+                    .child(
+                        Button::new("Discard rename")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.library_rename = None)
+                            .build(k),
+                    );
+            }
+
             if let Some(original) = &entry.original {
                 let snapshot = original.clone();
                 card = card

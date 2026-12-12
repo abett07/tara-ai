@@ -221,3 +221,7 @@ Retained both Batch 02 sets (20 modules); wired responsibility and skill metadat
 ## Batch 03 assignments
 
 Prepared ten Dot tasks for desktop validation, specialist selection, exact result excerpts, procedure/version helpers and run summaries; ten Muse tasks for bounded CSV import, table editing/filtering/sorting, chart series and skill evaluation. Separate secondary-drive worktrees at 09cc06c. Assignments prepared, owner must dispatch; no claimed completion.
+
+## Coordinator-next implementation
+
+0a78fe9 automatic dependency progression and reviewed AI requests. Dot/Muse Batch 03 (20 modules) and Dot-01 rename retained; selected helpers integrated. Codex session manager c52d40c / 236dc41 delivered, lead 9 focused Node tests passed. Native live fixture preview, bounded per-agent session and inert human control, exact shared excerpts, owner-scored paired skill evaluation and native table editing/filter/sort/CSV/statistics/chart preview implemented. 45/45 focused Rust tests passed, 197 not selected. Actual synthetic Playwright transport smoke passed; temporary worker stopped. Real site desktop, live model and full independent acceptance open. See [[Live Fixture Viewer and Native Tables]].

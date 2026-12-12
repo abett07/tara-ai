@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { createSessionManager } from './sessions.mjs';
 const host='127.0.0.1',port=8767,version='2025-11-25';
 const definition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-fixture-definition.json',import.meta.url),'utf8'));
 const previewDefinition=JSON.parse(fs.readFileSync(new URL('../../assets/tools/browser-preview-definition.json',import.meta.url),'utf8'));
@@ -56,9 +57,46 @@ async function exercise(args,preview=false){
     try{if(context)await context.close();}finally{try{if(browser)await browser.close();}finally{active=false;}}
   }
 }
+// User-only native fixture viewer. Handles stay out of MCP, run history and
+// model context. Same trusted loopback boundary as the fixture bridge.
+let sessionManager, sessionConnection;
+async function manager(){
+  if(!sessionConnection){
+    sessionConnection=(async()=>{
+      const browser=await chromium.connect('ws://127.0.0.1:9223/'+token(),{timeout:4000});
+      sessionManager=createSessionManager({browser,ttlMs:300_000});
+      return sessionManager;
+    })();
+  }
+  // Unknown connection outcome is not silently retried; restart the bridge.
+  return sessionConnection;
+}
+setInterval(()=>{if(sessionManager)sessionManager.expire().catch(()=>{});},1000).unref();
+async function nativeSession(q){
+  if(!q||typeof q!=='object'||Array.isArray(q)||!Number.isSafeInteger(q.agent)||q.agent<0)throw Error('invalid session request');
+  const keys=Object.keys(q).sort().join(',');
+  if(q.action==='start'&&keys==='action,agent'){
+    const m=await manager();
+    return await m.start(q.agent);
+  }
+  if(!sessionManager||typeof q.handle!=='string'||!(/^[a-f0-9]{64}$/).test(q.handle))throw Error('invalid session handle');
+  const m=sessionManager;
+  if(q.action==='capture'&&keys==='action,actor,agent,handle'){
+    if(q.actor!=='agent'&&q.actor!=='human')throw Error('invalid actor');
+    const r=await m.capture(q.agent,q.handle,q.actor);
+    return {frame:r.frame,png:r.png.toString('base64')};
+  }
+  if(keys!=='action,agent,handle')throw Error('invalid session fields');
+  if(q.action==='takeover')await m.enterHumanControl(q.agent,q.handle);
+  else if(q.action==='release')await m.exitHumanControl(q.agent,q.handle);
+  else if(q.action==='click')await m.click(q.agent,q.handle,{x:100,y:84},'human');
+  else if(q.action==='close')await m.close(q.agent,q.handle);
+  else throw Error('invalid session action');
+  return {ok:true};
+}
 const server=http.createServer(async(req,res)=>{
   const reply=(status,data)=>{const out=data===undefined?'':JSON.stringify(data);res.writeHead(status,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(out),'Connection':'close'});res.end(out);};
-  if(req.method!=='POST'||req.url!=='/mcp'||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
+  if(req.method!=='POST'||!['/mcp','/session'].includes(req.url)||req.headers.host!==host+':'+port||req.headers.origin!==undefined){reply(403);return;}
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||req.headers['transfer-encoding']){reply(415);return;}
   try{
     const length=Number(req.headers['content-length']);if(!Number.isSafeInteger(length)||length<1||length>8192){reply(413);return;}
@@ -66,6 +104,11 @@ const server=http.createServer(async(req,res)=>{
     for await(const chunk of req){count+=chunk.length;if(count>8192){reply(413);return;}chunks.push(chunk);}
     if(count!==length)throw Error('size');
     const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if(req.url==='/session'){
+      if(req.headers['x-tara-native-session']!=='1'){reply(403);return;}
+      try{reply(200,await nativeSession(q));}catch{reply(409,{error:'Session unavailable; no verified result. Close or inspect worker.'});}
+      return;
+    }
     if(q.jsonrpc!=='2.0')throw Error('protocol');
     if(q.method==='notifications/initialized'&&q.id===undefined){reply(202);return;}
     if(!Number.isSafeInteger(q.id)||q.id<0)throw Error('id');

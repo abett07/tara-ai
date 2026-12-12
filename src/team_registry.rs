@@ -14,6 +14,10 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       parent_run INTEGER PRIMARY KEY REFERENCES agent_runs(id),
       child_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),
       body TEXT NOT NULL CHECK(length(body)<=2000)
+    );
+    CREATE TABLE IF NOT EXISTS skill_evaluations(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,procedure_id INTEGER NOT NULL REFERENCES reusable_procedures(id),
+      cases TEXT NOT NULL CHECK(length(cases)<=16384)
     );")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,7 +170,11 @@ pub fn share(tx: &Transaction<'_>, bot: i64, r: &Run, excerpt: &str) -> rusqlite
         || !runs::owner_exists(tx, bot, r.chat)?
         || excerpt.trim().is_empty()
         || excerpt.len() > 2000
-        || !r.result.as_ref().is_some_and(|s| s.contains(excerpt))
+        || !r.result.as_ref().is_some_and(|s| {
+            s.find(excerpt).is_some_and(|start| {
+                crate::handoff_excerpt::select_excerpt(s, start..start + excerpt.len()).is_ok()
+            })
+        })
     {
         return Err(invalid());
     }
@@ -192,26 +200,97 @@ pub fn share(tx: &Transaction<'_>, bot: i64, r: &Run, excerpt: &str) -> rusqlite
     )?;
     Ok(())
 }
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreCase {
+    pub case_id: i64,
+    pub baseline: Option<f64>,
+    pub skill: Option<f64>,
+}
+pub fn evaluate(raw: &str) -> Result<crate::skill_evaluation_summary::EvaluationSummary, String> {
+    if raw.len() > 16384 {
+        return Err("Evaluation input too large.".into());
+    }
+    let cases: Vec<ScoreCase> = serde_json::from_str(raw)
+        .map_err(|_| "Enter a JSON array of case_id, baseline and skill scores.".to_owned())?;
+    if cases.is_empty() {
+        return Err("Provide at least one evaluation case.".into());
+    }
+    let input = cases
+        .iter()
+        .map(|c| crate::skill_evaluation_summary::EvaluationCase {
+            case_id: c.case_id,
+            baseline: c.baseline,
+            skill: c.skill,
+        })
+        .collect::<Vec<_>>();
+    let summary =
+        crate::skill_evaluation_summary::summarize_evaluation(&input).map_err(str::to_owned)?;
+    if summary.wins + summary.ties + summary.losses == 0 {
+        return Err("At least one complete score pair is required.".into());
+    }
+    Ok(summary)
+}
+pub fn save_evaluation(
+    tx: &Transaction<'_>,
+    bot: i64,
+    proc: &Procedure,
+    raw: &str,
+) -> rusqlite::Result<()> {
+    if proc.bot != bot
+        || proc.kind != "skill"
+        || !list(tx, bot)?.contains(proc)
+        || evaluate(raw).is_err()
+    {
+        return Err(invalid());
+    }
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM skill_evaluations WHERE procedure_id=?",
+        [proc.id],
+        |r| r.get(0),
+    )?;
+    if count >= 10 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO skill_evaluations(procedure_id,cases) VALUES(?,?)",
+        params![proc.id, raw],
+    )?;
+    Ok(())
+}
+pub fn evaluation_labels(
+    c: &Connection,
+    bot: i64,
+) -> rusqlite::Result<std::collections::HashMap<i64, String>> {
+    let mut q=c.prepare("SELECT p.id,e.cases FROM reusable_procedures p JOIN skill_evaluations e ON e.procedure_id=p.id WHERE p.bot_id=? AND e.id=(SELECT max(id) FROM skill_evaluations WHERE procedure_id=p.id)")?;
+    q.query_map([bot],|r|{
+        let raw:String=r.get(1)?;
+        let v=evaluate(&raw).map_err(|_|invalid())?;
+        Ok((r.get(0)?,format!("Owner-scored comparison: {} wins, {} ties, {} losses, {} missing pairs; mean difference {:.2}",v.wins,v.ties,v.losses,v.missing_pairs,v.mean_paired_difference.unwrap_or(0.0))))
+    })?.collect()
+}
 /// Local explainable lexical recommendation; profile text is never sent.
-pub fn rank(task: &str, name: &str, instructions: &str) -> usize {
-    let tokens = |s: &str| {
-        s.split(|c: char| !c.is_alphanumeric())
-            .filter(|v| v.len() >= 3)
-            .map(str::to_lowercase)
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    let q = tokens(task);
-    let p = tokens(&format!("{name} {instructions}"));
-    q.intersection(&p).count()
+pub fn rank_terms(task: &str, name: &str, instructions: &str) -> Vec<String> {
+    let profile = format!("{name} {instructions}");
+    crate::specialist_match::match_specialists(
+        task,
+        &[crate::specialist_match::Specialist {
+            id: 0,
+            profile: &profile,
+        }],
+    )
+    .ok()
+    .and_then(|mut v| v.pop())
+    .map_or_else(Vec::new, |m| m.matched_terms)
 }
 #[cfg(test)]
 mod tests {
     #[test]
     fn exact_tokens_rank_without_substring_inflation() {
         assert_eq!(
-            super::rank("Rust data", "Rust engineer", "data analysis"),
+            super::rank_terms("Rust data", "Rust engineer", "data analysis").len(),
             2
         );
-        assert_eq!(super::rank("Java", "JavaScript", ""), 0);
+        assert_eq!(super::rank_terms("Java", "JavaScript", "").len(), 0);
     }
 }

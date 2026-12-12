@@ -641,11 +641,23 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         );
                 }
                 if state.coordinator_handoffs.iter().any(|h| h.child == run.id)
-                    && run.result.as_ref().is_some_and(|v| v.len() <= 2000)
+                    && run.result.is_some()
                 {
                     let snapshot = run.clone();
-                    card=card.child(text("Share the entire result above with the originating coordinator. This retains a separate local copy.").font(kit.ty.small).wrap_anywhere())
-                        .child(Button::new("Share exact result with coordinator").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.share_handoff_excerpt(&snapshot)).build(kit).key(format!("share-handoff-{}",run.id)));
+                    card = card.child(
+                        Button::new("Review exact excerpt to share")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.begin_handoff_share(&snapshot))
+                            .build(kit)
+                            .key(format!("share-handoff-{}", run.id)),
+                    );
+                    if state.share_edit.as_ref() == Some(run) {
+                        card=card.child(text("Only this exact selected text will be copied to the originating coordinator. Paste a contiguous excerpt from the result above (up to 2000 UTF-8 bytes).").font(kit.ty.small).wrap_anywhere())
+                            .child(TextInput::new(&state.share_text).label("Exact shared excerpt").width(None).height(110.).on_edit(|s:&mut State|&mut s.share_text).build(kit).key("handoff-share-text"))
+                            .child(text(&state.share_text.text).font(kit.ty.small).wrap_anywhere())
+                            .child(Button::new("Share reviewed excerpt").variant(ButtonVariant::Submit).disabled(state.share_text.text.trim().is_empty()||state.share_text.text.len()>2000).on_press(State::save_handoff_share).build(kit).key("handoff-share-save"))
+                            .child(Button::new("Discard share").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.share_edit=None).build(kit));
+                    }
                 }
             }
             if run.status == crate::runs::Status::Completed

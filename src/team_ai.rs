@@ -320,6 +320,16 @@ mod tests {
         let (name, body) = store.team_skill_draft(0, &r).unwrap();
         store.save_skill(0, &r, &name, &body).unwrap();
         assert_eq!(store.procedures(0).unwrap()[0].source, r.id);
+        let skill = store.procedures(0).unwrap().remove(0);
+        let scores =
+            r#"[{"case_id":1,"baseline":50,"skill":70},{"case_id":2,"baseline":80,"skill":60}]"#;
+        assert!(store.save_skill_evaluation(1, &skill, scores).is_err());
+        store.save_skill_evaluation(0, &skill, scores).unwrap();
+        assert!(
+            store.skill_evaluations(0).unwrap()[&skill.id].contains("1 wins, 0 ties, 1 losses")
+        );
+        assert!(store.skill_evaluations(1).unwrap().is_empty());
+
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

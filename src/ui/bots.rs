@@ -431,12 +431,78 @@ pub fn computer(s: &State, k: &Kit) -> El {
             k,
         ))
     };
+    let mut live=col().gap(8.).child(title("Live synthetic session",k)).child(p("Separate temporary browser context for this agent. Local fixture only, no real website, keyboard, login or host desktop. Frames refresh while this dialog is open; session expires after five minutes.",k));
+    if let Some(v) = s
+        .computer_live
+        .as_ref()
+        .filter(|v| v.bot == s.active_bot_id())
+    {
+        use crate::desktop_session_status::SessionStatus as S;
+        live = live.child(p(&format!("Session status: {:?}", v.state), k));
+        if let Some((seq, pixels)) = &v.frame {
+            live = live
+                .child(
+                    el().w_full()
+                        .h(240.)
+                        .pixels_fit(pixels, rune::SurfaceFit::Fit),
+                )
+                .child(p(&format!("Live fixture frame #{seq}"), k));
+        }
+        live = live
+            .child(
+                Button::new("Take human control")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(v.state != S::ReadOnly || v.waiting)
+                    .on_press(|s: &mut State| {
+                        s.computer_control(crate::desktop_live::Control::Takeover)
+                    })
+                    .build(k)
+                    .key("live-takeover"),
+            )
+            .child(
+                Button::new("Click inert test button")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(v.state != S::HumanControl || v.waiting)
+                    .on_press(|s: &mut State| {
+                        s.computer_control(crate::desktop_live::Control::Click)
+                    })
+                    .build(k)
+                    .key("live-click"),
+            )
+            .child(
+                Button::new("Return to read-only viewer")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(v.state != S::HumanControl || v.waiting)
+                    .on_press(|s: &mut State| {
+                        s.computer_control(crate::desktop_live::Control::Release)
+                    })
+                    .build(k)
+                    .key("live-release"),
+            )
+            .child(
+                Button::new("Close session")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(State::stop_computer_live)
+                    .build(k)
+                    .key("live-close"),
+            );
+    } else {
+        live = live.child(
+            Button::new("Start live fixture session")
+                .variant(ButtonVariant::Outline)
+                .disabled(!s.live_allowed())
+                .on_press(State::start_computer_live)
+                .build(k)
+                .key("live-start"),
+        );
+    }
     frame("bot-computer",col().gap(16.0).child(header("Bot’s computer",k))
         .child(col().w_full().radius(22.0).fill(k.c.layer_01).gap(0.0)
             .child(row().w_full().padding(12.0).gap(7.0).center_y().children(["#f46a65","#e8bb53","#64bc7b"].map(|c|el().size(8.0,8.0).radius(4.0).fill(rune::color::hex(c).unwrap())))
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
+        .child(live)
         .child(preview)
         .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview"))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
