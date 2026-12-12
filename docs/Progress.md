@@ -281,3 +281,9 @@ Both Batch 06 sets received and retained: Dot 2a2a537, Muse 090f364 (20/21 indiv
 ## Structured artifacts, calendar workflows and local exports
 
 Integrated retained Muse block and slide models/editors, revisioned structured artifacts, actual PDF 1.4 and editable ODP export (synthetic PDF render/text and ODP CRC/XML checked), persistent formula definitions with consistency-checked recalculation, revisioned 2D dashboard rectangle editor and native layout preview, fixed-offset calendar proposal scheduling and local scheduled briefings, official public GitHub read-only adapter. Final 52/52 focused tests passed (306 not selected), all-target locked offline check clean. Existing CRC32 dependency now direct, lock updated offline. No PPTX/DOCX, full 2D data-card render, DST, external OAuth or full/native/live/independent acceptance. See [[Structured Artifacts and Calendar Workflows]].
+## Backend integration: dedicated native viewer authentication
+Rust viewer now uses private dedicated auth, request-bound receipt validation,
+and existing owner/takeover lifecycle. Setup refuses overwrites and unsafe files.
+17 Node + 3 Rust focused tests passed. Actual container acceptance remains
+blocked by Docker membership/no-new-privileges; no bypass, real-site enablement
+or infrastructure changes. See Native Viewer Integration.md.
