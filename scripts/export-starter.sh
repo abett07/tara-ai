@@ -10,12 +10,13 @@ destination="$1"
 mkdir -p -- "$(dirname -- "$destination")"
 mkdir -- "$destination"
 files=(
-    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py scripts/qa-release-hold.py
+    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py scripts/qa-release-hold.py scripts/qa-avatars.py
     examples/theme_gallery.rs
-    src/app.rs src/catalog.rs src/library.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
+    scripts/build-avatar-pack.py src/app.rs src/avatar3d.rs src/catalog.rs src/library.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs
     src/ui/activity.rs src/ui/chat.rs src/ui/components.rs src/ui/dialogs.rs src/ui/mod.rs src/ui/sidebar.rs src/ui/workspace.rs src/ui/product.rs src/ui/bots.rs src/ui/catalog.rs src/ui/library.rs
 )
+for avatar in "$source_dir"/assets/avatars/*.glb; do files+=("assets/avatars/$(basename "$avatar")"); done
 for file in "${files[@]}"; do
     mkdir -p -- "$destination/$(dirname "$file")"
     cp -- "$source_dir/$file" "$destination/$file"

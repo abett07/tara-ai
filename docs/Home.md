@@ -25,3 +25,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Muse Recording Frontend]] — recording-derived UI workflows and scope
 - [[Dot Frontend Handoff]] — current independent acceptance checklist and open release blockers
+
+- [[Native 3D Avatars]] — local avatar model, animation and verification

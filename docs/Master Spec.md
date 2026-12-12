@@ -29,3 +29,6 @@ Stabilize integration and permissions; native agent catalog and teams; Jobs prof
 
 ## Recording-derived frontend refinement
 The mobile shell exposes Chat, Feed, Ideas, Goals and Library; drawer provides connectors, Spaces, history and Settings. Appearance is workspace-local. Local library records are agent-owned, explicit user imports, bounded text/image previews, never automatically included in provider context. Archived conversations retain their original ID, owner and contents; archive is not deletion, revocation or cancellation. Connected-status UI must be evidence-based. See [[Muse Recording Frontend]].
+
+## Native avatar direction
+Avatar sharing is deferred by owner request. Use a single bounded animated viewport with bundled local GLB geometry and static cached picker tiles. Persist stable per-agent avatar ID and palette; all avatar-bearing surfaces use the same identity. Four shared clips and facial morphs; optional socket nodes, not a skeletal rig. Arbitrary custom images remain static until an explicit sprite/rig pipeline is implemented. Do not imply a live call or external generation service. See [[Native 3D Avatars]].

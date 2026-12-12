@@ -30,7 +30,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     (kind='image' AND width BETWEEN 1 AND 384 AND height BETWEEN 1 AND 384 AND length(body)=width*height*4))
     );")
 }
-fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     #[cfg(unix)]
     let file = std::fs::File::from(
         rustix::fs::open(

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod avatar3d;
 mod catalog;
 pub mod jobs;
 mod library;

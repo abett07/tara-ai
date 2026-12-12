@@ -4,6 +4,7 @@ pub struct Profile {
     pub name: String,
     pub bytes: Vec<u8>,
     pub pixels: Option<rune::Pixels>,
+    pub character: Option<crate::avatar3d::Selection>,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -16,6 +17,7 @@ impl Profile {
             name,
             bytes: Vec::new(),
             pixels: None,
+            character: Some(crate::avatar3d::Selection::default()),
         };
         if bytes.len() == AVATAR_BYTES {
             p.set_avatar(bytes);
@@ -26,21 +28,43 @@ impl Profile {
         if bytes.len() != AVATAR_BYTES {
             return;
         }
+        self.character = None;
         self.pixels = Some(rune::Pixels::from_rgba(SIZE, SIZE, bytes.clone()));
         self.bytes = bytes;
     }
+    pub fn set_character(&mut self, selection: crate::avatar3d::Selection) {
+        self.set_avatar(crate::avatar3d::still(selection));
+        self.character = Some(selection);
+    }
+    pub fn render_type(&self) -> &'static str {
+        if self.character.is_some() {
+            "3d_glb"
+        } else {
+            "2d_sprite"
+        }
+    }
+    pub fn avatar_id(&self) -> String {
+        if let Some(selection) = self.character {
+            selection.id().into()
+        } else {
+            let digest = ring::digest::digest(&ring::digest::SHA256, &self.bytes);
+            let hex = digest
+                .as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            format!("custom_{hex}")
+        }
+    }
     pub fn reset_avatar(&mut self) {
+        self.character = Some(crate::avatar3d::Selection::default());
         self.bytes.clear();
         self.pixels = None;
     }
 }
 pub fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|_| "Could not read the image.")?;
-    if !meta.is_file() || meta.len() > 12 * 1024 * 1024 {
-        return Err("Choose a PNG, JPEG or WebP image under 12 MB.".into());
-    }
-    let mut reader = image::ImageReader::open(path)
-        .map_err(|_| "Could not open the image.")?
+    let raw = crate::library::bytes(path, 12 * 1024 * 1024)?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(raw))
         .with_guessed_format()
         .map_err(|_| "Unknown image format.")?;
     let mut limits = image::Limits::default();
@@ -67,7 +91,7 @@ pub const COLORS: [[u8; 3]; 8] = [
     [171, 104, 211],
     [116, 112, 131],
 ];
-pub const SHAPES: [&str; 6] = ["Pebble", "Cloud", "Bean", "Star", "Droplet", "Cube"];
+pub const SHAPES: [&str; 9] = crate::avatar3d::NAMES;
 pub struct AvatarStudio {
     pub bytes: Vec<u8>,
     pub pixels: rune::Pixels,
@@ -75,26 +99,21 @@ pub struct AvatarStudio {
     pub color: usize,
     pub tab: usize,
     pub custom: bool,
-    pub seed: u32,
-    pub presets: Vec<rune::Pixels>,
+    pub pose: crate::avatar3d::Pose,
+    pub animate: bool,
 }
 impl Default for AvatarStudio {
     fn default() -> Self {
-        let bytes = render(1, 0, 7);
-        let presets = (0..6)
-            .map(|i| {
-                rune::Pixels::from_rgba(SIZE, SIZE, render(i, (i + 1) % COLORS.len(), i as u32))
-            })
-            .collect();
+        let bytes = crate::avatar3d::still(crate::avatar3d::Selection::default());
         Self {
             pixels: rune::Pixels::from_rgba(SIZE, SIZE, bytes.clone()),
             bytes,
             shape: 1,
             color: 0,
             tab: 0,
-            seed: 7,
             custom: false,
-            presets,
+            pose: crate::avatar3d::Pose::Idle,
+            animate: true,
         }
     }
 }
@@ -105,8 +124,19 @@ impl AvatarStudio {
         self.bytes = bytes;
     }
     pub fn update(&mut self) {
-        self.set_image(render(self.shape, self.color, self.seed));
+        self.set_image(crate::avatar3d::still(self.selection()));
         self.custom = false;
+    }
+    pub fn selection(&self) -> crate::avatar3d::Selection {
+        crate::avatar3d::Selection {
+            shape: self.shape,
+            color: self.color,
+        }
+    }
+    pub fn select_character(&mut self, selection: crate::avatar3d::Selection) {
+        self.shape = selection.shape;
+        self.color = selection.color;
+        self.update();
     }
     pub fn choose_shape(&mut self, i: usize) {
         self.shape = i % SHAPES.len();
@@ -117,7 +147,6 @@ impl AvatarStudio {
         self.update();
     }
     pub fn generate(&mut self) {
-        self.seed = self.seed.wrapping_add(1);
         self.shape = (self.shape + 1) % SHAPES.len();
         self.color = (self.color + 3) % COLORS.len();
         self.update();
@@ -125,83 +154,14 @@ impl AvatarStudio {
 }
 pub fn default_avatar() -> &'static rune::Pixels {
     static DEFAULT: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
-    DEFAULT.get_or_init(|| rune::Pixels::from_rgba(SIZE, SIZE, render(1, 0, 7)))
+    DEFAULT.get_or_init(|| {
+        rune::Pixels::from_rgba(
+            SIZE,
+            SIZE,
+            crate::avatar3d::still(crate::avatar3d::Selection::default()),
+        )
+    })
 }
-// Original procedural 3D-style character renderer: front-surface normals, diffuse and
-// specular shading, soft edge coverage, tiny textured material variations and eye highlights.
-// Output is a fixed RGBA portrait, not a rigged or animated mesh.
-pub fn render(shape: usize, color: usize, seed: u32) -> Vec<u8> {
-    let base = COLORS[color % COLORS.len()];
-    let mut data = vec![0; AVATAR_BYTES];
-    let field = |x: f32, y: f32| -> f32 {
-        let a = y.atan2(x);
-        let r = (x * x + y * y).sqrt();
-        match shape % 6 {
-            0 => (x * x / 0.83f32.powi(2) + y * y / 0.78f32.powi(2)).sqrt(),
-            1 => r / (0.77 + 0.075 * (a * 6.0 + 0.3).cos()),
-            2 => (((x + 0.16 * y * y - 0.06) / 0.68).powi(2) + (y / 0.88).powi(2)).sqrt(),
-            3 => r / (0.69 + 0.15 * (4.0 * a + 0.2).cos()),
-            4 => ((x / (0.73 + 0.22 * y)).powi(2) + ((y + 0.08) / 0.87).powi(2)).sqrt(),
-            _ => ((x / 0.77).abs().powf(4.0) + (y / 0.75).abs().powf(4.0)).powf(0.25),
-        }
-    };
-    for iy in 0..SIZE {
-        for ix in 0..SIZE {
-            let x = (ix as f32 + 0.5) / 128.0 - 1.0;
-            let y = (iy as f32 + 0.5) / 128.0 - 1.0;
-            let f = field(x, y);
-            let idx = ((iy * SIZE + ix) * 4) as usize;
-            let coverage = ((1.0 - f) * 105.0 + 0.5).clamp(0.0, 1.0);
-            if coverage <= 0.0 {
-                continue;
-            }
-            let z = (1.0 - f * f).max(0.001).sqrt();
-            let dz = |x: f32, y: f32| (1.0 - field(x, y).powi(2)).max(0.001).sqrt();
-            let nx = (z - dz(x + 0.006, y)) / 0.006;
-            let ny = (z - dz(x, y + 0.006)) / 0.006;
-            let len = (nx * nx + ny * ny + 1.0).sqrt();
-            let light = ((-0.45 * nx - 0.6 * ny + 0.66) / len).max(0.0);
-            let spec = ((-0.27 * nx - 0.35 * ny + 0.9) / len).max(0.0).powf(23.0);
-            let noise =
-                (((ix.wrapping_mul(1973) ^ iy.wrapping_mul(9277) ^ seed.wrapping_mul(26699))
-                    .wrapping_mul(2654435761)
-                    >> 24) as f32
-                    / 255.0
-                    - 0.5)
-                    * 0.045;
-            let rim = (1.0 - z).powi(2) * 0.08;
-            for c in 0..3 {
-                data[idx + c] = (base[c] as f32 * (0.37 + 0.72 * light + noise + rim) + spec * 45.0)
-                    .clamp(0.0, 255.0) as u8;
-            }
-            data[idx + 3] = (255.0 * coverage) as u8;
-            // Original inset glossy eyes; face offset is varied by seed.
-            let offset = ((seed % 5) as f32 - 2.0) * 0.018;
-            for eye in [-0.21, 0.21] {
-                let dx = (x - eye - offset) / 0.078;
-                let dy = (y + 0.06) / 0.115;
-                let q = dx * dx + dy * dy;
-                if q < 1.0 {
-                    let glint = ((-dx - 0.35).powi(2) + (-dy - 0.35).powi(2)) < 0.075;
-                    let value = if glint {
-                        225
-                    } else {
-                        (18.0 + 22.0 * (1.0 - q)) as u8
-                    };
-                    data[idx..idx + 3].copy_from_slice(&[value, value, value]);
-                }
-            }
-            let mouth = (x / 0.09).powi(2) + ((y - 0.17 - 0.12 * x * x) / 0.023).powi(2);
-            if mouth < 1.0 {
-                for c in 0..3 {
-                    data[idx + c] = (data[idx + c] as f32 * 0.45) as u8;
-                }
-            }
-        }
-    }
-    data
-}
-
 pub struct Bot {
     pub id: i64,
     pub profile: Profile,
@@ -222,7 +182,9 @@ impl Bot {
 }
 impl Profile {
     pub fn duplicate(&self) -> Self {
-        Self::from_parts(self.name.clone(), self.bytes.clone())
+        let mut profile = Self::from_parts(self.name.clone(), self.bytes.clone());
+        profile.character = self.character;
+        profile
     }
 }
 

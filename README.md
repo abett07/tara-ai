@@ -18,7 +18,7 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Agent Files/Media Library | Local text imports, bounded image previews, explicit text attachment and removal |
 | Connector directory | Search and status UI; external adapters not implemented |
 | Message replies, reactions, collections, local tasks and text attachments | Implemented locally |
-| Bot profiles, avatar customization and independent chat histories | Implemented locally |
+| Bot profiles, avatar customization and independent chat histories | Nine animated bundled GLB characters, persistent per-agent selection, local static image uploads |
 | Specialist marketplace: 268 templates across 18 divisions | Offline discovery, review and import implemented |
 | Feed, ideas, goals and Spaces | Local workflows; sample content restricted to demo mode; live feed incomplete |
 | SQLite persistence | Implemented for supported local state |
@@ -74,6 +74,10 @@ With the compatible Rune CLI installed, run `rune dev` for native development. U
 
 The Cargo package/binary and compatibility variables retain their original internal names to avoid breaking existing installs. Existing saved profile names are not overwritten.
 
+## Native 3D avatars
+
+Open the companion profile → change avatar. Characters uses one animated native viewport and a cached static thumbnail grid; select a character and palette, preview idle/talking/happy/thinking clips, pause/resume preview, and save or cancel. Create offers local shape/color variations; Custom imports a static image. The avatar ID and color persist per agent, and the same selection appears in chat/profile and the explicitly unconnected full-screen call preview. Nine original local GLB assets (~1.5 MiB total) are bundled; no CDN or generation API is needed. The native Rust renderer uses actual mesh geometry, depth and morph animation with Rune pixel surfaces. It is a bounded bundled-asset renderer, not a general GLB importer, GPU 3D engine or voice lip-sync implementation. Avatar sharing, external generation, accessory swapping and animated arbitrary custom images are deferred. See [Native 3D Avatars](docs/Native%203D%20Avatars.md).
+
 ## AI provider configuration
 
 T.A.R.A defaults to the local scripted mock; no API key is required to explore the interface.
@@ -114,7 +118,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint passed **82/82 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint passed **85/85 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 
