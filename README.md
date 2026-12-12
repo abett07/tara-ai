@@ -18,7 +18,7 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Light, dark and system appearance; chat palettes, avatar size/background, responsive layout | Implemented locally |
 | Archived conversations and local data controls | Archive/restore with preserved conversation IDs and drafts |
 | Agent Files/Media Library | Local text imports, bounded image previews, explicit text attachment and removal |
-| Connector directory | Search and status UI; external adapters not implemented |
+| Connector directory | Search/status UI; approved trusted loopback MCP discovery and calls |
 | Message replies, reactions, collections, local tasks and text attachments | Implemented locally |
 | Bot profiles, avatar customization and independent chat histories | Implemented locally |
 | Specialist marketplace: 268 templates across 18 divisions | Offline discovery, review and import implemented |
@@ -29,9 +29,12 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; owner-authorized live catalog, subscription inference and process restart verified; refresh/revocation remain unverified |
 | Personal goals and preferences | Editable, persistent, private by default; exact revision-specific sharing |
 | Ordered task plans | User-authored steps, per-step review, durable progression and restart protection |
-| Shared approvals and durable execution | Typed checklist, note and reasoning commands; persisted review, deny, revoke, stop, restart and expired-claim recovery |
+| Shared approvals and durable execution | Typed local and external operations; persisted review, deny, revoke, stop, restart and expired-claim recovery |
 | Persistent intelligence | Versioned Soul, scoped memory CRUD/review/retrieval and provider context; see verification below |
-| Agent coordination, browser/computer execution, tools and scheduled automation | Planned or incomplete |
+| Authorized tools | Imported text reads, result export, public HTTPS text retrieval, fixed desktop/browser launchers and trusted loopback MCP |
+| Durable scheduling | One-time and recurring review proposals, pause/resume/cancel, explicit headless scheduler |
+| Agent handoffs | Explicit recipient-scoped tasks, separate approval; parallel execution not implemented |
+| Workflow starters | Seven editable local plans; specialized external adapters remain incomplete |
 
 Imported specialist instructions are stored locally and editable. The selected conversation’s bot instructions are passed as system context to the configured OpenAI-compatible provider in live mode. Import does not grant tool access. The offline mock remains scripted. Activity, inbox, calls, voice and computer views include local previews; they do not establish a connection to an external service.
 
@@ -87,9 +90,9 @@ For live text generation, set `STILLROOM_API_KEY` in the launching process envir
 
 Live requests send a bounded window of the active conversation, its owning bot’s versioned Soul, and relevant authorized memory data to the configured provider. Responses stream into chat, and Stop cancels the local request. Remote endpoints must use HTTPS; HTTP is allowed on loopback for local providers/tests. Redirects are disabled. The key is not stored in SQLite, and dotenv files are not loaded automatically. The API key is bound to the canonical endpoint derived from STILLROOM_API_BASE_URL (default: https://api.openai.com/v1). For a custom provider, set the matching base URL and key before launching. A Settings URL change cannot send the previous key to a different endpoint. System HTTP proxies are disabled for provider requests. See [environment configuration](.env.example).
 
-**ChatGPT subscription authorization:** In the new development build, open **Settings → Provider settings → ChatGPT subscription → Continue with ChatGPT**. Complete the official browser sign-in and plan-sharing consent yourself, then select an eligible model and save. Account registration is verified cryptographically before protected credentials are saved. This provider uses official endpoints only and never falls back to a paid API key. Account eligibility, consent, usage limits and actual remote responses are controlled by OpenAI. The implementation is locally tested with synthetic identity and protocol fixtures; live OAuth and subscription inference are not yet verified. Linux credential records are separate owner-only files (0700 directory, 0600 files, locked and atomically replaced), not encrypted keyring entries. SQLite retains only the selected registration ID and provider settings, not tokens. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
+**ChatGPT subscription authorization:** In the new development build, open **Settings → Provider settings → ChatGPT subscription → Continue with ChatGPT**. Complete the official browser sign-in and plan-sharing consent yourself, then select an eligible model and save. Account registration is verified cryptographically before protected credentials are saved. This provider uses official endpoints only and never falls back to a paid API key. Account eligibility, consent, usage limits and actual remote responses are controlled by OpenAI. The integrated baseline 351b727 passed owner-authorized live sign-in, eligible-model catalog, subscription inference and restart checks. The tools branch has not repeated those live-account tests; refresh and revocation remain unverified. Linux credential records are separate owner-only files (0700 directory, 0600 files, locked and atomically replaced), not encrypted keyring entries. SQLite retains only the selected registration ID and provider settings, not tokens. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
 
-**Release status: HOLD.** Independent acceptance of 174ffd4 identified security and recovery issues. This remediation branch includes local fixes; the separate live-account and independent retest gates remain open. Demo/temporary workspaces are offline-only. See [release hold retest](docs/Release%20Hold%20Retest.md).
+**Release status: HOLD.** Independent acceptance of 174ffd4 identified security and recovery issues. Later integrated development fixes passed local reproduction tests and the baseline live-account check; independent acceptance of the current commit and refresh/revocation checks remain open. Demo/temporary workspaces are offline-only. See [release hold retest](docs/Release%20Hold%20Retest.md).
 
 ## Approved execution
 
@@ -99,13 +102,30 @@ Enter a command in the existing chat composer of a saved workspace:
 - `/note Record this decision` creates a local note proposal.
 - `/reason Summarize this issue` proposes a reasoning task using the selected provider and owning bot instructions.
 
-Review the exact operation, conversation, payload, and (for reasoning) provider and instructions under **Activity → Approvals**. Approve or deny; revoke queued approvals and stop a running local request. The result and event history survive restart. A reasoning claim whose lease expires is marked outcome unknown, never automatically resent. A stop may not undo provider usage. Local mock responses are scripted; network tests use a synthetic loopback provider. Model output cannot authorize or dispatch commands. Unregistered tools and external actions remain unavailable; there is no always-on daemon or hosted execution yet.
+Review the exact operation, conversation, payload, and (for reasoning) provider and instructions under **Activity → Approvals**. Approve or deny; revoke queued approvals and stop a running local request. The result and event history survive restart. A reasoning claim whose lease expires is marked outcome unknown, never automatically resent. A stop may not undo provider usage. Local mock responses are scripted; network tests use a synthetic loopback provider. Model output cannot authorize or dispatch commands. The registered tool commands below require individual approval. Unregistered tools remain unavailable. No service is installed automatically; hosted execution is not implemented.
+
+Additional commands in a saved workspace:
+
+- `/read-library <id>` reads an explicitly imported, agent-owned text snapshot after review.
+- `/read-web https://example.com/` retrieves bounded public HTTPS text without credentials or rendering.
+- `/open-web https://example.com/` and `/open-app calculator` request an approved system launcher, not remote control.
+- `/mcp-list http://127.0.0.1:8765/mcp` and `/mcp-call {"endpoint":"http://127.0.0.1:8765/mcp","name":"echo","arguments":{"text":"hello"}}` require a trusted, separately installed local server and individual review.
+- `/schedule 60 note: Review progress` and `/every 300 reason: Summarize progress` create future approval proposals, never preapproved external actions.
+- `/delegate <bot-id>/<chat-id> <task>` hands off only the reviewed task to a recipient who needs separate approval.
+
+Computer, Library, Activity and Goals provide corresponding review controls, result export and workflow starters. Run the optional headless scheduler with an explicitly selected saved database:
+
+```sh
+STILLROOM_DB_PATH="$PWD/target/tara-dev.sqlite3" cargo run --locked -- --scheduler-worker
+```
+
+Use `--once` after `--scheduler-worker` for a single scheduler pass. No service is installed automatically. Review scheduled proposals in the GUI. See [authorized tools and scheduling](docs/Authorized%20Tools%20and%20Scheduling.md) for constraints, migration, acceptance evidence and remaining gates.
 
 ## Personal context and planning
 
 Open the existing **Goals** surface to create, edit, complete or remove goals and add personal preferences. The selected agent has no access until explicitly shared. Revoking access, editing, or completing a goal invalidates the previous grant; a new grant does not revive an old approval. Shared context is bounded, transient user data in chat requests. It does not grant tools.
 
-Share a goal with the selected agent and choose **Create ordered plan**. Enter up to twelve typed steps separated by `|`, for example `note: gather sources | checklist: draft; review | reason: summarize progress`. Each step must be approved in Activity before execution. A successful step transaction creates the next reviewable proposal. Failure, denial, uncertain outcome, changed goal or revoked access prevents progression. A reasoning step can include an abbreviated preceding result and the exact approved personal-context snapshot. Cancel remaining steps without claiming to undo already-dispatched requests. Plans are user-authored; AI memory extraction and Soul integration are being built on a separate branch. No always-on worker or new external tools are implied.
+Share a goal with the selected agent and choose **Create ordered plan**. Enter up to twelve typed steps separated by `|`, for example `note: gather sources | checklist: draft; review | reason: summarize progress`. Each step must be approved in Activity before execution. A successful step transaction creates the next reviewable proposal. Failure, denial, uncertain outcome, changed goal or revoked access prevents progression. A reasoning step can include an abbreviated preceding result and the exact approved personal-context snapshot. Cancel remaining steps without claiming to undo already-dispatched requests. Plans are user-authored, with editable workflow starters and additional typed tools. Soul and reviewed memory extraction are integrated. Each step requires separate approval; model-generated adaptive planning remains unimplemented.
 
 Existing saved goals migrate to private records without losing text or completion status. Personal preferences, goal IDs, revisions, grants, plans and results persist locally. Previously sent context and completed run history are not erased by revocation.
 
@@ -175,7 +195,7 @@ The bundled [Agency Agents](https://github.com/msitarzewski/agency-agents) templ
 
 **Repository status:** private development. A project-wide distribution license has not been selected. Public release requires a separate review of third-party licensing, trademark/branding, visual design and private reference documentation.
 
-### Persistent intelligence (feature branch)
+### Persistent intelligence (integrated)
 
 Open **Identity → Soul** or **Bots → Soul and personality** to edit the selected
 agent's name, role, purpose, personality, communication style, values and instructions.

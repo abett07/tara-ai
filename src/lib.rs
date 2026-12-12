@@ -11,18 +11,49 @@ mod personal;
 mod plans;
 mod profile;
 mod runs;
+mod schedule;
 mod services;
 mod storage;
 pub mod theme;
+mod tools;
 mod ui;
 mod view;
 pub mod widgets;
+mod workflows;
 mod workspace;
 
 use app::State;
 use rune::AppSpec;
 
 pub fn run() {
+    let args: Vec<_> = std::env::args().collect();
+    if args.iter().any(|a| a == "--scheduler-worker") {
+        let Some(path) = std::env::var_os("STILLROOM_DB_PATH") else {
+            eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
+            std::process::exit(2);
+        };
+        let mut store = match storage::Store::open(std::path::Path::new(&path)) {
+            Ok(s) => s,
+            Err(_) => {
+                eprintln!("Could not open the selected workspace.");
+                std::process::exit(1);
+            }
+        };
+        let once = args.iter().any(|a| a == "--once");
+        loop {
+            if store.tick_schedule().is_err() {
+                eprintln!("Schedule storage unavailable; no execution dispatched.");
+                if once {
+                    std::process::exit(1);
+                }
+            }
+            if once {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    }
+
     rune::run(AppSpec {
         setup: Some(State::setup),
         poll: Some(State::poll),

@@ -215,7 +215,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 if let Some(goal) = &state.personal_edit {
                     fields = fields.child(text(&goal.body).font(kit.ty.ui_medium).wrap());
                 }
-                fields=fields.child(text("Enter ordered steps separated by |. Use note: text, checklist: item; item, or reason: prompt. Each step requires separate approval.").font(kit.ty.small).color(kit.c.text_muted).wrap());
+                fields=fields.child(text("Enter ordered steps separated by |. Use note:, checklist:, reason:, read-library:, open-web:, read-web:, open-app:, mcp-list:, mcp-call:, or delegate:. Each step requires separate approval. A delegate step is handoff only.").font(kit.ty.small).color(kit.c.text_muted).wrap());
             } else {
                 fields = fields.child(
                     text("Private by default. Editing invalidates existing sharing grants.")
@@ -223,6 +223,44 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .color(kit.c.text_muted)
                         .wrap(),
                 );
+            }
+            if plan {
+                fields = fields
+                    .child(
+                        text("Workflow starters · editable local plans, not external integrations")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap(),
+                    )
+                    .child(
+                        col()
+                            .h(128.)
+                            .scroll(rune::ScrollSpec::default())
+                            .gap(4.)
+                            .children(crate::workflows::STARTERS.iter().enumerate().map(
+                                |(i, starter)| {
+                                    col()
+                                        .w_full()
+                                        .gap(2.)
+                                        .child(
+                                            Button::new(starter.name)
+                                                .variant(ButtonVariant::Ghost)
+                                                .on_press(move |s: &mut State| {
+                                                    s.use_workflow_starter(i)
+                                                })
+                                                .build(kit)
+                                                .key(format!("workflow-starter-{i}"))
+                                                .justify_start(),
+                                        )
+                                        .child(
+                                            text(starter.detail)
+                                                .font(kit.ty.small)
+                                                .color(kit.c.text_muted)
+                                                .wrap(),
+                                        )
+                                },
+                            )),
+                    );
             }
             fields = fields.child(
                 TextInput::new(&state.personal_input)

@@ -285,3 +285,15 @@ SR-007, SR-008, SR-017, SR-018, SR-019 and SR-002: user-authored goal/preference
 
 ## Integrated acceptance refinement — 2026-12-11
 The locally tested identity, memory, goals/preferences and ordered-plan slices described above are now merged with shared grants and execution approval snapshots. See [[Integrated Acceptance]] for scoped evidence and open live/independent gates. Original 262 source requirements and acceptance checkboxes are preserved; no full product parity claim.
+
+## Authorized tools and schedule implementation slice
+
+| IDs | Verified implementation boundary | Still open |
+|---|---|---|
+| SR-028 | Reviewed recipient task handoff, independent recipient approval | General inter-agent collaboration |
+| SR-029, SR-030 | No claim | Parallel execution and shared teams |
+| SR-044, SR-046, SR-052–054, SR-060 | Approved public text retrieval, fixed desktop/browser launch proposals, agent-owned imported snapshot read and explicit create-new result export | Interactive browser/computer, search, arbitrary authorized file/folder editing; actual desktop launch test |
+| SR-061–064, SR-069, SR-079, SR-087–088 | Durable time/interval review proposals, pause/resume/cancel, occurrence history, competing headless workers and in-app due notice | Autonomous approved policy execution, event triggers, installed service and OS notifications |
+| SR-070–075 | Editable starter plans, typed local tools and reviewed trusted loopback MCP discovery/calls | Broader integrations, MCP authentication/transports/pagination, custom connectors |
+
+See [[Authorized Tools and Scheduling]] for exact evidence, scope and limitations. Original requirements and acceptance checkboxes are unchanged; no whole-product parity claim.

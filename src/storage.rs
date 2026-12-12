@@ -87,8 +87,8 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=20 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        if version == 10 && components {
+        let components:bool=self.0.query_row("SELECT count(*)=22 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
                 Ok(())
@@ -128,7 +128,7 @@ impl Store {
                 )?;
                 Ok(())
             }
-            2..=10 => Ok(()),
+            2..=11 => Ok(()),
             _ => Err(rusqlite::Error::InvalidQuery),
         }?;
         if version < 3 {
@@ -175,7 +175,11 @@ impl Store {
         crate::intelligence::migrate(&tx)?;
         crate::personal::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
+        if version < 11 {
+            crate::runs::migrate_tools(&tx)?;
+        }
         crate::plans::reconcile(&tx)?;
+        crate::schedule::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -303,6 +307,57 @@ impl Store {
     pub fn runs(&self) -> rusqlite::Result<Vec<crate::runs::Run>> {
         crate::runs::list(&self.0)
     }
+    pub fn schedules(&self) -> rusqlite::Result<Vec<crate::schedule::Schedule>> {
+        crate::schedule::list(&self.0)
+    }
+    pub fn schedule_proposal(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        raw: &str,
+        command: &str,
+        recurring: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            let draft: String = tx.query_row(
+                "SELECT draft FROM chats WHERE id=? AND bot_id=?",
+                params![chat, bot],
+                |r| r.get(0),
+            )?;
+            if draft.trim() != command {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            crate::schedule::create(tx, bot, chat, raw, crate::runs::unix_now(), recurring)?;
+            tx.execute(
+                "UPDATE chats SET draft='' WHERE id=? AND bot_id=?",
+                params![chat, bot],
+            )?;
+            Ok(())
+        })
+    }
+    pub fn cancel_schedule(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::schedule::cancel(&tx, bot, id)?;
+        tx.commit()
+    }
+    pub fn pause_schedule(&mut self, bot: i64, id: i64, pause: bool) -> rusqlite::Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::schedule::pause(&tx, bot, id, pause, crate::runs::unix_now())?;
+        tx.commit()
+    }
+    pub fn tick_schedule(&mut self) -> rusqlite::Result<bool> {
+        if !self.2 {
+            return Ok(false);
+        }
+        crate::schedule::tick(&mut self.0, crate::runs::unix_now())
+    }
     pub fn propose_run(
         &mut self,
         bot: i64,
@@ -353,7 +408,7 @@ impl Store {
         crate::runs::decide(&mut self.0, bot, run, decision)
     }
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
-        crate::runs::execute_one(&mut self.0, crate::runs::unix_now())
+        crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
     }
     pub fn finish_run(
         &mut self,
@@ -604,6 +659,7 @@ impl Store {
             }
         }
         crate::runs::cancel_orphans(&tx)?;
+        crate::schedule::cancel_orphans(&tx)?;
         crate::intelligence::sync_souls(&tx, bots)?;
         crate::plans::reconcile(&tx)?;
         tx.commit()?;
@@ -1373,7 +1429,7 @@ mod intelligence_tests {
         ))
     }
     #[test]
-    fn v10_upgrade_restart_preserves_user_data_soul_memory_and_grants() {
+    fn component_upgrade_restart_preserves_user_data_soul_memory_and_grants() {
         let path = path("upgrade");
         let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
         state.send("existing user transcript");
@@ -1381,7 +1437,7 @@ mod intelligence_tests {
         drop(state);
         // Simulate a v10 workspace with the other component's permission table already installed.
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE intelligence_migrations;DROP TABLE agent_souls;DROP TABLE soul_versions;DROP TABLE memories;DROP TABLE memory_versions;DROP TABLE memory_fingerprints;DROP TABLE memory_sources;DROP TABLE memory_suppressed_sources; CREATE TABLE IF NOT EXISTS personal_context_migrations(version INTEGER PRIMARY KEY);INSERT OR IGNORE INTO personal_context_migrations VALUES(1); PRAGMA user_version=10;").unwrap();
+        db.execute_batch("DROP TABLE intelligence_migrations;DROP TABLE agent_souls;DROP TABLE soul_versions;DROP TABLE memories;DROP TABLE memory_versions;DROP TABLE memory_fingerprints;DROP TABLE memory_sources;DROP TABLE memory_suppressed_sources; CREATE TABLE IF NOT EXISTS personal_context_migrations(version INTEGER PRIMARY KEY);INSERT OR IGNORE INTO personal_context_migrations VALUES(1); PRAGMA user_version=11;").unwrap();
         drop(db);
         let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(state.current().messages[0].body, "existing user transcript");
@@ -1414,7 +1470,7 @@ mod intelligence_tests {
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
-            10
+            11
         );
         drop(state);
         let mut store = Store::open(&path).unwrap();

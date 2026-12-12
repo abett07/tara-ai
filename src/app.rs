@@ -186,6 +186,9 @@ pub struct State {
     auth_job: Option<AuthJob>,
     auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
+    pub schedules: Vec<crate::schedule::Schedule>,
+    schedule_clock: std::sync::Arc<()>,
+    schedule_poll_at: Option<Instant>,
     pub run_error: Option<String>,
     pub unreadable_runs: usize,
     notice: Option<(i64, String)>,
@@ -276,6 +279,9 @@ impl Default for State {
             auth_job: None,
             auth_exchange_notified: false,
             runs: Vec::new(),
+            schedules: Vec::new(),
+            schedule_clock: std::sync::Arc::new(()),
+            schedule_poll_at: None,
             run_error: None,
             unreadable_runs: 0,
             notice: None,
@@ -495,6 +501,16 @@ impl State {
         state.next_id = state.next_id.max(memory_high_water.saturating_add(1));
         state.personal = store.personal().map_err(|e| e.to_string())?;
         state.plans = store.plans().map_err(|e| e.to_string())?;
+        state.schedules = store.schedules().map_err(|e| e.to_string())?;
+        state.next_id = state.next_id.max(
+            state
+                .schedules
+                .iter()
+                .map(|s| s.chat)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
+        );
         state.store = Some(store);
         if state.current().archived {
             state.new_conversation();
@@ -507,6 +523,19 @@ impl State {
     }
 
     pub fn setup(&mut self, wake: Waker) {
+        if self.wake.is_none() && self.live_allowed() {
+            let clock = std::sync::Arc::downgrade(&self.schedule_clock);
+            let tick = wake.clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    if clock.upgrade().is_none() {
+                        break;
+                    }
+                    tick();
+                }
+            });
+        }
         self.wake = Some(wake);
         if self.startup_recovery.is_some() {
             self.schedule_startup_retry();
@@ -599,6 +628,7 @@ impl State {
             | self.poll_auth()
             | self.checkpoint()
             | self.poll_run_stream()
+            | self.poll_schedules()
             | self.poll_runs()
     }
 
@@ -1238,6 +1268,16 @@ impl State {
             self.library_error = Some("Could not remove this file.".into());
         }
     }
+    pub fn prepare_library_read(&mut self, id: i64) {
+        if self.section == Some(Section::Library)
+            && self
+                .library_entries
+                .iter()
+                .any(|e| e.id == id && e.bot == self.active_bot_id() && e.text.is_some())
+        {
+            self.prepare_tool(&format!("/read-library {id}"));
+        }
+    }
     pub fn attach_library(&mut self, id: i64) {
         let bot = self.active_bot_id();
         if self.section != Some(Section::Library) || self.current().archived {
@@ -1348,6 +1388,20 @@ impl State {
         self.personal_edit = Some(goal.clone());
         self.personal_input.replace_text("");
         self.dialog = Dialog::PlanEdit;
+    }
+    pub fn use_workflow_starter(&mut self, index: usize) {
+        if self.dialog != Dialog::PlanEdit {
+            return;
+        }
+        if !self.personal_input.text.trim().is_empty() {
+            self.personal_error =
+                Some("Existing plan draft kept. Clear it before selecting a starter.".into());
+            return;
+        }
+        if let Some(starter) = crate::workflows::STARTERS.get(index) {
+            self.personal_input.replace_text(starter.steps);
+            self.personal_error = None;
+        }
     }
     pub fn save_plan(&mut self) {
         let Some(goal) = self.personal_edit.clone() else {
@@ -1883,10 +1937,23 @@ impl State {
             }
             return done;
         }
+        if let Some(raw) = prompt.strip_prefix("/schedule ") {
+            return self.schedule_run(raw, &prompt, false);
+        }
+        if let Some(raw) = prompt.strip_prefix("/every ") {
+            return self.schedule_run(raw, &prompt, true);
+        }
         for (prefix, operation) in [
             ("/checklist ", crate::runs::Operation::DraftChecklist),
             ("/note ", crate::runs::Operation::DraftNote),
             ("/reason ", crate::runs::Operation::Reason),
+            ("/read-library ", crate::runs::Operation::ReadLibrary),
+            ("/open-web ", crate::runs::Operation::OpenWebsite),
+            ("/read-web ", crate::runs::Operation::FetchWebsite),
+            ("/open-app ", crate::runs::Operation::OpenApp),
+            ("/mcp-list ", crate::runs::Operation::McpList),
+            ("/mcp-call ", crate::runs::Operation::McpCall),
+            ("/delegate ", crate::runs::Operation::Delegate),
         ] {
             if let Some(payload) = prompt.strip_prefix(prefix) {
                 return self.propose_run(operation, payload.trim(), &prompt);
@@ -1927,6 +1994,9 @@ impl State {
     fn refresh_runs(&mut self) {
         self.refresh_personal();
         if let Some(store) = &self.store {
+            if let Ok(schedules) = store.schedules() {
+                self.schedules = schedules;
+            }
             match store.runs_checked() {
                 Ok(report) => {
                     self.runs = report.valid;
@@ -1935,6 +2005,113 @@ impl State {
                 Err(_) => self.run_error = Some("Could not load durable runs.".into()),
             }
         }
+    }
+    pub fn prepare_tool(&mut self, command: &str) {
+        self.dialog = Dialog::None;
+        self.show_chat();
+        if !self.live_allowed() {
+            self.notice = Some((self.current().id, "Tools require a saved workspace.".into()));
+            return;
+        }
+        if !self.current().draft.text.trim().is_empty() {
+            self.notice = Some((
+                self.current().id,
+                "Existing draft kept. Send or clear it before preparing a tool.".into(),
+            ));
+            return;
+        }
+        self.conversations[self.active].draft.replace_text(command);
+        self.mark_dirty();
+    }
+    fn schedule_run(&mut self, raw: &str, command: &str, recurring: bool) -> bool {
+        if !self.live_allowed() {
+            return false;
+        }
+        self.mark_dirty();
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return false;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .schedule_proposal(bot, chat, raw, command, recurring);
+        if result.is_ok() {
+            self.conversations[self.active].draft.replace_text("");
+        }
+        self.show_activity = true;
+        self.activity_tab = 1;
+        self.mobile_pane = MobilePane::Activity;
+        self.run_error = result.as_ref().err().map(|_| {
+            "Schedule requires seconds (1–31536000; recurring minimum 60) and note:, checklist: or reason: text.".into()
+        });
+        self.refresh_runs();
+        result.is_ok()
+    }
+    pub fn cancel_schedule(&mut self, id: i64) {
+        let bot = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .ok_or(())
+            .and_then(|s| s.cancel_schedule(bot, id).map_err(|_| ()));
+        self.run_error = result
+            .err()
+            .map(|_| "Schedule already changed or is unavailable.".into());
+        self.refresh_runs();
+    }
+    pub fn pause_schedule(&mut self, id: i64, pause: bool) {
+        let bot = self.active_bot_id();
+        let result = self
+            .store
+            .as_mut()
+            .ok_or(())
+            .and_then(|s| s.pause_schedule(bot, id, pause).map_err(|_| ()));
+        self.run_error = result
+            .err()
+            .map(|_| "Schedule changed or is unavailable.".into());
+        self.refresh_runs();
+    }
+    fn poll_schedules(&mut self) -> bool {
+        if !self.live_allowed()
+            || self.dirty
+            || self.storage_blocked
+            || self.schedule_poll_at.is_some_and(|at| Instant::now() < at)
+        {
+            return false;
+        }
+        self.schedule_poll_at = Some(Instant::now() + Duration::from_secs(2));
+        let store = self.store.as_mut().unwrap();
+        if store.tick_schedule().is_err() {
+            self.run_error = Some("Scheduled proposal pending; retrying storage.".into());
+            return true;
+        }
+        let Ok(schedules) = store.schedules() else {
+            return false;
+        };
+        if schedules == self.schedules {
+            return false;
+        }
+        let ready = schedules.iter().any(|s| {
+            s.bot == self.active_bot_id()
+                && s.run.is_some()
+                && self
+                    .schedules
+                    .iter()
+                    .find(|old| old.id == s.id)
+                    .is_none_or(|old| old.run != s.run)
+        });
+        self.refresh_runs();
+        if ready {
+            self.notice = Some((
+                self.current().id,
+                "A scheduled proposal is ready for review in Activity.".into(),
+            ));
+        }
+        true
     }
     fn propose_run(
         &mut self,
@@ -1945,6 +2122,10 @@ impl State {
         self.show_activity = true;
         self.activity_tab = 1;
         self.mobile_pane = MobilePane::Activity;
+        if operation.is_tool() && !self.live_allowed() {
+            self.run_error = Some("Tools require a saved workspace; demo remains offline.".into());
+            return false;
+        }
         // Save the exact draft snapshot, then consume it atomically with the proposal.
         self.mark_dirty();
         self.checkpoint();
@@ -1963,7 +2144,7 @@ impl State {
         self.activity_tab = 1;
         self.mobile_pane = MobilePane::Activity;
         self.run_error = if result.is_err() {
-            Some("Could not create proposal. Use nonempty text up to 4096 bytes (checklists: up to 100 items).".into())
+            Some("Could not create proposal. Check the operation, destination, agent ownership and 4096-byte payload limit.".into())
         } else {
             None
         };
@@ -1972,6 +2153,23 @@ impl State {
         }
         self.refresh_runs();
         result.is_ok()
+    }
+    pub fn export_run_result(&mut self, snapshot: &crate::runs::Run, path: &std::path::Path) {
+        let same = self.live_allowed()
+            && snapshot.bot == self.active_bot_id()
+            && self.runs.iter().any(|r| r == snapshot);
+        if !same || snapshot.status != crate::runs::Status::Completed {
+            self.run_error =
+                Some("Export no longer belongs to the selected agent; no file written.".into());
+            return;
+        }
+        self.run_error = match snapshot.result.as_deref() {
+            Some(body) => crate::tools::export_new(path, body).err(),
+            None => Some("No complete result to export.".into()),
+        };
+        if self.run_error.is_none() {
+            self.notice = Some((self.current().id, "Result exported as a new file.".into()));
+        }
     }
     pub fn decide_run(&mut self, run: &crate::runs::Run, decision: crate::runs::Decision) {
         let bot = self.active_bot_id();
@@ -2016,7 +2214,7 @@ impl State {
             p.stream.take();
             p.uncertain = true;
             p.outcome = Some(Err(
-                "Stopped by user; provider usage may have occurred.".into()
+                "Stopped by user; provider usage may have occurred; external effects may be unknown.".into(),
             ));
             if let Some(wake) = &self.wake {
                 wake();
@@ -2040,7 +2238,7 @@ impl State {
                     Err(TryRecvError::Disconnected) => {
                         p.uncertain = stream.may_have_dispatched();
                         p.outcome = Some(Err(
-                            "Reasoning worker stopped unexpectedly; provider outcome is unknown."
+                            "Execution worker stopped unexpectedly; external outcome is unknown."
                                 .into(),
                         ));
                         break;
@@ -2075,7 +2273,7 @@ impl State {
                 true
             }
             _ => {
-                self.run_error = Some("Reasoning result is unsaved; retrying storage.".into());
+                self.run_error = Some("Execution result is unsaved; retrying storage.".into());
                 self.run_wake_after(Duration::from_millis(750));
                 true
             }
@@ -2100,6 +2298,29 @@ impl State {
         match result {
             Some(Ok(crate::runs::Execution::Changed)) => {
                 self.run_error = None;
+                self.refresh_runs();
+                if let Some(wake) = &self.wake {
+                    wake();
+                }
+                true
+            }
+            Some(Ok(crate::runs::Execution::Tool { run, claim })) => {
+                let (stream, outcome) = match crate::services::provider::start_tool(
+                    run.operation,
+                    run.payload,
+                    self.wake.clone(),
+                ) {
+                    Ok(stream) => (Some(stream), None),
+                    Err(e) => (None, Some(Err(e))),
+                };
+                self.pending_run = Some(PendingRun {
+                    id: run.id,
+                    claim,
+                    stream,
+                    text: String::new(),
+                    outcome,
+                    uncertain: false,
+                });
                 self.refresh_runs();
                 if let Some(wake) = &self.wake {
                     wake();

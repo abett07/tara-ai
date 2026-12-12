@@ -10,9 +10,9 @@ destination="$1"
 mkdir -p -- "$(dirname -- "$destination")"
 mkdir -- "$destination"
 files=(
-    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py scripts/qa-release-hold.py
+    .env.example .gitignore DESIGN.md QA.md scripts/qa-frontend.sh scripts/qa-frontend.py scripts/qa-execution.py scripts/qa-release-hold.py scripts/qa-tools.py scripts/qa-public-web.py scripts/qa-workflow-starter.py "docs/Authorized Tools and Scheduling.md"
     examples/theme_gallery.rs
-    src/app.rs src/catalog.rs src/library.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
+    src/app.rs src/catalog.rs src/library.rs src/tools.rs src/schedule.rs src/workflows.rs src/jobs.rs src/runs.rs assets/agency/catalog.json assets/agency/LICENSE src/lib.rs src/main.rs src/services.rs src/services/provider.rs src/services/chatgpt.rs src/services/chatgpt/identity.rs src/services/chatgpt/identity-fixtures.json src/services/chatgpt/runtime.rs src/storage.rs
     "docs/Persistent Intelligence Contract.md" "docs/Persistent Intelligence Verification.md" examples/intelligence_native.rs scripts/qa-intelligence.py src/context_access.rs src/intelligence.rs src/intelligence_app.rs src/ui/intelligence.rs
     scripts/qa-personal.py src/personal.rs src/plans.rs "docs/Memory Access Contract.md" "docs/Personal Goals and Planning.md"
     src/theme.rs src/view.rs src/widgets.rs src/workspace.rs src/profile.rs

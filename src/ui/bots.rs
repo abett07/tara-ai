@@ -117,6 +117,14 @@ pub fn directory(s: &State, k: &Kit) -> El {
                 .padding(16.0)
                 .child(widgets::profile_avatar(s, 100.0, k))
                 .child(h(&s.profile.name, k))
+                .child(p(
+                    &format!(
+                        "Agent #{} · conversation #{}",
+                        s.active_bot_id(),
+                        s.current().id
+                    ),
+                    k,
+                ))
                 .child(pill("Current bot", k)),
         );
     }
@@ -407,8 +415,11 @@ pub fn computer(s: &State, k: &Kit) -> El {
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Asleep",k)).child(p("No computer session connected",k))))
-        .child(title("Status",k)).child(p("This is the frontend computer viewer. No screen, shell, browser or remote session is attached to this bot.",k))
-        .child(col().padding(14.0).radius(18.0).fill(k.c.layer_01).gap(8.0).child(title("Session activity",k)).child(p("No computer activity yet.",k))),k)
+        .child(title("Status",k)).child(p("Approved local launchers and MCP calls are available. No screen-control, shell or remote desktop session is attached.",k))
+        .child(col().padding(14.).radius(18.).fill(k.c.layer_01).gap(8.).child(title("Prepare a reviewed action",k))
+          .child(p("Edit the command in chat, Send to create a proposal, then approve the exact action in Activity.",k))
+          .children([("Open website","/open-web https://example.com/"),("Read public website","/read-web https://example.com/"),("Launch Calculator","/open-app calculator"),("Discover local MCP","/mcp-list http://127.0.0.1:8765/mcp"),("Schedule proposal","/schedule 60 note: Review the task"),("Delegate","/delegate ")].into_iter().enumerate().map(|(i,(label,command))|Button::new(label).disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.prepare_tool(command)).build(k).key(format!("computer-tool-{i}")).h(40.)))
+          .child(p("Only trusted local MCP servers. Calls use /mcp-call with a JSON endpoint, name and arguments. Delegation uses recipient bot ID/chat ID and task text; the recipient must approve separately.",k))),k)
 }
 pub fn routine(s: &State, k: &Kit) -> El {
     frame("bot-routine-page",col().gap(16.0).child(header("Create a routine",k)).child(p("Save a description of a routine for this bot. Scheduling and execution are not connected yet.",k))

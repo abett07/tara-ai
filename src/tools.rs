@@ -1,0 +1,631 @@
+//! Explicitly reviewed local tools. No model output is executable.
+//! MCP is a restricted 2025-11-25 Streamable HTTP client for trusted loopback
+//! servers. No credentials, arbitrary command execution, redirects, or sampling.
+use crate::runs::Operation;
+use reqwest::{Client, Url};
+use serde_json::{Value, json};
+use std::{
+    sync::atomic::{AtomicU8, Ordering},
+    time::Duration,
+};
+const LIMIT: usize = 256 * 1024;
+const VERSION: &str = "2025-11-25";
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+pub fn website(raw: &str) -> Option<Url> {
+    if raw.len() > 4096 || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let u = Url::parse(raw).ok()?;
+    (u.scheme() == "https"
+        && u.host().is_some()
+        && u.username().is_empty()
+        && u.password().is_none())
+    .then_some(u)
+}
+fn public_web(raw: &str) -> Option<Url> {
+    let u = website(raw)?;
+    let host = u.host_str()?;
+    // DNS-name HTTPS only. No IP literals, custom ports, fragment, or
+    // credentials. DNS results will be checked and pinned before the request.
+    if u.port_or_known_default() != Some(443)
+        || u.fragment().is_some()
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || host.contains(['[', ']', ':'])
+        || !host.contains('.')
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+    {
+        return None;
+    }
+    Some(u)
+}
+fn public_v4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    // Conservative exclusion of non-global, documentation, benchmarking,
+    // multicast, link-local, private and carrier-grade ranges.
+    !(a == 0
+        || a == 10
+        || a == 127
+        || a >= 224
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && (b == 168 || b == 0 || b == 88 && c == 99))
+        || (a == 198 && (b == 18 || b == 19 || b == 51 && c == 100))
+        || (a == 203 && b == 0 && c == 113))
+}
+async fn public_text(mut response: reqwest::Response) -> Result<String, String> {
+    if !response.status().is_success() {
+        return Err(format!(
+            "Website HTTP {}; no completed retrieval.",
+            response.status().as_u16()
+        ));
+    }
+    let media = response
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if !matches!(media, "text/plain" | "text/html" | "application/json") {
+        return Err("Website returned unsupported media. Text, HTML and JSON only.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Website retrieval interrupted.")?
+    {
+        if chunk.len() > LIMIT.saturating_sub(bytes.len()) {
+            return Err("Website exceeds the 256 KiB text limit.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "Website is not valid UTF-8 text.")?;
+    if text.trim().is_empty() {
+        return Err("Website returned no text.".into());
+    }
+    Ok(text)
+}
+async fn fetch_public(raw: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    use std::net::{SocketAddr, ToSocketAddrs};
+    let url =
+        public_web(raw).ok_or("Only public DNS-name HTTPS websites on port 443 are supported.")?;
+    let host = url.host_str().unwrap().to_owned();
+    let lookup = host.clone();
+    let addresses = tokio::time::timeout(
+        Duration::from_secs(8),
+        tokio::task::spawn_blocking(move || {
+            (lookup.as_str(), 443)
+                .to_socket_addrs()
+                .map(|v| v.collect::<Vec<_>>())
+        }),
+    )
+    .await
+    .map_err(|_| "DNS timed out.")?
+    .map_err(|_| "DNS worker failed.")?
+    .map_err(|_| "Could not resolve website.")?;
+    let mut pinned = Vec::new();
+    for address in addresses {
+        if let SocketAddr::V4(v) = address {
+            if !public_v4(*v.ip()) {
+                return Err("Website resolved to a nonpublic address; retrieval blocked.".into());
+            }
+            pinned.push(address);
+        }
+    }
+    if pinned.is_empty() || pinned.len() > 32 {
+        return Err("No supported bounded public IPv4 destination.".into());
+    }
+    // No environment proxy, credential headers, redirect or connection to
+    // a second DNS result. TLS still verifies the original DNS hostname.
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(&host, &pinned)
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| "Could not initialize website reader.")?;
+    dispatch.store(1, Ordering::Release);
+    let response = client
+        .get(url.clone())
+        .header("Accept", "text/plain, text/html, application/json")
+        .header("Accept-Encoding", "identity")
+        .header("User-Agent", "T.A.R.A/0.1 approved public text reader")
+        .send()
+        .await
+        .map_err(|_| "Website request failed; outcome unknown.")?;
+    let body = public_text(response).await?;
+    Ok(format!(
+        "Source: {url}\nUntrusted retrieved text (not rendered or executed):\n{body}"
+    ))
+}
+fn endpoint(raw: &str) -> Option<Url> {
+    let u = Url::parse(raw).ok()?;
+    (u.scheme() == "http"
+        && u.host_str() == Some("127.0.0.1")
+        && u.port().is_some()
+        && u.path() == "/mcp"
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none())
+    .then_some(u)
+}
+fn app_id(value: &str) -> Option<&'static str> {
+    match value {
+        "calculator" => Some("org.gnome.Calculator"),
+        "text-editor" => Some("org.gnome.TextEditor"),
+        "files" => Some("org.gnome.Nautilus"),
+        _ => None,
+    }
+}
+fn mcp_payload(raw: &str) -> Option<(Url, String, Value)> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v.as_object()?.len() != 3 {
+        return None;
+    }
+    let url = endpoint(v["endpoint"].as_str()?)?;
+    let name = v["name"].as_str()?;
+    if name.is_empty()
+        || name.len() > 128
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-/".contains(&c))
+        || !v["arguments"].is_object()
+    {
+        return None;
+    }
+    Some((url, name.into(), v["arguments"].clone()))
+}
+fn delegate_payload(raw: &str) -> Option<(i64, i64, &str)> {
+    let (target, task) = raw.split_once(' ')?;
+    let (bot, chat) = target.split_once('/')?;
+    let (bot, chat) = (bot.parse::<i64>().ok()?, chat.parse::<i64>().ok()?);
+    let task = task.trim();
+    (bot >= 0 && chat >= 0 && !task.is_empty() && task.len() <= 3000).then_some((bot, chat, task))
+}
+pub fn valid(op: Operation, raw: &str) -> bool {
+    match op {
+        Operation::ReadLibrary => raw.parse::<i64>().is_ok_and(|id| id > 0),
+        Operation::OpenWebsite => website(raw).is_some(),
+        Operation::FetchWebsite => public_web(raw).is_some(),
+        Operation::OpenApp => app_id(raw).is_some(),
+        Operation::McpList => endpoint(raw).is_some(),
+        Operation::McpCall => mcp_payload(raw).is_some(),
+        Operation::Delegate => delegate_payload(raw).is_some(),
+        _ => false,
+    }
+}
+fn digest(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn library(
+    tx: &rusqlite::Transaction<'_>,
+    bot: i64,
+    id: i64,
+) -> rusqlite::Result<(String, Vec<u8>)> {
+    tx.query_row(
+        "SELECT name,body FROM local_library WHERE id=? AND bot_id=? AND kind='text'",
+        rusqlite::params![id, bot],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+pub fn snapshot(
+    tx: &rusqlite::Transaction<'_>,
+    bot: i64,
+    op: Operation,
+    raw: &str,
+) -> rusqlite::Result<String> {
+    if !valid(op, raw) {
+        return Err(invalid());
+    }
+    Ok(match op {
+        Operation::ReadLibrary => {
+            let id = raw.parse::<i64>().map_err(|_| invalid())?;
+            let (name, bytes) = library(tx, bot, id)?;
+            json!({"id":id,"name":name,"sha256":digest(&bytes)}).to_string()
+        }
+        Operation::Delegate => {
+            let (target, chat, task) = delegate_payload(raw).ok_or_else(invalid)?;
+            if target == bot || !crate::runs::owner_exists(tx, target, chat)? {
+                return Err(invalid());
+            }
+            json!({"recipient_bot":target,"recipient_chat":chat,"task":task}).to_string()
+        }
+        Operation::OpenWebsite => website(raw).ok_or_else(invalid)?.to_string(),
+        Operation::FetchWebsite => public_web(raw).ok_or_else(invalid)?.to_string(),
+        Operation::McpList => endpoint(raw).ok_or_else(invalid)?.to_string(),
+        Operation::McpCall => {
+            let (url, name, args) = mcp_payload(raw).ok_or_else(invalid)?;
+            json!({"endpoint":url.as_str(),"name":name,"arguments":args}).to_string()
+        }
+        _ => raw.to_owned(),
+    })
+}
+/// Atomically read an immutable imported snapshot or create an awaiting recipient
+/// proposal. The delegate transfers only the explicitly approved task text.
+pub fn local(
+    tx: &rusqlite::Transaction<'_>,
+    run: &crate::runs::Run,
+) -> rusqlite::Result<Option<String>> {
+    let v: Value = serde_json::from_str(&run.payload).map_err(|_| invalid())?;
+    match run.operation {
+        Operation::ReadLibrary => {
+            let id = v["id"].as_i64().ok_or_else(invalid)?;
+            let Ok((name, bytes)) = library(tx, run.bot, id) else {
+                return Ok(None);
+            };
+            if v["name"] != name
+                || v["sha256"] != digest(&bytes)
+                || bytes.len() > crate::library::MAX_TEXT
+            {
+                return Ok(None);
+            }
+            Ok(String::from_utf8(bytes).ok())
+        }
+        Operation::Delegate => {
+            let bot = v["recipient_bot"].as_i64().ok_or_else(invalid)?;
+            let chat = v["recipient_chat"].as_i64().ok_or_else(invalid)?;
+            let task = v["task"].as_str().ok_or_else(invalid)?;
+            if bot == run.bot || !crate::runs::owner_exists(tx, bot, chat)? {
+                return Ok(None);
+            }
+            let child = crate::runs::insert_proposal(tx, bot, chat, Operation::Reason, task, None)?;
+            Ok(Some(format!(
+                "Recipient agent #{bot}, conversation #{chat}: proposal #{} awaits separate approval. No private source context transferred.",
+                child.id
+            )))
+        }
+        _ => Err(invalid()),
+    }
+}
+/// Explicit native save-picker export. Never replace an existing file/link.
+pub fn export_new(path: &std::path::Path, body: &str) -> Result<(), String> {
+    use std::io::Write;
+    if body.len() > 2 * 1024 * 1024 {
+        return Err("Export exceeds the local 2 MiB limit.".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|_| "Could not create a new file. Existing files are never overwritten.")?;
+    file.write_all(body.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Export failed; the newly created file may be incomplete.".into())
+}
+fn launch(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    let (program, arg) = match op {
+        Operation::OpenWebsite => (
+            "/usr/bin/xdg-open",
+            website(payload)
+                .ok_or("Invalid HTTPS destination.")?
+                .to_string(),
+        ),
+        Operation::OpenApp => (
+            "/usr/bin/gtk-launch",
+            app_id(payload)
+                .ok_or("Unsupported desktop application.")?
+                .into(),
+        ),
+        _ => return Err("Unsupported launcher.".into()),
+    };
+    use std::process::{Command, Stdio};
+    let child = Command::new(program)
+        .env_clear()
+        .envs(crate::services::chatgpt::runtime::desktop_environment(
+            std::env::vars_os(),
+        ))
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start the approved desktop launcher.")?;
+    dispatch.store(1, Ordering::Release);
+    // A launch receipt only certifies process creation, not browser navigation,
+    // page load, application readiness, or any remote action.
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+    Ok(
+        "System launcher started. Actual application readiness or website outcome is unverified."
+            .into(),
+    )
+}
+struct Session {
+    client: Client,
+    url: Url,
+    id: Option<reqwest::header::HeaderValue>,
+}
+impl Session {
+    async fn post(
+        &self,
+        body: Value,
+        request_id: Option<u64>,
+        dispatch: &AtomicU8,
+    ) -> Result<(Value, Option<reqwest::header::HeaderValue>), String> {
+        let mut request = self
+            .client
+            .post(self.url.clone())
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", VERSION)
+            .json(&body);
+        if let Some(id) = &self.id {
+            request = request.header("Mcp-Session-Id", id);
+        }
+        dispatch.store(1, Ordering::Release);
+        let mut response = request
+            .send()
+            .await
+            .map_err(|_| "MCP transport failed; remote outcome unknown.")?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "MCP HTTP {}; remote outcome not established.",
+                response.status().as_u16()
+            ));
+        }
+        let session = response.headers().get("Mcp-Session-Id").cloned();
+        if let Some(id) = &session
+            && (id.as_bytes().len() > 256
+                || id.as_bytes().is_empty()
+                || !id.as_bytes().iter().all(|b| (0x21..=0x7e).contains(b)))
+        {
+            return Err("Invalid MCP session identifier.".into());
+        }
+        if request_id.is_none() {
+            return if response.status().as_u16() == 202 {
+                Ok((Value::Null, session))
+            } else {
+                Err("MCP notification not acknowledged.".into())
+            };
+        }
+        let id = request_id.unwrap();
+        let media = response
+            .headers()
+            .get("content-type")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "MCP reply interrupted.")?
+        {
+            if chunk.len() > LIMIT.saturating_sub(bytes.len()) {
+                return Err("MCP response exceeds 256 KiB.".into());
+            }
+            bytes.extend_from_slice(&chunk);
+            if media == "text/event-stream"
+                && let Some(packet) = sse_reply(&bytes, id)?
+            {
+                return Ok((packet, session));
+            }
+        }
+        if media != "application/json" {
+            return Err("MCP response lacks a complete JSON-RPC result.".into());
+        }
+        let packet: Value =
+            serde_json::from_slice(&bytes).map_err(|_| "Invalid MCP JSON response.")?;
+        Ok((rpc_result(packet, id)?, session))
+    }
+}
+fn rpc_result(packet: Value, id: u64) -> Result<Value, String> {
+    if packet["jsonrpc"] != "2.0"
+        || packet["id"].as_u64() != Some(id)
+        || packet.get("method").is_some()
+    {
+        return Err("Unexpected MCP message or server request.".into());
+    }
+    if packet.get("error").is_some() {
+        return Err("MCP server reported an RPC error; side effects not assumed absent.".into());
+    }
+    packet
+        .get("result")
+        .cloned()
+        .filter(Value::is_object)
+        .ok_or_else(|| "MCP result missing.".into())
+}
+fn sse_reply(bytes: &[u8], id: u64) -> Result<Option<Value>, String> {
+    // Only complete events; preserve split UTF-8 and CRLF. No server requests
+    // or callbacks, and never execute instructions found in tool output.
+    let text = match std::str::from_utf8(bytes) {
+        Ok(v) => v,
+        Err(e) if e.error_len().is_none() => return Ok(None),
+        Err(_) => return Err("Invalid MCP UTF-8.".into()),
+    };
+    let normalized = text.replace("\r\n", "\n");
+    let mut events = normalized.split("\n\n").peekable();
+    while let Some(event) = events.next() {
+        if events.peek().is_none() {
+            break;
+        }
+        let data = event
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("data:")
+                    .map(|v| v.strip_prefix(' ').unwrap_or(v))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if data.is_empty() {
+            continue;
+        }
+        let packet: Value = serde_json::from_str(&data).map_err(|_| "Invalid MCP event.")?;
+        if packet.get("id").is_none() && packet.get("method").is_some() {
+            continue;
+        }
+        return rpc_result(packet, id).map(Some);
+    }
+    Ok(None)
+}
+pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    if op == Operation::FetchWebsite {
+        return fetch_public(payload, dispatch).await;
+    }
+    if matches!(op, Operation::OpenWebsite | Operation::OpenApp) {
+        return launch(op, payload, dispatch);
+    }
+    let (url, name, args) = match op {
+        Operation::McpList => (
+            endpoint(payload).ok_or("Invalid local MCP endpoint.")?,
+            String::new(),
+            Value::Null,
+        ),
+        Operation::McpCall => mcp_payload(payload).ok_or("Invalid MCP call.")?,
+        _ => return Err("Unregistered tool.".into()),
+    };
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| "Could not initialize MCP transport.")?;
+    let mut s = Session {
+        client,
+        url,
+        id: None,
+    };
+    let(init,session)=s.post(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"T.A.R.A","version":"0.1"}}}),Some(1),dispatch).await?;
+    if init["protocolVersion"] != VERSION || !init["capabilities"]["tools"].is_object() {
+        return Err("MCP protocol or tool capability is unsupported.".into());
+    }
+    s.id = session;
+    s.post(
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        None,
+        dispatch,
+    )
+    .await?;
+    let (method, params) = if op == Operation::McpList {
+        ("tools/list", json!({}))
+    } else {
+        ("tools/call", json!({"name":name,"arguments":args}))
+    };
+    let (result, _) = s
+        .post(
+            json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}),
+            Some(2),
+            dispatch,
+        )
+        .await?;
+    if op == Operation::McpList {
+        if !result["tools"].is_array() {
+            return Err("Invalid MCP tool catalog.".into());
+        }
+    } else if result["isError"].as_bool() == Some(true) {
+        // A server-declared tool error does not prove absence of partial side effects.
+        return Err("MCP tool reported an error; inspect the server before retrying.".into());
+    } else if !result["content"].is_array() && !result["structuredContent"].is_object() {
+        return Err("MCP tool result has no recognized content.".into());
+    }
+    Ok(result.to_string())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn public_reader_blocks_private_network_and_non_https_targets() {
+        for raw in [
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://localhost/",
+            "http://example.com/",
+            "https://example.com:444/",
+            "https://thing.local/",
+            "https://user@example.com/",
+            "https://example.com/#fragment",
+        ] {
+            assert!(public_web(raw).is_none(), "{raw}");
+        }
+        assert!(public_web("https://example.com/").is_some());
+        for ip in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "198.18.0.1",
+            "192.0.2.1",
+            "203.0.113.1",
+            "224.1.1.1",
+        ] {
+            assert!(!public_v4(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(public_v4("93.184.216.34".parse().unwrap()));
+    }
+    #[test]
+    fn exported_results_never_overwrite_existing_files() {
+        let root = std::env::temp_dir().join(format!("tara-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("result.txt");
+        export_new(&path, "approved fixture").unwrap();
+        assert!(export_new(&path, "overwrite").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "approved fixture");
+        #[cfg(unix)]
+        {
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(export_new(&link, "overwrite").is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn destinations_and_rpc_are_strict() {
+        for bad in [
+            "file:///tmp/x",
+            "javascript:alert(1)",
+            "http://example.com",
+            "https://user:password@example.com",
+            "https://example.com/\n",
+        ] {
+            assert!(website(bad).is_none());
+        }
+        for bad in [
+            "http://localhost:123/mcp",
+            "http://127.0.0.1/mcp",
+            "http://127.0.0.1:123/other",
+            "http://127.0.0.1:123/mcp?secret=1",
+            "http://169.254.169.254:80/mcp",
+        ] {
+            assert!(endpoint(bad).is_none());
+        }
+        assert!(endpoint("http://127.0.0.1:12345/mcp").is_some());
+        assert!(!valid(Operation::OpenApp, "sh -c echo"));
+        assert!(rpc_result(json!({"jsonrpc":"2.0","id":3,"result":{}}), 2).is_err());
+        assert!(
+            sse_reply(b"data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n", 2)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            sse_reply(b"data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n", 2)
+                .unwrap()
+                .is_some()
+        );
+    }
+}

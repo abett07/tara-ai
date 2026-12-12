@@ -38,3 +38,7 @@ Recommended seams: Native Rune UI -> typed application commands/events -> agent 
 Every requirement gets a stable ID, owner/phase, UI state, command/event contract, local/mock and real-service status, tests, and explicit acceptance evidence. Use existing Rune Runtime + Inspector, Nextest, LLVM coverage and sampled mutations. Test denied permissions, cross-bot isolation, failures and restart, not only happy paths. No feature is complete solely because its mock screen renders.
 
 Baseline: QA branch 40b0c64 remains separate; 26 tests passed, LLVM lines 86.73%, functions 76.95%, and 3/5 sampled mutations detected. Two missed mutants are tracked on the QA branch. Do not represent the expansion as shipped.
+
+## Tools and orchestration implementation slice
+
+[[Authorized Tools and Scheduling]] records verified local/public-web/loopback MCP operations, durable schedules, recipient task proposals and seven editable workflow starters in the existing native experience. No new dashboards or fake integrations. Agent-selected tooling, parallel coordination, broader connector auth and specialized live adapters are not complete.

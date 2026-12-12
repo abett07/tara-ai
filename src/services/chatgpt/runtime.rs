@@ -176,7 +176,7 @@ async fn models(session: &VerifiedSession) -> Result<Vec<Model>, String> {
         .map_err(|_| "Could not fetch ChatGPT models.")?;
     read_catalog(response).await
 }
-fn desktop_environment(
+pub(crate) fn desktop_environment(
     values: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     const ALLOWED: &[&str] = &[

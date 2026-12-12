@@ -180,12 +180,21 @@ pub fn page(s: &State, k: &Kit) -> El {
         if open {
             if let Some(value) = &entry.text {
                 let preview = value.chars().take(1800).collect::<String>();
-                card = card.child(detail(&preview, k)).child(
-                    Button::new("Add text to draft")
-                        .on_press(move |s: &mut State| s.attach_library(id))
-                        .build(k)
-                        .key(format!("library-attach-{id}")),
-                );
+                card = card
+                    .child(detail(&preview, k))
+                    .child(
+                        Button::new("Add text to draft")
+                            .on_press(move |s: &mut State| s.attach_library(id))
+                            .build(k)
+                            .key(format!("library-attach-{id}")),
+                    )
+                    .child(
+                        Button::new("Prepare approved read")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.prepare_library_read(id))
+                            .build(k)
+                            .key(format!("library-read-{id}")),
+                    );
             } else {
                 card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
             }
@@ -339,6 +348,13 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
             body = body.child(detail(category, k));
             for (name, description) in matches {
+                if *name == "MCP" {
+                    body=body.child(col().w_full().gap(6.).padding(14.).radius(14.).fill(k.c.layer_01)
+                        .child(text("Local MCP").font(k.ty.ui_medium).color(k.c.text_base))
+                        .child(detail("Available · explicit trusted loopback server · each call requires approval",k))
+                        .child(Button::new("Prepare discovery").disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/mcp-list http://127.0.0.1:8765/mcp")).build(k).key("connector-mcp-discover")));
+                    continue;
+                }
                 body = body.child(
                     row()
                         .w_full()
@@ -359,7 +375,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 );
             }
         }
-        body=body.child(detail("These categories are planned capabilities, not installed adapters. No access is granted from this screen.",k));
+        body=body.child(detail("Local MCP discovery is available for trusted servers. Other listed categories are planned adapters; no access is granted from this screen.",k));
     }
     frame("connectors-page", body, k)
 }

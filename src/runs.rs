@@ -1,5 +1,4 @@
-//! Durable default-deny execution. Registered local artifacts and approved text
-//! inference only; no shell, browser, filesystem, or external-write adapters.
+//! Durable default-deny execution for reviewed local and external operations.
 use crate::services::provider::ProviderConfig;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -82,6 +81,13 @@ pub enum Operation {
     DraftChecklist,
     DraftNote,
     Reason,
+    ReadLibrary,
+    OpenWebsite,
+    FetchWebsite,
+    OpenApp,
+    McpList,
+    McpCall,
+    Delegate,
 }
 impl Operation {
     pub(crate) fn key(self) -> &'static str {
@@ -89,6 +95,13 @@ impl Operation {
             Self::DraftChecklist => "draft_checklist",
             Self::DraftNote => "draft_note",
             Self::Reason => "reason",
+            Self::ReadLibrary => "read_library",
+            Self::OpenWebsite => "open_website",
+            Self::FetchWebsite => "fetch_website",
+            Self::OpenApp => "open_app",
+            Self::McpList => "mcp_list",
+            Self::McpCall => "mcp_call",
+            Self::Delegate => "delegate",
         }
     }
     pub(crate) fn parse(value: &str) -> rusqlite::Result<Self> {
@@ -96,6 +109,13 @@ impl Operation {
             "draft_checklist" => Ok(Self::DraftChecklist),
             "draft_note" => Ok(Self::DraftNote),
             "reason" => Ok(Self::Reason),
+            "read_library" => Ok(Self::ReadLibrary),
+            "open_website" => Ok(Self::OpenWebsite),
+            "fetch_website" => Ok(Self::FetchWebsite),
+            "open_app" => Ok(Self::OpenApp),
+            "mcp_list" => Ok(Self::McpList),
+            "mcp_call" => Ok(Self::McpCall),
+            "delegate" => Ok(Self::Delegate),
             _ => Err(rusqlite::Error::InvalidQuery),
         }
     }
@@ -104,6 +124,13 @@ impl Operation {
             Self::DraftChecklist => "Checklist",
             Self::DraftNote => "Note",
             Self::Reason => "Reasoning task",
+            Self::ReadLibrary => "Read imported text",
+            Self::OpenWebsite => "Open website",
+            Self::FetchWebsite => "Read public website",
+            Self::OpenApp => "Launch desktop app",
+            Self::McpList => "Discover local MCP tools",
+            Self::McpCall => "Invoke local MCP tool",
+            Self::Delegate => "Delegate task",
         }
     }
     pub fn target(self) -> &'static str {
@@ -111,9 +138,28 @@ impl Operation {
             Self::DraftChecklist => "local checklist artifact",
             Self::DraftNote => "local note artifact",
             Self::Reason => "selected text provider",
+            Self::ReadLibrary => "agent-owned imported text",
+            Self::OpenWebsite => "system browser handoff",
+            Self::FetchWebsite => "public HTTPS text retrieval",
+            Self::OpenApp => "allowlisted desktop launcher",
+            Self::McpList => "explicit local MCP endpoint",
+            Self::McpCall => "explicit local MCP tool and arguments",
+            Self::Delegate => "separately reviewed recipient proposal",
         }
     }
+    pub fn is_tool(self) -> bool {
+        !matches!(self, Self::DraftNote | Self::DraftChecklist | Self::Reason)
+    }
+    pub fn external(self) -> bool {
+        matches!(
+            self,
+            Self::OpenWebsite | Self::FetchWebsite | Self::OpenApp | Self::McpList | Self::McpCall
+        )
+    }
     pub(crate) fn valid_payload(self, payload: &str) -> bool {
+        if self.is_tool() {
+            return payload.len() <= MAX_PAYLOAD && crate::tools::valid(self, payload);
+        }
         if self == Self::Reason {
             !payload.trim().is_empty() && payload.len() <= MAX_PAYLOAD
         } else {
@@ -127,7 +173,7 @@ impl Operation {
         match self {
             Self::DraftChecklist => checklist(payload),
             Self::DraftNote => Some(payload.trim().to_owned()),
-            Self::Reason => None,
+            _ => None,
         }
     }
 }
@@ -236,6 +282,7 @@ pub enum Execution {
     Idle,
     Changed,
     Reason { run: Box<Run>, claim: String },
+    Tool { run: Box<Run>, claim: String },
 }
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -260,6 +307,42 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       event TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     ); PRAGMA user_version=9;")
 }
+/// Version 11 extends the typed run schema without losing old audit records.
+pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("DROP TRIGGER IF EXISTS agent_run_approvals_immutable;
+    ALTER TABLE task_plan_steps RENAME TO old_tool_plan_steps;
+    ALTER TABLE agent_run_approvals RENAME TO old_tool_approvals;
+    ALTER TABLE agent_run_events RENAME TO old_tool_events;
+    ALTER TABLE agent_runs RENAME TO old_tool_runs;
+    CREATE TABLE agent_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+      operation TEXT NOT NULL CHECK(operation IN ('draft_checklist','draft_note','reason','read_library','open_website','fetch_website','open_app','mcp_list','mcp_call','delegate')),
+      target TEXT NOT NULL CHECK((operation='draft_checklist' AND target='local checklist artifact') OR (operation='draft_note' AND target='local note artifact') OR (operation='reason' AND target='selected text provider') OR (operation='read_library' AND target='agent-owned imported text') OR (operation='open_website' AND target='system browser handoff') OR (operation='fetch_website' AND target='public HTTPS text retrieval') OR (operation='open_app' AND target='allowlisted desktop launcher') OR (operation='mcp_list' AND target='explicit local MCP endpoint') OR (operation='mcp_call' AND target='explicit local MCP tool and arguments') OR (operation='delegate' AND target='separately reviewed recipient proposal')),
+      payload TEXT NOT NULL CHECK(length(payload)>0),
+      status TEXT NOT NULL CHECK(status IN ('awaiting','approved','denied','revoked','completed','cancelled','running','failed','unknown')),
+      result TEXT, submission_revision INTEGER, context TEXT, error TEXT, claim TEXT, lease_until INTEGER, UNIQUE(chat_id,submission_revision), CHECK((status='completed')=(result IS NOT NULL)), CHECK((operation='reason')=(context IS NOT NULL)), CHECK((status='running')=(claim IS NOT NULL AND lease_until IS NOT NULL))
+    );
+    CREATE TABLE agent_run_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+      event TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );")?;
+    migrate_receipts(tx)?;
+    // No legacy approved rows exist in the empty replacement table yet.
+    tx.execute_batch("CREATE TABLE task_plan_steps(
+      plan_id INTEGER NOT NULL REFERENCES task_plans(id),position INTEGER NOT NULL,
+      operation TEXT NOT NULL CHECK(operation IN ('draft_note','draft_checklist','reason','read_library','open_website','fetch_website','open_app','mcp_list','mcp_call','delegate')),
+      payload TEXT NOT NULL,run_id INTEGER UNIQUE REFERENCES agent_runs(id),
+      PRIMARY KEY(plan_id,position));
+    INSERT INTO agent_runs SELECT * FROM old_tool_runs;
+    INSERT INTO agent_run_events SELECT * FROM old_tool_events;
+    INSERT INTO agent_run_approvals SELECT * FROM old_tool_approvals;
+    INSERT INTO task_plan_steps SELECT * FROM old_tool_plan_steps;
+    UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='old_tool_runs'),0)) WHERE name='agent_runs';
+    UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='old_tool_events'),0)) WHERE name='agent_run_events';
+    DROP TABLE old_tool_plan_steps; DROP TABLE old_tool_approvals; DROP TABLE old_tool_events; DROP TABLE old_tool_runs;
+    PRAGMA user_version=11;")?;
+    Ok(())
+}
 /// Independent component migration, avoiding a core schema version collision.
 pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
@@ -278,14 +361,14 @@ fn approval_digest(run: &Run) -> ring::digest::Digest {
     ring::digest::digest(&ring::digest::SHA256, snapshot.to_string().as_bytes())
 }
 fn approval_matches(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
-    let digest: Option<Vec<u8>> = tx
+    let digest: Option<Option<Vec<u8>>> = tx
         .query_row(
-            "SELECT snapshot_digest FROM agent_run_approvals WHERE run_id=?",
+            "SELECT CASE WHEN typeof(snapshot_digest)='blob' AND length(snapshot_digest)=32 THEN snapshot_digest END FROM agent_run_approvals WHERE run_id=?",
             [run.id],
             |r| r.get(0),
         )
         .optional()?;
-    Ok(digest.as_deref() == Some(approval_digest(run).as_ref()))
+    Ok(digest.flatten().as_deref() == Some(approval_digest(run).as_ref()))
 }
 pub struct RunList {
     pub valid: Vec<Run>,
@@ -389,14 +472,24 @@ pub fn insert_proposal(
     if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD || !owner_exists(tx, bot, chat)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    let tool_payload;
+    let payload = if operation.is_tool() {
+        tool_payload = crate::tools::snapshot(tx, bot, operation, payload)?;
+        tool_payload.as_str()
+    } else {
+        payload
+    };
     let context = if operation == Operation::Reason {
         Some(reason_context(tx, bot, payload)?.encode())
     } else {
-        if operation.execute(payload).is_none() {
+        if !operation.is_tool() && operation.execute(payload).is_none() {
             return Err(rusqlite::Error::InvalidQuery);
         }
         None
     };
+    if payload.len() > MAX_PAYLOAD {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     tx.execute("INSERT INTO agent_runs(bot_id,chat_id,operation,target,payload,status,submission_revision,context) VALUES (?,?,?,?,?,'awaiting',?,?)",params![bot,chat,operation.key(),operation.target(),payload,submission_revision,context])?;
     let id = tx.last_insert_rowid();
     event(tx, id, "proposed")?;
@@ -468,7 +561,15 @@ pub fn decide(
 }
 // Local operations commit result and execution atomically. Reasoning claims
 // commit before any remote call; expired/uncertain claims never auto-retry.
+#[cfg(test)]
 pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution> {
+    execute_one_scoped(conn, at, true)
+}
+pub fn execute_one_scoped(
+    conn: &mut Connection,
+    at: u64,
+    tools_allowed: bool,
+) -> rusqlite::Result<Execution> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let expired: Vec<i64> = {
         let mut q =
@@ -521,8 +622,14 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
-    } else if run.operation == Operation::Reason {
-        if run.context.as_ref() != reason_context(&tx, run.bot, &run.payload).ok().as_ref() {
+    } else if run.operation.is_tool() && !tools_allowed {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Tools require a persistent user workspace.' WHERE id=?",[id])?;
+        event(&tx, id, "cancelled")?;
+        crate::plans::terminal(&tx, id, Status::Cancelled)?;
+    } else if run.operation == Operation::Reason || run.operation.external() {
+        if run.operation == Operation::Reason
+            && run.context.as_ref() != reason_context(&tx, run.bot, &run.payload).ok().as_ref()
+        {
             tx.execute("UPDATE agent_runs SET status='cancelled',error='Provider or agent instructions changed; propose and review again.' WHERE id=?",[id])?;
             event(&tx, id, "cancelled")?;
             crate::plans::terminal(&tx, id, Status::Cancelled)?;
@@ -536,16 +643,35 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
             event(&tx, id, "running")?;
             let claimed = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.commit()?;
-            return Ok(Execution::Reason {
-                run: Box::new(claimed),
-                claim,
+            return Ok(if claimed.operation.external() {
+                Execution::Tool {
+                    run: Box::new(claimed),
+                    claim,
+                }
+            } else {
+                Execution::Reason {
+                    run: Box::new(claimed),
+                    claim,
+                }
             });
         }
     } else {
-        let result = run
-            .operation
-            .execute(&run.payload)
-            .ok_or(rusqlite::Error::InvalidQuery)?;
+        let result = if run.operation.is_tool() {
+            match crate::tools::local(&tx, &run) {
+                Ok(value) => value,
+                Err(rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            run.operation.execute(&run.payload)
+        };
+        let Some(result) = result else {
+            tx.execute("UPDATE agent_runs SET status='cancelled',error='Approved local resource changed or is unavailable.' WHERE id=?",[id])?;
+            event(&tx, id, "cancelled")?;
+            crate::plans::terminal(&tx, id, Status::Cancelled)?;
+            tx.commit()?;
+            return Ok(Execution::Changed);
+        };
         event(&tx, id, "running")?;
         tx.execute(
             "UPDATE agent_runs SET status='completed',result=? WHERE id=? AND status='approved'",
@@ -578,7 +704,7 @@ pub fn finish_reason(
         ),
         Err(e) => ("failed", None, Some(e.as_str())),
     };
-    let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation='reason' AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
+    let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation IN ('reason','open_website','fetch_website','open_app','mcp_list','mcp_call') AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
     if updated == 1 {
         event(&tx, id, status)?;
         crate::plans::terminal(&tx, id, Status::parse(status)?)?;
@@ -590,7 +716,7 @@ pub fn finish_reason(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(path: &std::path::Path) -> Connection {
+    pub(super) fn fixture(path: &std::path::Path) -> Connection {
         let mut c = Connection::open(path).unwrap();
         c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items(id INTEGER,section TEXT,body TEXT,done INTEGER); CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,name TEXT NOT NULL DEFAULT 'Fixture',instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
         if c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
@@ -603,6 +729,8 @@ mod tests {
             crate::intelligence::migrate(&t).unwrap();
             crate::personal::migrate(&t).unwrap();
             crate::plans::migrate(&t).unwrap();
+            crate::library::migrate(&t).unwrap();
+            migrate_tools(&t).unwrap();
             t.commit().unwrap();
         }
         c
@@ -855,5 +983,179 @@ mod intelligence_tests {
             .unwrap();
         assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
         assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+    }
+    #[test]
+    fn imported_read_is_owned_immutable_and_requires_approval() {
+        let mut c = super::tests::fixture(std::path::Path::new(":memory:"));
+        c.execute("INSERT INTO local_library(bot_id,name,kind,body,width,height) VALUES(0,'fixture.txt','text',?,0,0)",[b"fixture text".as_slice()]).unwrap();
+        assert!(propose(&mut c, 1, 11, Operation::ReadLibrary, "1").is_err());
+        let r = propose(&mut c, 0, 10, Operation::ReadLibrary, "1").unwrap();
+        assert!(r.payload.contains("sha256"));
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Idle
+        ));
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE local_library SET body=? WHERE id=1",
+            [b"changed".as_slice()],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].status, Status::Cancelled);
+        let r = propose(&mut c, 0, 10, Operation::ReadLibrary, "1").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].result.as_deref(), Some("changed"));
+    }
+    #[test]
+    fn external_claim_is_single_use_and_demo_is_default_deny() {
+        let mut c = super::tests::fixture(std::path::Path::new(":memory:"));
+        let r = propose(
+            &mut c,
+            0,
+            10,
+            Operation::OpenWebsite,
+            "https://example.com/",
+        )
+        .unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_one_scoped(&mut c, 1000, false).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].status, Status::Cancelled);
+        let r = propose(
+            &mut c,
+            0,
+            10,
+            Operation::OpenWebsite,
+            "https://example.com/",
+        )
+        .unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let Execution::Tool { run, claim } = execute_one(&mut c, 1000).unwrap() else {
+            panic!("expected claim")
+        };
+        assert!(matches!(
+            execute_one(&mut c, 1001).unwrap(),
+            Execution::Idle
+        ));
+        assert!(
+            finish_reason(&mut c, run.id, "wrong", &Ok("forged".into()), 1002, false)
+                .is_ok_and(|v| !v)
+        );
+        assert!(
+            finish_reason(
+                &mut c,
+                run.id,
+                &claim,
+                &Err("uncertain launch".into()),
+                1002,
+                true
+            )
+            .unwrap()
+        );
+        assert_eq!(list(&c).unwrap()[0].status, Status::OutcomeUnknown);
+        assert!(matches!(
+            execute_one(&mut c, 1003).unwrap(),
+            Execution::Idle
+        ));
+    }
+    #[test]
+    fn delegated_task_creates_one_unapproved_recipient_run() {
+        let mut c = super::tests::fixture(std::path::Path::new(":memory:"));
+        assert!(propose(&mut c, 0, 10, Operation::Delegate, "0/10 self").is_err());
+        assert!(propose(&mut c, 0, 10, Operation::Delegate, "1/10 wrong chat").is_err());
+        let parent = propose(
+            &mut c,
+            0,
+            10,
+            Operation::Delegate,
+            "1/11 review synthetic note",
+        )
+        .unwrap();
+        decide(&mut c, 0, &parent, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        let runs = list(&c).unwrap();
+        assert_eq!(runs.len(), 2);
+        let child = &runs[0];
+        assert_eq!(
+            (child.bot, child.chat, child.operation, child.status),
+            (1, 11, Operation::Reason, Status::AwaitingApproval)
+        );
+        assert_eq!(child.payload, "review synthetic note");
+        assert!(decide(&mut c, 0, child, Decision::Approve).is_err());
+        assert!(matches!(
+            execute_one(&mut c, 1001).unwrap(),
+            Execution::Idle
+        ));
+        decide(&mut c, 1, child, Decision::Deny).unwrap();
+        assert_eq!(list(&c).unwrap()[0].status, Status::Denied);
+    }
+    #[test]
+    fn v11_migration_keeps_receipts_and_events_and_running_claims() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY,name TEXT,instructions TEXT);INSERT INTO bots VALUES(0,'Fixture','');CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO chats VALUES(10,0);").unwrap();
+        let t = c.transaction().unwrap();
+        migrate(&t).unwrap();
+        migrate_receipts(&t).unwrap();
+        crate::plans::migrate(&t).unwrap();
+        t.commit().unwrap();
+        let run = propose(&mut c, 0, 10, Operation::DraftNote, "preserve fixture").unwrap();
+        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        let before: Vec<u8> = c
+            .query_row(
+                "SELECT snapshot_digest FROM agent_run_approvals WHERE run_id=?",
+                [run.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let t = c.transaction().unwrap();
+        migrate_tools(&t).unwrap();
+        t.commit().unwrap();
+        let after: Vec<u8> = c
+            .query_row(
+                "SELECT snapshot_digest FROM agent_run_approvals WHERE run_id=?",
+                [run.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(before, after);
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM agent_run_events WHERE run_id=?",
+                [run.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            list(&c).unwrap()[0].result.as_deref(),
+            Some("preserve fixture")
+        );
     }
 }

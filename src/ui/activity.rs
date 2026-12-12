@@ -171,6 +171,69 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if state.unreadable_runs > 0 {
             entries=entries.child(text(format!("{} unreadable run record(s) isolated. Existing chats remain available; records retained for repair.",state.unreadable_runs)).role("alert").color(kit.c.danger.fg).wrap());
         }
+        for schedule in state
+            .schedules
+            .iter()
+            .filter(|s| s.bot == state.active_bot_id())
+        {
+            let id = schedule.id;
+            let remaining = schedule.due.saturating_sub(crate::runs::unix_now());
+            let mut card = col()
+                .w_full()
+                .gap(6.)
+                .padding(12.)
+                .radius(12.)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!("Scheduled proposal #{id} · {}", schedule.status))
+                        .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base)
+                        .wrap(),
+                )
+                .child(
+                    text(format!(
+                        "{} · due in {remaining} seconds · requires fresh approval",
+                        schedule.operation.label()
+                    ))
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base)
+                    .wrap(),
+                )
+                .child(text(&schedule.payload).font(kit.ty.ui).wrap());
+            if let Some(interval) = schedule.interval {
+                card = card.child(
+                    text(format!(
+                        "Every {interval} seconds · missed intervals coalesced"
+                    ))
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base)
+                    .wrap(),
+                );
+            }
+            if matches!(schedule.status.as_str(), "pending" | "paused") {
+                let pause = schedule.status == "pending";
+                card = card.child(
+                    Button::new(if pause {
+                        "Pause schedule"
+                    } else {
+                        "Resume schedule"
+                    })
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.pause_schedule(id, pause))
+                    .build(kit)
+                    .key(format!("schedule-{id}-pause")),
+                );
+
+                card = card.child(
+                    Button::new("Cancel schedule")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.cancel_schedule(id))
+                        .build(kit)
+                        .key(format!("schedule-{id}-cancel")),
+                );
+            }
+            entries = entries.child(card);
+        }
         let mut count = 0;
         for run in state.runs.iter().filter(|r| r.bot == state.active_bot_id()) {
             count += 1;
@@ -217,6 +280,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .font(kit.ty.small)
                         .color(kit.c.text_muted),
                 );
+            if run.operation.external() {
+                card=card.child(text("This action may interact with an external application or local MCP server. Approve only a trusted destination and the exact arguments above. A launcher receipt does not prove a website or app outcome.").font(kit.ty.small).color(kit.c.text_base).wrap());
+            }
             if let Some(context) = &run.context {
                 if !context.memory_data.is_empty() {
                     card = card.child(
@@ -278,6 +344,36 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key(format!("run-{id}-stop")),
                 );
             }
+            if run.status == crate::runs::Status::Completed && run.result.is_some() {
+                let snapshot = run.clone();
+                card = card.child(
+                    Button::new("Export result")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(!state.live_allowed())
+                        .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                            let snapshot = snapshot.clone();
+                            tx.save_file(
+                                rune::file_dialog::FileDialogOptions {
+                                    title: "Export reviewed result as a new file".into(),
+                                    file_name: Some(format!("tara-result-{}.txt", snapshot.id)),
+                                    ..Default::default()
+                                },
+                                move |s: &mut State, result, _| match result {
+                                    Ok(Some(path)) => s.export_run_result(&snapshot, &path),
+                                    Ok(None) => {}
+                                    Err(_) => {
+                                        s.run_error = Some(
+                                            "The save dialog could not open. No file written."
+                                                .into(),
+                                        )
+                                    }
+                                },
+                            );
+                        })
+                        .build(kit)
+                        .key(format!("run-{}-export", run.id)),
+                );
+            }
             if let Some(result) = &run.result {
                 card = card.child(
                     text(result)
@@ -308,7 +404,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(card);
         }
         if count == 0 && !state.is_demo() {
-            entries=entries.child(text("No recorded approvals. In chat, use /checklist followed by items separated by semicolons, /note followed by text, or /reason followed by a reasoning task. Review the proposal here.").font(kit.ty.ui).color(kit.c.text_muted).wrap());
+            entries=entries.child(text("No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.").font(kit.ty.ui).color(kit.c.text_muted).wrap());
         }
         for (title, detail) in [
             (

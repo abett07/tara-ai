@@ -34,7 +34,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     );
     CREATE TABLE IF NOT EXISTS task_plan_steps(
       plan_id INTEGER NOT NULL REFERENCES task_plans(id),position INTEGER NOT NULL,
-      operation TEXT NOT NULL CHECK(operation IN ('draft_note','draft_checklist','reason')),
+      operation TEXT NOT NULL CHECK(operation IN ('draft_note','draft_checklist','reason','read_library','open_website','fetch_website','open_app','mcp_list','mcp_call','delegate')),
       payload TEXT NOT NULL,run_id INTEGER UNIQUE REFERENCES agent_runs(id),
       PRIMARY KEY(plan_id,position)
     );",
@@ -51,6 +51,13 @@ pub fn parse(text: &str) -> rusqlite::Result<Vec<Step>> {
             "note" => Operation::DraftNote,
             "checklist" => Operation::DraftChecklist,
             "reason" => Operation::Reason,
+            "read-library" => Operation::ReadLibrary,
+            "open-web" => Operation::OpenWebsite,
+            "read-web" => Operation::FetchWebsite,
+            "open-app" => Operation::OpenApp,
+            "mcp-list" => Operation::McpList,
+            "mcp-call" => Operation::McpCall,
+            "delegate" => Operation::Delegate,
             _ => return Err(rusqlite::Error::InvalidQuery),
         };
         let payload = payload.trim();
@@ -227,13 +234,18 @@ pub fn terminal(tx: &Transaction<'_>, run: i64, status: Status) -> rusqlite::Res
         tx.query_row("SELECT result FROM agent_runs WHERE id=?", [run], |r| {
             r.get(0)
         })?;
+    tx.execute_batch("SAVEPOINT plan_next")?;
     match start_next(tx, &plan, result.as_deref()) {
-        Err(rusqlite::Error::InvalidQuery) => block(
-            tx,
-            &plan,
-            "Next step context is no longer valid. Review before creating a new plan.",
-        ),
-        other => other,
+        Ok(()) => tx.execute_batch("RELEASE plan_next"),
+        Err(rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows) => {
+            tx.execute_batch("ROLLBACK TO plan_next; RELEASE plan_next;")?;
+            block(
+                tx,
+                &plan,
+                "Next step context is no longer valid. Review before creating a new plan.",
+            )
+        }
+        Err(e) => Err(e),
     }
 }
 pub fn reconcile(tx: &Transaction<'_>) -> rusqlite::Result<()> {

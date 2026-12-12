@@ -45,3 +45,7 @@ Private-by-default user goals/preferences, stable revisions, explicit per-agent 
 
 ## Verified subscription integration refinement
 Official SIWC account authorization, account-specific model discovery, subscription-backed text inference and native process-restart recovery now pass with the owner-authorized isolated workspace. No API-key fallback or hosted-tool grants. Catalog and stream parsing are independently bounded; no incomplete response is persisted as successful. Actual renewal/revocation and independent acceptance are separate gates. See [[Integrated Acceptance]].
+
+## Authorized tools checkpoint
+
+See [[Authorized Tools and Scheduling]] for the implemented v11 execution contract. Default-deny, exact approval, no automatic replay, recipient-private context and non-authoritative model output remain foundational. Headless scheduling produces proposals only. Real interactive browser/computer control, adaptive orchestration, external domain adapters and independent acceptance remain separate gates.

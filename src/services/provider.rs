@@ -178,6 +178,31 @@ fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<()
     Ok(())
 }
 
+pub fn start_tool(
+    operation: crate::runs::Operation,
+    payload: String,
+    wake: Option<Waker>,
+) -> Result<Stream, String> {
+    let (events, receiver) = mpsc::channel();
+    let (cancel, canceled) = oneshot::channel();
+    let dispatch = Arc::new(AtomicU8::new(0));
+    let worker = dispatch.clone();
+    thread::Builder::new().name("tara-approved-tool".into()).spawn(move||{
+        let publish=|event|{let _=events.send(event);if let Some(wake)=&wake{wake();}};
+        let result=tokio::runtime::Builder::new_current_thread().enable_all().build()
+            .map_err(|_|"Could not start tool worker.".to_owned()).and_then(|rt|rt.block_on(async{
+                tokio::select!{biased;_ = canceled=>Err("Tool stopped; external outcome may be unknown.".into()),
+                result=crate::tools::invoke(operation,&payload,&worker)=>result}
+            }));
+        match result{Ok(value)=>{publish(Event::Delta(value));publish(Event::Done(Ok(())));},Err(e)=>publish(Event::Done(Err(e)))}
+    }).map_err(|_|"Could not start tool worker.")?;
+    Ok(Stream {
+        events: receiver,
+        cancel: Some(cancel),
+        dispatch,
+    })
+}
+
 fn spawn_chatgpt(client_id: String, body: Value, wake: Option<Waker>) -> Result<Stream, String> {
     let (events, receiver) = mpsc::channel();
     let (cancel, canceled) = oneshot::channel();
