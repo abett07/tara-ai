@@ -212,6 +212,7 @@ impl Store {
         crate::backend_worker::migrate(&tx)?;
         crate::benchmark_store::migrate(&tx)?;
         crate::ats_backend::migrate(&tx)?;
+        crate::local_ats::migrate(&tx)?;
         crate::connector_backend::migrate(&tx)?;
         tx.commit()?;
         Ok(())

@@ -1,0 +1,646 @@
+//! Owner-reviewed local ATS transfers. Never accepts employer URLs or automatically retries.
+use crate::{job_store, library, native_session_auth};
+use base64::Engine;
+use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+const ORIGIN: &str = "http://ats-fixture:8090";
+const NAMES: [&str; 10] = [
+    "first_name",
+    "last_name",
+    "email",
+    "phone",
+    "location",
+    "linkedin",
+    "years_experience",
+    "work_authorization",
+    "sponsorship",
+    "cover_letter",
+];
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub value: String,
+    pub user_revision: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub owner: i64,
+    pub chat: i64,
+    pub candidate: i64,
+    pub resume: i64,
+    pub library: i64,
+    pub observation: String,
+    pub session_sha256: String,
+    pub name: String,
+    pub original_sha256: String,
+    pub original_size: usize,
+    pub answers: BTreeMap<String, Answer>,
+}
+impl Manifest {
+    pub fn digest(&self) -> String {
+        library::digest(serde_json::to_string(self).expect("manifest").as_bytes())
+    }
+    pub fn fields(&self) -> BTreeMap<String, String> {
+        self.answers
+            .iter()
+            .map(|(k, v)| (k.clone(), v.value.clone()))
+            .collect()
+    }
+}
+pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS local_ats_transfers(
+      id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, digest TEXT NOT NULL UNIQUE, intent TEXT NOT NULL UNIQUE, manifest TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('proposed','review_approved','review_claimed','reviewed','submit_approved','submit_claimed','submitted','unknown')),
+      review TEXT, receipt TEXT);
+      CREATE TABLE IF NOT EXISTS local_ats_actions(
+      transfer INTEGER NOT NULL REFERENCES local_ats_transfers(id), action TEXT NOT NULL CHECK(action IN ('review','submit')),
+      request TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('claimed','completed','unknown')),
+      receipt TEXT, PRIMARY KEY(transfer,action));")
+}
+fn validate(m: &Manifest) -> rusqlite::Result<()> {
+    if !hex(&m.observation, 64)
+        || !hex(&m.session_sha256, 64)
+        || !hex(&m.original_sha256, 64)
+        || m.name.len() > 120
+        || m.name.is_empty()
+        || m.name.chars().any(|c| c.is_control() || "/\\:".contains(c))
+        || !(m.name.to_lowercase().ends_with(".pdf") || m.name.to_lowercase().ends_with(".docx"))
+        || !(1..=5 * 1024 * 1024).contains(&m.original_size)
+        || m.answers.len() != 10
+    {
+        return Err(invalid());
+    }
+    for key in NAMES {
+        let a = m.answers.get(key).ok_or_else(invalid)?;
+        if !hex(&a.user_revision, 64)
+            || a.value.len() > 2048
+            || a.value.trim() != a.value
+            || a.value
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+            || ([
+                "first_name",
+                "last_name",
+                "email",
+                "work_authorization",
+                "sponsorship",
+            ]
+            .contains(&key)
+                && a.value.is_empty())
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+fn recheck(tx: &Transaction<'_>, m: &Manifest) -> rusqlite::Result<Vec<u8>> {
+    validate(m)?;
+    if !crate::runs::owner_exists(tx, m.owner, m.chat)? {
+        return Err(invalid());
+    }
+    let s = job_store::snapshot(tx, m.owner)?;
+    if s.candidate.as_ref().map(|v| v.id) != Some(m.candidate)
+        || !s
+            .resume
+            .as_ref()
+            .is_some_and(|v| v.id == m.resume && v.library_id == m.library)
+    {
+        return Err(invalid());
+    }
+    let (info, bytes) = library::original(tx, m.owner, m.library)?.ok_or_else(invalid)?;
+    if info.name != m.name
+        || bytes.len() != m.original_size
+        || info.sha256 != m.original_sha256
+        || library::digest(&bytes) != m.original_sha256
+    {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+/// Every field is an explicit reviewed answer revision; sensitive answers are never inferred.
+pub fn prepare(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    detection: &Value,
+    answers: BTreeMap<String, Answer>,
+) -> rusqlite::Result<Manifest> {
+    if detection["receipt"]["action"] != "detect"
+        || detection["receipt"]["agent"] != owner
+        || detection["receipt"]["fixture_only"] != true
+        || detection["destination"] != format!("{ORIGIN}/review")
+    {
+        return Err(invalid());
+    }
+    let session = detection["session"]
+        .as_str()
+        .filter(|v| hex(v, 64))
+        .ok_or_else(invalid)?;
+    let fields = detection["fields"].as_array().ok_or_else(invalid)?;
+    if fields.len() != 11
+        || fields.iter().take(10).zip(NAMES).any(|(f, n)| f["id"] != n)
+        || fields[10]["id"] != "resume"
+    {
+        return Err(invalid());
+    }
+    let expected: Value =
+        serde_json::from_str(include_str!("../assets/tools/local-ats-catalog.json"))
+            .map_err(|_| invalid())?;
+    if detection["fields"] != expected {
+        return Err(invalid());
+    }
+    let observation = detection["observation"]
+        .as_str()
+        .ok_or_else(invalid)?
+        .to_owned();
+    // JS catalog insertion order is id,label,kind,required. Reconstruct it exactly.
+    let catalog = fields
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"id\":{},\"label\":{},\"kind\":{},\"required\":{}}}",
+                f["id"], f["label"], f["kind"], f["required"]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    if library::digest(format!("[{catalog}]").as_bytes()) != observation {
+        return Err(invalid());
+    }
+    let s = job_store::snapshot(tx, owner)?;
+    let candidate = s.candidate.ok_or_else(invalid)?;
+    let resume = s.resume.ok_or_else(invalid)?;
+    let (info, bytes) = library::original(tx, owner, resume.library_id)?.ok_or_else(invalid)?;
+    let m = Manifest {
+        owner,
+        chat,
+        candidate: candidate.id,
+        resume: resume.id,
+        library: resume.library_id,
+        observation,
+        session_sha256: library::digest(session.as_bytes()),
+        name: info.name,
+        original_sha256: info.sha256,
+        original_size: bytes.len(),
+        answers,
+    };
+    recheck(tx, &m)?;
+    Ok(m)
+}
+pub fn propose(tx: &Transaction<'_>, m: &Manifest) -> rusqlite::Result<i64> {
+    recheck(tx, m)?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM local_ats_transfers WHERE owner=?",
+        [m.owner],
+        |r| r.get(0),
+    )?;
+    if count >= 100 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO local_ats_transfers(owner,digest,intent,manifest,status) VALUES(?,?,?,?,'proposed')",
+        params![
+            m.owner,
+            m.digest(),
+            library::digest(serde_json::to_string(&(m.owner,m.chat,&m.original_sha256,m.fields())).map_err(|_|invalid())?.as_bytes()),
+            serde_json::to_string(m).map_err(|_| invalid())?
+        ],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+fn record(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+) -> rusqlite::Result<(String, Option<String>)> {
+    tx.query_row("SELECT status,review FROM local_ats_transfers WHERE id=? AND owner=? AND digest=? AND manifest=?",params![id,m.owner,m.digest(),serde_json::to_string(m).map_err(|_|invalid())?],|r|Ok((r.get(0)?,r.get(1)?)))
+}
+/// Explicit approval, separately for file transfer/review and final submission.
+pub fn approve(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+    action: &str,
+    expected_review: Option<&str>,
+) -> rusqlite::Result<()> {
+    recheck(tx, m)?;
+    let (state, review) = record(tx, id, m)?;
+    let next = match (action, state.as_str()) {
+        ("review", "proposed") if expected_review.is_none() => "review_approved",
+        ("submit", "reviewed") if review.as_deref() == expected_review && review.is_some() => {
+            "submit_approved"
+        }
+        _ => return Err(invalid()),
+    };
+    tx.execute(
+        "UPDATE local_ats_transfers SET status=? WHERE id=?",
+        params![next, id],
+    )?;
+    Ok(())
+}
+/// Must commit this claim before any browser I/O. Claimed/unknown actions can never be reclaimed.
+pub fn claim(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+    session: &str,
+    action: &str,
+) -> rusqlite::Result<(String, Value)> {
+    let bytes = recheck(tx, m)?;
+    if crate::dispatch_pause::get(tx)?.paused
+        || !hex(session, 64)
+        || library::digest(session.as_bytes()) != m.session_sha256
+    {
+        return Err(invalid());
+    }
+    let (state, review) = record(tx, id, m)?;
+    let (expected, next) = match action {
+        "review" => ("review_approved", "review_claimed"),
+        "submit" => ("submit_approved", "submit_claimed"),
+        _ => return Err(invalid()),
+    };
+    if state != expected {
+        return Err(invalid());
+    }
+    let request = native_session_auth::nonce().map_err(|_| invalid())?;
+    let body = if action == "review" {
+        json!({"action":action,"agent":m.owner,"session":session,"manifest":m.digest(),"fields":m.fields(),"resume":{"name":m.name,"size":m.original_size,"sha256":m.original_sha256,"bytes":base64::engine::general_purpose::STANDARD.encode(bytes)}})
+    } else {
+        json!({"action":action,"agent":m.owner,"session":session,"manifest":m.digest(),"review":review.ok_or_else(invalid)?})
+    };
+    tx.execute(
+        "INSERT INTO local_ats_actions VALUES(?,?,?,'claimed',NULL)",
+        params![id, action, request],
+    )?;
+    tx.execute(
+        "UPDATE local_ats_transfers SET status=? WHERE id=?",
+        params![next, id],
+    )?;
+    Ok((request, body))
+}
+pub fn verify_transport(v: &Value, rid: &str, action: &str, owner: i64) -> Result<(), ()> {
+    let r = &v["receipt"];
+    if r["request"] != rid
+        || r["action"] != action
+        || r["agent"] != owner
+        || r["fixture_only"] != true
+        || r["status"] != "completed"
+        || !r["id"].as_str().is_some_and(|s| hex(s, 32))
+    {
+        return Err(());
+    }
+    Ok(())
+}
+/// Caller records unknown on *any* I/O, parsing or proof error. It never schedules another attempt.
+pub fn finish(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+    rid: &str,
+    action: &str,
+    result: &Value,
+) -> rusqlite::Result<()> {
+    verify_transport(result, rid, action, m.owner).map_err(|_| invalid())?;
+    let (status, _) = record(tx, id, m)?;
+    if result["manifest"] != m.digest() {
+        return Err(invalid());
+    }
+    let (next, review) = match (action, status.as_str()) {
+        ("review", "review_claimed")
+            if result["outbound_bytes_verified"] == true
+                && result["external_submission"] == false
+                && result["fields"] == json!(m.fields())
+                && result["original"]
+                    == json!({"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256}) =>
+        {
+            (
+                "reviewed",
+                Some(
+                    result["review"]
+                        .as_str()
+                        .filter(|s| hex(s, 64))
+                        .ok_or_else(invalid)?,
+                ),
+            )
+        }
+        ("submit", "submit_claimed")
+            if result["fixture_only"] == true && result["submission_verified"] == true =>
+        {
+            submission_proof(m, result)?;
+            ("submitted", None)
+        }
+        _ => return Err(invalid()),
+    };
+    let raw = serde_json::to_string(result).map_err(|_| invalid())?;
+    if raw.len() > 32768 {
+        return Err(invalid());
+    }
+    if tx.execute("UPDATE local_ats_actions SET status='completed',receipt=? WHERE transfer=? AND action=? AND request=? AND status='claimed'",params![raw,id,action,rid])?!=1{return Err(invalid());}
+    tx.execute(
+        "UPDATE local_ats_transfers SET status=?,review=coalesce(?,review),receipt=? WHERE id=?",
+        params![next, review, raw, id],
+    )?;
+    Ok(())
+}
+fn submission_proof(m: &Manifest, result: &Value) -> rusqlite::Result<()> {
+    if result["fixture_only"] != true
+        || result["submission_verified"] != true
+        || result["manifest"] != m.digest()
+    {
+        return Err(invalid());
+    }
+    let r = &result["site_receipt"];
+    let receipt = r["receipt_id"].as_str().ok_or_else(invalid)?;
+    if receipt.len() != 30
+        || !receipt.starts_with("ATS-TEST-")
+        || !receipt.as_bytes()[9..23].iter().all(u8::is_ascii_digit)
+        || receipt.as_bytes()[23] != b'-'
+        || !receipt.as_bytes()[24..]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(b))
+        || r["job"] != "Senior Software Engineer (Test Job)"
+        || r["fields"] != json!(m.fields())
+        || r["resume"]["filename"] != m.name
+        || r["resume"]["bytes"] != m.original_size
+        || r["resume"]["sha256"] != m.original_sha256
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+/// Explicit evidence-only recovery. This operation cannot dispatch or approve a submission.
+pub fn reconcile(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+    rid: &str,
+    result: &Value,
+) -> rusqlite::Result<()> {
+    verify_transport(result, rid, "reconcile", m.owner).map_err(|_| invalid())?;
+    submission_proof(m, result)?;
+    if record(tx, id, m)?.0 != "unknown" {
+        return Err(invalid());
+    }
+    let raw = serde_json::to_string(result).map_err(|_| invalid())?;
+    if raw.len() > 32768 {
+        return Err(invalid());
+    }
+    if tx.execute("UPDATE local_ats_actions SET status='completed',receipt=? WHERE transfer=? AND action='submit' AND status='unknown'",params![raw,id])?!=1{return Err(invalid());}
+    tx.execute(
+        "UPDATE local_ats_transfers SET status='submitted',receipt=? WHERE id=?",
+        params![raw, id],
+    )?;
+    Ok(())
+}
+/// Native foreground dispatch: durable claim commits before I/O; every failed outcome is quarantined.
+pub async fn execute(
+    store: &mut crate::storage::Store,
+    id: i64,
+    m: &Manifest,
+    session: &str,
+    action: &str,
+    key: &str,
+    port: u16,
+) -> Result<Value, ()> {
+    let (rid, body) = store
+        .intelligence_write(|tx| claim(tx, id, m, session, action))
+        .map_err(|_| ())?;
+    let result = request(key, port, &rid, &body).await;
+    match result {
+        Ok(value)
+            if store
+                .intelligence_write(|tx| finish(tx, id, m, &rid, action, &value))
+                .is_ok() =>
+        {
+            Ok(value)
+        }
+        _ => {
+            let _ = store.intelligence_write(|tx| quarantine(tx, m.owner));
+            Err(())
+        }
+    }
+}
+
+/// Explicit recovery/quarantine. Receipt absence is not evidence that the action failed.
+pub fn quarantine(tx: &Transaction<'_>, owner: i64) -> rusqlite::Result<usize> {
+    tx.execute("UPDATE local_ats_actions SET status='unknown' WHERE status='claimed' AND transfer IN (SELECT id FROM local_ats_transfers WHERE owner=?)",[owner])?;
+    tx.execute("UPDATE local_ats_transfers SET status='unknown' WHERE owner=? AND status IN ('review_claimed','submit_claimed')",[owner])
+}
+/// Fixed loopback transport, separate native viewer key. No redirects, proxies or unbounded bodies.
+pub async fn request(key: &str, port: u16, rid: &str, body: &Value) -> Result<Value, ()> {
+    if !hex(rid, 32) || port < 1024 {
+        return Err(());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|_| ())?;
+    let mut r = client
+        .post(format!("http://127.0.0.1:{port}/ats"))
+        .bearer_auth(key)
+        .header("x-tara-request-id", rid)
+        .header("connection", "close")
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| ())?;
+    if r.status() != 200 || r.content_length().is_some_and(|n| n > 32768) {
+        return Err(());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| ())? {
+        if bytes.len() + chunk.len() > 32768 {
+            return Err(());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let v = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    verify_transport(
+        &v,
+        rid,
+        body["action"].as_str().ok_or(())?,
+        body["agent"].as_i64().ok_or(())?,
+    )?;
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::State, storage::Store};
+    fn setup() -> (Store, i64) {
+        let state = State::from_store(
+            Store::open(&std::env::temp_dir().join(format!(
+                "tara-local-ats-{}.sqlite",
+                native_session_auth::nonce().unwrap()
+            )))
+            .unwrap(),
+        )
+        .unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let mut facts: [String; job_store::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Acceptance".into();
+        // All fixture answers below are explicit test values, not inferred profile facts.
+        store
+            .save_candidate(None, std::mem::take(&mut facts))
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "tara-local-fixture-{}.pdf",
+            native_session_auth::nonce().unwrap()
+        ));
+        std::fs::write(&path, include_bytes!("../assets/tools/resume-fixture.pdf")).unwrap();
+        store
+            .import_library(0, library::read(&path, false).unwrap())
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        let id = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, id).unwrap();
+        (store, chat)
+    }
+    fn answers() -> BTreeMap<String, Answer> {
+        NAMES
+            .into_iter()
+            .map(|n| {
+                let value = match n {
+                    "first_name" => "Synthetic",
+                    "last_name" => "Acceptance",
+                    "email" => "synthetic@example.invalid",
+                    "work_authorization" => "Test authorization only",
+                    "sponsorship" => "no",
+                    _ => "",
+                };
+                (
+                    n.to_owned(),
+                    Answer {
+                        value: value.into(),
+                        user_revision: library::digest(
+                            format!("explicit synthetic owner answer:{n}:{value}").as_bytes(),
+                        ),
+                    },
+                )
+            })
+            .collect()
+    }
+    fn fake_detection() -> Value {
+        let fields: Vec<Value> =
+            serde_json::from_str(include_str!("../assets/tools/local-ats-catalog.json")).unwrap();
+        let cat = fields
+            .iter()
+            .map(|f| {
+                format!(
+                    "{{\"id\":{},\"label\":{},\"kind\":{},\"required\":{}}}",
+                    f["id"], f["label"], f["kind"], f["required"]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        json!({"session":"a".repeat(64),"fields":fields,"observation":library::digest(format!("[{cat}]").as_bytes()),"destination":format!("{ORIGIN}/review"),"receipt":{"action":"detect","agent":0,"fixture_only":true}})
+    }
+    #[test]
+    fn exact_approvals_claims_pause_and_unknown_are_durable_fences() {
+        let (mut store, chat) = setup();
+        let m = store
+            .intelligence_write(|tx| prepare(tx, 0, chat, &fake_detection(), answers()))
+            .unwrap();
+        let id = store.intelligence_write(|tx| propose(tx, &m)).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "review"))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| approve(tx, id, &m, "review", None))
+            .unwrap();
+        let pause = crate::dispatch_pause::get(store.connection()).unwrap();
+        store.set_dispatch_pause(pause, true).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "review"))
+                .is_err()
+        );
+        let pause = crate::dispatch_pause::get(store.connection()).unwrap();
+        store.set_dispatch_pause(pause, false).unwrap();
+        let (_rid, _body) = store
+            .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "review"))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "review"))
+                .is_err()
+        );
+        store.intelligence_write(|tx| quarantine(tx, 0)).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| approve(tx, id, &m, "review", None))
+                .is_err()
+        );
+        let mut replacement = m.clone();
+        replacement.session_sha256 = library::digest("b".repeat(64).as_bytes());
+        assert!(
+            store
+                .intelligence_write(|tx| propose(tx, &replacement))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "submit"))
+                .is_err()
+        );
+    }
+    /// Explicitly opted-in test against ONLY the owner-authorized local Docker fixture.
+    #[test]
+    #[ignore = "Requires foreground local bridge and explicit local-fixture acceptance authorization"]
+    fn actual_local_fixture_original_bytes_and_separate_approvals() {
+        assert_eq!(std::env::var("TARA_ACCEPT_LOCAL_ATS").as_deref(), Ok("1"));
+        let key = native_session_auth::load(std::path::Path::new(
+            &std::env::var_os("TARA_NATIVE_AUTH_FILE").unwrap(),
+        ))
+        .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async{
+            let (mut store,chat)=setup();let d=request(&key,18767,&native_session_auth::nonce().unwrap(),&json!({"action":"detect","agent":0})).await.expect("authenticated local detection");
+            let session=d["session"].as_str().unwrap();
+            let m=store.intelligence_write(|tx|prepare(tx,0,chat,&d,answers())).unwrap();
+            let id=store.intelligence_write(|tx|propose(tx,&m)).unwrap();
+            store.intelligence_write(|tx|approve(tx,id,&m,"review",None)).unwrap();
+            let (rid,body)=store.intelligence_write(|tx|claim(tx,id,&m,session,"review")).unwrap();
+            let reviewed=request(&key,18767,&rid,&body).await.expect("verified original-byte review transfer");
+            store.intelligence_write(|tx|finish(tx,id,&m,&rid,"review",&reviewed)).unwrap();
+            assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
+            store.intelligence_write(|tx|approve(tx,id,&m,"submit",reviewed["review"].as_str())).unwrap();
+            let (rid,body)=store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).unwrap();
+            let submitted=request(&key,18767,&rid,&body).await.expect("verified fixture confirmation");
+            println!("LOCAL_FIXTURE_SITE_CONFIRMATION {}",submitted["site_receipt"]["receipt_id"]);
+            // Simulate a lost caller completion: quarantine the committed claim, then use an
+            // explicit receipt-only reconciliation. No second POST /submit is permitted.
+            store.intelligence_write(|tx|quarantine(tx,0)).unwrap();
+            assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
+            let recovery_id=native_session_auth::nonce().unwrap();
+            let recovery=request(&key,18767,&recovery_id,&json!({"action":"reconcile","agent":0,"session":session,"manifest":m.digest()})).await.unwrap();
+            let mut tampered=recovery.clone();tampered["site_receipt"]["resume"]["sha256"]=json!("0".repeat(64));
+            assert!(store.intelligence_write(|tx|reconcile(tx,id,&m,&recovery_id,&tampered)).is_err());
+            store.intelligence_write(|tx|reconcile(tx,id,&m,&recovery_id,&recovery)).unwrap();
+            assert_eq!(request(&key,18767,&rid,&body).await.unwrap(),submitted);
+            assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
+            println!("LOCAL_FIXTURE_EVIDENCE {}",json!({"receipt_id":submitted["site_receipt"]["receipt_id"],"original_sha256":m.original_sha256,"bytes":m.original_size,"separate_approvals":true,"duplicate_replayed":false,"unknown_reconciled_by_exact_receipt":true}));
+            request(&key,18767,&native_session_auth::nonce().unwrap(),&json!({"action":"close","agent":0,"session":session})).await.unwrap();
+        });
+    }
+}

@@ -8,7 +8,7 @@ function allowed(raw,method,type) {
   return false; // No scripts, frames, images, workers, sockets or other subresources.
 }
 async function restrict(context) {
-  await context.route('**/*',route=>allowed(route.request().url(),route.request().method(),route.request().resourceType())?route.continue():route.abort('blockedbyclient'));
+  await context.route('**/*',route=>!route.request().frame().parentFrame()&&allowed(route.request().url(),route.request().method(),route.request().resourceType())?route.continue():route.abort('blockedbyclient'));
   await context.routeWebSocket('**/*',socket=>socket.close());
 }
 module.exports={ORIGIN,allowed,restrict};

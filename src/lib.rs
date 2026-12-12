@@ -10,9 +10,13 @@ mod benchmark_store;
 mod catalog;
 #[allow(dead_code)]
 mod connector_backend;
+#[allow(dead_code)]
+mod local_ats;
 
 #[allow(dead_code)]
 mod connector_oauth;
+#[allow(dead_code)]
+mod gmail_oauth;
 
 mod context_access;
 mod coordinator;
@@ -72,6 +76,37 @@ pub fn run() {
         println!(
             "Created dedicated native viewer credential. Configure TARA_NATIVE_AUTH_FILE for app and bridge."
         );
+        return;
+    }
+    if args.iter().any(|a| a == "--gmail-profile-consent") {
+        let outcome = (|| -> Result<(), ()> {
+            let root = directories::BaseDirs::new()
+                .ok_or(())?
+                .config_dir()
+                .join("tara");
+            let config = gmail_oauth::Config::load(&root.join("google-oauth-client.json"))?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| ())?;
+            rt.block_on(async {
+                let session=gmail_oauth::authorize_profile(&config,true).await?;
+                session.verify_profile(true).await?;
+                // No messages or email address are written to output. Tokens remain outside Git.
+                let vault=root.join("connector-secrets");
+                use std::os::unix::fs::DirBuilderExt;
+                match std::fs::DirBuilder::new().mode(0o700).create(&vault) {Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(_)=>return Err(())}
+                session.save(&vault.join("gmail-profile.json"))?;
+                println!("Gmail profile verified with gmail.metadata; no messages accessed. Private grant saved locally.");
+                Ok(())
+            })
+        })();
+        if outcome.is_err() {
+            eprintln!(
+                "Gmail authorization/profile verification incomplete. No connected status claimed."
+            );
+            std::process::exit(1);
+        }
         return;
     }
     if args.iter().any(|a| a == "--scheduler-worker") {

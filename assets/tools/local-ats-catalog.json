@@ -1,0 +1,68 @@
+[
+  {
+    "id": "first_name",
+    "label": "First name",
+    "kind": "text",
+    "required": true
+  },
+  {
+    "id": "last_name",
+    "label": "Last name",
+    "kind": "text",
+    "required": true
+  },
+  {
+    "id": "email",
+    "label": "Email",
+    "kind": "email",
+    "required": true
+  },
+  {
+    "id": "phone",
+    "label": "Phone",
+    "kind": "tel",
+    "required": false
+  },
+  {
+    "id": "location",
+    "label": "Location",
+    "kind": "text",
+    "required": false
+  },
+  {
+    "id": "linkedin",
+    "label": "LinkedIn URL",
+    "kind": "url",
+    "required": false
+  },
+  {
+    "id": "years_experience",
+    "label": "Years of experience",
+    "kind": "number",
+    "required": false
+  },
+  {
+    "id": "work_authorization",
+    "label": "Work authorization",
+    "kind": "text",
+    "required": true
+  },
+  {
+    "id": "sponsorship",
+    "label": "Requires sponsorship? (yes/no)",
+    "kind": "text",
+    "required": true
+  },
+  {
+    "id": "cover_letter",
+    "label": "Cover letter",
+    "kind": "textarea",
+    "required": false
+  },
+  {
+    "id": "resume",
+    "label": "Resume (PDF/DOCX/TXT, max 5 MB)",
+    "kind": "file",
+    "required": true
+  }
+]
