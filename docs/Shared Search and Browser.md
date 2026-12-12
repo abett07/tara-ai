@@ -132,3 +132,5 @@ must never fabricate receipts or automatically replay. Reuse same services
 for Muse/Groovy/Orbit/Xboard/Scout. Scout business/lead storage, schedules
 and typed native widgets remain open. See [[Job Field Review]],
 [[Local Infrastructure]], [[Six Product References]] and [[ChatGPT Provider]].
+
+Follow-up: [[Intelligent Resume]] supersedes the extracted-text-only storage and manual profile extraction limitations for newly imported documents; actual ATS upload remains pending.

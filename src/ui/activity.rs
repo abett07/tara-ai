@@ -297,6 +297,23 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 card=card.child(text("This action may interact with an external application or local MCP server. Approve only a trusted destination and the exact arguments above. A launcher receipt does not prove a website or app outcome.").font(kit.ty.small).color(kit.c.text_base).wrap());
             }
             if let Some(context) = &run.context {
+                if let Some(source) = &context.resume_data {
+                    card=card.child(text("Resume extraction · approving sends the exact extracted text below to your selected ChatGPT plan. No original binary, chat history, memory or candidate profile is sent. The exact text snapshot is retained in local Activity even if denied; a completed result is retained too. Removing the Library original does not erase this history.").font(kit.ty.small).color(kit.c.text_base).wrap())
+                        .child(text(crate::resume_review::user_prompt(source)).font(kit.ty.ui).w_full().wrap());
+                    if run.status == crate::runs::Status::Completed {
+                        let snapshot = run.clone();
+                        card = card.child(
+                            Button::new("Review extracted candidate facts")
+                                .variant(ButtonVariant::Outline)
+                                .disabled(!state.live_allowed())
+                                .on_press(move |s: &mut State| {
+                                    s.review_resume_extraction(&snapshot)
+                                })
+                                .build(kit)
+                                .key(format!("run-{}-review-resume", run.id)),
+                        );
+                    }
+                }
                 if !context.memory_data.is_empty() {
                     card = card.child(
                         text(format!(

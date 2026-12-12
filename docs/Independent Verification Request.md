@@ -54,3 +54,7 @@ Review the feat/job-field-review tip for bounded field validation, stale snapsho
 ## Shared search and desktop milestone
 
 Review feat/shared-search-desktop exact committed tip. Check approval/definition binding, search input/output bounds, public query disclosure, denied calls, untrusted board handoff, document extraction failures/limits, title-only matching, fixed noVNC launch and Playwright fixture-only scope with no real user data. Reproduce scripts/qa-shared-tools.py --live-search with isolated data and owner desktop. Provider source/lock unchanged; no live account retest. All prior gates and independent HOLD remain.
+
+## Intelligent resume processing
+
+Independently test feat/intelligent-resume on its committed tip using disposable data, the new native QA script and [[Intelligent Resume]]. Exercise old schema/profile compatibility, original bytes/hash/ownership/export/removal, quota, denial and stale inputs, exact outgoing resume-only context, invalid output, explicit profile save/provenance, restart and UI accessibility. No owner vault, real resume, provider call or ATS action without explicit authorization. Preserve HOLD.

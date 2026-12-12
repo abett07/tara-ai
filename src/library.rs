@@ -13,6 +13,17 @@ pub struct Entry {
     pub name: String,
     pub text: Option<String>,
     pub pixels: Option<rune::Pixels>,
+    pub original: Option<OriginalInfo>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OriginalInfo {
+    pub name: String,
+    pub sha256: String,
+    pub size: usize,
+}
+struct Original {
+    name: String,
+    bytes: Vec<u8>,
 }
 pub struct Import {
     name: String,
@@ -20,6 +31,7 @@ pub struct Import {
     bytes: Vec<u8>,
     width: u32,
     height: u32,
+    original: Option<Original>,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS local_library(
@@ -28,6 +40,12 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     width INTEGER NOT NULL,height INTEGER NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK((kind='text' AND width=0 AND height=0 AND length(body)<=65536) OR
     (kind='image' AND width BETWEEN 1 AND 384 AND height BETWEEN 1 AND 384 AND length(body)=width*height*4))
+    );
+    CREATE TABLE IF NOT EXISTS library_original_documents(
+        library_id INTEGER PRIMARY KEY REFERENCES local_library(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, body BLOB NOT NULL CHECK(length(body) BETWEEN 1 AND 8388608),
+        sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+        text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64)
     );")
 }
 fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
@@ -89,6 +107,7 @@ pub fn read(path: &Path, media: bool) -> Result<Import, String> {
             bytes: image.into_raw(),
             width,
             height,
+            original: None,
         })
     } else {
         let ext = path
@@ -97,17 +116,19 @@ pub fn read(path: &Path, media: bool) -> Result<Import, String> {
             .unwrap_or("")
             .to_ascii_lowercase();
         let document = matches!(ext.as_str(), "pdf" | "docx");
-        let (name, data) = if document {
-            let data = crate::resume::extract(&ext, bytes(path, crate::resume::MAX_DOCUMENT)?)?;
+        let (name, data, original) = if document {
+            let raw = bytes(path, crate::resume::MAX_DOCUMENT)?;
+            let data = crate::resume::extract(&ext, raw.clone())?;
             (
                 format!(
                     "{}.extracted.txt",
                     name.chars().take(100).collect::<String>()
                 ),
                 data,
+                Some(Original { name, bytes: raw }),
             )
         } else {
-            (name, bytes(path, MAX_TEXT)?)
+            (name, bytes(path, MAX_TEXT)?, None)
         };
         let text =
             std::str::from_utf8(&data).map_err(|_| "Only UTF-8 text, PDF or DOCX is supported.")?;
@@ -120,6 +141,7 @@ pub fn read(path: &Path, media: bool) -> Result<Import, String> {
             bytes: data,
             width: 0,
             height: 0,
+            original,
         })
     }
 }
@@ -136,6 +158,15 @@ pub fn insert(tx: &Transaction<'_>, bot: i64, item: Import) -> rusqlite::Result<
     if !exists || count >= MAX_ITEMS {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    if let Some(o) = &item.original {
+        let (owned,total):(i64,i64)=tx.query_row("SELECT coalesce(sum(CASE WHEN l.bot_id=? THEN length(o.body) ELSE 0 END),0),coalesce(sum(length(o.body)),0) FROM library_original_documents o JOIN local_library l ON l.id=o.library_id",[bot],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if owned + o.bytes.len() as i64 > 32 * 1024 * 1024
+            || total + o.bytes.len() as i64 > 128 * 1024 * 1024
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+    }
+    let text_hash = digest(&item.bytes);
     tx.execute(
         "INSERT INTO local_library(bot_id,name,kind,body,width,height) VALUES(?,?,?,?,?,?)",
         params![
@@ -147,7 +178,64 @@ pub fn insert(tx: &Transaction<'_>, bot: i64, item: Import) -> rusqlite::Result<
             item.height
         ],
     )?;
+    if let Some(o) = item.original {
+        let hash = digest(&o.bytes);
+        tx.execute("INSERT INTO library_original_documents(library_id,name,body,sha256,text_sha256) VALUES(?,?,?,?,?)",params![tx.last_insert_rowid(),o.name,o.bytes,hash,text_hash])?;
+    }
     Ok(())
+}
+pub fn digest(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+pub fn original(
+    conn: &Connection,
+    bot: i64,
+    id: i64,
+) -> rusqlite::Result<Option<(OriginalInfo, Vec<u8>)>> {
+    use rusqlite::OptionalExtension;
+    let row=conn.query_row("SELECT o.name,o.body,o.sha256,o.text_sha256,l.body FROM library_original_documents o JOIN local_library l ON l.id=o.library_id WHERE l.bot_id=? AND l.id=? AND l.kind='text'",params![bot,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Vec<u8>>(4)?))).optional()?;
+    row.map(|(name, body, sha256, text_hash, text)| {
+        if body.is_empty()
+            || body.len() > crate::resume::MAX_DOCUMENT
+            || digest(&body) != sha256
+            || digest(&text) != text_hash
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok((
+            OriginalInfo {
+                name,
+                sha256,
+                size: body.len(),
+            },
+            body,
+        ))
+    })
+    .transpose()
+}
+/// Explicit local export, never replace an existing file or symlink.
+pub fn export_original(path: &Path, body: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    if body.is_empty() || body.len() > crate::resume::MAX_DOCUMENT {
+        return Err("Original file exceeds the document limit.".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|_| "Could not create a new file; existing files are never overwritten.")?;
+    file.write_all(body)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Export failed; the newly created file may be incomplete.".into())
 }
 pub fn list(conn: &Connection, bot: i64) -> rusqlite::Result<Vec<Entry>> {
     let mut q=conn.prepare("SELECT id,name,kind,body,width,height FROM local_library WHERE bot_id=? ORDER BY id DESC LIMIT 48")?;
@@ -182,11 +270,13 @@ pub fn list(conn: &Connection, bot: i64) -> rusqlite::Result<Vec<Entry>> {
             name,
             text,
             pixels,
+            original: original(conn, bot, id)?.map(|(info, _)| info),
         })
     })?
     .collect()
 }
 pub fn remove(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM library_original_documents WHERE library_id=? AND EXISTS(SELECT 1 FROM local_library WHERE id=? AND bot_id=?)",params![id,id,bot])?;
     if tx.execute(
         "DELETE FROM local_library WHERE id=? AND bot_id=?",
         params![id, bot],

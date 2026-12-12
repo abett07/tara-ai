@@ -60,3 +60,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Shared Search and Browser]] — SearXNG, isolated Playwright fixture, PDF/DOCX extraction and matching
 
 - [[Dot Shared Tools Handoff]] — exact-commit independent acceptance assignment; awaiting Dot
+
+- [[Intelligent Resume]] — original resume retention, approved ChatGPT extraction and profile review

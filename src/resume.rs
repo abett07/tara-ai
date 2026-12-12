@@ -1,5 +1,5 @@
-//! Explicit local document extraction. The resulting text is not the original
-//! upload, not verified candidate facts and not sent to a provider.
+//! Explicit local document extraction. The resulting text is separate from the
+//! original upload and unverified until reviewed. This parser never calls a provider.
 use std::{
     io::{Read, Write},
     process::{Command, Stdio},

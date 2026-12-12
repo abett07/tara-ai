@@ -180,6 +180,45 @@ pub fn page(s: &State, k: &Kit) -> El {
                 .justify_start(),
         );
         if open {
+            if let Some(original) = &entry.original {
+                let snapshot = original.clone();
+                card = card
+                    .child(detail(
+                        &format!(
+                            "Original retained locally: {} · {} bytes · SHA-256 prefix: {}",
+                            original.name,
+                            original.size,
+                            original.sha256.chars().take(12).collect::<String>()
+                        ),
+                        k,
+                    ))
+                    .child(
+                        Button::new("Export original document")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                let expected = snapshot.clone();
+                                tx.save_file(
+                                    rune::file_dialog::FileDialogOptions {
+                                        title: "Export original as a new local file".into(),
+                                        file_name: Some(expected.name.clone()),
+                                        ..Default::default()
+                                    },
+                                    move |s: &mut State, result, _| match result {
+                                        Ok(Some(path)) => {
+                                            s.export_original_document(bot, id, &expected, &path)
+                                        }
+                                        Ok(None) => {}
+                                        Err(_) => {
+                                            s.library_error =
+                                                Some("Save dialog unavailable.".into())
+                                        }
+                                    },
+                                );
+                            })
+                            .build(k)
+                            .key(format!("library-original-{id}")),
+                    );
+            }
             if let Some(value) = &entry.text {
                 let preview = value.chars().take(1800).collect::<String>();
                 card = card
@@ -198,17 +237,21 @@ pub fn page(s: &State, k: &Kit) -> El {
                             .key(format!("library-read-{id}")),
                     )
                     .child(
-                        Button::new("Use as text resume")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |s: &mut State| s.select_job_resume(bot, id))
-                            .build(k)
-                            .key(format!("job-resume-{id}")),
+                        Button::new(if entry.original.is_some() {
+                            "Use as resume"
+                        } else {
+                            "Use as text resume"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.select_job_resume(bot, id))
+                        .build(k)
+                        .key(format!("job-resume-{id}")),
                     );
             } else {
                 card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
             }
             if s.library_remove_confirm == Some(id) {
-                card=card.child(detail("Remove this local library copy? Existing drafts and messages are unchanged.",k))
+                card=card.child(detail("Remove this local library copy and its retained original, if any? Existing draft and inference history remain; this is not secure erasure.",k))
                     .child(row().gap(8.).child(Button::new("Remove").on_press(move|s:&mut State|s.remove_library(id)).build(k).key(format!("library-confirm-{id}")))
                     .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.library_remove_confirm=None).build(k).key("library-cancel-remove")));
             } else {
@@ -352,7 +395,7 @@ pub fn page(s: &State, k: &Kit) -> El {
             );
         }
     }
-    body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · PDF/DOCX up to 8 MiB, stored as extracted text only · image previews up to 384 pixels. No automatic provider upload.",k))
+    body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · PDF/DOCX up to 8 MiB, original and extracted text retained locally · image previews up to 384 pixels. No automatic provider upload.",k))
         .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
     frame("library-page", body, k)
 }
@@ -360,7 +403,7 @@ fn job_panel(s: &State, k: &Kit) -> El {
     let bot = s.active_bot_id();
     let mut panel = col().w_full().gap(8.).padding(12.).radius(12.).fill(k.c.layer_01)
         .child(text("Candidate and application drafts").font(k.ty.ui_medium).color(k.c.text_base).wrap())
-        .child(detail("Private local profile. Explicitly select a text resume from this agent's files, then prepare a draft from a saved listing. No automatic model access or submission.",k));
+        .child(detail("Private local profile. Explicitly select a resume from this agent's files, then prepare a draft from a saved listing. No automatic model access or submission.",k));
     if let Some(notice) = &s.job_notice {
         panel = panel.child(text(notice).role("status").color(k.c.text_base).wrap());
     }
@@ -395,18 +438,51 @@ fn job_panel(s: &State, k: &Kit) -> El {
         );
     } else {
         if let Some(c) = &s.job_data.candidate {
-            let filled = c.facts.iter().filter(|v| !v.is_empty()).count();
+            let (filled, total, percent) = crate::job_store::completeness(&c.facts);
+            let missing = crate::job_store::LABELS
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != 1 && c.facts[*i].trim().is_empty())
+                .map(|(_, label)| *label)
+                .collect::<Vec<_>>();
+            panel = panel
+                .child(
+                    text(format!("Profile completeness: {percent}%"))
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
+                .child(
+                    el().w(200.).h(8.).radius(4.).fill(k.c.layer_02).child(
+                        el().w(200. * percent as f32 / 100.)
+                            .h(8.)
+                            .radius(4.)
+                            .fill(k.c.text_base),
+                    ),
+                )
+                .child(detail(
+                    if missing.is_empty() {
+                        "All counted sections filled; contact is optional."
+                    } else {
+                        "Missing sections (contact optional):"
+                    },
+                    k,
+                ));
+            if !missing.is_empty() {
+                panel = panel.child(detail(&missing.join(", "), k));
+            }
             panel = panel.child(detail(
                 &format!(
                     "Candidate revision #{} · {}/{} fields filled (not a qualification score)",
-                    c.id,
-                    filled,
-                    c.facts.len()
+                    c.id, filled, total
                 ),
                 k,
             ));
         } else {
-            panel = panel.child(detail("No candidate profile saved.", k));
+            panel = panel.child(detail(
+                "Profile completeness: 0% · No candidate profile saved.",
+                k,
+            ));
         }
         panel = panel.child(
             Button::new("Edit candidate profile")
@@ -430,6 +506,13 @@ fn job_panel(s: &State, k: &Kit) -> El {
             ),
             k,
         ));
+        if resume.available {
+            let command = format!("/resume-extract {}", resume.id);
+            panel=panel.child(Button::new("Prepare AI resume extraction").variant(ButtonVariant::Outline)
+                .disabled(!s.live_allowed() || !s.provider.live || s.provider.chatgpt_client.is_none())
+                .on_press(move|s:&mut State|s.prepare_tool(&command)).build(k).key("resume-extract"))
+                .child(detail("Uses the selected authorized ChatGPT plan/model after a separate exact-text approval. Suggestions require your review. If unavailable, select ChatGPT in Settings.",k));
+        }
     } else {
         panel=panel.child(detail("No resume selected for this agent. Import a text resume or extract PDF/DOCX, then choose Use as text resume.",k));
     }

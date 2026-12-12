@@ -319,3 +319,7 @@ JB14/JB16/JB19/JB22 gain partial local preparation and review evidence; no full 
 ## 2026-12-12 — shared discovery, local resume extraction, desktop
 
 Partial evidence only: reviewed SearXNG search reused by Job Buddy, Scout and general chat, native noVNC handoff, Playwright synthetic fixture, PDF/DOCX text extraction and title/skill overlap. No full requirement closure. See [[Shared Search and Browser]].
+
+## 2026-12-12 — intelligent resume processing
+
+JB02–JB06 gain partial local implementation evidence for original and extracted resume retention, strict reviewed ChatGPT extraction, editable fields and completeness. Preserve live/independent and data rights acceptance gates; see [[Intelligent Resume]].

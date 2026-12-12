@@ -184,6 +184,7 @@ pub struct ReasonContext {
     pub memory_data: String,
     pub memory_trace: String,
     pub personal_data: String,
+    pub resume_data: Option<String>,
 }
 impl ReasonContext {
     pub fn destination(&self) -> String {
@@ -199,7 +200,11 @@ impl ReasonContext {
         format!("{} · model {}", self.provider.base_url, self.provider.model)
     }
     fn encode(&self) -> String {
-        json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"memory_data":self.memory_data,"memory_trace":self.memory_trace,"personal_data":self.personal_data}).to_string()
+        let mut v = json!({"live":self.provider.live,"base_url":self.provider.base_url,"model":self.provider.model,"client_id":self.provider.chatgpt_client,"instructions":self.instructions,"memory_data":self.memory_data,"memory_trace":self.memory_trace,"personal_data":self.personal_data});
+        if let Some(text) = &self.resume_data {
+            v["resume_data"] = json!(text);
+        }
+        v.to_string()
     }
     fn decode(value: &str) -> rusqlite::Result<Self> {
         let v: Value = serde_json::from_str(value).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -224,6 +229,10 @@ impl ReasonContext {
             memory_data: v["memory_data"].as_str().unwrap_or("").into(),
             memory_trace: v["memory_trace"].as_str().unwrap_or("").into(),
             personal_data: v["personal_data"].as_str().unwrap_or("").into(),
+            resume_data: match v.get("resume_data") {
+                None => None,
+                Some(v) => Some(v.as_str().ok_or(rusqlite::Error::InvalidQuery)?.to_owned()),
+            },
         };
         context.validate()?;
         Ok(context)
@@ -233,6 +242,19 @@ impl ReasonContext {
             || self.memory_data.len() > 4096
             || self.memory_trace.len() > 16384
             || self.personal_data.len() > 8192
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        if let Some(text) = &self.resume_data
+            && (text.trim().is_empty()
+                || text.len() > crate::library::MAX_TEXT
+                || text.contains(' ')
+                || !self.provider.live
+                || self.provider.chatgpt_client.is_none()
+                || self.instructions != crate::resume_review::INSTRUCTIONS
+                || !self.memory_data.is_empty()
+                || !self.memory_trace.is_empty()
+                || !self.personal_data.is_empty())
         {
             return Err(rusqlite::Error::InvalidQuery);
         }
@@ -270,6 +292,18 @@ pub(crate) fn reason_context(
             })
         },
     )?;
+    if query.starts_with(crate::resume_review::PREFIX) {
+        let ctx = ReasonContext {
+            provider,
+            instructions: crate::resume_review::INSTRUCTIONS.into(),
+            memory_data: String::new(),
+            memory_trace: String::new(),
+            personal_data: String::new(),
+            resume_data: Some(crate::resume_review::source(tx, bot, query)?),
+        };
+        ctx.validate()?;
+        return Ok(ctx);
+    }
     let assembled = crate::intelligence::assemble_combined(tx, bot, query, 2048)?;
     let ctx = ReasonContext {
         provider,
@@ -278,6 +312,7 @@ pub(crate) fn reason_context(
         memory_trace: serde_json::to_string(&assembled.trace)
             .map_err(|_| rusqlite::Error::InvalidQuery)?,
         personal_data: assembled.personal_data,
+        resume_data: None,
     };
     ctx.validate()?;
     Ok(ctx)

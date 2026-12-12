@@ -2,7 +2,7 @@
 use crate::{jobs, records};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-pub const LABELS: [&str; 7] = [
+pub const LABELS: [&str; 8] = [
     "Name",
     "Contact (optional)",
     "Skills",
@@ -10,6 +10,7 @@ pub const LABELS: [&str; 7] = [
     "Education",
     "Projects",
     "Certifications",
+    "Summary",
 ];
 const MAX_VERSIONS: i64 = 200;
 const MAX_DRAFTS: i64 = 100;
@@ -46,6 +47,11 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             revision INTEGER NOT NULL CHECK(revision>0),
             fields TEXT NOT NULL CHECK(length(fields)<=262144),
             reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1))
+         );
+         CREATE TABLE IF NOT EXISTS job_candidate_extractions(
+            candidate_version INTEGER PRIMARY KEY REFERENCES job_candidate_versions(id),
+            run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+            resume_version INTEGER NOT NULL REFERENCES job_resume_versions(id)
          );",
     )
 }
@@ -73,7 +79,11 @@ pub fn candidate(conn: &Connection) -> rusqlite::Result<Option<Candidate>> {
         if raw.len() > 100_000 {
             return Err(invalid());
         }
-        let facts = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let mut values: Vec<String> = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        if values.len() == 7 {
+            values.push(String::new());
+        }
+        let facts: [String; LABELS.len()] = values.try_into().map_err(|_| invalid())?;
         if !valid_facts(&facts) {
             return Err(invalid());
         }
@@ -114,14 +124,25 @@ pub struct Resume {
     pub sha256: String,
     pub available: bool,
 }
-fn digest(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes)
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+fn resume_hash(conn: &Connection, bot: i64, id: i64, bytes: &[u8]) -> rusqlite::Result<String> {
+    let text = crate::library::digest(bytes);
+    match crate::library::original(conn, bot, id)? {
+        Some((info, _)) => Ok(crate::library::digest(
+            format!("original:{};text:{}", info.sha256, text).as_bytes(),
+        )),
+        None => Ok(text),
+    }
 }
-fn library_text(
+pub fn completeness(facts: &[String; LABELS.len()]) -> (usize, usize, usize) {
+    let required = LABELS.len() - 1;
+    let filled = facts
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| *i != 1 && !v.trim().is_empty())
+        .count();
+    (filled, required, (filled * 100 + required / 2) / required)
+}
+pub(crate) fn library_text(
     conn: &Connection,
     bot: i64,
     id: i64,
@@ -131,14 +152,19 @@ fn library_text(
         params![bot,id], |r| Ok((r.get(0)?,r.get(1)?))
     ).optional()
 }
-fn resume_row(conn: &Connection, bot: i64) -> rusqlite::Result<Option<Resume>> {
+pub(crate) fn resume_row(conn: &Connection, bot: i64) -> rusqlite::Result<Option<Resume>> {
     let row: Option<Resume> = conn.query_row(
         "SELECT id,bot_id,library_id,name,sha256 FROM job_resume_versions WHERE bot_id=? ORDER BY id DESC LIMIT 1",
         [bot], |r| Ok(Resume {id:r.get(0)?,bot:r.get(1)?,library_id:r.get(2)?,name:r.get(3)?,sha256:r.get(4)?,available:false})
     ).optional()?;
     row.map(|mut resume| {
-        resume.available = library_text(conn, bot, resume.library_id)?
-            .is_some_and(|(name, body)| name == resume.name && digest(&body) == resume.sha256);
+        resume.available = if let Some((name, body)) = library_text(conn, bot, resume.library_id)? {
+            name == resume.name
+                && resume_hash(conn, bot, resume.library_id, &body)
+                    .is_ok_and(|h| h == resume.sha256)
+        } else {
+            false
+        };
         Ok(resume)
     })
     .transpose()
@@ -149,7 +175,7 @@ pub fn select_resume(tx: &Transaction<'_>, bot: i64, library_id: i64) -> rusqlit
     if text.trim().is_empty() || text.contains('\0') {
         return Err(invalid());
     }
-    let hash = digest(&bytes);
+    let hash = resume_hash(tx, bot, library_id, &bytes)?;
     if resume_row(tx, bot)?
         .is_some_and(|r| r.library_id == library_id && r.sha256 == hash && r.available)
     {

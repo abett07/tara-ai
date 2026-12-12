@@ -70,3 +70,7 @@ JB14/JB16/JB19/JB22 gain partial evidence for durable manual text field missing-
 ## Shared search and resume preparation
 
 JB02/03/04, JB07–09, JB11, JB15/20/34 gain partial evidence: bounded local PDF/DOCX text import (not original file storage/AI extraction), reviewed SearXNG discovery and separate board handoff, title-only skill overlap and real isolated synthetic Playwright field detection/validation. No real ATS submission, upload, eligibility inference or full match score. See [[Shared Search and Browser]].
+
+## Intelligent resume milestone
+
+JB02–JB06 gain evidence for original PDF/DOCX retention/export/removal, explicit reviewed structured ChatGPT extraction, eight editable fields, provenance and completeness with named missing sections. Live model extraction remains untested, the original is not yet attached to ATS submissions, storage is not encrypted and history deletion remains open. No mandatory standalone dashboard/onboarding wall or full requirement closure. See [[Intelligent Resume]].

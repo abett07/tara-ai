@@ -179,3 +179,7 @@ Prepared exact-SHA independent assignment in [[Dot Shared Tools Handoff]].
 No direct Dot dispatch available, no verdict claimed. Muse owns
 PostgreSQL/Redis. No production changes, push, merge or new account
 authorization in this collaboration checkpoint.
+
+## Intelligent resume processing — 2026-12-12
+
+New feat/intelligent-resume branch from 47ef037 retains original PDF/DOCX and extracted text, validates combined version integrity, permits byte-exact original export, and adds explicit ChatGPT-plan resume extraction, source-excerpt validation, editable Summary and profile completeness. Approved completion is inert until a revalidated user save; provenance links run and resume revision. 155/155 offline tests, two live skipped, strict Clippy/fmt passed. Codex advisory found no actionable issues on the pre-polish implementation. No actual live extraction, original ATS upload, encrypted storage or independent acceptance. See [[Intelligent Resume]].

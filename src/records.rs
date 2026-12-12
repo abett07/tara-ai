@@ -631,7 +631,7 @@ mod tests {
         let records = state.store.as_ref().unwrap().source_records(0).unwrap();
         drop(state);
         let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch("DROP TABLE job_field_reviews; DROP TABLE job_application_drafts; DROP TABLE job_resume_versions; DROP TABLE job_candidate_versions;").unwrap();
+        db.execute_batch("DROP TABLE job_candidate_extractions; DROP TABLE job_field_reviews; DROP TABLE job_application_drafts; DROP TABLE job_resume_versions; DROP TABLE job_candidate_versions;").unwrap();
         drop(db);
         let state =
             crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();

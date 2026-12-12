@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=32 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=34 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -239,6 +239,16 @@ impl Store {
     pub fn library(&self, bot: i64) -> rusqlite::Result<Vec<crate::library::Entry>> {
         crate::library::list(&self.0, bot)
     }
+    pub fn original_document(
+        &self,
+        bot: i64,
+        id: i64,
+    ) -> rusqlite::Result<Option<(crate::library::OriginalInfo, Vec<u8>)>> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        crate::library::original(&self.0, bot, id)
+    }
     pub fn import_library(
         &mut self,
         bot: i64,
@@ -336,6 +346,40 @@ impl Store {
             return Err(rusqlite::Error::InvalidQuery);
         }
         self.intelligence_write(|tx| crate::job_store::save_candidate(tx, base, facts))
+    }
+    pub fn resume_suggestions(
+        &self,
+        bot: i64,
+        run: &crate::runs::Run,
+    ) -> rusqlite::Result<[String; crate::job_store::LABELS.len()]> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self.0.unchecked_transaction()?;
+        let fields = crate::resume_review::review(&tx, bot, run)?;
+        tx.commit()?;
+        Ok(fields)
+    }
+    pub fn save_reviewed_resume_profile(
+        &mut self,
+        bot: i64,
+        run: &crate::runs::Run,
+        base: Option<i64>,
+        facts: [String; crate::job_store::LABELS.len()],
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::resume_review::review(tx, bot, run)?;
+            crate::job_store::save_candidate(tx, base, facts)?;
+            let version=crate::job_store::candidate(tx)?.ok_or(rusqlite::Error::InvalidQuery)?.id;
+            if Some(version)!=base {
+                let resume=crate::job_store::resume_row(tx,bot)?.ok_or(rusqlite::Error::InvalidQuery)?.id;
+                tx.execute("INSERT INTO job_candidate_extractions(candidate_version,run_id,resume_version) VALUES(?,?,?)",params![version,run.id,resume])?;
+            }
+            Ok(())
+        })
     }
     pub fn select_job_resume(&mut self, bot: i64, id: i64) -> rusqlite::Result<()> {
         if !self.2 {
@@ -466,7 +510,13 @@ impl Store {
         }
         let suggested = crate::suggestions::is_command(command);
         let generated;
-        let payload = if suggested {
+        let payload = if command.starts_with("/resume-extract ") {
+            if !self.2 || operation != crate::runs::Operation::Reason {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            generated = crate::resume_review::prepare(&tx, bot, command)?;
+            generated.as_str()
+        } else if suggested {
             if !self.2 || operation != crate::runs::Operation::Reason {
                 return Err(rusqlite::Error::InvalidQuery);
             }

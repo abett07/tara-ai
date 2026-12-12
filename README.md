@@ -238,3 +238,5 @@ In Library Files, edit the private candidate profile, select an imported text re
 Local manual field review is available inside application drafts. Confirm each entered answer, then record a local review of the pinned candidate, resume and listing. This is not ATS detection or permission to submit. See [Job Field Review](docs/Job%20Field%20Review.md). The six-product reference and separate development service stack are documented in [Six Product References](docs/Six%20Product%20References.md) and [Local Infrastructure](docs/Local%20Infrastructure.md).
 
 Shared search, isolated desktop and local document extraction: see [Shared Search and Browser](docs/Shared%20Search%20and%20Browser.md). Start the two trusted local MCP bridges explicitly before sending /jobs search, /scout search, /search-web or /browser fixture. Browser fixture only; no real application submission.
+
+Original PDF/DOCX retention, approved ChatGPT-plan structured resume extraction and editable profile completeness: [Intelligent Resume](docs/Intelligent%20Resume.md).

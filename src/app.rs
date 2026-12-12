@@ -122,6 +122,7 @@ struct PendingRun {
 
 pub struct CandidateEdit {
     pub base: Option<i64>,
+    pub source: Option<crate::runs::Run>,
     pub fields: [TextEdit; crate::job_store::LABELS.len()],
 }
 
@@ -1305,6 +1306,7 @@ impl State {
         }
         self.job_edit = Some(CandidateEdit {
             base: self.job_data.candidate.as_ref().map(|c| c.id),
+            source: None,
             fields: std::array::from_fn(|i| {
                 let mut field = TextEdit::default();
                 if let Some(candidate) = &self.job_data.candidate {
@@ -1314,6 +1316,38 @@ impl State {
             }),
         });
         self.job_notice = None;
+    }
+    pub fn review_resume_extraction(&mut self, run: &crate::runs::Run) {
+        if self.job_edit.is_some() {
+            self.run_error = Some("Save or cancel the existing profile edit first.".into());
+            return;
+        }
+        if !self.live_allowed() || run.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let result = self
+            .store
+            .as_ref()
+            .unwrap()
+            .resume_suggestions(run.bot, run);
+        match result {
+            Ok(fields)=>{
+                self.open_library();
+                self.edit_candidate();
+                if let Some(edit)=&mut self.job_edit {
+                    edit.source=Some(run.clone());
+                    for (i,value) in fields.iter().enumerate(){
+                        if !value.is_empty(){edit.fields[i].replace_text(value);}
+                    }
+                }
+                self.job_notice=Some("Review all AI-suggested excerpts and existing facts, edit any field, then explicitly save. Blank suggestions did not overwrite existing facts.".into());
+            }
+            Err(_)=>self.run_error=Some("Extraction is malformed, unsupported by the selected resume, stale or unavailable. No profile changed.".into())
+        }
     }
     pub fn candidate_field(&mut self, i: usize) -> &mut TextEdit {
         if let Some(edit) = &mut self.job_edit {
@@ -1330,16 +1364,17 @@ impl State {
             return;
         };
         let facts = std::array::from_fn(|i| edit.fields[i].text.clone());
-        let result = self
-            .store
-            .as_mut()
-            .unwrap()
-            .save_candidate(edit.base, facts);
+        let store = self.store.as_mut().unwrap();
+        let result = if let Some(run) = &edit.source {
+            store.save_reviewed_resume_profile(bot, run, edit.base, facts)
+        } else {
+            store.save_candidate(edit.base, facts)
+        };
         if result.is_ok() {
             self.job_edit = None;
             self.refresh_library();
             self.job_notice = Some(
-                "Candidate revision saved locally. It has not been shared with a model.".into(),
+                "Candidate revision saved locally after your review. No further provider request was made.".into(),
             );
         } else {
             self.job_notice = Some("Could not save candidate: name required, each field up to 2048 bytes, or profile changed. Your edits remain; cancel and reopen to review the latest revision.".into());
@@ -1554,6 +1589,31 @@ impl State {
                 self.library_error =
                     Some("Import failed. Check storage and the 48-item limit per agent.".into())
             }
+        }
+    }
+    pub fn export_original_document(
+        &mut self,
+        bot: i64,
+        id: i64,
+        expected: &crate::library::OriginalInfo,
+        path: &std::path::Path,
+    ) {
+        if self.section != Some(Section::Library)
+            || self.library_media
+            || self.active_bot_id() != bot
+            || !self.live_allowed()
+        {
+            return;
+        }
+        let result = self.store.as_ref().unwrap().original_document(bot, id);
+        self.library_error = match result {
+            Ok(Some((info, body))) if &info == expected => {
+                crate::library::export_original(path, &body).err()
+            }
+            _ => Some("Original document changed or is unavailable; no file written.".into()),
+        };
+        if self.library_error.is_none() {
+            self.job_notice = Some("Original document exported locally.".into());
         }
     }
     pub fn remove_library(&mut self, id: i64) {
@@ -2287,6 +2347,12 @@ impl State {
             }
             return self.propose_run(crate::runs::Operation::FetchWebsite, &source.url, &prompt);
         }
+        if prompt.starts_with("/resume-extract ") {
+            if !self.live_allowed() {
+                return false;
+            }
+            return self.propose_run(crate::runs::Operation::Reason, "", &prompt);
+        }
         if crate::suggestions::is_command(&prompt) {
             if !self.live_allowed() {
                 self.run_error = Some("Action suggestions require a saved workspace.".into());
@@ -2510,7 +2576,9 @@ impl State {
         self.activity_tab = 1;
         self.mobile_pane = MobilePane::Activity;
         self.run_error = if result.is_err() {
-            Some(if crate::suggestions::is_command(command) {
+            Some(if command.starts_with("/resume-extract ") {
+                "Choose an available selected resume, saved workspace and authorized ChatGPT plan/model. No resume sent.".into()
+            } else if crate::suggestions::is_command(command) {
                 "Could not prepare suggestions. Use a saved workspace, a completed discovery from this conversation, selected tool names and a task within the 4096-byte prompt limit.".into()
             } else {
                 "Could not create proposal. Check the operation, destination, agent ownership and 4096-byte payload limit.".into()
@@ -2738,7 +2806,11 @@ impl State {
                 let context = run.context.as_ref().expect("validated reasoning context");
                 let mut history = vec![Message::new(
                     Role::User,
-                    crate::personal::contextual_prompt(&context.personal_data, &run.payload),
+                    if let Some(text) = &context.resume_data {
+                        crate::resume_review::user_prompt(text)
+                    } else {
+                        crate::personal::contextual_prompt(&context.personal_data, &run.payload)
+                    },
                 )];
                 if !context.memory_data.is_empty() {
                     history.insert(0, Message::new(Role::User, &context.memory_data));

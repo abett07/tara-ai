@@ -15,6 +15,7 @@ mod plans;
 mod profile;
 mod records;
 mod resume;
+mod resume_review;
 mod runs;
 mod schedule;
 mod search;
