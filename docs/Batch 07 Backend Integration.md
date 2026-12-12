@@ -57,6 +57,10 @@ required. Finite daily/weekly-style intervals (every_days 1–366), count 1–50
 and a 366-day future horizon bound generation. No monthly/cron/infinite recurrence
 is claimed. Existing fixed-offset calendar workflows remain intact.
 
+Runtime timezone and local briefing producers use independent IMMEDIATE transactions,
+without incrementing the native snapshot revision. Two-connection tests verify
+exclusive occurrence creation and preservation of unrelated native edits.
+
 Durable recurrence/occurrence tables retain next_due and original preview. Missed
 instants coalesce; one proposal is generated per tick. Every task occurrence is
 an ordinary awaiting-approval run. A prior non-completed outcome blocks progression;
@@ -156,7 +160,7 @@ Wellfound automation, upload and real submission are not enabled.
 Secondary SSD evidence: /run/media/gypsy/frr/tara-build/evidence/batch07-20261212.
 All Cargo artifacts use the existing target-integration directory; TMPDIR is on SSD.
 
-- Full locked offline tests: 386 passed, 3 ignored. Two ignores pre-existed; the
+- Full locked offline tests: 387 passed, 3 ignored. Two ignores pre-existed; the
   third is the explicit baseline-database test, which was separately run and passed.
 - That test uses a synthetic SQLite database created through the actual ac6f6a2
   application APIs, with documents, structured content, formulas, dashboard geometry,

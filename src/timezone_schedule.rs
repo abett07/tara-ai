@@ -247,13 +247,6 @@ impl crate::storage::Store {
     pub fn change_timezone(&mut self, bot: i64, p: &Saved, status: &str) -> rusqlite::Result<()> {
         self.intelligence_write(|tx| change(tx, bot, p, status))
     }
-    pub fn tick_timezone(&mut self, now: i64) -> rusqlite::Result<bool> {
-        let due:bool=self.connection().query_row("SELECT EXISTS(SELECT 1 FROM named_timezone_recurrences WHERE status='active' AND next_due<=? AND NOT EXISTS(SELECT 1 FROM named_timezone_occurrences o JOIN agent_runs r ON r.id=o.run_id WHERE o.recurrence_id=named_timezone_recurrences.id AND r.status!='completed'))",[now],|r|r.get(0))?;
-        if !due {
-            return Ok(false);
-        }
-        self.intelligence_write(|tx| tick(tx, now))
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -355,6 +348,76 @@ mod integration_tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.timezone_schedules(0).unwrap()[0], saved);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod concurrency_tests {
+    use super::*;
+    use crate::{app::State, storage::Store};
+    #[test]
+    fn runtime_tick_is_exclusive_without_invalidating_unrelated_native_snapshot_revision() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-timezone-concurrency-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let now = crate::runs::unix_now() as i64;
+        let date = jiff::Timestamp::from_second(now + 86400)
+            .unwrap()
+            .to_string();
+        let p = Preview::prepare(
+            0,
+            chat,
+            now,
+            Spec {
+                zone: "Etc/UTC".into(),
+                start: date[..16].replace('T', " "),
+                every_days: 1,
+                count: 2,
+                gap: Gap::Reject,
+                fold: Fold::Reject,
+                task: "note: Synthetic concurrency case".into(),
+            },
+        )
+        .unwrap();
+        store.save_timezone(&p).unwrap();
+        let briefing =
+            crate::calendar_plan::Preview::prepare(0, chat, now, &p.spec.start, "0", true, "")
+                .unwrap();
+        store.save_calendar(&briefing, now).unwrap();
+        let mut other = Store::open(&path).unwrap();
+        let before: i64 = store
+            .connection()
+            .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert!(other.tick_timezone(p.due[0]).unwrap());
+        assert!(!store.tick_timezone(p.due[0]).unwrap());
+        assert_eq!(
+            store
+                .connection()
+                .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            before
+        );
+        assert_eq!(store.runs().unwrap().len(), 1);
+        assert!(other.tick_briefing(0, p.due[0]).unwrap());
+        assert!(!store.tick_briefing(0, p.due[0]).unwrap());
+        assert_eq!(
+            store
+                .connection()
+                .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            before
+        );
+
+        drop(other);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

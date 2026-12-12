@@ -341,3 +341,11 @@ viewer credential validated without exposure. Docker and absent registered OAuth
 configuration remain genuine gates. Google/Slack contracts are not enabled account
 connections; real-site browsing/upload/submission and unattended services remain
 disabled. No lead/contributor edits, push or merge. See Batch 07 Backend Integration.
+
+### Batch 07 runtime producer concurrency correction
+Named-timezone and existing local briefing ticks now commit independent runtime
+transactions instead of changing the native snapshot revision. Two-connection
+tests verify one proposal/publication and unchanged UI revision. This prevents
+a foreground supervisor from invalidating unrelated native edits. Final full
+locked offline suite: 387 passed, three ignored (manual ac6 migration test
+separately passed; two pre-existing ignores). All-target compilation passed.

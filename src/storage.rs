@@ -1014,7 +1014,12 @@ impl Store {
         if !self.2 || !crate::calendar_plan::has_due(&self.0, bot, now)? {
             return Ok(false);
         }
-        self.intelligence_write(|tx| crate::calendar_plan::tick(tx, bot, now))
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = crate::calendar_plan::tick(&tx, bot, now)?;
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn cancel_briefing(
         &mut self,
@@ -1084,6 +1089,21 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::schedule::pause(&tx, bot, id, pause, crate::runs::unix_now())?;
         tx.commit()
+    }
+    pub fn tick_timezone(&mut self, now: i64) -> rusqlite::Result<bool> {
+        if !self.2 || crate::dispatch_pause::get(&self.0)?.paused {
+            return Ok(false);
+        }
+        let due:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM named_timezone_recurrences WHERE status='active' AND next_due<=? AND NOT EXISTS(SELECT 1 FROM named_timezone_occurrences o JOIN agent_runs r ON r.id=o.run_id WHERE o.recurrence_id=named_timezone_recurrences.id AND r.status!='completed'))",[now],|r|r.get(0))?;
+        if !due {
+            return Ok(false);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = crate::timezone_schedule::tick(&tx, now)?;
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn tick_schedule(&mut self) -> rusqlite::Result<bool> {
         if !self.2 {
