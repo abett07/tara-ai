@@ -152,6 +152,8 @@ pub struct State {
     pub job_field_edit: Option<JobFieldEdit>,
     pub job_notice: Option<String>,
     pub ats_reviews: Vec<crate::ats_backend::ReviewRecord>,
+    pub local_ats: crate::local_ats_native::Panel,
+    pub local_ats_history: Vec<(i64, String, String)>,
     pub ats_preview: Option<crate::ats_backend::Manifest>,
     pub job_cancel_confirm: Option<i64>,
     pub saved_sources: Vec<i64>,
@@ -163,6 +165,7 @@ pub struct State {
     pub library_rename_text: TextEdit,
     pub library_selected: Option<i64>,
     pub library_remove_confirm: Option<i64>,
+    pub gmail: crate::gmail_native::Panel,
     pub connector_query: TextEdit,
     pub github_repo: TextEdit,
     pub connector_connected: bool,
@@ -246,6 +249,7 @@ pub struct State {
     pub skill_evaluations: std::collections::HashMap<i64, String>,
     pub evaluation_edit: Option<crate::team_registry::Procedure>,
     pub controlled_benchmarks: Vec<crate::benchmark_store::Record>,
+    pub benchmark_activation: Option<crate::benchmark_store::Activation>,
     pub benchmark_edit: Option<crate::team_registry::Procedure>,
     pub benchmark_cases: TextEdit,
     pub benchmark_rubric: TextEdit,
@@ -417,6 +421,8 @@ impl Default for State {
             job_field_edit: None,
             job_notice: None,
             ats_reviews: Vec::new(),
+            local_ats: Default::default(),
+            local_ats_history: Vec::new(),
             ats_preview: None,
             job_cancel_confirm: None,
             saved_sources: Vec::new(),
@@ -428,6 +434,7 @@ impl Default for State {
             library_rename_text: TextEdit::default(),
             library_selected: None,
             library_remove_confirm: None,
+            gmail: Default::default(),
             connector_query: TextEdit::default(),
             github_repo: TextEdit::default(),
             connector_connected: false,
@@ -510,6 +517,7 @@ impl Default for State {
             skill_evaluations: Default::default(),
             evaluation_edit: None,
             controlled_benchmarks: Vec::new(),
+            benchmark_activation: None,
             benchmark_edit: None,
             benchmark_cases: TextEdit::default(),
             benchmark_rubric: TextEdit::default(),
@@ -709,6 +717,9 @@ impl State {
         state.push_chat(UNTITLED, Vec::new());
         state.dirty = false;
         state
+    }
+    pub(crate) fn backend_snapshot_ready(&self) -> bool {
+        !self.dirty && !self.storage_blocked
     }
     pub fn live_allowed(&self) -> bool {
         self.store.as_ref().is_some_and(|s| s.persistent())
@@ -936,6 +947,33 @@ impl State {
             }
         }
     }
+    pub(crate) fn foreground_step(&mut self, execute: bool) -> bool {
+        let due = self
+            .store
+            .as_mut()
+            .and_then(|s| s.tick_timezone(crate::runs::unix_now() as i64).ok())
+            .unwrap_or(false);
+        let changed = due
+            | self.poll_schedules()
+            | self.poll_briefings()
+            | self.poll_dashboard_refresh()
+            | self.poll_run_stream();
+        if execute {
+            changed | self.poll_runs()
+        } else {
+            changed
+        }
+    }
+    pub(crate) fn foreground_stop(&mut self) {
+        for p in &mut self.pending_runs {
+            p.stream.take();
+            p.uncertain = true;
+            p.outcome = Some(Err(
+                "Foreground supervisor stopped; review unknown outcome.".into(),
+            ));
+        }
+        self.poll_run_stream();
+    }
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
         if self.startup_recovery.is_some() {
             return self.poll_startup();
@@ -966,12 +1004,20 @@ impl State {
                 tx.scroll_to_bottom_instant(format!("transcript-{id}"));
             }
         }
+        let timezone_due = self
+            .store
+            .as_mut()
+            .and_then(|s| s.tick_timezone(crate::runs::unix_now() as i64).ok())
+            .unwrap_or(false);
         changed
+            | timezone_due
             | self.poll_intelligence()
             | self.poll_auth()
             | self.checkpoint()
             | self.poll_run_stream()
             | self.poll_computer_live()
+            | self.poll_local_ats()
+            | self.poll_gmail()
             | self.poll_schedules()
             | self.poll_deadlines()
             | self.poll_briefings()
@@ -2920,6 +2966,8 @@ impl State {
                     self.library_error = Some("Unable to read saved-job visibility.".into());
                 }
             }
+            self.local_ats_history =
+                crate::local_ats::history(store.connection(), bot).unwrap_or_default();
             if let Ok(v) = store.ats_reviews(bot) {
                 self.ats_reviews = v;
             }
@@ -2936,7 +2984,7 @@ impl State {
             }
         }
     }
-    fn job_write_ready(&mut self, bot: i64) -> bool {
+    pub(crate) fn job_write_ready(&mut self, bot: i64) -> bool {
         if self.section != Some(Section::Library)
             || self.library_media
             || self.active_bot_id() != bot
@@ -3533,6 +3581,7 @@ impl State {
         self.github_repo.replace_text("");
         self.connector_connected = false;
         self.open_section(Section::Connectors);
+        self.refresh_gmail();
     }
 
     pub fn refresh_deadline_inbox(&mut self) {
@@ -4561,6 +4610,39 @@ impl State {
         );
         self.refresh_registry();
     }
+    pub fn review_benchmark_activation(&mut self, b: &crate::benchmark_store::Record) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || b.bot != self.active_bot_id()
+            || !self.controlled_benchmarks.contains(b)
+        {
+            return;
+        }
+        self.benchmark_activation = None;
+        match self.store.as_ref().unwrap().preview_benchmark_activation(b.bot,b.id){
+            Ok(p)=>self.benchmark_activation=Some(p),
+            Err(_)=>self.benchmark_notice=Some("Activation unavailable: requires complete independently scored pairs, unchanged skill revision, at least three pairs and no losses.".into())
+        }
+    }
+    pub fn confirm_benchmark_activation(&mut self) {
+        let Some(p) = self.benchmark_activation.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Goals)
+            || p.procedure.bot != self.active_bot_id()
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.benchmark_notice=Some(if self.store.as_mut().unwrap().activate_benchmark(p.procedure.bot,&p).is_ok(){
+            self.benchmark_activation=None;"Reviewed skill revision activated. Existing skill controls provide deactivation and rollback."
+        }else{"Activation rejected: evidence, selected revision or review changed."}.into());
+        self.refresh_registry();
+    }
     pub fn summarize_controlled_benchmark(&mut self, b: &crate::benchmark_store::Record) {
         if !self.live_allowed()
             || b.bot != self.active_bot_id()
@@ -4950,6 +5032,7 @@ impl State {
 
     pub fn open_section(&mut self, section: Section) {
         if section == Section::Connectors {
+            self.refresh_gmail();
             self.refresh_connector_policy();
             self.connector_policy_review = None;
         }

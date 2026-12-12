@@ -327,7 +327,26 @@ pub fn page(s: &State, k: &Kit) -> El {
         );
     }
     if !media && s.live_allowed() {
-        body = body.child(job_panel(s, k));
+        body = body
+            .child(job_panel(s, k))
+            .child(crate::local_ats_native::card(s, k));
+        for (id, status, name) in s.local_ats_history.iter().take(10) {
+            body = body.child(detail(
+                &format!(
+                    "Local ATS transfer #{id} · {name} · {status}{}",
+                    if matches!(
+                        status.as_str(),
+                        "unknown" | "review_claimed" | "submit_claimed"
+                    ) {
+                        " · held; never automatically replay"
+                    } else {
+                        ""
+                    }
+                ),
+                k,
+            ));
+        }
+
         let location = s.job_location_filter.text.trim().to_lowercase();
         body = body
             .child(
@@ -1007,7 +1026,9 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 })),
         );
     if s.live_allowed() {
-        body = body.child(detail("Reviewed local tool access · selected agent", k));
+        body = body
+            .child(crate::gmail_native::card(s, k))
+            .child(detail("Reviewed local tool access · selected agent", k));
         for c in crate::connector_policy::catalog() {
             body = body
                 .child(text(c.display_name).font(k.ty.ui_medium))

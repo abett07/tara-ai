@@ -128,6 +128,7 @@ pub struct Session {
     access: Zeroizing<String>,
     refresh: Zeroizing<String>,
     expires: i64,
+    binding: String,
 }
 fn token_text(v: &Value, key: &str) -> Result<Zeroizing<String>, ()> {
     let s = v[key]
@@ -140,10 +141,32 @@ fn now() -> i64 {
     crate::runs::unix_now() as i64
 }
 impl Session {
+    #[cfg(test)]
+    pub(crate) fn synthetic() -> Self {
+        Self::parse(&serde_json::to_vec(&serde_json::json!({"token_type":"Bearer","scope":SCOPE,"access_token":"synthetic_access_never_on_network","refresh_token":"synthetic_refresh_never_on_network","expires_in":3600})).unwrap(),None).unwrap()
+    }
+    pub fn delete_local(path: &Path, binding: &str) -> Result<(), ()> {
+        if Self::load(path)?.binding() != binding {
+            return Err(());
+        }
+        std::fs::remove_file(path).map_err(|_| ())
+    }
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+    pub fn authorized(&self) -> bool {
+        !self.access.is_empty() && !self.refresh.is_empty() && self.expires > 0
+    }
+    pub fn needs_refresh(&self) -> bool {
+        self.expires <= now() + 15
+    }
     fn parse(raw: &[u8], previous_refresh: Option<&str>) -> Result<Self, ()> {
         let mut v: Value = serde_json::from_slice(raw).map_err(|_| ())?;
         let r = (|| {
-            if v["token_type"] != "Bearer" || v["scope"] != SCOPE {
+            if v["token_type"] != "Bearer"
+                || (v["scope"] != SCOPE
+                    && !(previous_refresh.is_some() && v.get("scope").is_none()))
+            {
                 return Err(());
             }
             let ttl = v["expires_in"]
@@ -159,6 +182,7 @@ impl Session {
                 access: token_text(&v, "access_token")?,
                 refresh,
                 expires: now() + ttl,
+                binding: crate::native_session_auth::nonce()?,
             })
         })();
         erase(&mut v);
@@ -183,12 +207,20 @@ impl Session {
                 .map_err(|_| ())?,
         )
         .await?;
-        let next = Self::parse(&raw, Some(&self.refresh))?;
+        let mut next = Self::parse(&raw, Some(&self.refresh))?;
+        next.binding = self.binding.clone();
         *self = next;
         Ok(())
     }
     /// Fetch only the profile projection. No message-list, message-read or send endpoint exists here.
     pub async fn verify_profile(&self, consent: bool) -> Result<(), ()> {
+        self.verify_expected_profile(consent, None).await
+    }
+    pub async fn verify_expected_profile(
+        &self,
+        consent: bool,
+        expected: Option<&str>,
+    ) -> Result<(), ()> {
         if !consent || self.expires <= now() + 15 {
             return Err(());
         }
@@ -202,7 +234,13 @@ impl Session {
         )
         .await?;
         let mut v: Value = serde_json::from_slice(&raw).map_err(|_| ())?;
-        let valid = v.as_object().is_some_and(|o| o.len() == 1)
+        let matches_expected = expected.is_none_or(|e| {
+            v["emailAddress"]
+                .as_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(e))
+        });
+        let valid = matches_expected
+            && v.as_object().is_some_and(|o| o.len() == 1)
             && v["emailAddress"].as_str().is_some_and(|s| {
                 s.len() <= 254 && s.contains('@') && !s.chars().any(char::is_control)
             });
@@ -245,7 +283,7 @@ impl Session {
         if stat.uid() != rustix::process::geteuid().as_raw() || stat.mode() & 0o7777 != 0o700 {
             return Err(());
         }
-        let mut value = serde_json::json!({"scope":SCOPE,"access":self.access.as_str(),"refresh":self.refresh.as_str(),"expires":self.expires});
+        let mut value = serde_json::json!({"scope":SCOPE,"access":self.access.as_str(),"refresh":self.refresh.as_str(),"expires":self.expires,"binding":self.binding});
         let raw = Zeroizing::new(serde_json::to_vec(&value).map_err(|_| ())?);
         erase(&mut value);
         let temp = format!(".gmail-{}", crate::native_session_auth::nonce()?);
@@ -283,6 +321,15 @@ impl Session {
             Ok(Self {
                 access: token_text(&v, "access")?,
                 refresh: token_text(&v, "refresh")?,
+                binding: v["binding"]
+                    .as_str()
+                    .filter(|s| {
+                        s.len() == 32
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                    .ok_or(())?
+                    .to_owned(),
                 expires: v["expires"]
                     .as_i64()
                     .filter(|n| *n > 0 && *n <= now() + 86400)
@@ -293,69 +340,106 @@ impl Session {
         r
     }
 }
-fn callback(raw: &str, host: &str, state: &str) -> Result<Zeroizing<String>, ()> {
+fn callback(raw: &str, host: &str, state: &str) -> Result<Zeroizing<String>, &'static str> {
     if raw.len() > 8192 || !raw.ends_with("\r\n\r\n") {
-        return Err(());
+        return Err("incomplete or oversized callback");
     }
     let mut lines = raw.split("\r\n");
-    let first = lines.next().ok_or(())?;
+    let first = lines.next().ok_or("missing request line")?;
     let mut words = first.split(' ');
     if words.next() != Some("GET") {
-        return Err(());
+        return Err("callback method rejected");
     }
     let target = words
         .next()
         .filter(|s| s.starts_with("/oauth2/callback?") && s.len() <= 4096)
-        .ok_or(())?;
+        .ok_or("callback path rejected")?;
     if words.next() != Some("HTTP/1.1") || words.next().is_some() {
-        return Err(());
+        return Err("callback protocol rejected");
     }
+    let mut seen_headers = std::collections::BTreeSet::new();
     let mut hosts = 0;
     for l in lines.filter(|l| !l.is_empty()) {
-        let (k, v) = l.split_once(':').ok_or(())?;
-        match k.to_ascii_lowercase().as_str() {
+        let (key, value) = l.split_once(':').ok_or("malformed callback header")?;
+        let key = key.to_ascii_lowercase();
+        let value = value.trim();
+        if matches!(
+            key.as_str(),
+            "host" | "origin" | "content-length" | "transfer-encoding"
+        ) && !seen_headers.insert(key.clone())
+        {
+            return Err("duplicate boundary header");
+        }
+        match key.as_str() {
             "host" => {
-                if v.trim() != host {
-                    return Err(());
+                if value != host {
+                    return Err("callback host rejected");
                 }
                 hosts += 1;
             }
-            "origin" | "transfer-encoding" | "content-length" => return Err(()),
+            // Firefox may send an empty GET length; only Google's exact issuer origin is accepted.
+            "content-length" if value != "0" => return Err("callback body rejected"),
+            "origin" if value != "https://accounts.google.com" => {
+                return Err("callback origin rejected");
+            }
+            "transfer-encoding" => return Err("callback transfer encoding rejected"),
             _ => {}
         }
     }
     if hosts != 1 {
-        return Err(());
+        return Err("callback host missing");
     }
-    let url = reqwest::Url::parse(&format!("http://{host}{target}")).map_err(|_| ())?;
+    let url = reqwest::Url::parse(&format!("http://{host}{target}"))
+        .map_err(|_| "callback URL rejected")?;
     if url.path() != "/oauth2/callback" || url.fragment().is_some() {
-        return Err(());
+        return Err("callback path rejected");
     }
     let mut seen = std::collections::BTreeSet::new();
     let mut code = None;
     let mut matched = false;
-    for (k, v) in url.query_pairs() {
-        if !seen.insert(k.to_string()) {
-            return Err(());
+    let mut provider_error = false;
+    for (key, value) in url.query_pairs() {
+        if !seen.insert(key.to_string()) {
+            return Err("duplicate callback parameter");
         }
-        match k.as_ref() {
-            "state" => matched = v == state,
+        match key.as_ref() {
+            "state" => matched = value == state,
             "code" => {
-                if v.len() > 4096 || v.is_empty() || v.chars().any(char::is_control) {
-                    return Err(());
+                if value.len() > 4096 || value.is_empty() || value.chars().any(char::is_control) {
+                    return Err("invalid authorization code encoding");
                 }
-                code = Some(Zeroizing::new(v.to_string()));
+                code = Some(Zeroizing::new(value.to_string()));
             }
-            "scope" | "authuser" | "prompt" => {}
-            _ => return Err(()),
+            "iss" if value != "https://accounts.google.com" => {
+                return Err("authorization issuer rejected");
+            }
+            "iss" | "scope" | "authuser" | "prompt" => {}
+            "error" => provider_error = true,
+            "error_description" | "error_uri" => {}
+            _ => return Err("unexpected callback parameter"),
         }
     }
     if !matched {
-        return Err(());
+        return Err("callback state mismatch");
     }
-    code.ok_or(())
+    if provider_error {
+        return Err("Google declined authorization");
+    }
+    code.ok_or("authorization code missing")
 }
 pub async fn authorize_profile(config: &Config, consent: bool) -> Result<Session, ()> {
+    authorize_for_account(config, consent, None).await
+}
+pub async fn authorize_for_account(
+    config: &Config,
+    consent: bool,
+    expected: Option<&str>,
+) -> Result<Session, ()> {
+    if expected
+        .is_some_and(|e| e.len() > 254 || !e.contains('@') || e.chars().any(char::is_control))
+    {
+        return Err(());
+    }
     if !consent {
         return Err(());
     }
@@ -381,6 +465,9 @@ pub async fn authorize_profile(config: &Config, consent: bool) -> Result<Session
         ("prompt", "consent"),
         ("include_granted_scopes", "false"),
     ]);
+    if let Some(account) = expected {
+        url.query_pairs_mut().append_pair("login_hint", account);
+    }
     let mut opener = std::process::Command::new("/usr/bin/xdg-open")
         .arg(url.as_str())
         .stdin(std::process::Stdio::null())
@@ -422,12 +509,17 @@ pub async fn authorize_profile(config: &Config, consent: bool) -> Result<Session
                     }
                 }
                 let result = std::str::from_utf8(&bytes)
-                    .map_err(|_| ())
+                    .map_err(|_| "invalid callback encoding")
                     .and_then(|s| callback(s, &host, &state));
-                let message = if result.is_ok() {
-                    "Authorization received. You may close this tab."
-                } else {
-                    "Authorization rejected. Continue in the original Google consent window."
+                // Only static categories are emitted. Never log URL, headers, query values or codes.
+                if let Err(reason) = &result {
+                    eprintln!("Google callback rejected: {reason}");
+                }
+                let message = match &result {
+                    Ok(_) => "Authorization received. You may close this tab.".to_owned(),
+                    Err(reason) => format!(
+                        "Authorization rejected: {reason}. Return to T.A.R.A.; no account connected."
+                    ),
                 };
                 let status = if result.is_ok() { 200 } else { 400 };
                 let _ = write!(
@@ -482,6 +574,31 @@ mod tests {
         }
     }
     #[test]
+    fn callback_accepts_only_legitimate_google_get_variants_and_reports_denial() {
+        let valid = "GET /oauth2/callback?state=expected&code=synthetic&iss=https%3A%2F%2Faccounts.google.com HTTP/1.1\r\nHost: 127.0.0.1:12345\r\nContent-Length: 0\r\nOrigin: https://accounts.google.com\r\n\r\n";
+        assert!(callback(valid, "127.0.0.1:12345", "expected").is_ok());
+        assert!(
+            callback(
+                &valid.replace("Content-Length: 0", "Content-Length: 1"),
+                "127.0.0.1:12345",
+                "expected"
+            )
+            .is_err()
+        );
+        assert!(
+            callback(
+                &valid.replace(
+                    "iss=https%3A%2F%2Faccounts.google.com",
+                    "iss=https%3A%2F%2Fevil.invalid"
+                ),
+                "127.0.0.1:12345",
+                "expected"
+            )
+            .is_err()
+        );
+        assert_eq!(callback("GET /oauth2/callback?state=expected&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:12345\r\n\r\n","127.0.0.1:12345","expected").unwrap_err(),"Google declined authorization");
+    }
+    #[test]
     fn exact_scope_and_expiry_are_mandatory() {
         let good = serde_json::json!({"token_type":"Bearer","scope":SCOPE,"access_token":"synthetic_access","refresh_token":"synthetic_refresh","expires_in":3600});
         assert!(Session::parse(&serde_json::to_vec(&good).unwrap(), None).is_ok());
@@ -490,8 +607,143 @@ mod tests {
             bad.as_object_mut().unwrap().remove(key);
             assert!(Session::parse(&serde_json::to_vec(&bad).unwrap(), None).is_err());
         }
+        let mut unchanged_refresh = good.clone();
+        unchanged_refresh.as_object_mut().unwrap().remove("scope");
+        unchanged_refresh
+            .as_object_mut()
+            .unwrap()
+            .remove("refresh_token");
+        assert!(
+            Session::parse(
+                &serde_json::to_vec(&unchanged_refresh).unwrap(),
+                Some("synthetic_prior_exact_scope_refresh")
+            )
+            .is_ok()
+        );
         let mut bad = good;
         bad["scope"] = Value::String(format!("{SCOPE} https://mail.google.com/"));
         assert!(Session::parse(&serde_json::to_vec(&bad).unwrap(), None).is_err());
     }
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+    #[test]
+    fn private_vault_round_trip_preserves_binding_and_rejects_links() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!(
+            "tara-gmail-vault-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let file = dir.join("synthetic-grant.json");
+        let s = Session::synthetic();
+        s.save(&file).unwrap();
+        let loaded = Session::load(&file).unwrap();
+        assert_eq!(loaded.binding(), s.binding());
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let link = dir.join("link");
+        symlink(&file, &link).unwrap();
+        assert!(Session::load(&link).is_err());
+        std::fs::remove_file(link).unwrap();
+        let hard = dir.join("hard");
+        std::fs::hard_link(&file, &hard).unwrap();
+        assert!(Session::load(&file).is_err());
+        std::fs::remove_file(hard).unwrap();
+        assert!(Session::delete_local(&file, "wrong-binding").is_err());
+        Session::delete_local(&file, s.binding()).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}
+
+/// Serialize foreground profile lifecycle commands across local processes.
+pub fn profile_command(action: &str) -> Result<(), ()> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let root = directories::BaseDirs::new()
+        .ok_or(())?
+        .config_dir()
+        .join("tara");
+    let config = Config::load(&root.join("google-oauth-client.json"))?;
+    if action == "--gmail-profile-check-config" {
+        println!("Private installed-app OAuth client validated. No network access.");
+        return Ok(());
+    }
+    let vault = root.join("connector-secrets");
+    match std::fs::DirBuilder::new().mode(0o700).create(&vault) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(()),
+    }
+    let dir = File::from(
+        open(
+            &vault,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| ())?,
+    );
+    let m = dir.metadata().map_err(|_| ())?;
+    if m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o7777 != 0o700 {
+        return Err(());
+    }
+    let lock = File::from(
+        openat(
+            &dir,
+            "gmail-profile.lock",
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|_| ())?,
+    );
+    let m = lock.metadata().map_err(|_| ())?;
+    if !m.is_file()
+        || m.uid() != rustix::process::geteuid().as_raw()
+        || m.nlink() != 1
+        || m.mode() & 0o7777 != 0o600
+    {
+        return Err(());
+    }
+    flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|_| ())?;
+    let path = vault.join("gmail-profile.json");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| ())?;
+    let expected = std::env::var("TARA_GMAIL_EXPECTED_ACCOUNT").ok();
+    rt.block_on(async{
+        match action{
+            "--gmail-profile-consent"=>{
+                let session=authorize_for_account(&config,true,expected.as_deref()).await?;
+                session.verify_expected_profile(true,expected.as_deref()).await?;
+                session.save(&path)?;
+                println!("Gmail profile verified with gmail.metadata; no messages accessed. Private grant saved locally.");
+            }
+            "--gmail-profile-status"=>{
+                let session=Session::load(&path)?;
+                println!("{}",if session.expires>now()+15{"Local Gmail profile grant present; not freshly verified."}else{"Local Gmail profile grant expired; explicit refresh or consent required."});
+            }
+            "--gmail-profile-verify"=>{
+                let session=Session::load(&path)?;session.verify_expected_profile(true,expected.as_deref()).await?;
+                println!("Gmail profile verified; no messages accessed.");
+            }
+            "--gmail-profile-refresh"=>{
+                let mut session=Session::load(&path)?;session.refresh(&config,true).await?;
+                session.save(&path)?;session.verify_expected_profile(true,expected.as_deref()).await?;
+                println!("Gmail profile grant refreshed and verified; no messages accessed.");
+            }
+            "--gmail-profile-revoke"=>{
+                let mut session=Session::load(&path)?;session.revoke(true).await?;
+                rustix::fs::unlinkat(&dir,"gmail-profile.json",rustix::fs::AtFlags::empty()).map_err(|_|())?;
+                dir.sync_all().map_err(|_|())?;
+                println!("Provider confirmed revocation; local grant removed.");
+            }
+            _=>return Err(())
+        }
+        Ok(())
+    })
 }

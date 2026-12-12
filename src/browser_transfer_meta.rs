@@ -37,7 +37,7 @@ pub fn validate_transfer(meta: &TransferMetadata<'_>) -> Result<(), &'static str
     if stem.trim().is_empty()
         || !matches!(
             ext.to_ascii_lowercase().as_str(),
-            "csv" | "txt" | "json" | "md" | "pdf" | "png" | "jpg" | "jpeg" | "webp"
+            "csv" | "txt" | "json" | "md" | "pdf" | "docx" | "png" | "jpg" | "jpeg" | "webp"
         )
     {
         return Err("empty stem or unsupported extension");

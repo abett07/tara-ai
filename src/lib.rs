@@ -7,14 +7,23 @@ mod ats_backend;
 mod backend_worker;
 #[allow(dead_code)]
 mod benchmark_store;
+#[allow(dead_code)]
+mod browser_transfer_card;
+#[allow(dead_code)]
+mod browser_transfer_meta;
 mod catalog;
 #[allow(dead_code)]
 mod connector_backend;
+mod foreground_worker;
 #[allow(dead_code)]
 mod local_ats;
+mod local_ats_native;
+#[allow(dead_code)]
+mod timezone_schedule;
 
 #[allow(dead_code)]
 mod connector_oauth;
+mod gmail_native;
 #[allow(dead_code)]
 mod gmail_oauth;
 
@@ -78,32 +87,40 @@ pub fn run() {
         );
         return;
     }
-    if args.iter().any(|a| a == "--gmail-profile-consent") {
-        let outcome = (|| -> Result<(), ()> {
-            let root = directories::BaseDirs::new()
-                .ok_or(())?
-                .config_dir()
-                .join("tara");
-            let config = gmail_oauth::Config::load(&root.join("google-oauth-client.json"))?;
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|_| ())?;
-            rt.block_on(async {
-                let session=gmail_oauth::authorize_profile(&config,true).await?;
-                session.verify_profile(true).await?;
-                // No messages or email address are written to output. Tokens remain outside Git.
-                let vault=root.join("connector-secrets");
-                use std::os::unix::fs::DirBuilderExt;
-                match std::fs::DirBuilder::new().mode(0o700).create(&vault) {Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(_)=>return Err(())}
-                session.save(&vault.join("gmail-profile.json"))?;
-                println!("Gmail profile verified with gmail.metadata; no messages accessed. Private grant saved locally.");
-                Ok(())
-            })
-        })();
-        if outcome.is_err() {
+    if let Some(action) = args.iter().find(|a| a.starts_with("--gmail-profile-")) {
+        if args.len() != 2 || gmail_oauth::profile_command(action).is_err() {
             eprintln!(
-                "Gmail authorization/profile verification incomplete. No connected status claimed."
+                "Gmail operation incomplete or rejected. No connection claimed; check consent, private grant and configuration."
+            );
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--foreground-worker") {
+        let seconds = if let Some(i) = args.iter().position(|v| v == "--seconds") {
+            match args.get(i + 1).and_then(|v| v.parse::<u64>().ok()) {
+                Some(v) => v,
+                None => {
+                    eprintln!("Invalid foreground supervisor duration.");
+                    std::process::exit(2);
+                }
+            }
+        } else {
+            60
+        };
+        let result = std::env::var_os("STILLROOM_DB_PATH")
+            .ok_or(())
+            .and_then(|p| {
+                foreground_worker::run(
+                    std::path::Path::new(&p),
+                    seconds,
+                    args.iter().any(|v| v == "--once"),
+                    args.iter().any(|v| v == "--execute-approved"),
+                )
+            });
+        if result.is_err() {
+            eprintln!(
+                "Foreground supervisor failed. Use an existing absolute workspace path and a 1–3600 second budget."
             );
             std::process::exit(1);
         }

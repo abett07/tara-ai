@@ -7,6 +7,7 @@ edition = "2024"
 hot = ["rune/hot"]
 
 [dependencies]
+jiff = { version = "=0.2.24", default-features = false, features = ["std", "tzdb-zoneinfo"] }
 base64 = "=0.22.1"
 crc32fast = "=1.5.6"
 ring = "=0.17.14"

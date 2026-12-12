@@ -1,6 +1,6 @@
 //! Shared owned connector grants and exact read reviews. No credential storage.
 use crate::connector_oauth::{self, Session};
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
@@ -24,12 +24,33 @@ pub struct Review {
     pub disclosure: String,
 }
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL REFERENCES bots(id),revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
- CREATE TABLE IF NOT EXISTS connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT, result TEXT,deadline INTEGER);")
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
+ CREATE TABLE IF NOT EXISTS connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT, result TEXT,deadline INTEGER);")?;
+    let legacy = {
+        let mut q = c.prepare("PRAGMA foreign_key_list(connector_sessions)")?;
+        let refs = q
+            .query_map([], |r| r.get::<_, String>(2))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        refs.iter().any(|v| v == "bots")
+    };
+    if legacy {
+        // Caller already owns the Store migration transaction. Preserve rows and
+        // parent/child history; never disable foreign_keys for a rebuild.
+        c.execute_batch("CREATE TABLE rebuilt_connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
+        CREATE TABLE rebuilt_connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES rebuilt_connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT,result TEXT,deadline INTEGER);
+        INSERT INTO rebuilt_connector_sessions SELECT * FROM connector_sessions;
+        INSERT INTO rebuilt_connector_read_reviews SELECT * FROM connector_read_reviews;
+        DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;
+        ALTER TABLE rebuilt_connector_sessions RENAME TO connector_sessions;
+        ALTER TABLE rebuilt_connector_read_reviews RENAME TO connector_read_reviews;")?;
+    }
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_auth_schema_v1(id INTEGER PRIMARY KEY CHECK(id=1));INSERT OR IGNORE INTO connector_auth_schema_v1 VALUES(1);")?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_authorizations(grant_id INTEGER PRIMARY KEY REFERENCES connector_sessions(id),provider TEXT NOT NULL CHECK(provider IN ('github','gmail')),scope TEXT NOT NULL);")?;
+    Ok(())
 }
 fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
     c.query_row(
-        "SELECT id,bot_id,revision,binding,status FROM connector_sessions WHERE id=? AND bot_id=?",
+        "SELECT id,bot_id,revision,binding,status FROM connector_sessions WHERE id=? AND bot_id=? AND EXISTS(SELECT 1 FROM bots WHERE bots.id=connector_sessions.bot_id)",
         params![id, owner],
         |r| {
             Ok(Grant {
@@ -65,6 +86,38 @@ pub fn register(tx: &Transaction<'_>, owner: i64, session: &Session) -> rusqlite
     )?;
     get(tx, owner, tx.last_insert_rowid())
 }
+pub fn register_gmail(
+    tx: &Transaction<'_>,
+    owner: i64,
+    session: &crate::gmail_oauth::Session,
+) -> rusqlite::Result<Grant> {
+    if !session.authorized() {
+        return Err(invalid());
+    }
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
+        [owner],
+        |r| r.get(0),
+    )?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM connector_sessions WHERE bot_id=?",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if !exists || count >= 100 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO connector_sessions(bot_id,revision,binding,status) VALUES(?,1,?,'active')",
+        params![owner, session.binding()],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO connector_authorizations VALUES(?,'gmail',?)",
+        params![id, crate::gmail_oauth::SCOPE],
+    )?;
+    get(tx, owner, id)
+}
 pub fn revoke(tx: &Transaction<'_>, owner: i64, grant: &Grant) -> rusqlite::Result<()> {
     if !grant.active || get(tx, owner, grant.id)? != *grant {
         return Err(invalid());
@@ -79,6 +132,24 @@ pub fn revoke(tx: &Transaction<'_>, owner: i64, grant: &Grant) -> rusqlite::Resu
 pub fn preview(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Review> {
     if !grant.active || get(c, owner, grant.id)? != *grant {
         return Err(invalid());
+    }
+    let provider: Option<(String, String)> = c
+        .query_row(
+            "SELECT provider,scope FROM connector_authorizations WHERE grant_id=?",
+            [grant.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((provider, scope)) = provider {
+        if provider == "gmail" {
+            if scope != crate::gmail_oauth::SCOPE {
+                return Err(invalid());
+            }
+            return Ok(Review{grant:grant.clone(),capability:"gmail.metadata-profile.read".into(),method:"GET".into(),destination:"https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress".into(),disclosure:"Verify only your Gmail profile; discard address. Read-only gmail.metadata scope; no message access. Renew the same grant if expired. Tokens remain private outside the workspace.".into()});
+        }
+        if provider != "github" || !scope.is_empty() {
+            return Err(invalid());
+        }
     }
     crate::connector_capability_meta::validate_capability(&crate::connector_capability_meta::ConnectorCapability{stable_id:"github.public-profile.read",display_name:"Read public GitHub identity",access:crate::connector_capability_meta::CapabilityAccess::Read,scopes:&[],description:"GET public identity projection from the official API, without OAuth scopes."}).map_err(|_|invalid())?;
     Ok(Review {
@@ -117,19 +188,17 @@ pub fn approve(tx: &Transaction<'_>, owner: i64, id: i64, r: &Review) -> rusqlit
     }
     Ok(())
 }
-fn claim(
+fn claim_binding(
     tx: &Transaction<'_>,
     owner: i64,
     id: i64,
     r: &Review,
-    session: &Session,
+    binding: &str,
+    available: bool,
 ) -> rusqlite::Result<String> {
     tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()])?;
     let raw = exact(tx, owner, r)?;
-    if !session.active()
-        || session.binding() != r.grant.binding
-        || crate::dispatch_pause::get(tx)?.paused
-    {
+    if !available || binding != r.grant.binding || crate::dispatch_pause::get(tx)?.paused {
         return Err(invalid());
     }
     let claim = crate::native_session_auth::nonce().map_err(|_| invalid())?;
@@ -139,7 +208,31 @@ fn claim(
     }
     Ok(claim)
 }
-fn finish(
+fn claim(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    session: &Session,
+) -> rusqlite::Result<String> {
+    if r.capability != "github.public-profile.read" {
+        return Err(invalid());
+    }
+    claim_binding(tx, owner, id, r, session.binding(), session.active())
+}
+pub fn claim_gmail(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    session: &crate::gmail_oauth::Session,
+) -> rusqlite::Result<String> {
+    if r.capability != "gmail.metadata-profile.read" {
+        return Err(invalid());
+    }
+    claim_binding(tx, owner, id, r, session.binding(), session.authorized())
+}
+pub(crate) fn finish(
     tx: &Transaction<'_>,
     owner: i64,
     id: i64,
@@ -409,6 +502,108 @@ mod migration_tests {
                 ))
                 .unwrap(),
             0
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod snapshot_compatibility_tests {
+    use super::*;
+    #[test]
+    fn inherited_grant_rows_survive_snapshot_bot_replacement_with_foreign_keys_on() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON;CREATE TABLE bots(id INTEGER PRIMARY KEY);INSERT INTO bots VALUES(0);CREATE TABLE connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL REFERENCES bots(id),revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL);CREATE TABLE connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL,claim TEXT,result TEXT,deadline INTEGER);INSERT INTO connector_sessions VALUES(1,0,1,'synthetic-binding','active');INSERT INTO connector_read_reviews VALUES(1,1,0,'synthetic-review','unknown',NULL,NULL,1);").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.execute("DELETE FROM bots", []).unwrap();
+        tx.execute("INSERT INTO bots VALUES(0)", []).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM connector_sessions", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT status FROM connector_read_reviews WHERE id=1",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "unknown"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            c.pragma_query_value(None, "foreign_keys", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+}
+
+#[cfg(test)]
+mod gmail_tests {
+    use super::*;
+    #[test]
+    fn gmail_uses_owned_shared_grants_exact_read_review_and_revocation() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-gmail-contract-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let s = crate::gmail_oauth::Session::synthetic();
+        let grant = store
+            .intelligence_write(|tx| register_gmail(tx, 0, &s))
+            .unwrap();
+        let review = store.connector_preview(0, &grant).unwrap();
+        assert_eq!(review.capability, "gmail.metadata-profile.read");
+        assert!(store.connector_preview(1, &grant).is_err());
+        let id = store.propose_connector_read(0, &review).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim_gmail(tx, 0, id, &review, &s))
+                .is_err()
+        );
+        let mut changed = review.clone();
+        changed.destination = "https://gmail.googleapis.com/gmail/v1/users/me/messages".into();
+        assert!(store.approve_connector_read(0, id, &changed).is_err());
+        store.approve_connector_read(0, id, &review).unwrap();
+        let claim = store
+            .intelligence_write(|tx| claim_gmail(tx, 0, id, &review, &s))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim_gmail(tx, 0, id, &review, &s))
+                .is_err()
+        );
+        store.revoke_connector(0, &grant).unwrap();
+        store
+            .intelligence_write(|tx| {
+                finish(
+                    tx,
+                    0,
+                    id,
+                    &review,
+                    &claim,
+                    &Ok("synthetic profile proof only".into()),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "unknown"
         );
         drop(store);
         std::fs::remove_file(path).unwrap();

@@ -98,7 +98,7 @@ impl Store {
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
         let components:bool=self.0.query_row("SELECT count(*)=68 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        let backend_ready:bool=self.0.query_row("SELECT count(*)=10 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations')",[],|r|r.get(0))?;
+        let backend_ready:bool=self.0.query_row("SELECT count(*)=18 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions','named_timezone_recurrences','named_timezone_occurrences','controlled_benchmark_activations','connector_auth_schema_v1','local_ats_schema_v2','connector_authorizations')",[],|r|r.get(0))?;
         if version == 11 && components && backend_ready {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -210,6 +210,7 @@ impl Store {
         crate::team_batches::migrate(&tx)?;
         crate::team_ai::migrate(&tx)?;
         crate::backend_worker::migrate(&tx)?;
+        crate::timezone_schedule::migrate(&tx)?;
         crate::benchmark_store::migrate(&tx)?;
         crate::ats_backend::migrate(&tx)?;
         crate::local_ats::migrate(&tx)?;
@@ -870,7 +871,12 @@ impl Store {
         if !self.2 || !crate::dashboard_refresh::has_due(&self.0, bot, now)? {
             return Ok(false);
         }
-        self.intelligence_write(|tx| crate::dashboard_refresh::tick(tx, bot, now))
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = crate::dashboard_refresh::tick(&tx, bot, now)?;
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn dashboard_widgets(
         &self,
@@ -1072,7 +1078,12 @@ impl Store {
         if !self.2 || !crate::calendar_plan::has_due(&self.0, bot, now)? {
             return Ok(false);
         }
-        self.intelligence_write(|tx| crate::calendar_plan::tick(tx, bot, now))
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = crate::calendar_plan::tick(&tx, bot, now)?;
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn cancel_briefing(
         &mut self,
@@ -1142,6 +1153,21 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::schedule::pause(&tx, bot, id, pause, crate::runs::unix_now())?;
         tx.commit()
+    }
+    pub fn tick_timezone(&mut self, now: i64) -> rusqlite::Result<bool> {
+        if !self.2 || crate::dispatch_pause::get(&self.0)?.paused {
+            return Ok(false);
+        }
+        let due:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM named_timezone_recurrences WHERE status='active' AND next_due<=? AND NOT EXISTS(SELECT 1 FROM named_timezone_occurrences o JOIN agent_runs r ON r.id=o.run_id WHERE o.recurrence_id=named_timezone_recurrences.id AND r.status!='completed'))",[now],|r|r.get(0))?;
+        if !due {
+            return Ok(false);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let changed = crate::timezone_schedule::tick(&tx, now)?;
+        tx.commit()?;
+        Ok(changed)
     }
     pub fn tick_schedule(&mut self) -> rusqlite::Result<bool> {
         if !self.2 {
@@ -2415,6 +2441,35 @@ mod intelligence_tests {
             "existing synthetic transcript"
         );
         drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn latest_complete_application_still_receives_new_backend_migrations() {
+        let path = path("owner-ready-upgrade");
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        state.send("synthetic latest application transcript");
+        state.checkpoint();
+        drop(state);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE named_timezone_occurrences;DROP TABLE named_timezone_recurrences;DROP TABLE controlled_benchmark_activations;DROP TABLE connector_auth_schema_v1;").unwrap();
+        drop(c);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            state.current().messages[0].body,
+            "synthetic latest application transcript"
+        );
+        let c = state.store.as_ref().unwrap().connection();
+        let count:i64=c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('local_ats_transfers','local_ats_actions','named_timezone_recurrences','named_timezone_occurrences','controlled_benchmark_activations','connector_auth_schema_v1')",[],|r|r.get(0)).unwrap();
+        assert_eq!(count, 6);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        drop(state);
         std::fs::remove_file(path).unwrap();
     }
     #[test]

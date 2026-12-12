@@ -31,6 +31,9 @@ def credential():
     finally:
         os.close(fd)
 
+PORT=int(os.environ.get("TARA_BROWSER_PORT", "8767"))
+assert 1024 <= PORT <= 65535
+
 def request(body, status=200, headers=None, authenticated=True, request_id=None):
     rid = request_id or secrets.token_hex(16)
     data = json.dumps(body).encode()
@@ -39,7 +42,7 @@ def request(body, status=200, headers=None, authenticated=True, request_id=None)
         h["Authorization"] = "Bearer " + credential()
     if headers:
         h.update(headers)
-    conn = http.client.HTTPConnection("127.0.0.1", 8767, timeout=12)
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=12)
     try:
         conn.putrequest("POST", "/session", skip_accept_encoding=True)
         for k, v in h.items():
