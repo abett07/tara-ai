@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const ORIGIN: &str = "http://ats-fixture:8090";
-const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 10] = [
     "first_name",
     "last_name",
     "email",
@@ -59,16 +59,75 @@ impl Manifest {
     }
 }
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS local_ats_transfers(
-      id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, digest TEXT NOT NULL UNIQUE, intent TEXT NOT NULL UNIQUE, manifest TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('proposed','review_approved','review_claimed','reviewed','submit_approved','submit_claimed','submitted','unknown')),
-      review TEXT, receipt TEXT);
-      CREATE TABLE IF NOT EXISTS local_ats_actions(
-      transfer INTEGER NOT NULL REFERENCES local_ats_transfers(id), action TEXT NOT NULL CHECK(action IN ('review','submit')),
-      request TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('claimed','completed','unknown')),
-      receipt TEXT, PRIMARY KEY(transfer,action));")
+    const PARENT: &str = "CREATE TABLE IF NOT EXISTS local_ats_transfers(id INTEGER PRIMARY KEY,owner INTEGER NOT NULL,digest TEXT NOT NULL UNIQUE,intent TEXT NOT NULL,manifest TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','review_approved','review_claimed','reviewed','submit_approved','submit_claimed','submitted','unknown','cancelled')),review TEXT,receipt TEXT);";
+    const CHILD: &str = "CREATE TABLE IF NOT EXISTS local_ats_actions(transfer INTEGER NOT NULL REFERENCES local_ats_transfers(id),action TEXT NOT NULL CHECK(action IN ('review','submit')),request TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('claimed','completed','unknown')),receipt TEXT,PRIMARY KEY(transfer,action));";
+    c.execute_batch(PARENT)?;
+    c.execute_batch(CHILD)?;
+    let schema: String = c.query_row(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='local_ats_transfers'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !schema.contains("'cancelled'") {
+        // Preserve both parent and child history while upgrading this branch's earlier schema.
+        // Store owns the migration transaction; foreign_keys remains ON throughout.
+        c.execute_batch(&PARENT.replace("local_ats_transfers", "next_local_ats_transfers"))?;
+        c.execute_batch(
+            &CHILD
+                .replace("local_ats_actions", "next_local_ats_actions")
+                .replace("local_ats_transfers", "next_local_ats_transfers"),
+        )?;
+        c.execute_batch("INSERT INTO next_local_ats_transfers SELECT id,owner,digest,intent,manifest,status,review,receipt FROM local_ats_transfers;INSERT INTO next_local_ats_actions SELECT transfer,action,request,status,receipt FROM local_ats_actions;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;ALTER TABLE next_local_ats_transfers RENAME TO local_ats_transfers;ALTER TABLE next_local_ats_actions RENAME TO local_ats_actions;")?;
+    }
+    c.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS local_ats_active_intent ON local_ats_transfers(intent) WHERE status!='cancelled';CREATE TABLE IF NOT EXISTS local_ats_schema_v2(id INTEGER PRIMARY KEY CHECK(id=1));INSERT OR IGNORE INTO local_ats_schema_v2 VALUES(1);")
+}
+/// Only after a verified native close; never releases a submitted or uncertain intent.
+pub fn cancel_closed(
+    tx: &Transaction<'_>,
+    id: i64,
+    m: &Manifest,
+    rid: &str,
+    result: &Value,
+) -> rusqlite::Result<()> {
+    verify_transport(result, rid, "close", m.owner).map_err(|_| invalid())?;
+    if result["closed"] != true {
+        return Err(invalid());
+    }
+    let (state, _) = record(tx, id, m)?;
+    if !matches!(
+        state.as_str(),
+        "proposed" | "review_approved" | "reviewed" | "submit_approved"
+    ) {
+        return Err(invalid());
+    }
+    let submissions: i64 = tx.query_row(
+        "SELECT count(*) FROM local_ats_actions WHERE transfer=? AND action='submit'",
+        [id],
+        |r| r.get(0),
+    )?;
+    if submissions != 0 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "UPDATE local_ats_transfers SET status='cancelled' WHERE id=?",
+        [id],
+    )?;
+    Ok(())
 }
 fn validate(m: &Manifest) -> rusqlite::Result<()> {
+    let meta = crate::browser_transfer_meta::TransferMetadata {
+        source_id: m.library,
+        direction: crate::browser_transfer_meta::TransferDirection::Upload,
+        basename: &m.name,
+        byte_size: m.original_size as u64,
+        sha256: &m.original_sha256,
+    };
+    crate::browser_transfer_card::transfer_card(
+        &meta,
+        &meta,
+        crate::browser_transfer_card::TransferStatus::AwaitingReview,
+    )
+    .map_err(|_| invalid())?;
     if !hex(&m.observation, 64)
         || !hex(&m.session_sha256, 64)
         || !hex(&m.original_sha256, 64)
@@ -601,6 +660,29 @@ mod tests {
                 .is_err()
         );
     }
+    #[test]
+    fn verified_close_retires_only_an_unsubmitted_intent() {
+        let (mut store, chat) = setup();
+        let m = store
+            .intelligence_write(|tx| prepare(tx, 0, chat, &fake_detection(), answers()))
+            .unwrap();
+        let id = store.intelligence_write(|tx| propose(tx, &m)).unwrap();
+        let rid = "c".repeat(32);
+        let proof = json!({"closed":true,"receipt":{"request":rid,"agent":0,"action":"close","fixture_only":true,"status":"completed","id":"d".repeat(32)}});
+        assert!(
+            store
+                .intelligence_write(|tx| cancel_closed(tx, id, &m, &"0".repeat(32), &proof))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| cancel_closed(tx, id, &m, &rid, &proof))
+            .unwrap();
+        let mut next = m.clone();
+        next.session_sha256 = library::digest("b".repeat(64).as_bytes());
+        let second = store.intelligence_write(|tx| propose(tx, &next)).unwrap();
+        assert_ne!(second, id);
+        assert_eq!(history(store.connection(), 0).unwrap().len(), 2);
+    }
     /// Explicitly opted-in test against ONLY the owner-authorized local Docker fixture.
     #[test]
     #[ignore = "Requires foreground local bridge and explicit local-fixture acceptance authorization"]
@@ -643,4 +725,21 @@ mod tests {
             request(&key,18767,&native_session_auth::nonce().unwrap(),&json!({"action":"close","agent":0,"session":session})).await.unwrap();
         });
     }
+}
+
+/// Bounded owner-only recovery inventory. Never exposes session handles or authentication.
+pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<(i64, String, String)>> {
+    let mut q=c.prepare("SELECT id,status,manifest FROM local_ats_transfers WHERE owner=? ORDER BY id DESC LIMIT 100")?;
+    q.query_map([owner], |r| {
+        let raw: String = r.get(2)?;
+        if raw.len() > 32768 {
+            return Err(invalid());
+        }
+        let m: Manifest = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        if m.owner != owner {
+            return Err(invalid());
+        }
+        Ok((r.get(0)?, r.get(1)?, m.name))
+    })?
+    .collect()
 }

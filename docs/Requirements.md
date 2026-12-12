@@ -363,3 +363,5 @@ SR-061–064, SR-074, SR-134, SR-140 and SR-214 gain partial evidence from named
 SR-061–064, SR-069, SR-074–076, SR-079, SR-086–088 and SR-214 gain partial evidence from indefinite named task schedules, supervised local maintenance, foreground Gmail lifecycle and ported local ATS review/submission runtime. Live Gmail consent, native ATS/connector action UI, permanent service and external acceptance remain open.
 
 SR-061–064, SR-069, SR-074–076, SR-078–082, SR-087–088 gain partial evidence from live Gmail profile verification, persistent latest-only recurring briefings, native worker heartbeat and supervised restart, named occurrence identity validation and bounded MCP SDK prototype. Native Gmail inbox/ATS/Computer, production SDK and active workspace supervision remain open; no full closure.
+
+SR-044, SR-047, SR-052–054, SR-074–076, SR-061–064, SR-087–088, SR-214 and skill evaluation/activation requirements gain partial native fixture, reviewed Gmail metadata, v10 migration and controlled activation evidence. Native synthetic receipts do not establish real employer or external website acceptance. No full closure.

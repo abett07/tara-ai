@@ -327,7 +327,26 @@ pub fn page(s: &State, k: &Kit) -> El {
         );
     }
     if !media && s.live_allowed() {
-        body = body.child(job_panel(s, k));
+        body = body
+            .child(job_panel(s, k))
+            .child(crate::local_ats_native::card(s, k));
+        for (id, status, name) in s.local_ats_history.iter().take(10) {
+            body = body.child(detail(
+                &format!(
+                    "Local ATS transfer #{id} · {name} · {status}{}",
+                    if matches!(
+                        status.as_str(),
+                        "unknown" | "review_claimed" | "submit_claimed"
+                    ) {
+                        " · held; never automatically replay"
+                    } else {
+                        ""
+                    }
+                ),
+                k,
+            ));
+        }
+
         let location = s.job_location_filter.text.trim().to_lowercase();
         body = body
             .child(
@@ -1007,9 +1026,10 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 })),
         );
     if s.live_allowed() {
+        body = body.child(crate::gmail_native::card(s, k));
         body = body.child(detail("Reviewed local tool access · selected agent", k))
           .child(text("Gmail · foreground profile authorization").font(k.ty.ui_medium))
-          .child(detail("Desktop OAuth is available through --gmail-profile-consent. Metadata scope; only profile verification implemented. No inbox, send, or agent grant. Local token presence is not a live connection.",k))
+          .child(detail("Desktop OAuth is available through --gmail-profile-consent. Standalone CLI grant is separate from native per-agent grants. No inbox bodies or send. Local token presence is not a live connection.",k))
           .child(detail("Use --gmail-profile-status, --gmail-profile-verify, --gmail-profile-refresh or --gmail-profile-revoke in the desktop terminal. No secret is displayed.",k));
         for c in crate::connector_policy::catalog() {
             body = body

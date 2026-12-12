@@ -24,6 +24,7 @@ struct Spec {
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS controlled_benchmarks(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,manifest TEXT NOT NULL UNIQUE,spec TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS controlled_benchmark_pairs(benchmark_id INTEGER NOT NULL REFERENCES controlled_benchmarks(id),case_id TEXT NOT NULL,baseline INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),assisted INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(benchmark_id,case_id));
+ CREATE TABLE IF NOT EXISTS controlled_benchmark_activations(benchmark_id INTEGER NOT NULL REFERENCES controlled_benchmarks(id),event_id INTEGER NOT NULL UNIQUE REFERENCES skill_selection_events(id));
  CREATE TABLE IF NOT EXISTS controlled_benchmark_reviews(benchmark_id INTEGER NOT NULL REFERENCES controlled_benchmarks(id),run_id INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),review TEXT NOT NULL);")
 }
 pub fn create(
@@ -70,6 +71,13 @@ fn create_inner(
         || p.kind != "skill"
         || !crate::team_registry::list(tx, bot)?.contains(p)
         || cases.len() > 50
+    {
+        return Err(invalid());
+    }
+    // A target skill already selected in common context would contaminate the baseline.
+    if crate::skill_selection::current(tx, bot)?
+        .values()
+        .any(|v| v.active && v.procedure == p.id)
     {
         return Err(invalid());
     }
@@ -453,6 +461,265 @@ mod tests {
         drop(store);
         let mut store = Store::open(&path).unwrap();
         assert_eq!(store.benchmark_summary(0, id).unwrap(), result);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PairRun {
+    pub case: String,
+    pub arm: String,
+    pub run: runs::Run,
+    pub output_hash: Option<String>,
+    pub rubric: String,
+}
+pub fn pairs(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<Vec<PairRun>> {
+    load(tx, bot, id)?;
+    let raw: String = tx.query_row(
+        "SELECT spec FROM controlled_benchmarks WHERE id=? AND bot_id=?",
+        params![id, bot],
+        |r| r.get(0),
+    )?;
+    let spec: Spec = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    let mut q=tx.prepare("SELECT case_id,baseline,assisted FROM controlled_benchmark_pairs WHERE benchmark_id=? ORDER BY case_id")?;
+    let mut rows = Vec::new();
+    for row in q.query_map([id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (case, a, b) = row?;
+        for (id, arm) in [(a, "Baseline"), (b, "Skill")] {
+            let run = runs::find(tx, id)?.ok_or_else(invalid)?;
+            rows.push(PairRun {
+                case: case.clone(),
+                arm: arm.into(),
+                output_hash: run.result.as_ref().map(|s| sha(s.as_bytes())),
+                run,
+                rubric: spec.rubric.clone(),
+            });
+        }
+    }
+    Ok(rows)
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Activation {
+    pub benchmark: i64,
+    pub procedure: Procedure,
+    pub scores: String,
+    pub expected: Option<crate::skill_selection::Selection>,
+    pub policy: crate::skill_selection::Policy,
+}
+pub fn activation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<Activation> {
+    let benchmark = load(tx, bot, id)?;
+    let raw: String = tx.query_row(
+        "SELECT spec FROM controlled_benchmarks WHERE id=? AND bot_id=?",
+        params![id, bot],
+        |r| r.get(0),
+    )?;
+    let spec: Spec = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    let procedure = crate::team_registry::list(tx, bot)?
+        .into_iter()
+        .find(|p| {
+            p.id == spec.skill.id
+                && p.revision == spec.skill.revision
+                && sha(p.body.as_bytes()) == spec.skill.body_hash
+        })
+        .ok_or_else(invalid)?;
+    let rows = benchmark.explicit_pairs().map_err(|_| invalid())?;
+    let values=rows.iter().enumerate().map(|(i,(_,a,b))|serde_json::json!({"case_id":i+1,"baseline":f64::from(*a)/100.0,"skill":f64::from(*b)/100.0})).collect::<Vec<_>>();
+    let scores = serde_json::to_string(&values).map_err(|_| invalid())?;
+    let policy = crate::skill_selection::Policy {
+        minimum_complete_pairs: 3,
+        minimum_mean_improvement: 5.0,
+        maximum_losses: 0,
+    };
+    let evidence = crate::skill_selection::Evidence {
+        id: 1,
+        raw: scores.clone(),
+    };
+    if !crate::skill_selection::eligibility(&evidence, &policy).is_ok_and(|e| e.is_eligible()) {
+        return Err(invalid());
+    }
+    let expected = crate::skill_selection::current(tx, bot)?
+        .get(&procedure.name)
+        .cloned();
+    Ok(Activation {
+        benchmark: id,
+        procedure,
+        scores,
+        expected,
+        policy,
+    })
+}
+pub fn activate(tx: &Transaction<'_>, bot: i64, expected: &Activation) -> rusqlite::Result<()> {
+    if activation(tx, bot, expected.benchmark)? != *expected {
+        return Err(invalid());
+    }
+    crate::team_registry::save_evaluation(tx, bot, &expected.procedure, &expected.scores)?;
+    let evidence = crate::skill_selection::evidence(tx, bot)?
+        .remove(&expected.procedure.id)
+        .ok_or_else(invalid)?;
+    crate::skill_selection::change(
+        tx,
+        bot,
+        &expected.procedure,
+        expected.expected.as_ref(),
+        crate::skill_selection::Action::Promote,
+        Some((&evidence, &expected.policy)),
+    )?;
+    let event = crate::skill_selection::current(tx, bot)?[&expected.procedure.name].event;
+    tx.execute(
+        "INSERT INTO controlled_benchmark_activations VALUES(?,?)",
+        params![expected.benchmark, event],
+    )?;
+    Ok(())
+}
+impl crate::storage::Store {
+    pub fn benchmark_pairs(&mut self, bot: i64, id: i64) -> rusqlite::Result<Vec<PairRun>> {
+        let tx = self.connection().unchecked_transaction()?;
+        pairs(&tx, bot, id)
+    }
+}
+impl crate::storage::Store {
+    pub fn preview_benchmark_activation(&self, bot: i64, id: i64) -> rusqlite::Result<Activation> {
+        let tx = self.connection().unchecked_transaction()?;
+        activation(&tx, bot, id)
+    }
+    pub fn activate_benchmark(&mut self, bot: i64, p: &Activation) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| activate(tx, bot, p))
+    }
+    pub fn benchmark_ids(&self, bot: i64) -> rusqlite::Result<Vec<i64>> {
+        let mut q = self.connection().prepare(
+            "SELECT id FROM controlled_benchmarks WHERE bot_id=? ORDER BY id DESC LIMIT 100",
+        )?;
+        q.query_map([bot], |r| r.get(0))?.collect()
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    use crate::{
+        app::State,
+        runs::{Decision, Execution, Operation},
+        storage::Store,
+    };
+    #[test]
+    fn controlled_evidence_requires_explicit_activation_and_allows_reviewed_rollback() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-controlled-activation-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let source = store
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, 0, chat, Operation::Reason, "synthetic experience", None)
+            })
+            .unwrap();
+        store.decide_run(0, &source, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!()
+        };
+        store
+            .finish_run(run.id, &claim, &Ok("fixture experience".into()), false)
+            .unwrap();
+        let source = store.runs().unwrap().remove(0);
+        store
+            .save_skill(
+                0,
+                &source,
+                "Controlled fixture skill",
+                "Read the exact input.",
+            )
+            .unwrap();
+        let skill = store.procedures(0).unwrap().remove(0);
+        let cases = (1..=3)
+            .map(|n| b::Case {
+                label: format!("fixture {n}"),
+                input: format!("synthetic input {n}"),
+                source: format!("synthetic:v1/{n}"),
+            })
+            .collect();
+        let rubric = "a".repeat(64);
+        let id = store
+            .create_benchmark(0, chat, &skill, cases, rubric.clone())
+            .unwrap();
+        assert!(store.preview_benchmark_activation(0, id).is_err());
+        for pair in store.benchmark_pairs(0, id).unwrap() {
+            store.decide_run(0, &pair.run, Decision::Approve).unwrap();
+            let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+                panic!()
+            };
+            store
+                .finish_run(run.id, &claim, &Ok("synthetic output".into()), false)
+                .unwrap();
+            store
+                .score_benchmark(
+                    0,
+                    id,
+                    b::Review {
+                        run_id: run.id,
+                        output_hash: sha(b"synthetic output"),
+                        rubric_hash: rubric.clone(),
+                        reviewer: "synthetic independent reviewer".into(),
+                        evidence: "synthetic scoring fixture only".into(),
+                        score: if pair.arm == "Baseline" { 6000 } else { 8000 },
+                    },
+                )
+                .unwrap();
+        }
+        assert!(store.skill_selections(0).unwrap().is_empty());
+        let preview = store.preview_benchmark_activation(0, id).unwrap();
+        let mut changed = preview.clone();
+        changed.scores = "[]".into();
+        assert!(store.activate_benchmark(0, &changed).is_err());
+        store.activate_benchmark(0, &preview).unwrap();
+        assert!(store.activate_benchmark(0, &preview).is_err());
+        assert!(
+            store
+                .create_benchmark(
+                    0,
+                    chat,
+                    &skill,
+                    vec![b::Case {
+                        label: "contamination check".into(),
+                        input: "synthetic input".into(),
+                        source: "synthetic:v1/active-skill".into()
+                    }],
+                    rubric.clone()
+                )
+                .is_err()
+        );
+        let selected = store.skill_selections(0).unwrap()[&skill.name].clone();
+        store
+            .change_skill_selection(
+                0,
+                &skill,
+                Some(&selected),
+                crate::skill_selection::Action::Deactivate,
+                None,
+            )
+            .unwrap();
+        let inactive = store.skill_selections(0).unwrap()[&skill.name].clone();
+        store
+            .change_skill_selection(
+                0,
+                &skill,
+                Some(&inactive),
+                crate::skill_selection::Action::Restore,
+                None,
+            )
+            .unwrap();
+        assert!(store.skill_selections(0).unwrap()[&skill.name].active);
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(store.skill_selections(0).unwrap()[&skill.name].active);
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

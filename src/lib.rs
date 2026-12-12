@@ -87,6 +87,19 @@ pub fn run() {
         }
         return;
     }
+    if args.len() == 2 && args[1] == "--migrate-selected-workspace" {
+        let result = std::env::var_os("STILLROOM_DB_PATH")
+            .ok_or(())
+            .and_then(|p| storage::Store::migrate_selected(std::path::Path::new(&p)));
+        if result.is_err() {
+            eprintln!(
+                "Selected workspace migration rejected or verification failed. Preserve your backup; no worker started."
+            );
+            std::process::exit(1);
+        }
+        println!("Selected workspace schema and SQLite integrity verified; no worker started.");
+        return;
+    }
     if args.iter().any(|a| a == "--scheduler-worker") {
         let Some(path) = std::env::var_os("STILLROOM_DB_PATH") else {
             eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
@@ -388,8 +401,6 @@ mod external_dependency_review;
 #[cfg(test)]
 #[allow(dead_code)]
 mod fixture_action_manifest;
-#[cfg(test)]
-#[allow(dead_code)]
 mod gmail_message_preview;
 #[cfg(test)]
 #[allow(dead_code)]
@@ -433,3 +444,15 @@ mod worker_reconciliation_review;
 #[cfg(test)]
 #[allow(dead_code)]
 mod worker_supervisor_status;
+
+#[allow(dead_code)]
+mod gmail_native;
+
+#[allow(dead_code)]
+mod local_ats_native;
+
+#[allow(dead_code)]
+mod browser_transfer_card;
+
+#[allow(dead_code)]
+mod browser_transfer_meta;

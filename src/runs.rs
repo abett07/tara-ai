@@ -346,6 +346,48 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       event TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     ); PRAGMA user_version=9;")
 }
+/// Early v9/v10 builds had local-only run rows with nine columns.
+/// Normalize only that exact known column set before receipt migration.
+pub fn normalize_legacy_run_columns(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut q = tx.prepare("PRAGMA table_info(agent_runs)")?;
+    let columns = q
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    const LEGACY: [&str; 9] = [
+        "id",
+        "bot_id",
+        "chat_id",
+        "operation",
+        "target",
+        "payload",
+        "status",
+        "result",
+        "submission_revision",
+    ];
+    const CURRENT: [&str; 13] = [
+        "id",
+        "bot_id",
+        "chat_id",
+        "operation",
+        "target",
+        "payload",
+        "status",
+        "result",
+        "submission_revision",
+        "context",
+        "error",
+        "claim",
+        "lease_until",
+    ];
+    if columns == CURRENT {
+        return Ok(());
+    }
+    if columns != LEGACY {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    tx.execute_batch("ALTER TABLE agent_runs ADD COLUMN context TEXT;ALTER TABLE agent_runs ADD COLUMN error TEXT;ALTER TABLE agent_runs ADD COLUMN claim TEXT;ALTER TABLE agent_runs ADD COLUMN lease_until INTEGER;")
+}
 /// Version 11 extends the typed run schema without losing old audit records.
 pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("DROP TRIGGER IF EXISTS agent_run_approvals_immutable;
@@ -372,7 +414,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       operation TEXT NOT NULL CHECK(operation IN ('draft_note','draft_checklist','reason','read_library','open_website','fetch_website','open_app','mcp_list','mcp_call','delegate')),
       payload TEXT NOT NULL,run_id INTEGER UNIQUE REFERENCES agent_runs(id),
       PRIMARY KEY(plan_id,position));
-    INSERT INTO agent_runs SELECT * FROM old_tool_runs;
+    INSERT INTO agent_runs(id,bot_id,chat_id,operation,target,payload,status,result,submission_revision,context,error,claim,lease_until) SELECT id,bot_id,chat_id,operation,target,payload,status,result,submission_revision,context,error,claim,lease_until FROM old_tool_runs;
     INSERT INTO agent_run_events SELECT * FROM old_tool_events;
     INSERT INTO agent_run_approvals SELECT * FROM old_tool_approvals;
     INSERT INTO task_plan_steps SELECT * FROM old_tool_plan_steps;

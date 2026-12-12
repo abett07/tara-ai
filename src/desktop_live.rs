@@ -183,7 +183,7 @@ impl Viewer {
         })
     }
     pub fn control(&mut self, action: Control) -> bool {
-        if self.waiting {
+        if self.waiting || self.stop.load(Ordering::Acquire) {
             return false;
         }
         let target = match (self.state, action) {
@@ -200,6 +200,10 @@ impl Viewer {
         }
         self.waiting = true;
         true
+    }
+    #[cfg(test)]
+    pub fn request_close(&mut self) {
+        self.stop.store(true, Ordering::Release);
     }
     pub fn poll(&mut self) -> (bool, Option<&'static str>) {
         let mut changed = false;
@@ -254,6 +258,47 @@ impl Viewer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "Requires explicit synthetic viewer acceptance and owner-local authenticated bridge"]
+    fn actual_authenticated_fixture_viewer_takeover_release_and_close() {
+        use super::*;
+        assert_eq!(
+            std::env::var("TARA_ACCEPT_NATIVE_VIEWER").as_deref(),
+            Ok("1")
+        );
+        let mut v = Viewer::start(0, None).unwrap();
+        let wait = |v: &mut Viewer, state: SessionStatus, frame: bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(12);
+            loop {
+                let (_, e) = v.poll();
+                assert!(e.is_none(), "{e:?}");
+                if v.state == state && !v.waiting && (!frame || v.frame.is_some()) {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Viewer transition did not complete"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        wait(&mut v, SessionStatus::ReadOnly, true);
+        assert!(!v.control(Control::Click));
+        assert!(v.control(Control::Takeover));
+        wait(&mut v, SessionStatus::HumanControl, true);
+        assert!(v.control(Control::Click));
+        wait(&mut v, SessionStatus::HumanControl, true);
+        assert!(v.control(Control::Release));
+        wait(&mut v, SessionStatus::ReadOnly, true);
+        assert!(!v.control(Control::Click));
+        v.request_close();
+        assert!(!v.control(Control::Takeover));
+        wait(&mut v, SessionStatus::Closed, false);
+        assert!(v.frame.is_none());
+        println!(
+            "NATIVE_VIEWER_EVIDENCE authenticated frames, explicit takeover, fixed click, release and verified close"
+        );
+    }
     #[test]
     fn receipts_bind_request_action_owner_and_fixture() {
         use super::*;

@@ -128,3 +128,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Owner Ready Backend Acceptance]] — Codex local ATS and foreground Gmail evidence
 
 - [[P0 P1 Integration and SDK Acceptance]] — actual Gmail verification, recurring briefings, supervised restart, Batch 09 and SDK probes
+
+- [[Codex Recovery and Native Acceptance]] — recovered native Gmail, ATS, viewer, SkillLens and v10 migration evidence
+- [[assignments/Dot-Batch-10]] and [[assignments/Muse-Batch-10]] — next bounded contributor contracts

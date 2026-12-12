@@ -97,3 +97,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A recent heartbeat is recorded evidence, not proof a worker is alive now.
 - rmcp defaults can recover expired sessions by retrying POSTs; disable reinitialization and retry, keep exact raw review and one-shot call.
 - Stagehand attachment does not establish browser sandbox acceptance; retain Playwright until verified.
+
+- Early schema v10 may still have the nine-column local-only run table. Normalize exact known layout before receipt migration; cancel unreceipted legacy approvals. Rehearse on private backup first.
+- Preserve interrupted contributor work as a checkpoint, port only nonoverlapping reviewed changes. Do not duplicate production schedulers or widen worker authority.
+- Gmail header preview is temporary; persist only scoped count/digest and never equate standalone grant with agent permission.

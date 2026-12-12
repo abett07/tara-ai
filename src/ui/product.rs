@@ -1436,6 +1436,14 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .build(k)
                         .key(format!("bench-summary-{}", b.id)),
                 );
+            let activation = b.clone();
+            body = body.child(
+                Button::new("Review activation from scored pairs")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.review_benchmark_activation(&activation))
+                    .build(k)
+                    .key(format!("bench-activation-{}", b.id)),
+            );
             for (label, a, z) in &b.pairs {
                 body = body.child(p(label, k));
                 for (arm, id) in [("Baseline", a), ("Skill-assisted", z)] {
@@ -1466,6 +1474,17 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     }
                 }
             }
+        }
+        if let Some(a) = state
+            .benchmark_activation
+            .as_ref()
+            .filter(|a| a.procedure.bot == state.active_bot_id())
+        {
+            body=body.child(sub("Review controlled activation",k))
+                .child(p(&format!("Benchmark #{} · {} v{} · minimum 3 complete scored pairs, no losses, mean improvement at least 5 points. Source and score provenance remain linked to this selection.",a.benchmark,a.procedure.name,a.procedure.revision),k))
+                .child(text(&a.scores).color(k.c.text_base).wrap())
+                .child(Button::new("Approve this skill activation").on_press(State::confirm_benchmark_activation).build(k).key("benchmark-activation-confirm"))
+                .child(Button::new("Cancel activation review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.benchmark_activation=None).build(k));
         }
         if let Some((b, r)) = &state.benchmark_score_edit {
             body = body
