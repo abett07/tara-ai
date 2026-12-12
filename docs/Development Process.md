@@ -17,3 +17,5 @@ The vault lives in the project docs folder. Updating these Markdown files update
 ## Four-contributor build phase
 
 Owner updated build-first sequencing: Dot and Muse may now implement narrow isolated modules, in addition to Codex and lead engineering. Explicit file ownership and small assignments; no shared-worktree edits. Lead integrates, checks compilation and focused invariants. Later independent reviewers must not certify their own authored code. See [[Historical Partial Closure]].
+
+Owner follow-up: send Dot and Muse batches of ten simple, independently bounded tasks, sequentially within separate worktrees. One summary per batch; report and skip blockers, no full build or broad review. Lead retains integration and runtime ownership.

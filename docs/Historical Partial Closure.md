@@ -132,3 +132,7 @@ Owner requests build-first completion of the 108 historically partial requiremen
 Lead: integrate Workable branch 0e72f9b (cherry-pick dd45443), wire schedule preview/edit into Activity and existing Store. Codex: schedule contract on feat/schedule-edit-contract (SR-061–064, SR-069 and SR-088 adjacent). Dot: [[assignments/Dot-01]] safe local Library rename. Muse: [[assignments/Muse-01]] bounded table/CSV artifact primitive. Dot and Muse assignments prepared, not directly dispatched; owner sends them. Neither contributor independently certifies code they authored. No push or merge to main.
 
 Wave 1 implementation evidence: Workable integration dd45443; Codex schedule backend 29a7d68; lead Store/Activity integration and relative-delay dry run. Combined all-target offline check passed and 13/13 focused schedule/Workable tests passed (155 not selected). No fresh native UI, live Workable, full regression suite or independent acceptance. No source requirement is marked fully closed on this evidence.
+
+## Small-task batch 02
+
+See [[assignments/Dot-Batch-02]] and [[assignments/Muse-Batch-02]] for twenty independently scoped new modules at fc4bc79. No requirement is closed by assignment alone. MUSE-01 local editor integration passed focused checks; full native verification remains open.
