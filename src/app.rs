@@ -3688,7 +3688,7 @@ impl State {
             let Some(source) = crate::records::Source::command(raw) else {
                 self.notice = Some((
                     self.current().id,
-                    "Use /jobs greenhouse BOARD, /jobs lever BOARD or /jobs lever-eu BOARD.".into(),
+                    "Use /jobs greenhouse BOARD, /jobs lever BOARD, /jobs lever-eu BOARD, /jobs workable BOARD or /jobs ashby BOARD.".into(),
                 ));
                 return false;
             };

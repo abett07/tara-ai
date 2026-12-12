@@ -78,3 +78,5 @@ JB02–JB06 gain evidence for original PDF/DOCX retention/export/removal, explic
 JB10 gains partial evidence: durable same-agent exact reviewed job-search cache, six-hour expiry and explicit live refresh. Workable/Wellfound board adapters, broader matching and full data-rights remain open. See [[Smart Job Discovery]].
 
 JB12/JB11 gain partial local unsave/restore and location/title-skill filter implementation evidence. Historical observations and drafts are retained, not erased. Native acceptance/full matching open. See [[Saved Job Controls]].
+
+JB07–08: Codex public Ashby adapter f6a4943 integrated; explicit /jobs ashby BOARD uses existing reviewed fetch and save path. Synthetic responses only; search bridge query unchanged, no Wellfound direct adapter or live ATS action. See [[Ashby Public Adapter]].

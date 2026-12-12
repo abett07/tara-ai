@@ -391,7 +391,7 @@ pub fn page(s: &State, k: &Kit) -> El {
             .record_offset
             .min(records.len().saturating_sub(1) / 20 * 20);
         body=body.child(heading("Saved source records",k)).child(detail(&format!("{} matching public job listings · source snapshots, not verified availability",records.len()),k))
-            .child(detail("In chat use /jobs search QUERY to discover boards, or /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
+            .child(detail("In chat use /jobs search QUERY to discover boards, or /jobs greenhouse BOARD, /jobs lever BOARD, /jobs lever-eu BOARD, /jobs workable BOARD or /jobs ashby BOARD. Approve the read, then save the returned listings in Activity.",k));
         for r in records.iter().skip(offset).take(20) {
             let record = (*r).clone();
             let visibility = s.job_visibility.get(&r.id).copied().unwrap_or_default();

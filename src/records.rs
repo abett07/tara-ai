@@ -51,6 +51,10 @@ impl Source {
                 "lever-eu",
                 format!("https://api.eu.lever.co/v0/postings/{board}?mode=json"),
             ),
+            "ashby" => (
+                "ashby",
+                format!("https://api.ashbyhq.com/posting-api/job-board/{board}"),
+            ),
             "workable" if workable_account(board) => (
                 "workable",
                 format!("https://www.workable.com/api/accounts/{board}"),
@@ -74,6 +78,7 @@ impl Source {
             ),
             "api.lever.co" => ("lever", u.path().strip_prefix("/v0/postings/")?),
             "api.eu.lever.co" => ("lever-eu", u.path().strip_prefix("/v0/postings/")?),
+            "api.ashbyhq.com" => ("ashby", u.path().strip_prefix("/posting-api/job-board/")?),
             "www.workable.com" => ("workable", u.path().strip_prefix("/api/accounts/")?),
             _ => return None,
         };
@@ -163,7 +168,10 @@ fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
         return Err(invalid());
     }
     let v: Value = serde_json::from_str(body).map_err(|_| invalid())?;
-    let rows = if matches!(source.adapter, "greenhouse" | "workable") {
+    if source.adapter == "ashby" && v["apiVersion"] != "1" {
+        return Err(invalid());
+    }
+    let rows = if matches!(source.adapter, "greenhouse" | "workable" | "ashby") {
         v["jobs"].as_array()
     } else {
         v.as_array()
@@ -178,6 +186,13 @@ fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
         if !v.is_object() {
             return Err(invalid());
         }
+        if source.adapter == "ashby" {
+            match v["isListed"].as_bool() {
+                Some(false) => continue,
+                Some(true) => {}
+                None => return Err(invalid()),
+            }
+        }
         let (external_id, title, location, url) = if source.adapter == "greenhouse" {
             (
                 v["id"]
@@ -189,6 +204,25 @@ fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
                 field(&v["location"]["name"], 512, false)?,
                 field(&v["absolute_url"], 2048, true)?,
             )
+        } else if source.adapter == "ashby" {
+            let raw = field(&v["jobUrl"], 2048, true)?;
+            let url = crate::tools::website(&raw).ok_or_else(invalid)?;
+            let prefix = format!("/{}/", source.board);
+            let id = url.path().strip_prefix(&prefix).ok_or_else(invalid)?;
+            if url.host_str() != Some("jobs.ashbyhq.com")
+                || url.as_str() != raw
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || url.port().is_some()
+                || !slug(id)
+            {
+                return Err(invalid());
+            }
+            let location = match v.get("location") {
+                None | Some(Value::Null) => String::new(),
+                Some(value) => field(value, 512, false)?,
+            };
+            (id.to_owned(), field(&v["title"], 512, true)?, location, raw)
         } else if source.adapter == "workable" {
             workable_posting(source, v)?
         } else {
@@ -468,6 +502,53 @@ mod tests {
             assert!(parse(&source, &workable_body(job)).is_err(), "{url}");
         }
     }
+    #[test]
+    fn ashby_public_source_is_bounded_listed_and_canonical() {
+        let source = Source::command("ashby synthetic-board").unwrap();
+        assert_eq!(Source::from_url(&source.url), Some(source.clone()));
+        let job = json!({"title":"Synthetic Rust engineer","jobUrl":"https://jobs.ashbyhq.com/synthetic-board/job-1","location":"Remote","isListed":true});
+        let body = |jobs: Value| json!({"apiVersion":"1","jobs":jobs}).to_string();
+        assert_eq!(
+            parse(&source, &body(json!([job.clone()]))).unwrap()[0].external_id,
+            "job-1"
+        );
+        let mut unlisted = job.clone();
+        unlisted["isListed"] = json!(false);
+        assert!(parse(&source, &body(json!([unlisted]))).unwrap().is_empty());
+        assert!(parse(&source, &body(json!([job.clone(), job.clone()]))).is_err());
+        assert!(parse(&source, &body(json!(vec![job.clone(); 201]))).is_err());
+        for bad in [
+            "https://jobs.ashbyhq.com/other/job-1",
+            "https://evil.invalid/synthetic-board/job-1",
+            "https://jobs.ashbyhq.com/synthetic-board/job-1?redirect=x",
+        ] {
+            let mut bad_job = job.clone();
+            bad_job["jobUrl"] = json!(bad);
+            assert!(parse(&source, &body(json!([bad_job]))).is_err());
+        }
+        let mut missing = job.clone();
+        missing.as_object_mut().unwrap().remove("isListed");
+        assert!(parse(&source, &body(json!([missing]))).is_err());
+        assert!(Source::from_url(&(source.url + "?includeCompensation=true")).is_none());
+    }
+
+    #[test]
+    fn ashby_enters_existing_approval_and_source_record_pipeline() {
+        let (path, mut state) = fixture("ashby");
+        let body = json!({"apiVersion":"1","jobs":[{"title":"Synthetic Engineer","jobUrl":"https://jobs.ashbyhq.com/synthetic/job-1","isListed":true}]});
+        let run = completed_fixture(&mut state, "/jobs ashby synthetic", &body);
+        let store = state.store.as_mut().unwrap();
+        assert!(store.save_source(1, &run).is_err());
+        store.save_source(0, &run).unwrap();
+        assert!(store.save_source(0, &run).is_err());
+        let records = store.source_records(0).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].title, "Synthetic Engineer");
+        assert!(store.source_records(1).unwrap().is_empty());
+        drop(state);
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn strict_sources_and_payloads() {
         for raw in [
