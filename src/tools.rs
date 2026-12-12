@@ -180,7 +180,10 @@ fn valid_tool_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_.-/".contains(&c))
 }
 fn mcp_payload(raw: &str) -> Option<(Url, String, Value, Option<Value>)> {
-    let v: Value = serde_json::from_str(raw).ok()?;
+    let mut v: Value = serde_json::from_str(raw).ok()?;
+    if v.get("cache_policy").is_some() {
+        v = crate::search::cache_transport(&v)?.0;
+    }
     let o = v.as_object()?;
     if o.len() != 3 && o.len() != 4 {
         return None;
@@ -270,6 +273,10 @@ pub fn snapshot(
             let mut payload = json!({"endpoint":url.as_str(),"name":name,"arguments":args});
             if let Some(def) = definition {
                 payload["definition"] = def;
+            }
+            let original: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+            if let Some(policy) = original.get("cache_policy") {
+                payload["cache_policy"] = policy.clone();
             }
             payload.to_string()
         }

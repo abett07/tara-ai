@@ -187,3 +187,7 @@ New feat/intelligent-resume branch from 47ef037 retains original PDF/DOCX and ex
 ## Dot independent acceptance and repairs
 
 Dot HOLD af29ce4: ST-01 malformed DOCX package accepted, ST-02 clipped visual exact query despite intact backend binding. Repairs on top of 3775b1a: bounded manifest/root relationships validation and separate character-wrapped search approval fields with copy action. Original native reproductions and 156 Rust tests passed in developer retest. Muse review requested for 3775b1a; independent repaired-build acceptance still HOLD. See [[Shared Tools Acceptance Repairs]].
+
+## Smart job discovery cache
+
+Implemented bounded, per-agent, exact-query six-hour approved cache reuse and explicit refresh from 45547ae. Cache reuse never extends original freshness, partial/failed results do not populate cache, remote markers rejected. 157 offline tests passed, two live skipped. No full adapter/matching closure. See [[Smart Job Discovery]].

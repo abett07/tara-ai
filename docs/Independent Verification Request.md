@@ -62,3 +62,7 @@ Independently test feat/intelligent-resume on its committed tip using disposable
 ## ST-01/ST-02 repair retest
 
 Dot report fc09129 confirms two product gates failed on af29ce4. Independently rerun original native harnesses on the repaired commit plus malformed/mismatched metadata variants, 512-byte Unicode and long URLs, keyboard copy/review, and resume extraction preview. Lead-engineer retest is not independent closure. See [[Shared Tools Acceptance Repairs]].
+
+## Job cache independent acceptance
+
+Review feat/smart-job-discovery pinned tip: cache key, exact receipt, denial/revocation, origin ownership, expiry and clock rollback, refresh, incomplete/forged results, restart, eviction and no MCP call on local reuse. Verify old unmarked runs remain compatible. See [[Smart Job Discovery]].

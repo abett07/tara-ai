@@ -64,3 +64,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Intelligent Resume]] — original resume retention, approved ChatGPT extraction and profile review
 
 - [[Shared Tools Acceptance Repairs]] — Dot ST-01/ST-02 and developer repair evidence
+
+- [[Smart Job Discovery]] — approved per-agent six-hour job search cache

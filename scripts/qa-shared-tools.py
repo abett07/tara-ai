@@ -191,6 +191,20 @@ with http.server.HTTPServer(("127.0.0.1",0),FixtureUpstream) as upstream, http.s
                 assert completed(rid)["structuredContent"]==result
                 assert completed(fixture)["structuredContent"]==evidence
                 assert status(denied,"denied")[1] is None
+                bridge.SOURCE=f"http://127.0.0.1:{upstream.server_port}/search"
+                before=len(requests)
+                repeat=submit(sock,"/jobs search Rust engineer")
+                assert status(repeat,"awaiting")[1] is None and len(requests)==before
+                click(sock,f"run-{repeat}-approve")
+                cached=completed(repeat)
+                assert cached["structuredContent"]==result
+                assert cached["tara_cache"]["origin_run"]==rid and len(requests)==before
+                fresh=submit(sock,"/jobs refresh Rust engineer")
+                click(sock,f"run-{fresh}-approve")
+                assert completed(fresh)["structuredContent"]["query"]=="Rust engineer"
+                assert len(requests)==before+1 and "tara_cache" not in completed(fresh)
+                assert sql("SELECT origin_run FROM job_search_cache")==[(fresh,)]
+                print("PASS approved durable six-hour job cache, zero upstream on reuse, explicit fresh search",flush=True)
             print("PASS durable results and denial across restart",flush=True)
         finally:
             browser.terminate()

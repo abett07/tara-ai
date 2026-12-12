@@ -665,6 +665,14 @@ pub fn execute_one_scoped(
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Tools require a persistent user workspace.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
+    } else if let Some(result) = crate::search::cached(&tx, &run, at)? {
+        event(&tx, id, "running")?;
+        tx.execute(
+            "UPDATE agent_runs SET status='completed',result=? WHERE id=? AND status='approved'",
+            params![result, id],
+        )?;
+        event(&tx, id, "completed")?;
+        crate::plans::terminal(&tx, id, Status::Completed)?;
     } else if run.operation == Operation::Reason || run.operation.external() {
         if run.operation == Operation::Reason
             && run.context.as_ref() != reason_context(&tx, run.bot, &run.payload).ok().as_ref()
@@ -731,7 +739,19 @@ pub fn finish_reason(
     uncertain: bool,
 ) -> rusqlite::Result<bool> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let pending = find(&tx, id)?;
+    let reserved = pending
+        .as_ref()
+        .is_some_and(|r| crate::search::cache_policy(r).is_some())
+        && outcome
+            .as_ref()
+            .is_ok_and(|text| crate::search::reserved_result_marker(text));
     let (status, result, error) = match outcome {
+        Ok(_) if reserved => (
+            "failed",
+            None,
+            Some("Unexpected local-cache marker in remote result."),
+        ),
         Err(e) if uncertain => ("unknown", None, Some(e.as_str())),
         Ok(text) if !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024 => {
             ("completed", Some(text.as_str()), None)
@@ -746,6 +766,11 @@ pub fn finish_reason(
     let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation IN ('reason','open_website','fetch_website','open_app','mcp_list','mcp_call') AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
     if updated == 1 {
         event(&tx, id, status)?;
+        if status == "completed"
+            && let Some(run) = find(&tx, id)?
+        {
+            crate::search::remember(&tx, &run, at)?;
+        }
         crate::plans::terminal(&tx, id, Status::parse(status)?)?;
     }
     tx.commit()?;
@@ -770,6 +795,7 @@ mod tests {
             crate::plans::migrate(&t).unwrap();
             crate::library::migrate(&t).unwrap();
             migrate_tools(&t).unwrap();
+            crate::search::migrate(&t).unwrap();
             t.commit().unwrap();
         }
         c
@@ -1196,5 +1222,163 @@ mod intelligence_tests {
             list(&c).unwrap()[0].result.as_deref(),
             Some("preserve fixture")
         );
+    }
+
+    #[test]
+    fn approved_job_cache_is_agent_scoped_and_never_renews_its_own_ttl() {
+        let path =
+            std::env::temp_dir().join(format!("tara-job-cache-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut c = super::tests::fixture(&path);
+        let normal = crate::search::job_proposal("Rust engineer", false).unwrap();
+        let refresh = crate::search::job_proposal("Rust engineer", true).unwrap();
+        let body = json!({"content":[{"type":"text","text":"fixture"}],"structuredContent":{
+            "source":"local SearXNG","mode":"jobs","query":"Rust engineer","effective_query":"(Rust engineer) (site:job-boards.greenhouse.io OR site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.eu.lever.co OR site:apply.workable.com OR site:wellfound.com)",
+            "retrieved_at":"2026-12-12T00:00:00Z","unresponsive_engine_count":0,"results":[{"title":"Rust Engineer","url":"https://jobs.lever.co/synthetic/fixture","snippet":"Synthetic listing"}]
+        }});
+        fn claim(c: &mut Connection, r: &Run, at: u64) -> String {
+            decide(c, r.bot, r, Decision::Approve).unwrap();
+            let Execution::Tool { run, claim } = execute_one(c, at).unwrap() else {
+                panic!("expected a real transport claim")
+            };
+            assert_eq!(run.id, r.id);
+            claim
+        }
+        fn cached_run(c: &mut Connection, r: &Run, at: u64, origin: i64) {
+            decide(c, r.bot, r, Decision::Approve).unwrap();
+            assert!(matches!(execute_one(c, at).unwrap(), Execution::Changed));
+            let completed = list(c).unwrap().into_iter().find(|x| x.id == r.id).unwrap();
+            assert_eq!(completed.status, Status::Completed);
+            assert!(crate::search::cache_label(&completed).is_some());
+            let v: Value = serde_json::from_str(completed.result.as_deref().unwrap()).unwrap();
+            assert_eq!(v["tara_cache"]["origin_run"], origin);
+        }
+        let first = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        assert_eq!(first.payload, normal);
+        assert!(matches!(
+            execute_one(&mut c, 100000).unwrap(),
+            Execution::Idle
+        ));
+        let token = claim(&mut c, &first, 100000);
+        assert!(
+            finish_reason(
+                &mut c,
+                first.id,
+                &token,
+                &Ok(body.to_string()),
+                100001,
+                false
+            )
+            .unwrap()
+        );
+        let denied = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        decide(&mut c, 0, &denied, Decision::Deny).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 100002).unwrap(),
+            Execution::Idle
+        ));
+        let hit = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        cached_run(&mut c, &hit, 100003, first.id);
+        drop(c);
+        let mut c = super::tests::fixture(&path);
+        let after_restart = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        cached_run(&mut c, &after_restart, 121600, first.id);
+        // A different agent never reuses the other agent's result.
+        let other = propose(&mut c, 1, 11, Operation::McpCall, &normal).unwrap();
+        let token = claim(&mut c, &other, 121600);
+        assert!(
+            finish_reason(
+                &mut c,
+                other.id,
+                &token,
+                &Err("fixture failure".into()),
+                121600,
+                false
+            )
+            .unwrap()
+        );
+        // Exact six-hour boundary forces a network claim.
+        let expired = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        let token = claim(&mut c, &expired, 121601);
+        let mut partial = body.clone();
+        partial["structuredContent"]["unresponsive_engine_count"] = json!(1);
+        assert!(
+            finish_reason(
+                &mut c,
+                expired.id,
+                &token,
+                &Ok(partial.to_string()),
+                121602,
+                false
+            )
+            .unwrap()
+        );
+        let again = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        let token = claim(&mut c, &again, 121603);
+        assert!(
+            finish_reason(
+                &mut c,
+                again.id,
+                &token,
+                &Ok(body.to_string()),
+                121604,
+                false
+            )
+            .unwrap()
+        );
+        // Refresh bypasses fresh cache; new completed fetch replaces origin.
+        let forced = propose(&mut c, 0, 10, Operation::McpCall, &refresh).unwrap();
+        let token = claim(&mut c, &forced, 121605);
+        assert!(
+            finish_reason(
+                &mut c,
+                forced.id,
+                &token,
+                &Ok(body.to_string()),
+                121606,
+                false
+            )
+            .unwrap()
+        );
+        let newhit = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        cached_run(&mut c, &newhit, 121607, forced.id);
+        // Remote tools cannot manufacture the native provenance marker.
+        let forced2 = propose(&mut c, 0, 10, Operation::McpCall, &refresh).unwrap();
+        let token = claim(&mut c, &forced2, 121608);
+        let mut forged = body.clone();
+        forged["tara_cache"] = json!({"origin_run":forced.id,"fetched_at":121606,"age_seconds":2});
+        assert!(
+            finish_reason(
+                &mut c,
+                forced2.id,
+                &token,
+                &Ok(forged.to_string()),
+                121609,
+                false
+            )
+            .unwrap()
+        );
+        assert_eq!(list(&c).unwrap()[0].status, Status::Failed);
+        // Altered prior result never qualifies as a cache hit.
+        c.execute(
+            "UPDATE agent_runs SET result=? WHERE id=?",
+            params![partial.to_string(), forced.id],
+        )
+        .unwrap();
+        let invalid = propose(&mut c, 0, 10, Operation::McpCall, &normal).unwrap();
+        let token = claim(&mut c, &invalid, 121610);
+        assert!(
+            finish_reason(
+                &mut c,
+                invalid.id,
+                &token,
+                &Err("fixture failure".into()),
+                121611,
+                false
+            )
+            .unwrap()
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -323,3 +323,5 @@ Partial evidence only: reviewed SearXNG search reused by Job Buddy, Scout and ge
 ## 2026-12-12 — intelligent resume processing
 
 JB02–JB06 gain partial local implementation evidence for original and extracted resume retention, strict reviewed ChatGPT extraction, editable fields and completeness. Preserve live/independent and data rights acceptance gates; see [[Intelligent Resume]].
+
+JB10 gains partial durable cache/refresh evidence. Independent release acceptance remains HOLD; see [[Smart Job Discovery]].

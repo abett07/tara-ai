@@ -48,3 +48,7 @@ and Redis. Keep provider credentials and existing worktrees untouched.
 ## Intelligent resume advisory review
 
 Codex CLI 0.177.1, gpt-6.1-sol medium read-only review of uncommitted intelligent resume implementation returned no actionable correctness issues. Build/test execution not independently verified by Codex. Final minor display and QA refinements followed; lead-engineer tests are separate. Dot remains independent. See [[Intelligent Resume]].
+
+## Smart discovery advisory review
+
+Codex GPT-6.1-Sol medium read-only review of the job cache changes found no actionable correctness issues; formatting/diff checks passed, build/test not independently rerun. Lead-engineer 157/157 tests and native fixture evidence recorded in [[Smart Job Discovery]].

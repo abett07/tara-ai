@@ -240,3 +240,5 @@ Local manual field review is available inside application drafts. Confirm each e
 Shared search, isolated desktop and local document extraction: see [Shared Search and Browser](docs/Shared%20Search%20and%20Browser.md). Start the two trusted local MCP bridges explicitly before sending /jobs search, /scout search, /search-web or /browser fixture. Browser fixture only; no real application submission.
 
 Original PDF/DOCX retention, approved ChatGPT-plan structured resume extraction and editable profile completeness: [Intelligent Resume](docs/Intelligent%20Resume.md).
+
+Use /jobs search QUERY for reviewed six-hour local cache reuse or /jobs refresh QUERY for a reviewed live search. See [Smart Job Discovery](docs/Smart%20Job%20Discovery.md).

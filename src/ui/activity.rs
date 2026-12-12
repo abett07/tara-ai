@@ -298,6 +298,17 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .child(text(&query).font(kit.ty.ui).color(kit.c.text_base).w_full().wrap_anywhere())
                     .child(text("Search engines may receive this query after approval. No private profile or memory is attached.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
+            if let Some(refresh) = crate::search::cache_policy(run) {
+                card=card.child(text(if refresh{"Refresh policy: always request a new public search."}else{"Cache policy: reuse this agent’s exact completed search for under six hours; otherwise request a new public search."}).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
+                if let Some(label) = crate::search::cache_label(run) {
+                    card = card.child(
+                        text(label)
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
+                    );
+                }
+            }
             if crate::search::approved_query(run).is_some() {
                 let exact = run.payload.clone();
                 card = card

@@ -2314,11 +2314,19 @@ impl State {
                 &prompt,
             );
         }
-        for (prefix, mode) in [
-            ("/jobs search ", "jobs"),
-            ("/scout search ", "scout"),
-            ("/search-web ", "web"),
-        ] {
+        for (prefix, refresh) in [("/jobs search ", false), ("/jobs refresh ", true)] {
+            if let Some(query) = prompt.strip_prefix(prefix) {
+                let Some(payload) = crate::search::job_proposal(query, refresh) else {
+                    self.notice = Some((
+                        self.current().id,
+                        "Enter an explicit public job search query of 1–512 bytes.".into(),
+                    ));
+                    return false;
+                };
+                return self.propose_run(crate::runs::Operation::McpCall, &payload, &prompt);
+            }
+        }
+        for (prefix, mode) in [("/scout search ", "scout"), ("/search-web ", "web")] {
             if let Some(query) = prompt.strip_prefix(prefix) {
                 let Some(payload) = crate::search::proposal(mode, query) else {
                     self.notice = Some((

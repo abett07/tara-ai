@@ -1,5 +1,6 @@
 //! Explicit public search proposals through the trusted local MCP bridge.
 //! No candidate facts or other context are implicitly included.
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 pub const ENDPOINT: &str = "http://127.0.0.1:8766/mcp";
 pub fn proposal(mode: &str, query: &str) -> Option<String> {
@@ -15,18 +16,60 @@ pub fn proposal(mode: &str, query: &str) -> Option<String> {
         serde_json::from_str(include_str!("../assets/tools/search-definition.json")).ok()?;
     Some(json!({"endpoint":ENDPOINT,"name":"search_public","arguments":{"mode":mode,"query":query},"definition":definition}).to_string())
 }
-/// Exact immutable public-search preview, never interpret an unrelated MCP call.
-pub fn approved_query(run: &crate::runs::Run) -> Option<(String, String)> {
+/// Native cache policy is part of the immutable approval, never an
+/// upstream search argument. Old payloads remain valid and uncached.
+pub fn job_proposal(query: &str, refresh: bool) -> Option<String> {
+    let mut v: Value = serde_json::from_str(&proposal("jobs", query)?).ok()?;
+    v["cache_policy"] = json!(if refresh { "refresh" } else { "prefer" });
+    Some(v.to_string())
+}
+pub fn cache_transport(v: &Value) -> Option<(Value, bool)> {
+    let refresh = match v["cache_policy"].as_str()? {
+        "prefer" => false,
+        "refresh" => true,
+        _ => return None,
+    };
+    let query = v["arguments"]["query"].as_str()?;
+    if serde_json::from_str::<Value>(&job_proposal(query, refresh)?)
+        .ok()?
+        .ne(v)
+    {
+        return None;
+    }
+    Some((
+        serde_json::from_str(&proposal("jobs", query)?).ok()?,
+        refresh,
+    ))
+}
+pub fn cache_policy(run: &crate::runs::Run) -> Option<bool> {
     if run.operation != crate::runs::Operation::McpCall {
         return None;
     }
     let v: Value = serde_json::from_str(&run.payload).ok()?;
+    cache_transport(&v).map(|(_, refresh)| refresh)
+}
+fn canonical(run: &crate::runs::Run) -> Option<Value> {
+    if run.operation != crate::runs::Operation::McpCall {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&run.payload).ok()?;
+    if v.get("cache_policy").is_some() {
+        return cache_transport(&v).map(|(base, _)| base);
+    }
     let mode = v["arguments"]["mode"].as_str()?;
     let query = v["arguments"]["query"].as_str()?;
     if serde_json::from_str::<Value>(&proposal(mode, query)?).ok()? != v {
         return None;
     }
-    Some((mode.into(), query.into()))
+    Some(v)
+}
+/// Exact immutable public-search preview, never interpret an unrelated MCP call.
+pub fn approved_query(run: &crate::runs::Run) -> Option<(String, String)> {
+    let v = canonical(run)?;
+    Some((
+        v["arguments"]["mode"].as_str()?.into(),
+        v["arguments"]["query"].as_str()?.into(),
+    ))
 }
 /// Recognize only this pinned search tool and its typed completed result.
 pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
@@ -34,12 +77,9 @@ pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
     if run.operation != Operation::McpCall || run.status != Status::Completed {
         return None;
     }
-    let payload: Value = serde_json::from_str(&run.payload).ok()?;
-    let mode = payload["arguments"]["mode"].as_str()?;
-    let query = payload["arguments"]["query"].as_str()?;
-    if serde_json::from_str::<Value>(&proposal(mode, query)?).ok()? != payload {
-        return None;
-    }
+    let (mode, query) = approved_query(run)?;
+    let mode = mode.as_str();
+    let query = query.as_str();
     let output: Value = serde_json::from_str(run.result.as_deref()?).ok()?;
     let data = &output["structuredContent"];
     if output["isError"] == true
@@ -53,6 +93,7 @@ pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
     if list.len() > 20 {
         return None;
     }
+    let mut seen = std::collections::HashSet::new();
     list.iter()
         .map(|hit| {
             let title = hit["title"].as_str()?;
@@ -60,7 +101,18 @@ pub fn results(run: &crate::runs::Run) -> Option<Vec<Hit>> {
             let snippet = hit["snippet"].as_str()?;
             let url = crate::tools::website(raw)?;
             let host = url.host_str()?;
-            if url.port_or_known_default() != Some(443)
+            if !seen.insert(raw)
+                || (mode == "jobs"
+                    && !matches!(
+                        host,
+                        "job-boards.greenhouse.io"
+                            | "boards.greenhouse.io"
+                            | "jobs.lever.co"
+                            | "jobs.eu.lever.co"
+                            | "apply.workable.com"
+                            | "wellfound.com"
+                    ))
+                || url.port_or_known_default() != Some(443)
                 || url.fragment().is_some()
                 || !host.contains('.')
                 || host.parse::<std::net::IpAddr>().is_ok()
@@ -105,6 +157,124 @@ fn board_command(url: &reqwest::Url) -> Option<String> {
     let board = segments.next()?;
     let source = crate::records::Source::command(&format!("{adapter} {board}"))?;
     Some(format!("/jobs {} {}", source.adapter, source.board))
+}
+const TTL: u64 = 6 * 60 * 60;
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS job_search_cache(
+       bot_id INTEGER NOT NULL, cache_key TEXT NOT NULL CHECK(length(cache_key)=64),
+       origin_run INTEGER NOT NULL REFERENCES agent_runs(id),
+       fetched_at INTEGER NOT NULL CHECK(fetched_at>=0),
+       result_sha256 TEXT NOT NULL CHECK(length(result_sha256)=64),
+       PRIMARY KEY(bot_id,cache_key)
+    );",
+    )
+}
+fn key(run: &crate::runs::Run) -> Option<String> {
+    cache_policy(run)?;
+    Some(crate::library::digest(
+        canonical(run)?.to_string().as_bytes(),
+    ))
+}
+fn complete_remote(run: &crate::runs::Run) -> Option<Value> {
+    results(run)?;
+    let output: Value = serde_json::from_str(run.result.as_deref()?).ok()?;
+    let d = &output["structuredContent"];
+    let (mode, query) = approved_query(run)?;
+    let effective = format!(
+        "({query}) (site:job-boards.greenhouse.io OR site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.eu.lever.co OR site:apply.workable.com OR site:wellfound.com)"
+    );
+    if mode != "jobs"
+        || d["effective_query"] != effective
+        || d["unresponsive_engine_count"].as_u64() != Some(0)
+        || d["retrieved_at"]
+            .as_str()
+            .is_none_or(|v| v.is_empty() || v.len() > 64 || v.chars().any(char::is_control))
+        || output.get("tara_cache").is_some()
+    {
+        return None;
+    }
+    Some(output)
+}
+/// Store a bounded pointer to a complete, genuinely dispatched and approved
+/// result. Failed, partial and locally reused runs never extend freshness.
+pub fn remember(tx: &Transaction<'_>, run: &crate::runs::Run, at: u64) -> rusqlite::Result<()> {
+    let Some(key) = key(run) else {
+        return Ok(());
+    };
+    if complete_remote(run).is_none() || !crate::runs::approval_matches(tx, run)? {
+        return Ok(());
+    }
+    let digest = crate::library::digest(run.result.as_ref().unwrap().as_bytes());
+    tx.execute(
+        "DELETE FROM job_search_cache WHERE fetched_at<=? OR fetched_at>?",
+        params![at.saturating_sub(TTL), at],
+    )?;
+    tx.execute("INSERT INTO job_search_cache(bot_id,cache_key,origin_run,fetched_at,result_sha256) VALUES(?,?,?,?,?)
+        ON CONFLICT(bot_id,cache_key) DO UPDATE SET origin_run=excluded.origin_run,fetched_at=excluded.fetched_at,result_sha256=excluded.result_sha256",params![run.bot,key,run.id,at,digest])?;
+    tx.execute("DELETE FROM job_search_cache WHERE bot_id=? AND cache_key NOT IN (SELECT cache_key FROM job_search_cache WHERE bot_id=? ORDER BY fetched_at DESC,origin_run DESC LIMIT 128)",params![run.bot,run.bot])?;
+    tx.execute("DELETE FROM job_search_cache WHERE rowid NOT IN (SELECT rowid FROM job_search_cache ORDER BY fetched_at DESC,origin_run DESC LIMIT 512)",[])?;
+    Ok(())
+}
+pub fn cached(
+    tx: &Transaction<'_>,
+    run: &crate::runs::Run,
+    at: u64,
+) -> rusqlite::Result<Option<String>> {
+    if cache_policy(run) != Some(false) {
+        return Ok(None);
+    }
+    let Some(key) = key(run) else {
+        return Ok(None);
+    };
+    let row=tx.query_row("SELECT origin_run,fetched_at,result_sha256 FROM job_search_cache WHERE bot_id=? AND cache_key=?",params![run.bot,key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let Some((origin, stamp, digest)) = row else {
+        return Ok(None);
+    };
+    if at < stamp || at - stamp >= TTL {
+        return Ok(None);
+    }
+    let Some(prior) = crate::runs::find(tx, origin)? else {
+        return Ok(None);
+    };
+    if prior.bot != run.bot
+        || prior.id >= run.id
+        || self::key(&prior).as_deref() != Some(&key)
+        || !crate::runs::owner_exists(tx, prior.bot, prior.chat)?
+        || !crate::runs::approval_matches(tx, &prior)?
+        || prior
+            .result
+            .as_ref()
+            .is_none_or(|r| crate::library::digest(r.as_bytes()) != digest)
+    {
+        return Ok(None);
+    }
+    let Some(mut result) = complete_remote(&prior) else {
+        return Ok(None);
+    };
+    result["tara_cache"] = json!({"origin_run":origin,"fetched_at":stamp,"age_seconds":at-stamp});
+    Ok(Some(result.to_string()))
+}
+/// Only native completed cache runs carry this reserved result marker.
+pub fn cache_label(run: &crate::runs::Run) -> Option<String> {
+    if cache_policy(run) != Some(false) || run.status != crate::runs::Status::Completed {
+        return None;
+    }
+    let v: Value = serde_json::from_str(run.result.as_deref()?).ok()?;
+    let c = &v["tara_cache"];
+    let origin = c["origin_run"].as_i64()?;
+    let age = c["age_seconds"].as_u64()?;
+    if origin <= 0 || origin >= run.id || age >= TTL {
+        return None;
+    }
+    Some(format!(
+        "Reused approved local search #{} · {} min old at reuse · no new search dispatched",
+        origin,
+        age / 60
+    ))
+}
+pub fn reserved_result_marker(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw).is_ok_and(|v| v.get("tara_cache").is_some())
 }
 #[cfg(test)]
 mod tests {
