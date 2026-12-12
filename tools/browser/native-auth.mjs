@@ -21,7 +21,7 @@ function sameFile(a, b) {
  * expectedUid defaults to the running uid; an explicit uid supports service setup.
  * POSIX O_NOFOLLOW/O_NONBLOCK/O_DIRECTORY are required, never silently omitted.
  */
-export function loadNativeAuth(secretPath, { expectedUid = process.getuid?.() } = {}) {
+export function loadNativeAuth(secretPath, { expectedUid = process.getuid?.(), excludedCredential } = {}) {
   let directoryFd, fileFd;
   const bytes = Buffer.alloc(66); // One byte beyond the maximum, including LF.
   try {
@@ -54,6 +54,12 @@ export function loadNativeAuth(secretPath, { expectedUid = process.getuid?.() } 
     // Validate bytes, not a lossy ASCII decoding of potentially non-ASCII input.
     for (let i = 0; i < 64; i++) {
       if (!(bytes[i] >= 48 && bytes[i] <= 57) && !(bytes[i] >= 97 && bytes[i] <= 102)) throw Error();
+    }
+    if (excludedCredential !== undefined) {
+      if (typeof excludedCredential !== 'string' || !HEX.test(excludedCredential)) throw Error();
+      const excluded = Buffer.from(excludedCredential, 'utf8');
+      try { if (timingSafeEqual(bytes.subarray(0, 64), excluded)) throw Error(); }
+      finally { excluded.fill(0); }
     }
     const secret = Buffer.from(bytes.subarray(0, 64));
     return Object.freeze({

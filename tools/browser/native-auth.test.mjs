@@ -54,3 +54,10 @@ test('request guard rejects smuggling, browser origins, surplus fields and owner
     assert.equal(guardFixtureRequest(request({action,agent:1,handle:'f'.repeat(64)}),'127.0.0.1:8767'),true);
   }
 });
+
+test('copied browser credentials cannot serve as native authentication', t => {
+  const {file}=fixture(t);
+  assert.throws(()=>loadNativeAuth(file,{excludedCredential:secret}),/unavailable/);
+  assert.ok(loadNativeAuth(file,{excludedCredential:'b'.repeat(64)}));
+  assert.throws(()=>loadNativeAuth(file,{excludedCredential:'invalid'}),/unavailable/);
+});

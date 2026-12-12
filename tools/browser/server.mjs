@@ -80,7 +80,7 @@ setInterval(()=>{if(sessionManager)sessionManager.expire().catch(()=>{});},1000)
 let nativeTransport;
 function native() {
   if (!nativeTransport) {
-    const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE);
+    const auth=loadNativeAuth(process.env.TARA_NATIVE_AUTH_FILE,{excludedCredential:token()});
     nativeTransport=createNativeTransport({auth,manager});
   }
   return nativeTransport;

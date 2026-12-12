@@ -15,6 +15,8 @@ inside an owner-only 0700 directory. The loader refuses symlinks at the named fi
 and directory, unexpected ownership, permissions, malformed content and changed identities.
 It returns a bound timing-safe verifier. It does not generate or log credentials.
 Native viewer authentication must never use provider, Playwright or website login material.
+The server explicitly rejects a native credential equal to its Playwright transport secret,
+including a copied value in a different private file.
 
 The lead native client must supply POST /session, the exact Host 127.0.0.1:8767,
 Content-Type application/json, Content-Length 1..8192, Connection close,
