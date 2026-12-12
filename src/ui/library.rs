@@ -644,7 +644,9 @@ fn job_panel(s: &State, k: &Kit) -> El {
                 if draft.status==crate::jobs::Status::Queued {"Queued locally — not submitted"} else {"Cancelled locally"},
                 draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
         if draft.status == crate::jobs::Status::Queued {
-            card = card.child(job_fields(s, k, draft));
+            card = card
+                .child(job_fields(s, k, draft))
+                .child(crate::external_job_review::card(s, k, draft));
             card=card.child(detail("Synthetic ATS review · local validation only. Real uploads and submissions disabled.",k));
             for run in s
                 .runs

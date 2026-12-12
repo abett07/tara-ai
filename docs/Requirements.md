@@ -367,3 +367,5 @@ SR-061–064, SR-069, SR-074–076, SR-078–082, SR-087–088 gain partial evid
 SR-044, SR-047, SR-052–054, SR-074–076, SR-061–064, SR-087–088, SR-214 and skill evaluation/activation requirements gain partial native fixture, reviewed Gmail metadata, v10 migration and controlled activation evidence. Native synthetic receipts do not establish real employer or external website acceptance. No full closure.
 
 SR-044, SR-047, SR-052–054, SR-061–064, SR-069, SR-074–076, SR-079, SR-087–088 and SR-214 gain partial operational evidence from applied workspace upgrade, enabled proposal worker, exact local grant adoption, persistent synthetic state and actual quarantine download/export. No full external browser/ATS or native live mailbox closure.
+
+SR-044, SR-047, SR-052–054, SR-074–076 and SR-214 gain additional partial evidence from full regression, local browser acceptance, exact employer review, connector deadline/pause fences and ATS closure quarantine. No full real-site or real submission closure.

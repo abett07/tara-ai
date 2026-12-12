@@ -316,7 +316,7 @@ pub fn receipt(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<Rece
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         app::State,
@@ -324,7 +324,7 @@ mod tests {
         storage::Store,
     };
     use serde_json::json;
-    fn completed(
+    pub(crate) fn completed(
         store: &mut Store,
         chat: i64,
         op: Operation,

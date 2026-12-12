@@ -522,3 +522,5 @@ mod workspace_migration_review_card;
 mod workspace_upgrade_evidence;
 
 mod profile_fixture;
+
+mod external_job_review;

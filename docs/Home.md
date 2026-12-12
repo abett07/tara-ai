@@ -134,3 +134,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[P0 Operational Acceptance]] — applied workspace migration, active worker, Gmail adoption, offline browser profile and quarantine download
 - [[assignments/Dot-Batch-11]] and [[assignments/Muse-Batch-11]] — next bounded contributor contracts
+
+- [[P0 External Readiness]] — full regression, actual local acceptance, Gmail receipt fences and real employer review preparation

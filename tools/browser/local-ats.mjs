@@ -9,9 +9,9 @@ export const catalog=FIELDS.map(([id,label,kind,required])=>({id,label,kind,requ
 export const observation=hash(JSON.stringify(catalog));
 function checkFields(fields){return fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.keys(fields).length===10&&FIELDS.filter(x=>x[0]!=='resume').every(([id,,,required])=>typeof fields[id]==='string'&&fields[id].length<=2048&&fields[id].trim()===fields[id]&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(fields[id])&&(!required||fields[id].length>0));}
 export function createLocalATS({browser,clock=Date.now}) {
- const sessions=new Map(),ledger=new Map();let stopped=false,creating=false;
- async function owned(agent,handle,recovery=false){const e=sessions.get(handle);if(!e||e.agent!==agent||clock()>=e.expires||e.busy||(e.unknown&&!recovery))throw Error('Local fixture session unavailable');return e;}
- async function close(handle){const e=sessions.get(handle);if(e){sessions.delete(handle);await e.context.close();}}
+ const sessions=new Map(),ledger=new Map();let stopped=false,creating=false,poisoned=false;
+ async function owned(agent,handle,recovery=false){const e=sessions.get(handle);if(!e||e.agent!==agent||clock()>=e.expires||e.busy||((e.unknown||poisoned)&&!recovery))throw Error('Local fixture session unavailable');return e;}
+ async function close(handle){const e=sessions.get(handle);if(e){if(!e.cleanup)e.cleanup=e.context.close().catch(()=>{poisoned=true;e.unknown=true;throw Error("Context cleanup unknown");});await e.cleanup;sessions.delete(handle);}}
  return {
   async dispatch(q,rid) {
    if(stopped||!q||!Number.isSafeInteger(q.agent)||q.agent<0||!/^[a-f0-9]{32}$/.test(rid)||!['detect','review','submit','reconcile','close'].includes(q.action))throw Error('Invalid local fixture request');
@@ -22,8 +22,8 @@ export function createLocalATS({browser,clock=Date.now}) {
    const result=(async()=>{
     let data;
     if(q.action==='detect') {
-     if(sessions.size>=1||creating)throw Error('Local ATS capacity');creating=true;
-     let context;try{context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block',acceptDownloads:false,viewport:{width:960,height:720}});}finally{creating=false;}const handle=randomBytes(32).toString('hex');const e={agent:q.agent,context,page:null,expires:clock()+300000,busy:true,unknown:false,manifest:null,review:null,receipt:null};sessions.set(handle,e);
+     if(sessions.size>=1||creating||poisoned)throw Error('Local ATS capacity');creating=true;
+     let context;try{context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block',acceptDownloads:false,viewport:{width:960,height:720}});}catch{poisoned=true;throw Error('Context creation unknown');}finally{creating=false;}const handle=randomBytes(32).toString('hex');const e={agent:q.agent,context,page:null,expires:clock()+300000,busy:true,unknown:false,manifest:null,review:null,receipt:null};sessions.set(handle,e);
      try{await restrict(context);context.setDefaultTimeout(4000);e.page=await context.newPage();await e.page.goto(ORIGIN+'/apply',{timeout:5000});
       const actual=await e.page.locator('form input,form textarea').evaluateAll(nodes=>nodes.map(n=>({id:n.name,label:n.closest('label').textContent.trim(),kind:n.tagName==='TEXTAREA'?'textarea':n.type,required:n.required})));
       if(JSON.stringify(actual)!==JSON.stringify(catalog))throw Error('Fixture form changed');e.busy=false;data={session:handle,observation,fields:catalog,destination:ORIGIN+'/review'};

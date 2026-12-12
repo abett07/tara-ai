@@ -688,6 +688,11 @@ mod tests {
     #[ignore = "Requires foreground local bridge and explicit local-fixture acceptance authorization"]
     fn actual_local_fixture_original_bytes_and_separate_approvals() {
         assert_eq!(std::env::var("TARA_ACCEPT_LOCAL_ATS").as_deref(), Ok("1"));
+        let port = std::env::var("TARA_ACCEPT_LOCAL_ATS_PORT")
+            .unwrap_or_else(|_| "18767".into())
+            .parse::<u16>()
+            .unwrap();
+        assert!(port >= 1024);
         let key = native_session_auth::load(std::path::Path::new(
             &std::env::var_os("TARA_NATIVE_AUTH_FILE").unwrap(),
         ))
@@ -697,32 +702,32 @@ mod tests {
             .build()
             .unwrap();
         rt.block_on(async{
-            let (mut store,chat)=setup();let d=request(&key,18767,&native_session_auth::nonce().unwrap(),&json!({"action":"detect","agent":0})).await.expect("authenticated local detection");
+            let (mut store,chat)=setup();let d=request(&key,port,&native_session_auth::nonce().unwrap(),&json!({"action":"detect","agent":0})).await.expect("authenticated local detection");
             let session=d["session"].as_str().unwrap();
             let m=store.intelligence_write(|tx|prepare(tx,0,chat,&d,answers())).unwrap();
             let id=store.intelligence_write(|tx|propose(tx,&m)).unwrap();
             store.intelligence_write(|tx|approve(tx,id,&m,"review",None)).unwrap();
             let (rid,body)=store.intelligence_write(|tx|claim(tx,id,&m,session,"review")).unwrap();
-            let reviewed=request(&key,18767,&rid,&body).await.expect("verified original-byte review transfer");
+            let reviewed=request(&key,port,&rid,&body).await.expect("verified original-byte review transfer");
             store.intelligence_write(|tx|finish(tx,id,&m,&rid,"review",&reviewed)).unwrap();
             assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
             store.intelligence_write(|tx|approve(tx,id,&m,"submit",reviewed["review"].as_str())).unwrap();
             let (rid,body)=store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).unwrap();
-            let submitted=request(&key,18767,&rid,&body).await.expect("verified fixture confirmation");
+            let submitted=request(&key,port,&rid,&body).await.expect("verified fixture confirmation");
             println!("LOCAL_FIXTURE_SITE_CONFIRMATION {}",submitted["site_receipt"]["receipt_id"]);
             // Simulate a lost caller completion: quarantine the committed claim, then use an
             // explicit receipt-only reconciliation. No second POST /submit is permitted.
             store.intelligence_write(|tx|quarantine(tx,0)).unwrap();
             assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
             let recovery_id=native_session_auth::nonce().unwrap();
-            let recovery=request(&key,18767,&recovery_id,&json!({"action":"reconcile","agent":0,"session":session,"manifest":m.digest()})).await.unwrap();
+            let recovery=request(&key,port,&recovery_id,&json!({"action":"reconcile","agent":0,"session":session,"manifest":m.digest()})).await.unwrap();
             let mut tampered=recovery.clone();tampered["site_receipt"]["resume"]["sha256"]=json!("0".repeat(64));
             assert!(store.intelligence_write(|tx|reconcile(tx,id,&m,&recovery_id,&tampered)).is_err());
             store.intelligence_write(|tx|reconcile(tx,id,&m,&recovery_id,&recovery)).unwrap();
-            assert_eq!(request(&key,18767,&rid,&body).await.unwrap(),submitted);
+            assert_eq!(request(&key,port,&rid,&body).await.unwrap(),submitted);
             assert!(store.intelligence_write(|tx|claim(tx,id,&m,session,"submit")).is_err());
             println!("LOCAL_FIXTURE_EVIDENCE {}",json!({"receipt_id":submitted["site_receipt"]["receipt_id"],"original_sha256":m.original_sha256,"bytes":m.original_size,"separate_approvals":true,"duplicate_replayed":false,"unknown_reconciled_by_exact_receipt":true}));
-            request(&key,18767,&native_session_auth::nonce().unwrap(),&json!({"action":"close","agent":0,"session":session})).await.unwrap();
+            request(&key,port,&native_session_auth::nonce().unwrap(),&json!({"action":"close","agent":0,"session":session})).await.unwrap();
         });
     }
 }

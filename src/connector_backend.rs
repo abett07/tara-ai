@@ -46,6 +46,12 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     }
     c.execute_batch("CREATE TABLE IF NOT EXISTS connector_auth_schema_v1(id INTEGER PRIMARY KEY CHECK(id=1));INSERT OR IGNORE INTO connector_auth_schema_v1 VALUES(1);")?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS connector_authorizations(grant_id INTEGER PRIMARY KEY REFERENCES connector_sessions(id),provider TEXT NOT NULL CHECK(provider IN ('github','gmail')),scope TEXT NOT NULL);")?;
+    let fenced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
+    if !fenced {
+        c.execute_batch("ALTER TABLE connector_read_reviews ADD COLUMN pause_revision INTEGER;
+        UPDATE connector_read_reviews SET status='cancelled' WHERE status IN ('proposed','approved');
+        UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE status='running';")?;
+    }
     Ok(())
 }
 fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
@@ -183,6 +189,10 @@ fn exact(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<Strin
 }
 pub fn propose(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<i64> {
     let raw = exact(tx, owner, r)?;
+    let pause = crate::dispatch_pause::get(tx)?;
+    if pause.paused {
+        return Err(invalid());
+    }
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM connector_read_reviews WHERE bot_id=?",
         [owner],
@@ -191,12 +201,16 @@ pub fn propose(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result
     if count >= 1000 {
         return Err(invalid());
     }
-    tx.execute("INSERT INTO connector_read_reviews(grant_id,bot_id,preview,status) VALUES(?,?,?,'proposed')",params![r.grant.id,owner,raw])?;
+    tx.execute("INSERT INTO connector_read_reviews(grant_id,bot_id,preview,status,deadline,pause_revision) VALUES(?,?,?,'proposed',?,?)",params![r.grant.id,owner,raw,crate::runs::unix_now()+300,pause.revision])?;
     Ok(tx.last_insert_rowid())
 }
 pub fn approve(tx: &Transaction<'_>, owner: i64, id: i64, r: &Review) -> rusqlite::Result<()> {
     let raw = exact(tx, owner, r)?;
-    let changed=tx.execute("UPDATE connector_read_reviews SET status='approved' WHERE id=? AND bot_id=? AND preview=? AND status='proposed'",params![id,owner,raw])?;
+    let pause = crate::dispatch_pause::get(tx)?;
+    if pause.paused {
+        return Err(invalid());
+    }
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='approved' WHERE id=? AND bot_id=? AND preview=? AND status='proposed' AND deadline>? AND pause_revision=?",params![id,owner,raw,crate::runs::unix_now(),pause.revision])?;
     if changed != 1 {
         return Err(invalid());
     }
@@ -212,11 +226,12 @@ fn claim_binding(
 ) -> rusqlite::Result<String> {
     tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()])?;
     let raw = exact(tx, owner, r)?;
-    if !available || binding != r.grant.binding || crate::dispatch_pause::get(tx)?.paused {
+    let pause = crate::dispatch_pause::get(tx)?;
+    if !available || binding != r.grant.binding || pause.paused {
         return Err(invalid());
     }
     let claim = crate::native_session_auth::nonce().map_err(|_| invalid())?;
-    let changed=tx.execute("UPDATE connector_read_reviews SET status='running',claim=?,deadline=? WHERE id=? AND bot_id=? AND preview=? AND status='approved'",params![claim,crate::runs::unix_now()+30,id,owner,raw])?;
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='running',claim=?,deadline=? WHERE id=? AND bot_id=? AND preview=? AND status='approved' AND deadline>? AND pause_revision=?",params![claim,crate::runs::unix_now()+30,id,owner,raw,crate::runs::unix_now(),pause.revision])?;
     if changed != 1 {
         return Err(invalid());
     }
@@ -270,10 +285,13 @@ pub(crate) fn finish(
     claim: &str,
     result: &Result<String, ()>,
 ) -> rusqlite::Result<()> {
-    let deadline:u64=tx.query_row("SELECT deadline FROM connector_read_reviews WHERE id=? AND bot_id=? AND status='running' AND claim=?",params![id,owner,claim],|r|r.get(0))?;
+    let raw = serde_json::to_string(r).map_err(|_| invalid())?;
+    let (deadline,revision):(u64,Option<i64>)=tx.query_row("SELECT deadline,pause_revision FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='running' AND claim=?",params![id,owner,r.grant.id,raw,claim],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let pause = crate::dispatch_pause::get(tx)?;
     let still_active = deadline > crate::runs::unix_now()
-        && current_review(tx, owner, r).is_ok_and(|current| current == *r)
-        && !crate::dispatch_pause::get(tx)?.paused;
+        && revision == Some(pause.revision)
+        && !pause.paused
+        && current_review(tx, owner, r).is_ok_and(|current| current == *r);
     let (status, result) = match result {
         Ok(value)
             if still_active
@@ -398,6 +416,13 @@ mod tests {
         );
         let current = store.dispatch_pause().unwrap();
         store.set_dispatch_pause(current, false).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
+                .is_err()
+        );
+        let id = store.propose_connector_read(0, &review).unwrap();
+        store.approve_connector_read(0, id, &review).unwrap();
         let token = store
             .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
             .unwrap();
@@ -708,6 +733,71 @@ mod inbox_review_tests {
                 .public_projection
                 .as_deref(),
             Some(receipt.as_str())
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod read_fence_tests {
+    use super::*;
+    #[test]
+    fn expired_review_pause_cycle_and_mismatched_receipt_are_rejected() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-read-fence-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let session = crate::gmail_oauth::Session::synthetic();
+        let grant = store
+            .intelligence_write(|tx| register_gmail(tx, 0, &session))
+            .unwrap();
+        let review = preview_gmail_inbox(store.connection(), 0, &grant).unwrap();
+        let id = store.propose_connector_read(0, &review).unwrap();
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE connector_read_reviews SET deadline=0 WHERE id=?",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.approve_connector_read(0, id, &review).is_err());
+        let id = store.propose_connector_read(0, &review).unwrap();
+        let token = store
+            .intelligence_write(|tx| {
+                approve(tx, 0, id, &review)?;
+                claim_gmail(tx, 0, id, &review, &session)
+            })
+            .unwrap();
+        let other = preview(store.connection(), 0, &grant).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| finish(
+                    tx,
+                    0,
+                    id,
+                    &other,
+                    &token,
+                    &Ok("wrong projection".into())
+                ))
+                .is_err()
+        );
+        let p = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(p, true).unwrap();
+        let p = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(p, false).unwrap();
+        let valid = serde_json::json!({"count":0,"more":false,"sha256":"a".repeat(64)}).to_string();
+        store
+            .intelligence_write(|tx| finish(tx, 0, id, &review, &token, &Ok(valid)))
+            .unwrap();
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "unknown"
         );
         drop(store);
         std::fs::remove_file(path).unwrap();

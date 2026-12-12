@@ -105,3 +105,8 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Select existing workspace explicitly, verify private backup and row preservation before activation. A running proposal worker is not autonomous provider dispatch.
 - One-time Gmail grant move must share standalone lock, bind exact source revision and selected owner, avoid duplicate tokens; cross-store crash gaps fail closed.
 - Offline marker restoration is not real website login. Quarantine downloads by exact bytes/hash; export only after user chooses new file. Pause revision changes invalidate pending receipts.
+
+- Playwright routing is not an independent external egress firewall; redirect handling can bypass a first-request route callback. Keep internal-only until separately verified external network enforcement.
+- Unknown context creation or close must retain capacity/quarantine. Never free it just because close was requested.
+- Connector receipts must match stored review and pause revision, including pause/resume cycles; expired approvals cannot dispatch.
+- Employer name is owner-asserted, not proven by ATS board identifier. Local application review is not transfer/submission authority.

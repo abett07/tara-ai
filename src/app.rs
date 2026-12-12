@@ -151,6 +151,7 @@ pub struct State {
     pub job_edit: Option<CandidateEdit>,
     pub job_field_edit: Option<JobFieldEdit>,
     pub job_notice: Option<String>,
+    pub external_job_review: crate::external_job_review::Panel,
     pub ats_reviews: Vec<crate::ats_backend::ReviewRecord>,
     pub local_ats: crate::local_ats_native::Panel,
     pub local_ats_history: Vec<(i64, String, String)>,
@@ -424,6 +425,7 @@ impl Default for State {
             job_edit: None,
             job_field_edit: None,
             job_notice: None,
+            external_job_review: Default::default(),
             ats_reviews: Vec::new(),
             local_ats: Default::default(),
             local_ats_history: Vec::new(),
@@ -2923,6 +2925,7 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.refresh_external_job_reviews();
         self.ats_reviews.clear();
         self.ats_preview = None;
         self.library_entries.clear();
@@ -5009,6 +5012,9 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        if section != Section::Library {
+            self.external_job_review = Default::default();
+        }
         if section != Section::Connectors {
             self.clear_gmail_inbox();
             self.gmail.review = None;
@@ -5039,6 +5045,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.external_job_review = Default::default();
         self.clear_gmail_inbox();
         self.gmail.review = None;
         self.benchmark_activation = None;
@@ -6063,6 +6070,7 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.stop_gmail_local();
+        self.external_job_review.preview = None;
         self.hold_profile_fixture();
         self.hold_local_ats_on_pause();
         self.stop();
