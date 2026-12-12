@@ -265,3 +265,10 @@ Integrated Codex Ashby 1b5e212; source-observation plain descriptions and local 
 ## Domain workflows and native grid
 
 Batch 05 all twenty staged files received and committed. Native paginated table grid, eight reviewed local tracker template inputs, exact-source card duplication, private local briefing preview and exact pinned profile-value copy into unconfirmed manual job fields implemented. Combined final targeted 67/67 passed (242 not selected), all-target offline check clean. Full/native/live/independent acceptance deferred; Codex auth/worker/benchmark integration remains open. See [[Domain Workflows and Native Grid]].
+
+## Backend integration: dedicated native viewer authentication
+Rust viewer now uses private dedicated auth, request-bound receipt validation,
+and existing owner/takeover lifecycle. Setup refuses overwrites and unsafe files.
+17 Node + 3 Rust focused tests passed. Actual container acceptance remains
+blocked by Docker membership/no-new-privileges; no bypass, real-site enablement
+or infrastructure changes. See Native Viewer Integration.md.

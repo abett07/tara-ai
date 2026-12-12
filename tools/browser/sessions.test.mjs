@@ -185,3 +185,12 @@ test('expiry racing startup closes context once after creation returns', async (
   assert.equal(f.contexts[0].closes, 1);
   assert.equal(f.contexts[0].html, undefined);
 });
+
+test('shutdown closes owned contexts and refuses subsequent starts', async () => {
+  const f=fixture();
+  await f.manager.start(0);
+  await f.manager.start(1);
+  await f.manager.shutdown();
+  assert.deepEqual(f.contexts.map(c=>c.closes),[1,1]);
+  await assert.rejects(f.manager.start(2),/stopped/);
+});

@@ -15,6 +15,7 @@ mod job_saved;
 mod job_store;
 pub mod jobs;
 mod library;
+mod native_session_auth;
 mod personal;
 mod plans;
 mod profile;
@@ -46,6 +47,19 @@ use rune::AppSpec;
 
 pub fn run() {
     let args: Vec<_> = std::env::args().collect();
+    if let Some(pair) = args
+        .windows(2)
+        .find(|a| a[0] == "--setup-native-viewer-auth")
+    {
+        if native_session_auth::setup(std::path::Path::new(&pair[1])).is_err() {
+            eprintln!("Could not create the private native viewer credential.");
+            std::process::exit(1);
+        }
+        println!(
+            "Created dedicated native viewer credential. Configure TARA_NATIVE_AUTH_FILE for app and bridge."
+        );
+        return;
+    }
     if args.iter().any(|a| a == "--scheduler-worker") {
         let Some(path) = std::env::var_os("STILLROOM_DB_PATH") else {
             eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
