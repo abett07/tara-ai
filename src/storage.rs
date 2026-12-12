@@ -98,7 +98,8 @@ impl Store {
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
         let components:bool=self.0.query_row("SELECT count(*)=52 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
-        if version == 11 && components {
+        let backend_ready:bool=self.0.query_row("SELECT count(*)=10 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations')",[],|r|r.get(0))?;
+        if version == 11 && components && backend_ready {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
                 Ok(())
@@ -206,6 +207,7 @@ impl Store {
         crate::backend_worker::migrate(&tx)?;
         crate::benchmark_store::migrate(&tx)?;
         crate::ats_backend::migrate(&tx)?;
+        crate::connector_backend::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -1023,6 +1025,23 @@ impl Store {
         review: crate::skill_benchmark::Review,
     ) -> rusqlite::Result<()> {
         self.intelligence_write(|tx| crate::benchmark_store::score(tx, bot, id, review))
+    }
+    pub fn worker_quarantines(
+        &self,
+        owner: i64,
+    ) -> rusqlite::Result<Vec<crate::backend_worker::Quarantine>> {
+        crate::backend_worker::quarantines(&self.0, owner)
+    }
+    pub fn reconcile_worker(
+        &mut self,
+        owner: i64,
+        expected: &crate::backend_worker::Quarantine,
+        confirmed_stopped: bool,
+        evidence: &str,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| {
+            crate::backend_worker::reconcile(tx, owner, expected, confirmed_stopped, evidence)
+        })
     }
     pub fn cancel_worker(&mut self, owner: i64, id: i64) -> rusqlite::Result<bool> {
         crate::backend_worker::request_cancel(

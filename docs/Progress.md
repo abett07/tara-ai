@@ -293,3 +293,19 @@ grounded values, exact original-byte proofs, separate reviewed manifests and
 single-use local fixture receipts. One focused integrated test passed. No real
 submission/upload or Chromium acceptance claimed. Wellfound remains disabled
 pending authorized access; official terms/robots assessed. See ATS Backend Integration.md.
+
+## Backend integration: read-only OAuth and stabilization
+Foreground official GitHub device OAuth with no scopes, separate transient
+credentials, fixed public identity read, exact durable action reviews, local
+revocation and unknown/no-replay recovery. No live account accessed. Ported the
+lead's committed 9063671 local MCP policy checks without editing its worktree.
+Existing v11 upgrade now detects all backend tables independently of core catalog.
+Explicit owner quarantine reconciliation releases capacity without replay; same
+agent/tool exclusion includes unknown workers until reconciliation. Uncertain
+apparent success remains unknown. Cumulative library tests: 332 passed, 2 ignored;
+all-target offline check, fmt/diff checks passed. 17 browser Node tests retained.
+Dedicated local native auth setup ran successfully with 0700 parent/0600 file
+on SSD; no secret output. Docker membership/no-new-privileges blocker persists.
+Native create/score/ATS/connector review UI is lead-owned; no real browser/site,
+submission, upload, OAuth account acceptance, service install, push or merge.
+See Read-only Connector Integration.md and integration handoff.

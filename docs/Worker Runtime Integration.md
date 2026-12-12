@@ -32,3 +32,14 @@ No synthetic provider score or live external action was run.
 Overlaps requiring lead review: src/runs.rs, src/storage.rs, src/app.rs,
 src/lib.rs. New backend_worker.rs owns additive tables only. Base remains
 37237bd; lead's concurrent uncommitted dashboard/document changes untouched.
+
+## Cumulative stabilization update
+The final connector integration checkpoint adds an explicit owner-only backend
+quarantine reconciliation API with exact run/owner/last-observation snapshot,
+confirmed stop acknowledgement and supplied bounded evidence. It records a
+separate immutable reconciliation row/event, releases capacity, and preserves the
+original unknown outcome forever. Only a new separately approved proposal may
+run. Native reconciliation UI remains lead-owned. Quarantined workers also count
+for existing agent/tool serial exclusion until reconciliation, not just total
+capacity. Tests cover blocked same-agent work, wrong-owner/unconfirmed rejection
+and fresh dispatch only after exact acknowledgement. No stop evidence is invented.

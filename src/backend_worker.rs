@@ -51,6 +51,10 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
         status TEXT NOT NULL CHECK(status IN ('running','cancel_requested','completed','failed','unknown')),
         last_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS backend_worker_reconciliations(
+        run_id INTEGER PRIMARY KEY REFERENCES backend_worker_leases(run_id),
+        owner INTEGER NOT NULL,evidence TEXT NOT NULL,at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS backend_worker_events(
         id INTEGER PRIMARY KEY,run_id INTEGER NOT NULL REFERENCES backend_worker_leases(run_id),
         event TEXT NOT NULL,at INTEGER NOT NULL
@@ -80,7 +84,7 @@ pub fn attach(
     let hard = hard.filter(|v| *v <= now + 3600).ok_or_else(invalid)?;
     // Unknown or cancellation retains a slot: the external work may still be alive.
     let occupied: i64 = tx.query_row(
-        "SELECT count(*) FROM backend_worker_leases WHERE status IN ('running','cancel_requested','unknown')",
+        "SELECT count(*) FROM backend_worker_leases w WHERE status IN ('running','cancel_requested','unknown') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id)",
         [], |r|r.get(0)
     )?;
     if occupied >= 2 {
@@ -497,7 +501,7 @@ pub(crate) fn attach_claim(
     if crate::dispatch_pause::get(c)?.paused {
         return Err(invalid());
     }
-    let occupied:i64=c.query_row("SELECT count(*) FROM backend_worker_leases WHERE status IN ('running','cancel_requested','unknown')",[],|r|r.get(0))?;
+    let occupied:i64=c.query_row("SELECT count(*) FROM backend_worker_leases w WHERE status IN ('running','cancel_requested','unknown') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id)",[],|r|r.get(0))?;
     if occupied >= 2 {
         return Err(invalid());
     }
@@ -510,7 +514,7 @@ pub(crate) fn attach_claim(
     Ok(())
 }
 pub(crate) fn capacity(c: &Connection) -> rusqlite::Result<bool> {
-    c.query_row("SELECT count(*)<2 FROM backend_worker_leases WHERE status IN ('running','cancel_requested','unknown')",[],|r|r.get(0))
+    c.query_row("SELECT count(*)<2 FROM backend_worker_leases w WHERE status IN ('running','cancel_requested','unknown') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id)",[],|r|r.get(0))
 }
 pub(crate) fn pulse(c: &mut Connection, run: i64, claim: &str, now: u64) -> rusqlite::Result<bool> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -553,4 +557,46 @@ pub(crate) fn expired(c: &Connection, now: u64) -> rusqlite::Result<Vec<i64>> {
         )?;
     }
     Ok(ids)
+}
+
+/// Explicit owner reconciliation frees capacity only; it never changes/replays the unknown run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quarantine {
+    pub run: i64,
+    pub owner: i64,
+    pub last_at: i64,
+}
+pub(crate) fn quarantines(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Quarantine>> {
+    let mut q=c.prepare("SELECT w.run_id,r.bot_id,w.last_at FROM backend_worker_leases w JOIN agent_runs r ON r.id=w.run_id WHERE w.status='unknown' AND r.status='unknown' AND r.bot_id=? AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id) ORDER BY w.run_id LIMIT 100")?;
+    q.query_map([owner], |r| {
+        Ok(Quarantine {
+            run: r.get(0)?,
+            owner: r.get(1)?,
+            last_at: r.get(2)?,
+        })
+    })?
+    .collect()
+}
+pub(crate) fn reconcile(
+    tx: &rusqlite::Transaction<'_>,
+    owner: i64,
+    expected: &Quarantine,
+    confirmed_stopped: bool,
+    evidence: &str,
+) -> rusqlite::Result<()> {
+    if !confirmed_stopped
+        || owner != expected.owner
+        || evidence.trim().is_empty()
+        || evidence.len() > 512
+        || evidence.chars().any(char::is_control)
+        || !quarantines(tx, owner)?.contains(expected)
+    {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO backend_worker_reconciliations VALUES(?,?,?,?)",
+        params![expected.run, owner, evidence, crate::runs::unix_now()],
+    )?;
+    tx.execute("INSERT INTO backend_worker_events(run_id,event,at) VALUES(?,'owner_reconciled_capacity',?)",params![expected.run,crate::runs::unix_now()])?;
+    Ok(())
 }

@@ -8,6 +8,16 @@ mod backend_worker;
 #[allow(dead_code)]
 mod benchmark_store;
 mod catalog;
+#[allow(dead_code)]
+mod connector_backend;
+#[allow(dead_code)]
+mod connector_capability_meta;
+#[allow(dead_code)]
+mod connector_oauth;
+#[allow(dead_code)]
+mod connector_policy;
+#[allow(dead_code)]
+mod connector_scope_review;
 mod context_access;
 mod coordinator;
 mod desktop;
