@@ -240,3 +240,13 @@ claimed. Root disk remains constrained; use secondary-drive evidence.
 ## Reviewed team planning
 
 Implemented editable AI-generated team dependency plans with candidate/graph validation, exact completed-run review, one-use source lineage and manual-mode batch creation. All-target offline check and 5 focused tests passed; 238 not selected. Codex browser auth draft produced in isolated worktree before timeout; syntax passes, tests not created. Lead integration command blocked by tool safety checks, no bypass or integration. Existing browser transport unchanged. See [[Reviewed Team Plans]].
+
+## Backend claim/lease service checkpoint
+
+Added isolated backend_worker service and integration tests at base 84b48b4. Exact existing
+run claims, two-slot limits, fenced heartbeats, cancellation, quarantined recovery and bounded
+cooperative callback execution are implemented. Lead app/Store and terminal-history wiring
+remain pending, with integration order in [[Backend Worker Leases]]. Existing schedule::tick
+remains proposal-only. Focused test evidence is on secondary SSD under
+tara-build/evidence/backend-20261212/worker-tests.log. No unattended daemon, provider
+fallback, approval bypass or automatic unknown replay.
