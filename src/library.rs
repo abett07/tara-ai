@@ -275,6 +275,39 @@ pub fn list(conn: &Connection, bot: i64) -> rusqlite::Result<Vec<Entry>> {
     })?
     .collect()
 }
+/// Rename only the current display name of an unpinned, agent-owned Library entry.
+pub fn rename(
+    tx: &Transaction<'_>,
+    bot: i64,
+    id: i64,
+    expected_name: &str,
+    new_name: &str,
+) -> rusqlite::Result<()> {
+    let name = new_name.trim();
+    if name.is_empty()
+        || matches!(name, "." | "..")
+        || name.len() > 480
+        || name.chars().count() > 120
+        || new_name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    // Check the edit snapshot and all historical resume pins in the same write.
+    if tx.execute(
+        "UPDATE local_library SET name=?
+         WHERE id=? AND bot_id=? AND name=?
+           AND NOT EXISTS (SELECT 1 FROM job_resume_versions WHERE library_id=local_library.id)",
+        params![name, id, bot, expected_name],
+    )? != 1
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(())
+}
+
 pub fn remove(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM library_original_documents WHERE library_id=? AND EXISTS(SELECT 1 FROM local_library WHERE id=? AND bot_id=?)",params![id,id,bot])?;
     if tx.execute(
@@ -335,5 +368,148 @@ mod tests {
         }
         drop(db);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn rename_fixture() -> (Connection, i64) {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE bots(id INTEGER PRIMARY KEY);
+             INSERT INTO bots VALUES(0),(1);
+             CREATE TABLE job_resume_versions(
+                 id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        migrate(&tx).unwrap();
+        insert(
+            &tx,
+            0,
+            Import {
+                name: "source.pdf.extracted.txt".into(),
+                kind: "text",
+                bytes: b"Synthetic text".to_vec(),
+                width: 0,
+                height: 0,
+                original: Some(Original {
+                    name: "source.pdf".into(),
+                    bytes: b"Synthetic original".to_vec(),
+                }),
+            },
+        )
+        .unwrap();
+        let id = tx.last_insert_rowid();
+        tx.commit().unwrap();
+        (db, id)
+    }
+
+    #[test]
+    fn rename_preserves_identity_content_and_original() {
+        let (mut db, id) = rename_fixture();
+        let original_before = original(&db, 0, id).unwrap().unwrap();
+        let metadata = |conn: &Connection| -> (String, u32, u32, String) {
+            conn.query_row(
+                "SELECT kind,width,height,created_at FROM local_library WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap()
+        };
+        let metadata_before = metadata(&db);
+        let name = "🗂".repeat(120);
+        assert_eq!(name.len(), 480);
+        let tx = db.transaction().unwrap();
+        rename(
+            &tx,
+            0,
+            id,
+            "source.pdf.extracted.txt",
+            &format!("  {name}  "),
+        )
+        .unwrap();
+        rename(&tx, 0, id, &name, &name).unwrap();
+        tx.commit().unwrap();
+
+        let entries = list(&db, 0).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].id, entries[0].bot), (id, 0));
+        assert_eq!(entries[0].name, name);
+        assert_eq!(entries[0].text.as_deref(), Some("Synthetic text"));
+        assert_eq!(metadata(&db), metadata_before);
+        // Reading the original checks both stored hashes against their contents.
+        assert_eq!(original(&db, 0, id).unwrap().unwrap(), original_before);
+    }
+
+    #[test]
+    fn rename_rejects_wrong_owner_and_stale_snapshot() {
+        let (mut db, id) = rename_fixture();
+        let initial = "source.pdf.extracted.txt";
+        let tx = db.transaction().unwrap();
+        assert!(rename(&tx, 1, id, initial, initial).is_err());
+        rename(&tx, 0, id, initial, "Current.txt").unwrap();
+        assert!(rename(&tx, 0, id, initial, "Old edit.txt").is_err());
+        tx.commit().unwrap();
+        assert_eq!(list(&db, 0).unwrap()[0].name, "Current.txt");
+        assert!(list(&db, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rename_rejects_invalid_filenames() {
+        let (mut db, id) = rename_fixture();
+        let initial = "source.pdf.extracted.txt";
+        let tx = db.transaction().unwrap();
+        let too_many_chars = "a".repeat(121);
+        let too_many_bytes = "🗂".repeat(121);
+        for name in [
+            "",
+            " \u{a0} ",
+            " . ",
+            "..",
+            "a/b",
+            r"a\b",
+            "a\nb",
+            "\tvalid.txt",
+            "a\0b",
+            &too_many_chars,
+            &too_many_bytes,
+        ] {
+            assert!(rename(&tx, 0, id, initial, name).is_err(), "{name:?}");
+        }
+        tx.commit().unwrap();
+        assert_eq!(list(&db, 0).unwrap()[0].name, initial);
+    }
+
+    #[test]
+    fn rename_rejects_historical_resume_pin_even_if_name_matches() {
+        let (mut db, id) = rename_fixture();
+        let initial = "source.pdf.extracted.txt";
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO local_library(bot_id,name,kind,body,width,height)
+             SELECT bot_id,'newer.txt',kind,body,width,height FROM local_library WHERE id=?",
+            [id],
+        )
+        .unwrap();
+        let newer_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO job_resume_versions(library_id) VALUES(?),(?)",
+            params![id, newer_id],
+        )
+        .unwrap();
+        assert!(rename(&tx, 0, id, initial, "Renamed.txt").is_err());
+        assert!(rename(&tx, 0, id, initial, initial).is_err());
+        tx.commit().unwrap();
+
+        let entries = list(&db, 0).unwrap();
+        let older = entries.iter().find(|entry| entry.id == id).unwrap();
+        assert_eq!(older.name, initial);
+        let historical_id: i64 = db
+            .query_row(
+                "SELECT library_id FROM job_resume_versions ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(historical_id, id);
     }
 }
