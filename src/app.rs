@@ -161,6 +161,7 @@ pub struct State {
     pub library_selected: Option<i64>,
     pub library_remove_confirm: Option<i64>,
     pub connector_query: TextEdit,
+    pub github_repo: TextEdit,
     pub connector_connected: bool,
     pub connector_policy: Option<crate::connector_policy::Policy>,
     pub connector_policy_review: Option<crate::connector_policy::Policy>,
@@ -224,6 +225,7 @@ pub struct State {
     pub calc_notice: Option<String>,
     pub formula_input: TextEdit,
     pub formula_preview: Option<crate::table_formula::Preview>,
+    pub formula_applied: Option<String>,
     pub plans: Vec<crate::plans::Plan>,
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
@@ -263,6 +265,15 @@ pub struct State {
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
     pub documents: Vec<crate::document_store::Document>,
+    pub structured_artifacts: Vec<crate::structured_store::Record>,
+    pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
+    pub structured_input: TextEdit,
+    pub block_edit: Option<crate::document_block_model::DocumentBlock>,
+    pub block_text: TextEdit,
+    pub slide_edit: Option<(usize, crate::presentation_slide_model::Slide)>,
+    pub slide_title: TextEdit,
+    pub slide_bullets: TextEdit,
+    pub slide_notes: TextEdit,
     pub document_edit: Option<(
         i64,
         Option<crate::document_store::Document>,
@@ -273,6 +284,12 @@ pub struct State {
     pub document_remove: Option<crate::document_store::Document>,
     pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
     pub dashboard_events: Vec<crate::dashboard_history::Event>,
+    pub dashboard_layout: Option<crate::dashboard_layout_store::Layout>,
+    pub dashboard_rect_edit: Option<(
+        crate::dashboard_layout_store::Layout,
+        crate::dashboard_grid_layout::WidgetRect,
+    )>,
+    pub dashboard_rect_input: TextEdit,
     pub dashboard_edit: Option<(
         Option<crate::dashboard_store::Widget>,
         crate::table_store::Table,
@@ -321,6 +338,15 @@ pub struct State {
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     pub schedule_edit: Option<crate::schedule::Schedule>,
+    pub calendar_dates: TextEdit,
+    pub calendar_offset: TextEdit,
+    pub calendar_task: TextEdit,
+    pub calendar_briefing: bool,
+    pub calendar_preview: Option<crate::calendar_plan::Preview>,
+    pub calendar_labels: Vec<(i64, String)>,
+    pub scheduled_briefings: Vec<crate::calendar_plan::Briefing>,
+    briefing_poll_at: Option<Instant>,
+    pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
     pub schedule_edit_recurring: bool,
     pub unreadable_schedules: Vec<i64>,
@@ -376,6 +402,7 @@ impl Default for State {
             library_selected: None,
             library_remove_confirm: None,
             connector_query: TextEdit::default(),
+            github_repo: TextEdit::default(),
             connector_connected: false,
             connector_policy: None,
             connector_policy_review: None,
@@ -438,6 +465,7 @@ impl Default for State {
             calc_notice: None,
             formula_input: TextEdit::default(),
             formula_preview: None,
+            formula_applied: None,
             plans: Vec::new(),
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
@@ -473,12 +501,24 @@ impl Default for State {
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
             documents: Vec::new(),
+            structured_artifacts: Vec::new(),
+            structured_edit: None,
+            structured_input: TextEdit::default(),
+            block_edit: None,
+            block_text: TextEdit::default(),
+            slide_edit: None,
+            slide_title: TextEdit::default(),
+            slide_bullets: TextEdit::default(),
+            slide_notes: TextEdit::default(),
             document_edit: None,
             document_title: TextEdit::default(),
             document_body: TextEdit::default(),
             document_remove: None,
             dashboard_widgets: Vec::new(),
             dashboard_events: Vec::new(),
+            dashboard_layout: None,
+            dashboard_rect_edit: None,
+            dashboard_rect_input: TextEdit::default(),
             dashboard_edit: None,
             dashboard_title: TextEdit::default(),
             dashboard_kind: crate::dashboard_store::Kind::Table,
@@ -524,6 +564,15 @@ impl Default for State {
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             schedule_edit: None,
+            calendar_dates: TextEdit::default(),
+            calendar_offset: TextEdit::default(),
+            calendar_task: TextEdit::default(),
+            calendar_briefing: false,
+            calendar_preview: None,
+            calendar_labels: Vec::new(),
+            scheduled_briefings: Vec::new(),
+            briefing_poll_at: None,
+            calendar_notice: None,
             schedule_edit_text: TextEdit::default(),
             schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
@@ -879,6 +928,7 @@ impl State {
             | self.poll_computer_live()
             | self.poll_schedules()
             | self.poll_deadlines()
+            | self.poll_briefings()
             | self.poll_runs()
     }
 
@@ -1475,9 +1525,16 @@ impl State {
     pub fn refresh_tables(&mut self) {
         self.tables.clear();
         self.documents.clear();
+        self.structured_artifacts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
+        self.dashboard_layout = None;
         if let Some(store) = &self.store {
+            if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
+                self.structured_artifacts = v;
+            } else {
+                self.table_notice = Some("Unable to load structured artifacts.".into());
+            }
             if let Ok(v) = store.documents(self.active_bot_id()) {
                 self.documents = v;
             } else {
@@ -1487,6 +1544,7 @@ impl State {
                 self.dashboard_events = v;
             }
             if let Ok(v) = store.dashboard_widgets(self.active_bot_id()) {
+                self.dashboard_layout = store.dashboard_layout(self.active_bot_id(), &v).ok();
                 self.dashboard_widgets = v;
             }
             match store.tables(self.active_bot_id()) {
@@ -1494,6 +1552,219 @@ impl State {
                 Err(_) => self.table_notice = Some("Unable to read local tables.".into()),
             }
         }
+    }
+    pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
+        let bot = self.active_bot_id();
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || old.is_some_and(|r| r.bot != bot || !self.structured_artifacts.contains(r))
+        {
+            return;
+        }
+        self.slide_edit = None;
+        self.structured_edit = Some((bot, old.cloned()));
+        self.document_edit = None;
+        self.block_edit = None;
+        self.space_filter = 1;
+        self.structured_input.replace_text(
+            &old.map_or_else(
+                || crate::structured_store::Content::starter(deck),
+                |r| r.content.clone(),
+            )
+            .encode(),
+        );
+    }
+    pub fn save_structured(&mut self) {
+        let Some((bot, old)) = self.structured_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || bot != self.active_bot_id()
+            || self.block_edit.is_some()
+            || self.slide_edit.is_some()
+        {
+            return;
+        }
+        let content = match crate::structured_store::Content::parse(&self.structured_input.text) {
+            Ok(c) => c,
+            Err(e) => {
+                self.table_notice = Some(e);
+                return;
+            }
+        };
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .save_structured(bot, chat, old.as_ref(), &content)
+                .is_ok()
+            {
+                self.structured_edit = None;
+                "Structured artifact saved."
+            } else {
+                "Save rejected: stale snapshot, invalid content or capacity."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    pub fn begin_block_edit(&mut self, b: &crate::document_block_model::DocumentBlock) {
+        if self
+            .structured_edit
+            .as_ref()
+            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return;
+        }
+        self.block_edit = Some(b.clone());
+        self.block_text.replace_text(&b.text);
+    }
+    pub fn apply_block_edit(&mut self) {
+        let Some(b) = self.block_edit.clone() else {
+            return;
+        };
+        if self
+            .structured_edit
+            .as_ref()
+            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return;
+        }
+        match crate::structured_store::Content::parse(&self.structured_input.text)
+            .and_then(|c| c.replace_block(&b, &self.block_text.text))
+        {
+            Ok(c) => {
+                self.structured_input.replace_text(&c.encode());
+                self.block_edit = None;
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn begin_slide_edit(&mut self, index: usize, s: &crate::presentation_slide_model::Slide) {
+        if self
+            .structured_edit
+            .as_ref()
+            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return;
+        }
+        self.slide_edit = Some((index, s.clone()));
+        self.slide_title.replace_text(&s.title);
+        self.slide_bullets.replace_text(&s.bullets.join("\n"));
+        self.slide_notes
+            .replace_text(s.speaker_notes.as_deref().unwrap_or(""));
+    }
+    pub fn apply_slide_edit(&mut self) {
+        let Some((index, old)) = self.slide_edit.clone() else {
+            return;
+        };
+        if self
+            .structured_edit
+            .as_ref()
+            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return;
+        }
+        let result = (|| {
+            let crate::structured_store::Content::Presentation(deck) =
+                crate::structured_store::Content::parse(&self.structured_input.text)?
+            else {
+                return Err("Not a slide deck.".into());
+            };
+            let replacement = crate::presentation_slide_model::Slide {
+                id: old.id,
+                title: self.slide_title.text.trim().into(),
+                bullets: self
+                    .slide_bullets
+                    .text
+                    .lines()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                speaker_notes: (!self.slide_notes.text.trim().is_empty())
+                    .then(|| self.slide_notes.text.clone()),
+            };
+            crate::presentation_slide_edit::edit_slide(
+                &deck,
+                index,
+                &old,
+                crate::presentation_slide_edit::SlideEdit::Replace(replacement),
+            )
+            .map(crate::structured_store::Content::Presentation)
+            .map_err(str::to_owned)
+        })();
+        match result {
+            Ok(c) => {
+                self.structured_input.replace_text(&c.encode());
+                self.slide_edit = None;
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn move_structured_slide(
+        &mut self,
+        index: usize,
+        expected: &crate::presentation_slide_model::Slide,
+        to: usize,
+    ) {
+        if self
+            .structured_edit
+            .as_ref()
+            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+        {
+            return;
+        }
+        match crate::structured_store::Content::parse(&self.structured_input.text)
+            .and_then(|c| c.move_slide(index, expected, to))
+        {
+            Ok(c) => self.structured_input.replace_text(&c.encode()),
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
+    pub fn export_structured(
+        &mut self,
+        r: &crate::structured_store::Record,
+        format: &str,
+        path: &std::path::Path,
+    ) {
+        use crate::structured_store::Content;
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || r.bot != self.active_bot_id()
+        {
+            return;
+        }
+        if !self
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(r.bot)
+            .is_ok_and(|v| v.contains(r))
+        {
+            self.table_notice = Some("Artifact changed; reopen before export.".into());
+            return;
+        }
+        let bytes = match (format, &r.content) {
+            ("pdf", c) => crate::artifact_pdf::render(c),
+            ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
+            ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
+                .map(String::into_bytes)
+                .map_err(str::to_owned),
+            _ => Err("Unsupported export format.".into()),
+        };
+        self.table_notice = Some(
+            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
+                Ok(()) => format!("Exported new {format} file."),
+                Err(e) => e,
+            },
+        );
     }
     pub fn begin_document(
         &mut self,
@@ -1507,6 +1778,8 @@ impl State {
         {
             return;
         }
+        self.structured_edit = None;
+        self.block_edit = None;
         self.document_edit = Some((bot, old.cloned(), kind));
         self.document_remove = None;
         self.document_title
@@ -1676,6 +1949,83 @@ impl State {
         );
         self.refresh_tables();
     }
+    pub fn begin_dashboard_rect(&mut self, r: crate::dashboard_grid_layout::WidgetRect) {
+        let Some(layout) = self
+            .dashboard_layout
+            .as_ref()
+            .filter(|l| l.bot == self.active_bot_id() && l.rects.contains(&r))
+        else {
+            return;
+        };
+        if !self.live_allowed() || self.section != Some(Section::Spaces) {
+            return;
+        }
+        self.dashboard_rect_edit = Some((layout.clone(), r));
+        self.dashboard_rect_input.replace_text(&format!(
+            "{},{},{},{}",
+            r.row + 1,
+            r.column + 1,
+            r.width,
+            r.height
+        ));
+    }
+    pub fn save_dashboard_rect(&mut self) {
+        let Some((layout, old)) = self.dashboard_rect_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || layout.bot != self.active_bot_id()
+        {
+            return;
+        }
+        let values = self
+            .dashboard_rect_input
+            .text
+            .split(',')
+            .map(|s| s.trim().parse::<usize>())
+            .collect::<Result<Vec<_>, _>>();
+        let Ok(v) = values else {
+            self.table_notice = Some("Enter row,column,width,height as integers.".into());
+            return;
+        };
+        if v.len() != 4 || v[0] == 0 || v[1] == 0 {
+            self.table_notice = Some("Row and column start at 1.".into());
+            return;
+        }
+        let new = crate::dashboard_grid_layout::WidgetRect {
+            id: old.id,
+            row: v[0] - 1,
+            column: v[1] - 1,
+            width: v[2],
+            height: v[3],
+        };
+        if let Err(e) = crate::dashboard_layout_edit::edit_layout(60, &layout.rects, old, new) {
+            self.table_notice = Some(e.into());
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .edit_dashboard_layout(layout.bot, chat, &layout, old, new)
+                .is_ok()
+            {
+                self.dashboard_rect_edit = None;
+                "Dashboard rectangle saved."
+            } else {
+                "Layout changed; reopen and review."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
     pub fn move_dashboard_card(&mut self, w: &crate::dashboard_store::Widget, earlier: bool) {
         if !self.live_allowed()
             || w.bot != self.active_bot_id()
@@ -1792,7 +2142,9 @@ impl State {
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
         self.formula_preview = None;
-        self.formula_input.replace_text("[]");
+        self.formula_applied = table.and_then(|t| t.formulas.clone());
+        self.formula_input
+            .replace_text(self.formula_applied.as_deref().unwrap_or("[]"));
         self.document_edit = None;
         self.document_remove = None;
         self.domain_template = None;
@@ -1890,13 +2242,28 @@ impl State {
             Ok(t) => {
                 self.formula_preview = None;
                 self.replace_table_draft(Ok(t));
-                self.calc_notice = Some("Reviewed numeric results applied to draft only.".into());
+                self.formula_applied = Some(self.formula_input.text.clone());
+                self.calc_notice = Some(
+                    "Reviewed definitions and values applied to draft. Save to persist.".into(),
+                );
             }
             Err(e) => {
                 self.calc_notice = Some(e);
                 self.formula_preview = None;
             }
         }
+    }
+    pub fn clear_formula_definitions(&mut self) {
+        if self.table_draft().is_err() {
+            return;
+        }
+        self.formula_applied = None;
+        self.formula_preview = None;
+        self.formula_input.replace_text("[]");
+        self.calc_notice = Some(
+            "Definitions removed from draft. Existing numeric values remain. Save explicitly."
+                .into(),
+        );
     }
     pub fn calculate_table_value(&mut self, op: crate::numeric_operation::Operation) {
         if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
@@ -2107,6 +2474,19 @@ impl State {
                 return;
             }
         };
+        if self.formula_input.text != self.formula_applied.as_deref().unwrap_or("[]") {
+            self.table_notice=Some("Formula input changed. Preview and apply, or explicitly remove definitions before saving.".into());
+            return;
+        }
+        if let Some(raw) = &self.formula_applied {
+            if !crate::table_formula::Preview::prepare(&data, raw)
+                .and_then(|p| p.apply(&data, raw))
+                .is_ok_and(|t| t == data)
+            {
+                self.table_notice=Some("Formula outputs are stale or invalid. Review and apply recalculation before saving.".into());
+                return;
+            }
+        }
         self.checkpoint();
         if self.dirty || self.storage_blocked {
             return;
@@ -2118,6 +2498,7 @@ impl State {
             expected.as_ref(),
             self.table_title.text.trim(),
             &data,
+            self.formula_applied.as_deref(),
         );
         if result.is_ok() {
             self.table_edit = None;
@@ -2768,11 +3149,13 @@ impl State {
         self.connector_policy_notice = None;
         self.dialog = Dialog::None;
         self.connector_query.replace_text("");
+        self.github_repo.replace_text("");
         self.connector_connected = false;
         self.open_section(Section::Connectors);
     }
 
     pub fn refresh_deadline_inbox(&mut self) {
+        self.refresh_calendar();
         let bot = self.active_bot_id();
         self.deadline_inbox.clear();
         if let Some(store) = &self.store {
@@ -3989,7 +4372,24 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.calendar_preview = None;
+        self.calendar_dates.replace_text("");
+        self.calendar_task.replace_text("");
+        self.calendar_offset.replace_text("");
+        self.calendar_labels.clear();
+        self.scheduled_briefings.clear();
+        self.calendar_notice = None;
+        self.briefing_poll_at = None;
+        self.dashboard_rect_edit = None;
+        self.dashboard_layout = None;
+        self.structured_edit = None;
+        self.slide_edit = None;
+        self.structured_artifacts.clear();
+        self.structured_input.replace_text("");
+        self.block_edit = None;
+        self.block_text.replace_text("");
         self.formula_preview = None;
+        self.formula_applied = None;
         self.formula_input.replace_text("");
         self.connector_policy = None;
         self.connector_policy_review = None;
@@ -4545,6 +4945,19 @@ impl State {
                 return self.propose_run(crate::runs::Operation::McpCall, &payload, &prompt);
             }
         }
+        if let Some(raw) = prompt.strip_prefix("/github repo ") {
+            let Some(url) = crate::github_public::destination(raw) else {
+                self.notice = Some((
+                    self.current().id,
+                    "Use /github repo OWNER/REPO for a public repository.".into(),
+                ));
+                return false;
+            };
+            if !self.live_allowed() {
+                return false;
+            }
+            return self.propose_run(crate::runs::Operation::FetchWebsite, &url, &prompt);
+        }
         if let Some(raw) = prompt.strip_prefix("/jobs ") {
             let Some(source) = crate::records::Source::command(raw) else {
                 self.notice = Some((
@@ -4630,6 +5043,7 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.refresh_calendar();
         self.refresh_registry();
         self.refresh_personal();
         let bot = self.active_bot_id();
@@ -4704,6 +5118,134 @@ impl State {
         });
         self.refresh_runs();
         result.is_ok()
+    }
+    pub fn refresh_calendar(&mut self) {
+        let bot = self.active_bot_id();
+        self.calendar_labels.clear();
+        self.scheduled_briefings.clear();
+        if let Some(s) = &self.store {
+            if let Ok(v) = s.calendar_labels(bot) {
+                self.calendar_labels = v;
+            }
+            if let Ok(v) = s.briefings(bot) {
+                self.scheduled_briefings = v;
+            } else {
+                self.calendar_notice = Some("Cannot read scheduled briefings.".into());
+            }
+        }
+    }
+    pub fn preview_calendar(&mut self) {
+        if !self.live_allowed() || self.current().archived {
+            return;
+        }
+        match crate::calendar_plan::Preview::prepare(
+            self.active_bot_id(),
+            self.current().id,
+            crate::runs::unix_now() as i64,
+            &self.calendar_dates.text,
+            &self.calendar_offset.text,
+            self.calendar_briefing,
+            &self.calendar_task.text,
+        ) {
+            Ok(p) => {
+                self.calendar_preview = Some(p);
+                self.calendar_notice = Some("Review exact dates and operation below.".into());
+            }
+            Err(e) => {
+                self.calendar_preview = None;
+                self.calendar_notice = Some(e);
+            }
+        }
+    }
+    pub fn save_calendar(&mut self) {
+        let Some(p) = self.calendar_preview.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.current().archived
+            || p.bot != self.active_bot_id()
+            || p.chat != self.current().id
+            || p.input != self.calendar_dates.text
+            || p.offset_input != self.calendar_offset.text
+            || p.briefing != self.calendar_briefing
+            || (!p.briefing && p.task != self.calendar_task.text.trim())
+        {
+            self.calendar_notice = Some("Calendar draft changed; preview again.".into());
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.calendar_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .save_calendar(&p, crate::runs::unix_now() as i64)
+                .is_ok()
+            {
+                self.calendar_preview = None;
+                "Reviewed dates saved. No external operation approved."
+            } else {
+                "Schedule rejected: dates changed/passed, duplicate briefing, or capacity."
+            }
+            .into(),
+        );
+        self.refresh_runs();
+    }
+    fn poll_briefings(&mut self) -> bool {
+        if !self.live_allowed()
+            || self.dirty
+            || self.storage_blocked
+            || self.briefing_poll_at.is_some_and(|t| Instant::now() < t)
+        {
+            return false;
+        }
+        self.briefing_poll_at = Some(Instant::now() + Duration::from_secs(60));
+        let bot = self.active_bot_id();
+        match self
+            .store
+            .as_mut()
+            .unwrap()
+            .tick_briefing(bot, crate::runs::unix_now() as i64)
+        {
+            Ok(true) => {
+                self.refresh_calendar();
+                self.calendar_notice = Some("A scheduled local briefing is ready in Inbox.".into());
+                true
+            }
+            Ok(false) => false,
+            Err(_) => {
+                self.calendar_notice =
+                    Some("Local briefing generation pending; storage unavailable.".into());
+                true
+            }
+        }
+    }
+    pub fn cancel_briefing(&mut self, b: &crate::calendar_plan::Briefing) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.calendar_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .cancel_briefing(b.bot, b)
+                .is_ok()
+            {
+                "Briefing cancelled."
+            } else {
+                "Briefing changed; reopen Inbox."
+            }
+            .into(),
+        );
+        self.refresh_calendar();
     }
     pub fn start_schedule_edit(&mut self, expected: &crate::schedule::Schedule) {
         if !self.live_allowed()

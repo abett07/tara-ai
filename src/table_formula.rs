@@ -1,5 +1,5 @@
 //! Explicit formula batch preview against an exact local table draft.
-//! Formula definitions are not persisted; only reviewed numeric values are applied.
+//! Storage separately persists reviewed definitions with consistent numeric values.
 use crate::{
     artifact_table::ArtifactTable,
     formula_dependency_check::{FormulaCell, evaluation_order},

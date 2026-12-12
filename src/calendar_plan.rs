@@ -1,0 +1,370 @@
+//! Owner-reviewed absolute fixed-offset dates and local scheduled briefing snapshots.
+use crate::{
+    local_time_offset::{LocalTime, from_epoch_seconds, to_epoch_seconds},
+    schedule_calendar_review::{CalendarProposal, review_calendar},
+};
+use rusqlite::{Connection, Transaction, params};
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub bot: i64,
+    pub chat: i64,
+    pub offset: i16,
+    pub due: Vec<i64>,
+    pub briefing: bool,
+    pub task: String,
+    pub input: String,
+    pub offset_input: String,
+}
+fn date(s: &str) -> Result<LocalTime, String> {
+    let bad = || "Use YYYY-MM-DD HH:MM (24-hour clock).".to_owned();
+    if s.len() != 16
+        || !s.is_ascii()
+        || &s[4..5] != "-"
+        || &s[7..8] != "-"
+        || &s[10..11] != " "
+        || &s[13..14] != ":"
+    {
+        return Err(bad());
+    }
+    for (a, b) in [(0, 4), (5, 7), (8, 10), (11, 13), (14, 16)] {
+        if !s[a..b].bytes().all(|b| b.is_ascii_digit()) {
+            return Err(bad());
+        }
+    }
+    Ok(LocalTime {
+        year: s[..4].parse().map_err(|_| bad())?,
+        month: s[5..7].parse().map_err(|_| bad())?,
+        day: s[8..10].parse().map_err(|_| bad())?,
+        hour: s[11..13].parse().map_err(|_| bad())?,
+        minute: s[14..16].parse().map_err(|_| bad())?,
+        second: 0,
+    })
+}
+pub fn label(due: i64, offset: i16) -> String {
+    from_epoch_seconds(due, offset)
+        .map(|t| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02} · UTC offset {offset:+} min",
+                t.year, t.month, t.day, t.hour, t.minute
+            )
+        })
+        .unwrap_or_else(|_| format!("UTC epoch {due}"))
+}
+impl Preview {
+    pub fn prepare(
+        bot: i64,
+        chat: i64,
+        now: i64,
+        input: &str,
+        offset_input: &str,
+        briefing: bool,
+        task: &str,
+    ) -> Result<Self, String> {
+        if input.len() > 2048 || offset_input.len() > 8 || task.len() > 2048 || chat < 0 {
+            return Err("Input too large or invalid owner.".into());
+        }
+        let offset = offset_input
+            .trim()
+            .parse::<i16>()
+            .map_err(|_| "Enter a UTC offset in minutes.")?;
+        let mut due = Vec::new();
+        for line in input.lines().filter(|s| !s.trim().is_empty()) {
+            if due.len() >= 50 {
+                return Err("At most 50 explicit dates.".into());
+            }
+            due.push(to_epoch_seconds(date(line.trim())?, offset).map_err(str::to_owned)?);
+        }
+        let zone = format!("UTC offset {offset:+} minutes");
+        review_calendar(
+            now,
+            CalendarProposal {
+                owner_agent: bot,
+                zone_label: &zone,
+                offset_minutes: offset,
+                occurrences: &due,
+            },
+        )
+        .map_err(str::to_owned)?;
+        if due.iter().any(|d| d.saturating_sub(now) > 31_536_000) {
+            return Err("Occurrences must be within the next 365 days.".into());
+        }
+        let task = if briefing {
+            String::new()
+        } else {
+            let raw = format!("1 {}", task.trim());
+            crate::schedule::parse(&raw)
+                .map_err(|_| "Use note: text, checklist: text or reason: instruction.")?;
+            task.trim().into()
+        };
+        Ok(Self {
+            bot,
+            chat,
+            offset,
+            due,
+            briefing,
+            task,
+            input: input.into(),
+            offset_input: offset_input.into(),
+        })
+    }
+}
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS calendar_occurrence_metadata(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),original_due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS local_scheduled_briefings(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','ready','cancelled')),generated_at INTEGER,body TEXT,UNIQUE(bot_id,due));")
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Briefing {
+    pub id: i64,
+    pub bot: i64,
+    pub chat: i64,
+    pub due: i64,
+    pub offset: i16,
+    pub status: String,
+    pub generated: Option<i64>,
+    pub body: Option<String>,
+}
+pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Briefing>> {
+    let mut q=c.prepare("SELECT id,chat_id,due,offset_minutes,status,generated_at,body FROM local_scheduled_briefings WHERE bot_id=? ORDER BY due,id LIMIT 101")?;
+    let rows = q
+        .query_map([bot], |r| {
+            let b = Briefing {
+                id: r.get(0)?,
+                bot,
+                chat: r.get(1)?,
+                due: r.get(2)?,
+                offset: r.get(3)?,
+                status: r.get(4)?,
+                generated: r.get(5)?,
+                body: r.get(6)?,
+            };
+            if b.id <= 0
+                || b.due <= 0
+                || b.chat < 0
+                || from_epoch_seconds(b.due, b.offset).is_err()
+                || match b.status.as_str() {
+                    "pending" | "cancelled" => b.generated.is_some() || b.body.is_some(),
+                    "ready" => {
+                        b.generated.is_none_or(|n| n < b.due)
+                            || b.body.as_ref().is_none_or(|s| s.len() > 8192)
+                    }
+                    _ => true,
+                }
+            {
+                return Err(invalid());
+            }
+            Ok(b)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 100 {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()> {
+    if !crate::runs::owner_exists(tx, p.bot, p.chat)?
+        || Preview::prepare(
+            p.bot,
+            p.chat,
+            now,
+            &p.input,
+            &p.offset_input,
+            p.briefing,
+            &p.task,
+        )
+        .map_err(|_| invalid())?
+            != *p
+    {
+        return Err(invalid());
+    }
+    if p.briefing {
+        if list(tx, p.bot)?.len() + p.due.len() > 100 {
+            return Err(invalid());
+        }
+        for due in &p.due {
+            tx.execute("INSERT INTO local_scheduled_briefings(bot_id,chat_id,due,offset_minutes,status) VALUES(?,?,?,?,'pending')",params![p.bot,p.chat,due,p.offset])?;
+        }
+    } else {
+        for due in &p.due {
+            let delay = due.checked_sub(now).ok_or_else(invalid)?;
+            crate::schedule::create(
+                tx,
+                p.bot,
+                p.chat,
+                &format!("{delay} {}", p.task),
+                now as u64,
+                false,
+            )?;
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO calendar_occurrence_metadata VALUES(?,?,?)",
+                params![id, due, p.offset],
+            )?;
+        }
+    }
+    Ok(())
+}
+pub fn occurrence_labels(c: &Connection, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
+    let mut q=c.prepare("SELECT m.schedule_id,m.original_due,m.offset_minutes,s.due FROM calendar_occurrence_metadata m JOIN scheduled_proposals s ON s.id=m.schedule_id WHERE s.bot_id=? ORDER BY m.schedule_id DESC LIMIT 200")?;
+    q.query_map([bot], |r| {
+        let id = r.get(0)?;
+        let original: i64 = r.get(1)?;
+        let offset: i16 = r.get(2)?;
+        let current: i64 = r.get(3)?;
+        Ok((
+            id,
+            if current == original {
+                format!("Reviewed calendar date: {}", label(original, offset))
+            } else {
+                format!(
+                    "Originally reviewed: {} · schedule subsequently edited",
+                    label(original, offset)
+                )
+            },
+        ))
+    })?
+    .collect()
+}
+pub fn cancel(tx: &Transaction<'_>, bot: i64, old: &Briefing) -> rusqlite::Result<()> {
+    if old.bot != bot || old.status != "pending" || !list(tx, bot)?.contains(old) {
+        return Err(invalid());
+    }
+    if tx.execute("UPDATE local_scheduled_briefings SET status='cancelled' WHERE id=? AND bot_id=? AND status='pending'",params![old.id,bot])?!=1{return Err(invalid());}
+    Ok(())
+}
+pub fn has_due(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<bool> {
+    if crate::dispatch_pause::get(c)?.paused {
+        return Ok(false);
+    }
+    Ok(list(c, bot)?
+        .iter()
+        .any(|b| b.status == "pending" && b.due <= now))
+}
+fn body(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<String> {
+    let mut due = Vec::new();
+    for p in crate::project_store::list(c, bot)?
+        .iter()
+        .filter(|p| p.record.state == crate::project_record::ProjectState::Active)
+    {
+        let id = p.record.key.id;
+        if let Some(d) = p.record.due {
+            due.push((d, format!("Project #{id} · {}", p.record.title)));
+        }
+        for m in p.milestones.iter().filter(|m| m.completed_at.is_none()) {
+            if let Some(d) = m.due {
+                due.push((
+                    d,
+                    format!("Project #{id}, milestone #{} · {}", m.key.id, m.title),
+                ));
+            }
+        }
+        for m in p
+            .commitments
+            .iter()
+            .filter(|m| m.state == crate::commitment_record::CommitmentState::Open)
+        {
+            if let Some(d) = m.due {
+                due.push((
+                    d,
+                    format!(
+                        "Project #{id}, responsibility #{} · {}",
+                        m.key.id, m.statement
+                    ),
+                ));
+            }
+        }
+    }
+    due.sort();
+    let mut out = format!(
+        "Local project briefing · generated UTC epoch {now}\nOnly open dated records from the selected agent; no external sources or AI inference.\n"
+    );
+    for (heading, overdue) in [
+        ("Overdue and due now", true),
+        ("Upcoming seven days", false),
+    ] {
+        out.push_str(&format!("\n{heading}\n"));
+        let records = due
+            .iter()
+            .filter(|(d, _)| {
+                if overdue {
+                    *d <= now
+                } else {
+                    *d > now && *d <= now.saturating_add(7 * 86400)
+                }
+            })
+            .collect::<Vec<_>>();
+        if records.is_empty() {
+            out.push_str("No matching local records.\n");
+        }
+        for (d, text) in records.iter().take(12) {
+            out.push_str(&format!("- {text} · due UTC epoch {d}\n"));
+        }
+        if records.len() > 12 {
+            out.push_str(&format!("{} more not shown.\n", records.len() - 12));
+        }
+    }
+    if out.len() > 8192 {
+        return Err(invalid());
+    }
+    Ok(out)
+}
+pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
+    if crate::dispatch_pause::get(tx)?.paused {
+        return Ok(false);
+    }
+    let Some(b) = list(tx, bot)?
+        .into_iter()
+        .find(|b| b.status == "pending" && b.due <= now)
+    else {
+        return Ok(false);
+    };
+    if !crate::runs::owner_exists(tx, bot, b.chat)? {
+        cancel(tx, bot, &b)?;
+        return Ok(true);
+    }
+    let text = body(tx, bot, now)?;
+    if tx.execute("UPDATE local_scheduled_briefings SET status='ready',generated_at=?,body=? WHERE id=? AND status='pending'",params![now,text,b.id])?!=1{return Err(invalid());}
+    Ok(true)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn absolute_calendar_and_local_briefings_are_durable_and_reviewed() {
+        use crate::{app::State, storage::Store};
+        let path =
+            std::env::temp_dir().join(format!("tara-calendar-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        let now = 1_800_000_000;
+        let local = from_epoch_seconds(now + 3600, -360).unwrap();
+        let input = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            local.year, local.month, local.day, local.hour, local.minute
+        );
+        let p = Preview::prepare(0, chat, now, &input, "-360", false, "note: Synthetic").unwrap();
+        store.save_calendar(&p, now).unwrap();
+        assert_eq!(store.schedules().unwrap().valid[0].due, p.due[0] as u64);
+        assert!(store.runs().unwrap().is_empty());
+        let b = Preview::prepare(0, chat, now, &input, "-360", true, "").unwrap();
+        store.save_calendar(&b, now).unwrap();
+        assert!(store.save_calendar(&b, now).is_err());
+        assert!(!store.tick_briefing(0, now).unwrap());
+        assert!(store.tick_briefing(0, b.due[0]).unwrap());
+        assert!(!store.tick_briefing(0, b.due[0]).unwrap());
+        assert!(store.briefings(1).unwrap().is_empty());
+        assert!(store.runs().unwrap().is_empty());
+        drop(store);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let store = s.store.unwrap();
+        let done = store.briefings(0).unwrap().remove(0);
+        assert_eq!(done.status, "ready");
+        assert!(done.body.unwrap().contains("No matching local records"));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}

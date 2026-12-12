@@ -72,3 +72,7 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Inbox records are historical source snapshots, not proof the deadline is still open.
 
 - Formula preview must bind exact input text and full table draft; validate all local references and dependencies before evaluating, then reject the entire batch on any invalid result.
+
+- Persist formula definitions with the same table revision and verify numeric results transactionally; explicit removal retains values.
+- PDF/ODP file validity and native editor/office-suite visual acceptance are separate gates.
+- Fixed-offset calendar date review must not imply DST or external calendar synchronization.

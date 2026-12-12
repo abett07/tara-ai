@@ -351,3 +351,5 @@ SR-008, SR-017, SR-080–082 and SR-188 gain partial evidence for persistent age
 SR-074–076, SR-079–082, SR-086, SR-133–135, SR-141, SR-144 and SR-239 gain partial evidence for local document editing/export, dashboard ordering/history, deadline inbox and local MCP access fence. No full closure or external OAuth/PDF claim. See [[Native Text Artifacts and Local Controls]].
 
 SR-136–137 and SR-151 gain partial evidence for bounded local arithmetic formula batches, dependency validation and reviewed static-value application. Persistent formula definitions, automated recalculation and workbook support remain open. See [[Reviewed Formula Batches]].
+
+SR-061–064, SR-078–079, SR-133–137, SR-140–141, SR-143–144, SR-074 and SR-151 gain partial evidence for fixed-offset calendar dates, persistent local briefings, structured document and slide editing, actual PDF/ODP exports, persistent reviewed formulas, 2D rectangle layout and reviewed public GitHub retrieval. No full closure; see [[Structured Artifacts and Calendar Workflows]].

@@ -278,11 +278,47 @@ mod tests {
         let expected = list(&tx, 0).unwrap();
         crate::dashboard_history::move_card(&tx, 0, 10, &expected, &copy, true).unwrap();
         assert_eq!(list(&tx, 0).unwrap()[0].id, copy.id);
+        let widgets = list(&tx, 0).unwrap();
+        let layout = crate::dashboard_layout_store::get(&tx, 0, &widgets).unwrap();
+        let old = layout.rects[0];
+        let smaller = crate::dashboard_grid_layout::WidgetRect { width: 6, ..old };
+        crate::dashboard_layout_store::edit(&tx, 0, 10, &layout, old, smaller).unwrap();
+        assert!(crate::dashboard_layout_store::edit(&tx, 0, 10, &layout, old, smaller).is_err());
+        let layout = crate::dashboard_layout_store::get(&tx, 0, &widgets).unwrap();
+        let other = layout.rects[1];
+        let collision = crate::dashboard_grid_layout::WidgetRect { row: 0, ..other };
+        assert!(
+            crate::dashboard_layout_store::edit(&tx, 0, 10, &layout, other, collision).is_err()
+        );
+        let side = crate::dashboard_grid_layout::WidgetRect {
+            row: 0,
+            column: 6,
+            width: 6,
+            ..other
+        };
+        crate::dashboard_layout_store::edit(&tx, 0, 10, &layout, other, side).unwrap();
+        assert_eq!(
+            crate::dashboard_layout_store::get(&tx, 0, &widgets)
+                .unwrap()
+                .rects[1],
+            side
+        );
+        duplicate(&tx, 0, 10, &w).unwrap();
+        let all = list(&tx, 0).unwrap();
+        assert_eq!(
+            crate::dashboard_layout_store::get(&tx, 0, &all)
+                .unwrap()
+                .rects
+                .len(),
+            3
+        );
+        remove(&tx, 0, 10, all.last().unwrap()).unwrap();
+
         assert!(crate::dashboard_history::move_card(&tx, 0, 10, &expected, &copy, true).is_err());
         assert!(crate::dashboard_history::move_card(&tx, 1, 11, &expected, &copy, true).is_err());
         assert_eq!(
             crate::dashboard_history::events(&tx, 0).unwrap()[0].action,
-            "moved"
+            "removed"
         );
         remove(&tx, 0, 10, &copy).unwrap();
 

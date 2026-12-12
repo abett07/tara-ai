@@ -971,6 +971,13 @@ pub fn connectors(s: &State, k: &Kit) -> El {
     if s.connector_connected {
         body=body.child(detail("No external connector sessions verified. AI inference settings are managed separately.",k));
     } else {
+        if query.is_empty() || "github public repository metadata".contains(&query) {
+            body=body.child(col().w_full().gap(7.).padding(12.).radius(14.).fill(k.c.layer_01)
+                .child(text("GitHub public repositories").font(k.ty.ui_medium))
+                .child(detail("Read-only public REST metadata via existing reviewed HTTPS retrieval. No account login, private access or write permission.",k))
+                .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo"))
+                .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||crate::github_public::destination(&s.github_repo.text).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
+        }
         body = body.child(detail("AI provider", k));
         if query.is_empty() || "chatgpt openai ai provider".contains(&query) {
             body = body.child(

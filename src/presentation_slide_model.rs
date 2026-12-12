@@ -1,8 +1,10 @@
 //! Bounded ordered slide data. It does not render markup or produce PPTX files.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Slide {
     pub id: i64,
     pub title: String,
@@ -10,7 +12,8 @@ pub struct Slide {
     pub speaker_notes: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SlideDeck {
     pub title: String,
     pub slides: Vec<Slide>,

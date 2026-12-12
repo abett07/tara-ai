@@ -8,6 +8,7 @@ fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    crate::dashboard_layout_store::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS dashboard_card_order(bot_id INTEGER PRIMARY KEY,ids TEXT NOT NULL CHECK(length(ids)<=1024));
     CREATE TABLE IF NOT EXISTS dashboard_change_events(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,widget_id INTEGER NOT NULL,revision INTEGER NOT NULL,action TEXT NOT NULL CHECK(action IN ('created','edited','refreshed','duplicated','removed','moved')),recorded_at INTEGER NOT NULL);")
 }
@@ -60,6 +61,7 @@ pub fn append(tx: &Transaction<'_>, bot: i64, old: &[i64], id: i64) -> rusqlite:
     if id <= 0 || old.contains(&id) || old.len() >= 24 {
         return Err(invalid());
     }
+    crate::dashboard_layout_store::append(tx, bot, old, id)?;
     let mut ids = old.to_vec();
     ids.push(id);
     put(tx, bot, &ids)
@@ -68,6 +70,7 @@ pub fn remove(tx: &Transaction<'_>, bot: i64, old: &[i64], id: i64) -> rusqlite:
     if !old.contains(&id) {
         return Err(invalid());
     }
+    crate::dashboard_layout_store::remove(tx, bot, old, id)?;
     let ids = old.iter().copied().filter(|v| *v != id).collect::<Vec<_>>();
     put(tx, bot, &ids)
 }

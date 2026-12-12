@@ -323,6 +323,9 @@ pub fn local(
 }
 /// Explicit native save-picker export. Never replace an existing file/link.
 pub fn export_new(path: &std::path::Path, body: &str) -> Result<(), String> {
+    export_bytes_new(path, body.as_bytes())
+}
+pub fn export_bytes_new(path: &std::path::Path, body: &[u8]) -> Result<(), String> {
     use std::io::Write;
     if body.len() > 2 * 1024 * 1024 {
         return Err("Export exceeds the local 2 MiB limit.".into());
@@ -337,7 +340,7 @@ pub fn export_new(path: &std::path::Path, body: &str) -> Result<(), String> {
     let mut file = options
         .open(path)
         .map_err(|_| "Could not create a new file. Existing files are never overwritten.")?;
-    file.write_all(body.as_bytes())
+    file.write_all(body)
         .and_then(|_| file.sync_all())
         .map_err(|_| "Export failed; the newly created file may be incomplete.".into())
 }

@@ -257,3 +257,21 @@ mod connector_scope_review;
 mod formula_dependency_check;
 mod formula_expression_model;
 mod table_formula;
+
+mod artifact_pdf;
+mod document_block_edit;
+mod document_block_model;
+mod document_plain_export;
+mod presentation_export;
+mod presentation_slide_edit;
+mod presentation_slide_model;
+mod structured_store;
+
+mod dashboard_layout_edit;
+mod dashboard_layout_store;
+
+mod calendar_plan;
+mod local_time_offset;
+mod schedule_calendar_review;
+
+mod github_public;

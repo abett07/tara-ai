@@ -197,6 +197,66 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if !state.unreadable_schedules.is_empty() {
             entries=entries.child(text(format!("{} unreadable schedule record(s) isolated. Existing chats and healthy schedules remain available; records retained for inspection.",state.unreadable_schedules.len())).role("alert").color(kit.c.danger.fg).wrap_anywhere());
         }
+        if state.live_allowed() {
+            entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
+                .child(text("Explicit local dates and fixed UTC offset. No automatic DST or calendar account connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
+                .child(TextInput::new(&state.calendar_dates).label("One date per line: YYYY-MM-DD HH:MM").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
+                .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes (e.g. -360)").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
+                .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
+            if !state.calendar_briefing {
+                entries = entries.child(
+                    TextInput::new(&state.calendar_task)
+                        .label("note: text / checklist: text / reason: instruction")
+                        .width(None)
+                        .height(75.)
+                        .on_edit(|s: &mut State| &mut s.calendar_task)
+                        .build(kit)
+                        .key("calendar-task"),
+                );
+            }
+            entries = entries.child(
+                Button::new("Preview calendar dates")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(State::preview_calendar)
+                    .build(kit)
+                    .key("calendar-preview"),
+            );
+            if let Some(p) = &state.calendar_preview {
+                for d in &p.due {
+                    entries = entries.child(
+                        text(crate::calendar_plan::label(*d, p.offset))
+                            .font(kit.ty.small)
+                            .wrap_anywhere(),
+                    );
+                }
+                entries = entries
+                    .child(
+                        text(if p.briefing {
+                            "Local project briefing at each selected date".into()
+                        } else {
+                            p.task.clone()
+                        })
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    )
+                    .child(
+                        Button::new("Save reviewed calendar dates")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_calendar)
+                            .build(kit)
+                            .key("calendar-save"),
+                    )
+                    .child(
+                        Button::new("Discard calendar preview")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.calendar_preview = None)
+                            .build(kit),
+                    );
+            }
+            if let Some(note) = &state.calendar_notice {
+                entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+            }
+        }
         for schedule in state
             .schedules
             .iter()
@@ -335,6 +395,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key(format!("schedule-{id}-cancel"))
                         .h(44.),
                 );
+            }
+            if let Some((_, label)) = state
+                .calendar_labels
+                .iter()
+                .find(|(id, _)| *id == schedule.id)
+            {
+                card = card.child(text(label).font(kit.ty.small).wrap_anywhere());
             }
             entries = entries.child(card.key(format!("schedule-{id}")));
         }
@@ -783,6 +850,35 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key(format!("run-{}-export", run.id)),
                 );
             }
+            if let Some(repo) = crate::github_public::summary(run) {
+                card = card
+                    .child(
+                        text(format!("Public repository snapshot · {}", repo.full_name))
+                            .font(kit.ty.ui_medium)
+                            .wrap_anywhere(),
+                    )
+                    .child(text(repo.url).font(kit.ty.small).wrap_anywhere())
+                    .child(
+                        text(format!(
+                            "Default branch: {} · language: {} · stars: {} · archived: {}",
+                            repo.branch,
+                            repo.language.as_deref().unwrap_or("Not supplied"),
+                            repo.stars,
+                            repo.archived
+                        ))
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    )
+                    .child(
+                        text(
+                            repo.description
+                                .as_deref()
+                                .unwrap_or("No supplied description"),
+                        )
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    );
+            }
             if let Some(hits) = crate::search::results(run) {
                 card = card.child(
                     text(format!(
@@ -947,6 +1043,47 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .child(Button::new(if state.deadline_monitor==Some(state.active_bot_id()){"Stop deadline monitoring"}else{"Monitor deadlines while open"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+        }
+        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while this agent is selected and the app is open, unless dispatch is paused.").font(kit.ty.small).wrap_anywhere());
+        if let Some(note) = &state.calendar_notice {
+            entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+        }
+        for b in state
+            .scheduled_briefings
+            .iter()
+            .filter(|b| b.bot == state.active_bot_id())
+            .rev()
+            .take(20)
+        {
+            let mut card = col()
+                .w_full()
+                .gap(5.)
+                .padding(10.)
+                .radius(9.)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!(
+                        "{} · {}",
+                        b.status,
+                        crate::calendar_plan::label(b.due, b.offset)
+                    ))
+                    .font(kit.ty.ui_medium)
+                    .wrap_anywhere(),
+                );
+            if let Some(body) = &b.body {
+                card = card.child(text(body).font(kit.ty.small).wrap_anywhere());
+            }
+            if b.status == "pending" {
+                let snap = b.clone();
+                card = card.child(
+                    Button::new("Cancel scheduled briefing")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.cancel_briefing(&snap))
+                        .build(kit)
+                        .key(format!("briefing-cancel-{}", b.id)),
+                );
+            }
+            entries = entries.child(card.key(format!("scheduled-briefing-{}", b.id)));
         }
         let visible = state
             .deadline_inbox

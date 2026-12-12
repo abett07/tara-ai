@@ -277,3 +277,7 @@ Implemented revisioned local text documents/report drafts/presentation outlines,
 ## Reviewed formula batches and Batch 06
 
 Both Batch 06 sets received and retained: Dot 2a2a537, Muse 090f364 (20/21 individual evidence-log passes). Two Muse formula modules wired into local table preview/application with deterministic dependency order, finite arithmetic and exact table/input validation. Final combined 28/28 focused tests passed, 307 not selected; all-target compile clean. Formula outputs static numeric text, not persistent formula definitions. Other eighteen modules retained but not yet wired. No full/native/live/independent acceptance. See [[Reviewed Formula Batches]].
+
+## Structured artifacts, calendar workflows and local exports
+
+Integrated retained Muse block and slide models/editors, revisioned structured artifacts, actual PDF 1.4 and editable ODP export (synthetic PDF render/text and ODP CRC/XML checked), persistent formula definitions with consistency-checked recalculation, revisioned 2D dashboard rectangle editor and native layout preview, fixed-offset calendar proposal scheduling and local scheduled briefings, official public GitHub read-only adapter. Final 52/52 focused tests passed (306 not selected), all-target locked offline check clean. Existing CRC32 dependency now direct, lock updated offline. No PPTX/DOCX, full 2D data-card render, DST, external OAuth or full/native/live/independent acceptance. See [[Structured Artifacts and Calendar Workflows]].
