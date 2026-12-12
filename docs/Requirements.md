@@ -331,3 +331,5 @@ JB12/JB11 gain partial evidence for reversible saved-job visibility and local fi
 SR-061–064 and SR-069 gain additional local implementation evidence: pure schedule preview and exact-snapshot future edits, wired into Activity. SR-046/SR-214 gain Workable adapter integration. Preserve all original requirements and acceptance checkboxes; no full closure claim. See [[Historical Partial Closure]].
 
 SR-136, SR-139, SR-143 gain partial evidence for validated local tables, revisioned editing and guarded CSV export in Spaces. Native runtime acceptance, analytics, formula evaluation and workbook support remain open.
+
+SR-002, SR-017, SR-018, SR-019, SR-022, SR-027, SR-143 and SR-206 gain partial implementation evidence for reviewed planning/replanning, handoff tracking and local plan tracker drafts. Full autonomy, parallel collaboration and live/native acceptance remain open. See [[Adaptive Coordinator]].

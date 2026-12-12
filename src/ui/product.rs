@@ -626,6 +626,15 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 );
                 if shared && !record.done {
                     let goal = record.clone();
+                    let ai_goal = record.clone();
+                    card = card.child(
+                        Button::new("Suggest plan with AI")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(!state.live_allowed())
+                            .on_press(move |s: &mut State| s.request_adaptive_plan(&ai_goal, None))
+                            .build(k)
+                            .key(format!("goal-ai-plan-{id}")),
+                    );
                     card = card.child(
                         Button::new("Create ordered plan")
                             .on_press(move |s: &mut State| s.begin_plan(&goal))
@@ -635,6 +644,31 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 }
             }
             body = body.child(card);
+        }
+        body=body.child(sub("Specialist handoff",k)).child(p("Choose an existing specialist conversation and enter the exact task to transfer. No private goal or memory is copied automatically; both source and recipient require review.",k))
+            .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
+        for chat in state
+            .conversations
+            .iter()
+            .filter(|c| c.bot_id != state.active_bot_id() && !c.archived)
+            .take(20)
+        {
+            let bot = chat.bot_id;
+            let id = chat.id;
+            let name = state
+                .bots
+                .iter()
+                .find(|b| b.id == bot)
+                .map(|b| b.profile.name.as_str())
+                .unwrap_or("Agent");
+            body = body.child(
+                Button::new(format!("Prepare for {name} · conversation #{id}"))
+                    .variant(ButtonVariant::Outline)
+                    .disabled(state.specialist_task.text.trim().is_empty() || !state.live_allowed())
+                    .on_press(move |s: &mut State| s.prepare_specialist_handoff(bot, id))
+                    .build(k)
+                    .key(format!("specialist-handoff-{id}")),
+            );
         }
         body = body.child(sub("Durable plans", k));
         for plan in state
@@ -668,6 +702,33 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     k,
                 ));
             }
+            let completed = plan
+                .steps
+                .iter()
+                .filter(|step| {
+                    step.run
+                        .and_then(|id| state.runs.iter().find(|r| r.id == id))
+                        .is_some_and(|r| r.status == crate::runs::Status::Completed)
+                })
+                .count();
+            card = card.child(p(
+                &format!("{completed}/{} steps completed", plan.steps.len()),
+                k,
+            ));
+            if plan.status == "blocked" && plan.chat == state.current().id {
+                let snapshot = plan.clone();
+                card=card.child(Button::new("Suggest revised plan").variant(ButtonVariant::Outline).disabled(!state.live_allowed()).on_press(move|s:&mut State|s.revise_blocked_plan(&snapshot)).build(k).key(format!("plan-revise-{id}")))
+                    .child(p("Only known terminal outcomes can be revised; unknown outcomes and delegated work require reconciliation.",k));
+            }
+            let tracker = plan.clone();
+            card = card.child(
+                Button::new("Prepare plan tracker in Spaces")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(!state.live_allowed())
+                    .on_press(move |s: &mut State| s.prepare_plan_tracker(&tracker))
+                    .build(k)
+                    .key(format!("plan-tracker-{id}")),
+            );
             if plan.status == "active" {
                 let snapshot = plan.clone();
                 card = card.child(

@@ -312,6 +312,7 @@ pub fn local(
                 return Ok(None);
             }
             let child = crate::runs::insert_proposal(tx, bot, chat, Operation::Reason, task, None)?;
+            crate::coordinator::link_handoff(tx, run, &child)?;
             Ok(Some(format!(
                 "Recipient agent #{bot}, conversation #{chat}: proposal #{} awaits separate approval. No private source context transferred.",
                 child.id

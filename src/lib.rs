@@ -3,6 +3,7 @@
 mod app;
 mod catalog;
 mod context_access;
+mod coordinator;
 mod desktop;
 mod intelligence;
 mod intelligence_app;

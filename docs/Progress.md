@@ -209,3 +209,7 @@ Muse bounded table primitive integrated, with agent-scoped revisioned table stor
 ## Parallel small-task batches
 
 Owner requests larger batches of small assignments. MUSE-01 integrated at fc4bc79; two isolated ten-task batches prepared at that base, covering bounded pure utilities and artifact/domain data primitives. Dot-01 committed in its worktree (ea2f1ec) but not yet integrated. Batch tasks are not dispatched or completed; lead integration remains required.
+
+## Adaptive coordinator first slice
+
+Implemented reviewed AI goal decomposition and editable plan acceptance, exact goal/grant/context checks, known-outcome replacement planning with prior evidence and lineage, durable specialist handoff linkage/status, explicit specialist selection, completed step counts and editable plan-to-table tracker draft in Spaces. Offline all-target check and 5 focused tests passed, 177 not selected; first fixture migration ordering issue corrected. No live model or native visual/full independent verification. See [[Adaptive Coordinator]].

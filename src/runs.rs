@@ -573,6 +573,8 @@ pub fn decide(
         || current.bot != active_bot
         || (matches!(decision, Decision::Approve) && !owner_exists(&tx, current.bot, current.chat)?)
         || (matches!(decision, Decision::Approve) && !crate::plans::can_dispatch(&tx, current.id)?)
+        || (matches!(decision, Decision::Approve)
+            && !crate::coordinator::can_dispatch(&tx, &current)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -657,7 +659,10 @@ pub fn execute_one_scoped(
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Approval receipt missing or mismatched. Review a new proposal.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
-    } else if !owner_exists(&tx, run.bot, run.chat)? || !crate::plans::can_dispatch(&tx, id)? {
+    } else if !owner_exists(&tx, run.bot, run.chat)?
+        || !crate::plans::can_dispatch(&tx, id)?
+        || !crate::coordinator::can_dispatch(&tx, &run)?
+    {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
@@ -795,6 +800,7 @@ mod tests {
             crate::plans::migrate(&t).unwrap();
             crate::library::migrate(&t).unwrap();
             migrate_tools(&t).unwrap();
+            crate::coordinator::migrate(&t).unwrap();
             crate::search::migrate(&t).unwrap();
             t.commit().unwrap();
         }
@@ -1159,6 +1165,17 @@ mod intelligence_tests {
             (1, 11, Operation::Reason, Status::AwaitingApproval)
         );
         assert_eq!(child.payload, "review synthetic note");
+        let links = crate::coordinator::handoffs(&c).unwrap();
+        assert_eq!(
+            links,
+            vec![crate::coordinator::Handoff {
+                parent: parent.id,
+                child: child.id,
+                recipient: 1,
+                chat: 11,
+                status: Status::AwaitingApproval
+            }]
+        );
         assert!(decide(&mut c, 0, child, Decision::Approve).is_err());
         assert!(matches!(
             execute_one(&mut c, 1001).unwrap(),
@@ -1166,6 +1183,10 @@ mod intelligence_tests {
         ));
         decide(&mut c, 1, child, Decision::Deny).unwrap();
         assert_eq!(list(&c).unwrap()[0].status, Status::Denied);
+        assert_eq!(
+            crate::coordinator::handoffs(&c).unwrap()[0].status,
+            Status::Denied
+        );
     }
     #[test]
     fn v11_migration_keeps_receipts_and_events_and_running_claims() {

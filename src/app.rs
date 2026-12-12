@@ -190,6 +190,11 @@ pub struct State {
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
     pub plans: Vec<crate::plans::Plan>,
+    pub coordinator_requests: Vec<crate::coordinator::Request>,
+    pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
+    pub specialist_task: TextEdit,
+    pub coordinator_edit: Option<crate::runs::Run>,
+    pub coordinator_text: TextEdit,
     pub personal_error: Option<String>,
     pub personal_edit: Option<crate::personal::Record>,
     pub personal_input: TextEdit,
@@ -306,6 +311,11 @@ impl Default for State {
             goal_category: String::new(),
             personal: Vec::new(),
             plans: Vec::new(),
+            coordinator_requests: Vec::new(),
+            coordinator_handoffs: Vec::new(),
+            specialist_task: TextEdit::default(),
+            coordinator_edit: None,
+            coordinator_text: TextEdit::default(),
             personal_error: None,
             personal_edit: None,
             personal_input: TextEdit::default(),
@@ -564,6 +574,8 @@ impl State {
         state.next_id = state.next_id.max(memory_high_water.saturating_add(1));
         state.personal = store.personal().map_err(|e| e.to_string())?;
         state.plans = store.plans().map_err(|e| e.to_string())?;
+        state.coordinator_handoffs = store.coordinator_handoffs().map_err(|e| e.to_string())?;
+        state.coordinator_requests = store.coordinator_requests().map_err(|e| e.to_string())?;
         let schedules = store.schedules().map_err(|e| e.to_string())?;
         state.next_id = state.next_id.max(schedules.max_chat.saturating_add(1));
         state.schedules = schedules.valid;
@@ -1891,6 +1903,160 @@ impl State {
                 Some("Change rejected; refresh and review the current record.".into());
         }
     }
+    pub fn prepare_specialist_handoff(&mut self, bot: i64, chat: i64) {
+        if !self.live_allowed()
+            || bot == self.active_bot_id()
+            || !self
+                .conversations
+                .iter()
+                .any(|c| c.id == chat && c.bot_id == bot && !c.archived)
+        {
+            return;
+        }
+        let task = self.specialist_task.text.trim();
+        if task.is_empty() || task.len() > 3000 || task.chars().any(char::is_control) {
+            self.personal_error =
+                Some("Enter an explicit single-line task of 1–3000 bytes.".into());
+            return;
+        }
+        let command = format!("/delegate {bot}/{chat} {task}");
+        if !self.current().draft.text.trim().is_empty() {
+            self.personal_error = Some("Existing chat draft kept; send or clear it first.".into());
+            return;
+        }
+        self.prepare_tool(&command);
+        self.specialist_task.replace_text("");
+    }
+    pub fn prepare_plan_tracker(&mut self, plan: &crate::plans::Plan) {
+        if !self.live_allowed()
+            || plan.bot != self.active_bot_id()
+            || !self.plans.contains(plan)
+            || self.table_edit.is_some()
+        {
+            return;
+        }
+        match crate::coordinator::tracker(plan, &self.runs) {
+            Ok(table) => {
+                self.begin_table(None);
+                self.table_title
+                    .replace_text(&format!("Plan #{} status snapshot", plan.id));
+                self.table_data
+                    .replace_text(&crate::table_store::encode(&table));
+                self.table_notice = Some(
+                    "Review and save this local status snapshot. It does not change the live plan."
+                        .into(),
+                );
+            }
+            Err(e) => self.personal_error = Some(e),
+        }
+    }
+    pub fn request_adaptive_plan(
+        &mut self,
+        goal: &crate::personal::Record,
+        predecessor: Option<i64>,
+    ) {
+        if !self.live_allowed() || self.current().archived {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .request_plan(bot, chat, goal, predecessor);
+        if result.is_ok() {
+            self.show_chat();
+            self.show_activity = true;
+            self.activity_tab = 1;
+            self.mobile_pane = MobilePane::Activity;
+            self.run_error = None;
+        } else {
+            self.personal_error=Some("Plan proposal unavailable: check goal grant, current conversation, active plan, pending request or uncertain prior outcome.".into());
+        }
+        self.refresh_runs();
+    }
+    pub fn revise_blocked_plan(&mut self, plan: &crate::plans::Plan) {
+        if plan.bot != self.active_bot_id()
+            || plan.chat != self.current().id
+            || plan.status != "blocked"
+            || !self.plans.contains(plan)
+        {
+            return;
+        }
+        if let Some(goal) = self.personal.iter().find(|g| g.id == plan.goal).cloned() {
+            self.request_adaptive_plan(&goal, Some(plan.id));
+        }
+    }
+    pub fn begin_coordinator_review(&mut self, run: &crate::runs::Run) {
+        if run.bot != self.active_bot_id() || run.chat != self.current().id || !self.live_allowed()
+        {
+            return;
+        }
+        if self.coordinator_edit.is_some() {
+            self.run_error = Some("Save or discard the existing plan edit first.".into());
+            return;
+        }
+        match crate::coordinator::parse(run.result.as_deref().unwrap_or("")) {
+            Ok(text) => {
+                self.coordinator_text.replace_text(&text);
+                self.coordinator_edit = Some(run.clone());
+                self.run_error = None;
+            }
+            Err(e) => self.run_error = Some(e),
+        }
+    }
+    pub fn discard_coordinator_edit(&mut self) {
+        self.coordinator_edit = None;
+        self.coordinator_text.replace_text("");
+    }
+    pub fn save_coordinator_plan(&mut self) {
+        let Some(run) = self.coordinator_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed() || run.bot != self.active_bot_id() || run.chat != self.current().id
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let result =
+            self.store
+                .as_mut()
+                .unwrap()
+                .accept_plan(run.bot, &run, &self.coordinator_text.text);
+        match result{Ok(id)=>{self.discard_coordinator_edit();self.run_error=None;self.notice=Some((self.current().id,format!("Plan #{id} created. First step awaits separate approval.")));},Err(_)=>self.run_error=Some("Plan review rejected: stale goal, grant, context, invalid steps or already used proposal.".into())}
+        self.refresh_runs();
+    }
+    pub fn dismiss_coordinator_plan(&mut self, run: &crate::runs::Run) {
+        if !self.live_allowed() || run.bot != self.active_bot_id() || run.chat != self.current().id
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        if self
+            .store
+            .as_mut()
+            .unwrap()
+            .dismiss_plan(run.bot, run)
+            .is_ok()
+        {
+            self.discard_coordinator_edit();
+            self.run_error = None;
+        } else {
+            self.run_error = Some("Plan suggestion changed or is unavailable.".into());
+        }
+        self.refresh_runs();
+    }
     pub fn begin_plan(&mut self, goal: &crate::personal::Record) {
         self.personal_error = None;
         self.personal_edit = Some(goal.clone());
@@ -1972,6 +2138,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.specialist_task.replace_text("");
+        self.discard_coordinator_edit();
         self.table_edit = None;
         self.tables.clear();
         self.discard_schedule_edit();
@@ -2579,6 +2747,12 @@ impl State {
         if let Some(store) = &self.store {
             if let Ok(ids) = store.saved_sources(bot) {
                 self.saved_sources = ids;
+            }
+            if let Ok(links) = store.coordinator_handoffs() {
+                self.coordinator_handoffs = links;
+            }
+            if let Ok(requests) = store.coordinator_requests() {
+                self.coordinator_requests = requests;
             }
             if let Ok(ids) = store.pending_suggestions() {
                 self.pending_suggestions = ids;

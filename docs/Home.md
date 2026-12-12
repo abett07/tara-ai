@@ -75,3 +75,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Native Table Artifacts]] — Muse table model and native Spaces integration
 
 - [[assignments/Dot-Batch-02]] and [[assignments/Muse-Batch-02]] — twenty small implementation tasks
+
+- [[Adaptive Coordinator]] — reviewed model planning, blocked-plan revision, specialist handoffs and plan trackers

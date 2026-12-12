@@ -498,6 +498,67 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .on_press(move|s:&mut State|s.prepare_tool(&command)).build(kit).key(format!("run-{}-suggest-mcp",run.id)))
                     .child(text("Append a task, or replace * with comma-separated tool names for a smaller catalog. Sending prepares a reasoning review, not a tool call.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
+            if let Some(link) = state
+                .coordinator_handoffs
+                .iter()
+                .find(|h| h.parent == run.id)
+            {
+                card=card.child(text(format!("Specialist handoff · agent #{} · conversation #{} · recipient proposal #{} · {}",link.recipient,link.chat,link.child,link.status.label())).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
+                    .child(text("Source completion means the task was handed off, not that the recipient finished it. Private recipient output is not automatically transferred.").font(kit.ty.small).color(kit.c.text_muted).wrap_anywhere());
+            }
+            if let Some(request) = state.coordinator_requests.iter().find(|q| q.run == run.id) {
+                card = card.child(
+                    text(format!(
+                        "Reviewed planning request · goal #{}{}",
+                        request.goal,
+                        request.predecessor.map_or_else(String::new, |id| format!(
+                            " · revises blocked plan #{id}"
+                        ))
+                    ))
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base)
+                    .wrap_anywhere(),
+                );
+                if run.status == crate::runs::Status::Completed && run.chat == state.current().id {
+                    let open = run.clone();
+                    let discard = run.clone();
+                    card=card.child(text("Suggestions are inert. Review or edit the ordered steps before creating a plan. Each step still requires separate approval.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
+                        .child(Button::new("Review proposed plan").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.begin_coordinator_review(&open)).build(kit).key(format!("run-{}-review-plan",run.id)))
+                        .child(Button::new("Dismiss suggestion").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.dismiss_coordinator_plan(&discard)).build(kit).key(format!("run-{}-dismiss-plan",run.id)));
+                    if state.coordinator_edit.as_ref() == Some(run) {
+                        card = card
+                            .child(
+                                TextInput::new(&state.coordinator_text)
+                                    .label("Ordered steps: note:, checklist:, reason:")
+                                    .width(None)
+                                    .height(140.)
+                                    .on_edit(|s: &mut State| &mut s.coordinator_text)
+                                    .build(kit)
+                                    .key("coordinator-steps"),
+                            )
+                            .child(
+                                text(&state.coordinator_text.text)
+                                    .font(kit.ty.small)
+                                    .color(kit.c.text_base)
+                                    .wrap_anywhere(),
+                            )
+                            .child(
+                                Button::new("Create reviewed plan")
+                                    .variant(ButtonVariant::Submit)
+                                    .on_press(State::save_coordinator_plan)
+                                    .build(kit)
+                                    .key("coordinator-save"),
+                            )
+                            .child(
+                                Button::new("Discard edit")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(State::discard_coordinator_edit)
+                                    .build(kit)
+                                    .key("coordinator-discard"),
+                            );
+                    }
+                }
+            }
             if run.status == crate::runs::Status::Completed
                 && state.pending_suggestions.contains(&run.id)
             {

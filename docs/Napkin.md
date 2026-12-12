@@ -47,3 +47,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 
 - Required archive entries are not validated just because they exist: verify bounded package metadata and relationships before accepting import.
 - Accessibility tree text is not proof of a visually reviewable approval. Use character wrap for exact data and inspect settled desktop/mobile screenshots, including the terminal character.
+
+- Add new foreign keys referencing agent_runs only after the legacy tool migration has renamed/recreated that table, including in synthetic fixtures.
