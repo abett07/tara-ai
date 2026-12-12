@@ -134,3 +134,7 @@ On feat/reviewed-model-actions (base f6e7734), implemented explicit /suggest-act
 
 ## Independent audit repairs — 2026-12-11
 AT-01/02/03 fixed on fix/schedule-and-mcp-integrity. Preserved corrupt schedules in quarantine, isolated GUI loading and worker scans, bounded headless lock wait, validated MCP result structure, prevented plan advancement on invalid reply, corrected schedule labels and Tab/Enter cancellation. Final 138/138 offline tests and strict Clippy/build/fmt/pins passed, two live tests skipped. Native GUI-only and four-worker fault tests, malformed/valid JSON/SSE, blocked plan, no replay, cancelled labels and keyboard at both sizes passed. See [[Schedule and MCP Integrity]] and [[Independent Audit Reconciliation]]. Release HOLD for independent retest and interrupted gates. No push or merge.
+
+## Follow-up schedule quota repair
+
+AT-04 repaired on feat/source-records, separate from uncommitted source ingestion work. Combined developer suite 142/142, strict Clippy passed, two owner-attended tests skipped. Independent 66e0772 logs recovered without terminal runtime verdict; HOLD remains. PR-Agent selected for future advisory review, not installed or connected. See [[Automated Review]].

@@ -80,13 +80,20 @@ pub fn create(
     if recurring && delay < 60 {
         return Err(invalid());
     }
-    let count: i64 = tx.query_row(
-        "SELECT count(*) FROM scheduled_proposals WHERE bot_id=? AND status IN ('pending','paused')",
-        [bot],
-        |r| r.get(0),
-    )?;
-    if count >= 100 || !runs::owner_exists(tx, bot, chat)? {
+    if !runs::owner_exists(tx, bot, chat)? {
         return Err(invalid());
+    }
+    // Apply the same decoding and quarantine rules as the worker. Neither a
+    // retained forensic row nor a malformed row awaiting quarantine occupies
+    // a healthy schedule slot. All checks and insertion share this transaction.
+    let mut count = 0;
+    for schedule in scan(tx, true)?.valid.into_iter().filter(|s| s.bot == bot) {
+        if runs::owner_exists(tx, schedule.bot, schedule.chat)? {
+            count += 1;
+            if count >= 100 {
+                return Err(invalid());
+            }
+        }
     }
     let due = now
         .checked_add(delay)
@@ -541,5 +548,85 @@ mod tests {
             assert!(!s.timing_label(1).contains("due in"));
             assert!(!s.timing_label(1).contains("requires fresh approval"));
         }
+    }
+    #[test]
+    fn quarantined_and_unreadable_rows_do_not_consume_healthy_agent_quota() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO chats VALUES(10,0),(11,1); CREATE TABLE agent_runs(id INTEGER PRIMARY KEY);").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        for _ in 0..100 {
+            create(&tx, 0, 10, "60 note: quota fixture", 100, true).unwrap();
+        }
+        assert!(create(&tx, 0, 10, "60 note: over limit", 100, true).is_err());
+        tx.execute("UPDATE scheduled_proposals SET due=-1 WHERE id=1", [])
+            .unwrap();
+        tx.execute("UPDATE scheduled_proposals SET due='bad' WHERE id=2", [])
+            .unwrap();
+        tx.execute(
+            "INSERT INTO schedule_quarantine(schedule_id,reason) VALUES(1,'fixture')",
+            [],
+        )
+        .unwrap();
+        create(&tx, 0, 10, "60 note: replacement one", 100, true).unwrap();
+        create(&tx, 0, 10, "60 note: replacement two", 100, true).unwrap();
+        assert!(create(&tx, 0, 10, "60 note: over limit", 100, true).is_err());
+        create(&tx, 1, 11, "60 note: independent quota", 100, true).unwrap();
+        tx.commit().unwrap();
+        assert!(tick(&mut c, 100).unwrap());
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM schedule_quarantine", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            c.query_row("SELECT due FROM scheduled_proposals WHERE id=1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            -1
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM agent_runs", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        let tx = c.transaction().unwrap();
+        tx.execute(
+            "UPDATE scheduled_proposals SET due=-1 WHERE bot_id=0 AND status='pending'",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert!(tick(&mut c, 100).unwrap());
+        let tx = c.transaction().unwrap();
+        create(&tx, 0, 10, "60 note: recovered capacity", 100, true).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .valid
+                .iter()
+                .filter(|s| s.bot == 0)
+                .count(),
+            1
+        );
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .valid
+                .iter()
+                .filter(|s| s.bot == 1)
+                .count(),
+            1
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM schedule_quarantine", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            102
+        );
     }
 }

@@ -45,3 +45,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Independent Audit Reconciliation]] — Dot HOLD findings, Muse requirement counts and reconciled roadmap
 
 - [[Schedule and MCP Integrity]] — AT-01/02/03 repairs and acceptance evidence
+
+- [[Automated Review]] — advisory PR review selection, independent QA and AT-04 repair
