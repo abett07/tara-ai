@@ -55,3 +55,6 @@ No Codex invocation, no live account use, no push or main merge. A private devel
 
 ## Pre-push scan
 Gitleaks scanned 14 new commits across the core, intelligence and goals histories. Eight JWT-pattern findings were confined to the committed identity-fixtures.json at 174ffd4. Inspected fixture metadata and unit-test use: all eight use the fixture-key key ID, synthetic signed/negative-test identity claims, and epoch-era test timestamps (iat=900, exp=1000 or 2000); no real account token identified. No other recognized leak findings. This is a bounded pattern scan, not a comprehensive privacy, license or repository-visibility audit. Raw scan logs are ignored. Do not publish actual credentials or a private workspace. Owner performs the remote push.
+
+## Superseding integration checkpoint
+The branch separation and open implementation findings described above were the historical backup state. See [[Integrated Acceptance]] for subsequent local remediation, merged core, exact test evidence and still-open independent/live acceptance.

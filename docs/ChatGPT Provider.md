@@ -38,3 +38,6 @@ Independent Codex review identified malformed optional refresh-token parsing and
 - AUTH-07: Text inference only. No delegated provider credentials, browser/computer/file/connector execution, or tool access is enabled by sign-in.
 
 **Acceptance status:** implemented and locally tested; live-account acceptance and independent Dot acceptance remain open. Do not claim a confirmed subscription connection or production release. See [[Independent Verification Request]].
+
+## Reliability and integrated core checkpoint — 2026-12-11
+First registration now journals nonsecret client/host reconciliation before exchange, surfaces recoverable pending-only registrations, and fails closed until verified credentials are persisted. Explicit failed/incomplete Responses events are known unsuccessful outcomes, not success; transport uncertainty stays unknown. Local regression and native synthetic scope verified; real exchange, model availability, subscription inference and refresh/revocation remain owner-attended acceptance gates. See [[Integrated Acceptance]].

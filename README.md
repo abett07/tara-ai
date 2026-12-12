@@ -1,6 +1,6 @@
 # T.A.R.A
 
-**Development checkpoint — HOLD, not release-ready.** See [cross-branch requirements and integration status](docs/Development%20Checkpoint.md). Persistent intelligence and ordered goals/plans are separately committed; advanced avatars are deferred.
+**Development checkpoint — HOLD, not release-ready.** See [cross-branch requirements and integration status](docs/Development%20Checkpoint.md). Persistent intelligence and ordered goals/plans are integrated on `integration/core-intelligence`; advanced avatars are deferred. See [integrated acceptance](docs/Integrated%20Acceptance.md) for local verification and remaining live/independent gates.
 
 **Task Automation & Reasoning Assistant**
 

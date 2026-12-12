@@ -282,3 +282,6 @@ See [[Persistent Intelligence Verification]] for actual test evidence and open g
 
 ## Personal goals/planning implementation evidence
 SR-007, SR-008, SR-017, SR-018, SR-019 and SR-002: user-authored goal/preference management and ordered, individually reviewed durable steps are implemented on feat/persistent-goals-planning. They do not establish automatic learning, complete cross-conversation memory, autonomous planning or always-on execution. Keep the broader requirements open until integrated acceptance. See [[Personal Goals and Planning]].
+
+## Integrated acceptance refinement — 2026-12-11
+The locally tested identity, memory, goals/preferences and ordered-plan slices described above are now merged with shared grants and execution approval snapshots. See [[Integrated Acceptance]] for scoped evidence and open live/independent gates. Original 262 source requirements and acceptance checkboxes are preserved; no full product parity claim.
