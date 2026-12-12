@@ -76,3 +76,5 @@ JB02/03/04, JB07–09, JB11, JB15/20/34 gain partial evidence: bounded local PDF
 JB02–JB06 gain evidence for original PDF/DOCX retention/export/removal, explicit reviewed structured ChatGPT extraction, eight editable fields, provenance and completeness with named missing sections. Live model extraction remains untested, the original is not yet attached to ATS submissions, storage is not encrypted and history deletion remains open. No mandatory standalone dashboard/onboarding wall or full requirement closure. See [[Intelligent Resume]].
 
 JB10 gains partial evidence: durable same-agent exact reviewed job-search cache, six-hour expiry and explicit live refresh. Workable/Wellfound board adapters, broader matching and full data-rights remain open. See [[Smart Job Discovery]].
+
+JB12/JB11 gain partial local unsave/restore and location/title-skill filter implementation evidence. Historical observations and drafts are retained, not erased. Native acceptance/full matching open. See [[Saved Job Controls]].

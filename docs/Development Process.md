@@ -9,3 +9,7 @@
 7. Do not auto-push or merge; use explicit review and protect user data. No raw resumes, keys, private captures, DB files, or runtime artifacts in Git.
 
 The vault lives in the project docs folder. Updating these Markdown files updates Obsidian directly after the folder is opened as a vault. A separate progress service is unnecessary.
+
+## Temporary owner-directed build phase
+
+2026-12-12: prioritize feature implementation with Codex; defer full review, broad regression/visual QA and independent Dot/Muse acceptance to stabilization. Continue compilation, focused invariants, commits and evidence. No release PASS, no weakened runtime approval or isolation. See [[Build Phase and Research Tools]].

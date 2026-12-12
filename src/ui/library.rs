@@ -292,11 +292,59 @@ pub fn page(s: &State, k: &Kit) -> El {
     }
     if !media && s.live_allowed() {
         body = body.child(job_panel(s, k));
+        let location = s.job_location_filter.text.trim().to_lowercase();
+        body = body
+            .child(
+                TextInput::new(&s.job_location_filter)
+                    .label("Job location filter")
+                    .placeholder("City, region or Remote")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.job_location_filter)
+                    .build(k)
+                    .key("job-location-filter"),
+            )
+            .child(
+                Button::new(if s.matching_jobs_only {
+                    "Show all skill overlaps"
+                } else {
+                    "Only listings with matching title skills"
+                })
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| {
+                    s.matching_jobs_only = !s.matching_jobs_only;
+                    s.record_offset = 0;
+                })
+                .build(k)
+                .key("job-skill-filter"),
+            )
+            .child(
+                Button::new(if s.show_unsaved_jobs {
+                    "Hide unsaved listings"
+                } else {
+                    "Include unsaved listings"
+                })
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| {
+                    s.show_unsaved_jobs = !s.show_unsaved_jobs;
+                    s.record_offset = 0;
+                })
+                .build(k)
+                .key("job-unsaved-filter"),
+            );
         let records: Vec<_> = s
             .source_records
             .iter()
             .filter(|r| {
                 r.bot == bot
+                    && (s.show_unsaved_jobs
+                        || !s.job_visibility.get(&r.id).is_some_and(|v| v.hidden))
+                    && (location.is_empty() || r.location.to_lowercase().contains(&location))
+                    && (!s.matching_jobs_only
+                        || s.job_data
+                            .candidate
+                            .as_ref()
+                            .and_then(|c| crate::job_match::title_overlap(&r.title, &c.facts[2]))
+                            .is_some_and(|m| !m.matched.is_empty()))
                     && (query.is_empty()
                         || format!("{} {} {} {}", r.title, r.location, r.adapter, r.board)
                             .to_lowercase()
@@ -310,6 +358,8 @@ pub fn page(s: &State, k: &Kit) -> El {
             .child(detail("In chat use /jobs search QUERY to discover boards, or /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
         for r in records.iter().skip(offset).take(20) {
             let record = (*r).clone();
+            let visibility = s.job_visibility.get(&r.id).copied().unwrap_or_default();
+            let visibility_record = record.clone();
             let overlap = s
                 .job_data
                 .candidate
@@ -363,8 +413,10 @@ pub fn page(s: &State, k: &Kit) -> El {
                         k,
                     ))
                     .child(detail(&match_text,k))
+                    .child(Button::new(if visibility.hidden{"Restore saved job"}else{"Unsave job"}).variant(ButtonVariant::Outline)
+                        .on_press(move |s:&mut State|s.set_job_visibility(bot,&visibility_record,visibility,!visibility.hidden)).build(k).key(format!("job-visibility-{}",r.id)))
                     .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })
-                        .disabled(exists || versions.is_none())
+                        .disabled(visibility.hidden || exists || versions.is_none())
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| {
                             if let Some((candidate,resume)) = versions { s.prepare_job(bot,&record,candidate,resume); }

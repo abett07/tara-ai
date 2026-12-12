@@ -191,3 +191,7 @@ Dot HOLD af29ce4: ST-01 malformed DOCX package accepted, ST-02 clipped visual ex
 ## Smart job discovery cache
 
 Implemented bounded, per-agent, exact-query six-hour approved cache reuse and explicit refresh from 45547ae. Cache reuse never extends original freshness, partial/failed results do not populate cache, remote markers rejected. 157 offline tests passed, two live skipped. No full adapter/matching closure. See [[Smart Job Discovery]].
+
+## Build-first development and saved job controls
+
+Owner paused independent Dot/Muse work and requested parallel Codex implementation. Saved-job visibility, restore, local location and title-skill filters implemented; all-target offline check and one focused test pass. Full suite/native QA deferred. Workable delegated to Codex in separate secondary-drive worktree. See [[Saved Job Controls]] and [[Build Phase and Research Tools]].

@@ -142,6 +142,10 @@ pub struct State {
     pub search: TextEdit,
     pub library_entries: Vec<crate::library::Entry>,
     pub source_records: Vec<crate::records::Record>,
+    pub job_visibility: std::collections::HashMap<i64, crate::job_saved::Visibility>,
+    pub show_unsaved_jobs: bool,
+    pub matching_jobs_only: bool,
+    pub job_location_filter: TextEdit,
     pub job_data: crate::job_store::Snapshot,
     pub job_edit: Option<CandidateEdit>,
     pub job_field_edit: Option<JobFieldEdit>,
@@ -244,6 +248,10 @@ impl Default for State {
             search: TextEdit::default(),
             library_entries: Vec::new(),
             source_records: Vec::new(),
+            job_visibility: Default::default(),
+            show_unsaved_jobs: false,
+            matching_jobs_only: false,
+            job_location_filter: TextEdit::default(),
             job_data: crate::job_store::Snapshot::default(),
             job_edit: None,
             job_field_edit: None,
@@ -1254,6 +1262,9 @@ impl State {
         self.job_cancel_confirm = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
+        self.show_unsaved_jobs = false;
+        self.matching_jobs_only = false;
+        self.job_location_filter.replace_text("");
         self.library_selected = None;
         self.library_remove_confirm = None;
         self.library_media = false;
@@ -1263,6 +1274,7 @@ impl State {
     pub fn refresh_library(&mut self) {
         self.library_entries.clear();
         self.source_records.clear();
+        self.job_visibility.clear();
         self.job_data = crate::job_store::Snapshot::default();
         self.record_offset = 0;
         self.library_error = None;
@@ -1271,6 +1283,13 @@ impl State {
             match store.source_records(bot) {
                 Ok(records) => self.source_records = records,
                 Err(_) => self.library_error = Some("Unable to read saved source records.".into()),
+            }
+            match store.job_visibility(bot) {
+                Ok(v) => self.job_visibility = v,
+                Err(_) => {
+                    self.source_records.clear();
+                    self.library_error = Some("Unable to read saved-job visibility.".into());
+                }
             }
             match store.job_snapshot(bot) {
                 Ok(data) => self.job_data = data,
@@ -1391,6 +1410,33 @@ impl State {
         } else {
             "Could not select this resume. Choose an available, nonempty local text file.".into()
         });
+    }
+    pub fn set_job_visibility(
+        &mut self,
+        bot: i64,
+        record: &crate::records::Record,
+        expected: crate::job_saved::Visibility,
+        hidden: bool,
+    ) {
+        if !self.job_write_ready(bot) {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .set_job_visibility(bot, record, expected, hidden);
+        self.refresh_library();
+        self.job_notice = Some(
+            if result.is_err() {
+                "Saved job changed; reopen and try again."
+            } else if hidden {
+                "Job unsaved. Source history and existing drafts retained."
+            } else {
+                "Job restored to saved listings."
+            }
+            .into(),
+        );
     }
     pub fn prepare_job(
         &mut self,

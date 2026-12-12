@@ -66,3 +66,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Shared Tools Acceptance Repairs]] — Dot ST-01/ST-02 and developer repair evidence
 
 - [[Smart Job Discovery]] — approved per-agent six-hour job search cache
+
+- [[Build Phase and Research Tools]] — owner build-first sequencing and upstream evaluation
+- [[Saved Job Controls]] — reversible unsave/restore and local filtering

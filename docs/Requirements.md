@@ -325,3 +325,5 @@ Partial evidence only: reviewed SearXNG search reused by Job Buddy, Scout and ge
 JB02–JB06 gain partial local implementation evidence for original and extracted resume retention, strict reviewed ChatGPT extraction, editable fields and completeness. Preserve live/independent and data rights acceptance gates; see [[Intelligent Resume]].
 
 JB10 gains partial durable cache/refresh evidence. Independent release acceptance remains HOLD; see [[Smart Job Discovery]].
+
+JB12/JB11 gain partial evidence for reversible saved-job visibility and local filters. Full independent acceptance deferred during owner-directed build phase. See [[Saved Job Controls]].
