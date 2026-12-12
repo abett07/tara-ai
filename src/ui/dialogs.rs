@@ -255,6 +255,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         )
                         .child(
                             Button::new("OpenAI-compatible")
+                                .disabled(!state.live_allowed())
                                 .pressed(state.settings.live && !state.settings.chatgpt)
                                 .on_press(|state: &mut State| {
                                     state.select_provider_mode(true, false)
@@ -265,13 +266,25 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 )
                 .child(
                     Button::new("ChatGPT subscription")
+                        .disabled(!state.live_allowed())
                         .pressed(state.settings.chatgpt)
                         .on_press(|s: &mut State| s.select_provider_mode(true, true))
                         .build(kit)
                         .key("provider-chatgpt"),
                 );
+            if !state.live_allowed() {
+                fields=fields.child(text("Demo and temporary sessions are offline only. Open a saved workspace to connect a live provider.").font(kit.ty.small).color(kit.c.text_muted).wrap());
+            }
             if state.settings.chatgpt {
                 use crate::services::chatgpt::runtime::Action;
+                fields = fields.child(
+                    Button::new("View ChatGPT plan usage")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(!state.live_allowed())
+                        .on_press(State::open_chatgpt_usage)
+                        .build(kit)
+                        .key("chatgpt-usage"),
+                );
                 fields=fields.child(text("Use your eligible ChatGPT plan. Sign-in opens the official system browser. No API-key fallback.").font(kit.ty.small).color(kit.c.text_muted).wrap());
                 if state.auth_busy() {
                     if state.auth_cancellable() {
@@ -326,7 +339,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                                 .build(kit)
                                 .key(format!("chatgpt-reauth-{i}")),
                         );
-                        if account.signed_in {
+                        if account.signed_in || account.reconciliation_required {
                             actions = actions.child(
                                 Button::new("Sign out")
                                     .variant(ButtonVariant::Ghost)

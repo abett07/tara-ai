@@ -163,6 +163,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if let Some(error) = &state.run_error {
             entries = entries.child(text(error).role("alert").color(kit.c.danger.fg).wrap());
         }
+        if state.unreadable_runs > 0 {
+            entries=entries.child(text(format!("{} unreadable run record(s) isolated. Existing chats remain available; records retained for repair.",state.unreadable_runs)).role("alert").color(kit.c.danger.fg).wrap());
+        }
         let mut count = 0;
         for run in state.runs.iter().filter(|r| r.bot == state.active_bot_id()) {
             count += 1;

@@ -161,9 +161,18 @@ impl Store {
             )?;
             tx.commit()?;
         }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::runs::migrate_receipts(&tx)?;
+        tx.commit()?;
         Ok(())
     }
 
+    pub fn runs_checked(&self) -> rusqlite::Result<crate::runs::RunList> {
+        crate::runs::list_checked(&self.0)
+    }
+    #[cfg(test)]
     pub fn runs(&self) -> rusqlite::Result<Vec<crate::runs::Run>> {
         crate::runs::list(&self.0)
     }
@@ -224,8 +233,16 @@ impl Store {
         id: i64,
         claim: &str,
         outcome: &Result<String, String>,
+        uncertain: bool,
     ) -> rusqlite::Result<bool> {
-        crate::runs::finish_reason(&mut self.0, id, claim, outcome, crate::runs::unix_now())
+        crate::runs::finish_reason(
+            &mut self.0,
+            id,
+            claim,
+            outcome,
+            crate::runs::unix_now(),
+            uncertain,
+        )
     }
 
     pub fn load(&mut self) -> rusqlite::Result<Option<Saved>> {
@@ -730,6 +747,41 @@ mod tests {
         assert_eq!(runs[0].status, Status::Completed);
         assert!(runs[0].result.as_ref().unwrap().contains("first"));
         drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn unreadable_run_does_not_hide_saved_chats() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-unreadable-run-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(state.send("Keep this fixture transcript"));
+        state.checkpoint();
+        let chat = state.current().id;
+        state
+            .draft_for(chat)
+            .replace_text("/reason malformed fixture");
+        assert!(state.send_draft());
+        let run = state.runs[0].clone();
+        drop(state);
+        let db = Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE agent_runs SET context='not json' WHERE id=?",
+            [run.id],
+        )
+        .unwrap();
+        drop(db);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(state.unreadable_runs, 1);
+        assert!(state.runs.is_empty());
+        assert_eq!(
+            state.current().messages[0].body,
+            "Keep this fixture transcript"
+        );
+        assert!(state.live_allowed());
+        drop(state);
         std::fs::remove_file(path).unwrap();
     }
 }

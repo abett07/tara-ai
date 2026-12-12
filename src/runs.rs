@@ -241,6 +241,59 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       event TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     ); PRAGMA user_version=9;")
 }
+/// Independent component migration, avoiding a core schema version collision.
+pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
+        run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),
+        snapshot_digest BLOB NOT NULL CHECK(length(snapshot_digest)=32),
+        approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TRIGGER IF NOT EXISTS agent_run_approvals_immutable
+    BEFORE UPDATE ON agent_run_approvals BEGIN SELECT RAISE(ABORT,'approval receipt is immutable'); END;
+    INSERT INTO agent_run_events(run_id,event) SELECT id,'cancelled' FROM agent_runs WHERE status='approved' AND NOT EXISTS(SELECT 1 FROM agent_run_approvals WHERE run_id=id);
+    UPDATE agent_runs SET status='cancelled',error='Legacy approval has no immutable receipt. Review a new proposal.' WHERE status='approved' AND NOT EXISTS(SELECT 1 FROM agent_run_approvals WHERE run_id=id);")
+}
+fn approval_digest(run: &Run) -> ring::digest::Digest {
+    // Canonical content and ownership, excluding mutable execution state.
+    let snapshot = json!({"id":run.id,"bot":run.bot,"chat":run.chat,"operation":run.operation.key(),"target":run.operation.target(),"payload":run.payload,"context":run.context.as_ref().map(ReasonContext::encode)});
+    ring::digest::digest(&ring::digest::SHA256, snapshot.to_string().as_bytes())
+}
+fn approval_matches(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
+    let digest: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT snapshot_digest FROM agent_run_approvals WHERE run_id=?",
+            [run.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(digest.as_deref() == Some(approval_digest(run).as_ref()))
+}
+pub struct RunList {
+    pub valid: Vec<Run>,
+    pub unreadable: usize,
+    pub max_chat: i64,
+}
+pub fn list_checked(conn: &Connection) -> rusqlite::Result<RunList> {
+    let mut q = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM agent_runs ORDER BY id DESC"
+    ))?;
+    let mut rows = q.query([])?;
+    let mut result = RunList {
+        valid: Vec::new(),
+        unreadable: 0,
+        max_chat: 0,
+    };
+    while let Some(r) = rows.next()? {
+        if let Ok(chat) = r.get::<_, i64>(2) {
+            result.max_chat = result.max_chat.max(chat);
+        }
+        match row(r) {
+            Ok(run) => result.valid.push(run),
+            Err(_) => result.unreadable += 1,
+        }
+    }
+    Ok(result)
+}
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
     let operation = Operation::parse(&r.get::<_, String>(3)?)?;
     if r.get::<_, String>(4)? != operation.target() {
@@ -264,11 +317,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
 }
 const COLUMNS: &str =
     "id,bot_id,chat_id,operation,target,payload,status,result,context,error,lease_until";
+#[cfg(test)]
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Run>> {
-    let mut q = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM agent_runs ORDER BY id DESC"
-    ))?;
-    q.query_map([], row)?.collect()
+    Ok(list_checked(conn)?.valid)
 }
 fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
     tx.query_row(
@@ -367,6 +418,12 @@ pub fn decide(
         (Status::Approved, Decision::Revoke) => Status::Revoked,
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
+    if next == Status::Approved {
+        tx.execute(
+            "INSERT INTO agent_run_approvals(run_id,snapshot_digest) VALUES(?,?)",
+            params![current.id, approval_digest(&current).as_ref()],
+        )?;
+    }
     tx.execute(
         "UPDATE agent_runs SET status=? WHERE id=?",
         params![next.key(), current.id],
@@ -403,8 +460,26 @@ pub fn execute_one(conn: &mut Connection, at: u64) -> rusqlite::Result<Execution
             Execution::Changed
         });
     };
-    let run = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
-    if !owner_exists(&tx, run.bot, run.chat)? {
+    let run = match find(&tx, id) {
+        Ok(Some(run)) => run,
+        Ok(None) => return Err(rusqlite::Error::InvalidQuery),
+        Err(
+            rusqlite::Error::InvalidQuery
+            | rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..),
+        ) => {
+            tx.execute("UPDATE agent_runs SET status='cancelled',error='Unreadable approval record; retained for inspection.' WHERE id=?",[id])?;
+            event(&tx, id, "cancelled")?;
+            tx.commit()?;
+            return Ok(Execution::Changed);
+        }
+        Err(e) => return Err(e),
+    };
+    if !approval_matches(&tx, &run)? {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Approval receipt missing or mismatched. Review a new proposal.' WHERE id=?",[id])?;
+        event(&tx, id, "cancelled")?;
+    } else if !owner_exists(&tx, run.bot, run.chat)? {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
     } else if run.operation == Operation::Reason {
@@ -447,9 +522,11 @@ pub fn finish_reason(
     claim: &str,
     outcome: &Result<String, String>,
     at: u64,
+    uncertain: bool,
 ) -> rusqlite::Result<bool> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (status, result, error) = match outcome {
+        Err(e) if uncertain => ("unknown", None, Some(e.as_str())),
         Ok(text) if !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024 => {
             ("completed", Some(text.as_str()), None)
         }
@@ -480,6 +557,7 @@ mod tests {
         {
             let t = c.transaction().unwrap();
             migrate(&t).unwrap();
+            migrate_receipts(&t).unwrap();
             t.commit().unwrap();
         }
         c
@@ -579,7 +657,17 @@ mod tests {
             Execution::Changed
         ));
         assert_eq!(list(&c).unwrap()[0].status, Status::OutcomeUnknown);
-        assert!(!finish_reason(&mut c, run.id, &claim, &Ok("late reply".into()), 1301).unwrap());
+        assert!(
+            !finish_reason(
+                &mut c,
+                run.id,
+                &claim,
+                &Ok("late reply".into()),
+                1301,
+                false
+            )
+            .unwrap()
+        );
         assert!(matches!(
             execute_one(&mut c, 1302).unwrap(),
             Execution::Idle
@@ -603,9 +691,65 @@ mod tests {
         let Execution::Reason { claim, .. } = execute_one(&mut c, 1001).unwrap() else {
             panic!()
         };
-        assert!(!finish_reason(&mut c, run.id, "wrong", &Ok("complete".into()), 1002).unwrap());
-        assert!(finish_reason(&mut c, run.id, &claim, &Ok("complete".into()), 1002).unwrap());
-        assert!(!finish_reason(&mut c, run.id, &claim, &Ok("duplicate".into()), 1003).unwrap());
+        assert!(
+            !finish_reason(&mut c, run.id, "wrong", &Ok("complete".into()), 1002, false).unwrap()
+        );
+        assert!(
+            finish_reason(&mut c, run.id, &claim, &Ok("complete".into()), 1002, false).unwrap()
+        );
+        assert!(
+            !finish_reason(&mut c, run.id, &claim, &Ok("duplicate".into()), 1003, false).unwrap()
+        );
         assert_eq!(list(&c).unwrap()[0].result.as_deref(), Some("complete"));
+    }
+    #[test]
+    fn stopped_dispatched_reason_is_unknown_and_never_replayed() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let run = propose(&mut c, 0, 10, Operation::Reason, "Stop fixture").unwrap();
+        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(
+            finish_reason(
+                &mut c,
+                run.id,
+                &claim,
+                &Err("Stopped; provider usage may have occurred.".into()),
+                1001,
+                true
+            )
+            .unwrap()
+        );
+        assert_eq!(list(&c).unwrap()[0].status, Status::OutcomeUnknown);
+        assert!(matches!(
+            execute_one(&mut c, 1002).unwrap(),
+            Execution::Idle
+        ));
+        assert!(!finish_reason(&mut c, run.id, &claim, &Ok("late".into()), 1003, false).unwrap());
+    }
+    #[test]
+    fn approval_receipt_rejects_post_approval_payload_tampering() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let run = propose(&mut c, 0, 10, Operation::DraftNote, "Reviewed").unwrap();
+        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE agent_runs SET payload='Not reviewed' WHERE id=?",
+            [run.id],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(list(&c).unwrap()[0].status, Status::Cancelled);
+        assert!(list(&c).unwrap()[0].result.is_none());
+        assert!(
+            c.execute(
+                "UPDATE agent_run_approvals SET snapshot_digest=zeroblob(32)",
+                []
+            )
+            .is_err()
+        );
     }
 }

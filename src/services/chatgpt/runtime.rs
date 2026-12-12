@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         mpsc,
     },
     time::Duration,
@@ -34,22 +34,33 @@ pub enum Action {
 }
 pub struct AuthJob {
     receiver: mpsc::Receiver<Result<AuthResult, String>>,
-    cancel: Arc<AtomicBool>,
-    cancellable: bool,
+    phase: Arc<AtomicU8>,
+}
+// 0 = browser wait, 1 = cancelled, 2 = exchange/commit (not cancellable).
+fn request_cancel(phase: &AtomicU8) -> bool {
+    phase
+        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+}
+fn begin_exchange(phase: &AtomicU8) -> bool {
+    phase
+        .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
 }
 impl Drop for AuthJob {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        request_cancel(&self.phase);
     }
 }
 impl AuthJob {
-    pub fn request_cancel(&self) {
-        if self.cancellable {
-            self.cancel.store(true, Ordering::Release);
-        }
+    pub fn request_cancel(&self) -> bool {
+        request_cancel(&self.phase)
+    }
+    pub fn exchanging(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == 2
     }
     pub fn cancellable(&self) -> bool {
-        self.cancellable
+        self.phase.load(Ordering::Acquire) == 0
     }
     pub fn poll(&self) -> Option<Result<AuthResult, String>> {
         match self.receiver.try_recv() {
@@ -69,6 +80,7 @@ fn error(e: IdentityError) -> String {
         }
         IdentityError::Storage => "Protected credential storage is unavailable or busy.",
         IdentityError::Missing => "This registration has no stored credentials.",
+        IdentityError::ReconciliationRequired => "Account credential state is uncertain; continue with ChatGPT to reauthorize or sign out locally. No request was sent using the uncertain credentials.",
         IdentityError::Transport => {
             "ChatGPT account service is unavailable. No API-key fallback was used."
         }
@@ -122,11 +134,56 @@ async fn models(session: &VerifiedSession) -> Result<Vec<Model>, String> {
         .map_err(|_| "Could not fetch ChatGPT models.")?;
     parse_models(&bounded_json(response).await.map_err(error)?)
 }
+fn desktop_environment(
+    values: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    const ALLOWED: &[&str] = &[
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_DATA_DIRS",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ];
+    values
+        .into_iter()
+        .filter(|(key, _)| key.to_str().is_some_and(|key| ALLOWED.contains(&key)))
+        .collect()
+}
+fn browser_command(url: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .env_clear()
+        .envs(desktop_environment(std::env::vars_os()))
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+pub fn open_usage() -> Result<(), String> {
+    browser_command("https://chatgpt.com/settings/usage")
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "Could not open ChatGPT usage settings.".into())
+}
 pub fn start(action: Action, wake: Option<Waker>) -> Result<AuthJob, String> {
     let cancellable = matches!(&action, Action::SignIn(_));
     let (tx, receiver) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = cancel.clone();
+    let phase = Arc::new(AtomicU8::new(if cancellable { 0 } else { 2 }));
+    let worker_phase = phase.clone();
+    let phase_wake = wake.clone();
     std::thread::Builder::new()
         .name("tara-chatgpt-account".into())
         .spawn(move || {
@@ -134,20 +191,20 @@ pub fn start(action: Action, wake: Option<Waker>) -> Result<AuthJob, String> {
                 .enable_all()
                 .build()
                 .map_err(|_| "Could not start account worker.".to_owned())
-                .and_then(|r| r.block_on(operate(action, &worker_cancel)));
+                .and_then(|r| r.block_on(operate(action, &worker_phase, phase_wake)));
             let _ = tx.send(result);
             if let Some(wake) = wake {
                 wake();
             }
         })
         .map_err(|_| "Could not start account worker.".to_owned())?;
-    Ok(AuthJob {
-        receiver,
-        cancel,
-        cancellable,
-    })
+    Ok(AuthJob { receiver, phase })
 }
-async fn operate(action: Action, cancel: &AtomicBool) -> Result<AuthResult, String> {
+async fn operate(
+    action: Action,
+    phase: &AtomicU8,
+    wake: Option<Waker>,
+) -> Result<AuthResult, String> {
     let vault = Vault::open_default().map_err(error)?;
     match action {
         Action::SignIn(client) => {
@@ -161,19 +218,15 @@ async fn operate(action: Action, cancel: &AtomicBool) -> Result<AuthResult, Stri
             let url = attempt
                 .browser_url()
                 .map_err(|_| "Could not construct ChatGPT sign-in.")?;
-            if cancel.load(Ordering::Acquire) {
+            if phase.load(Ordering::Acquire) == 1 {
                 return Err("Sign-in cancelled.".into());
             }
             // Explicit settings action only; no shell expansion, credentials or URLs printed.
-            let mut opener = std::process::Command::new("xdg-open")
-                .arg(url.as_str())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+            let mut opener = browser_command(url.as_str())
                 .spawn()
                 .map_err(|_| "Could not open system browser.")?;
             let exchange = loop {
-                if cancel.load(Ordering::Acquire) {
+                if phase.load(Ordering::Acquire) == 1 {
                     return Err("Sign-in cancelled.".into());
                 }
                 if opener
@@ -200,18 +253,25 @@ async fn operate(action: Action, cancel: &AtomicBool) -> Result<AuthResult, Stri
                     Err(_) => return Err("ChatGPT callback failed.".into()),
                 }
             };
-            if cancel.load(Ordering::Acquire) {
+            if !begin_exchange(phase) {
                 return Err("Sign-in cancelled before token exchange.".into());
+            }
+            if let Some(wake) = &wake {
+                wake();
+            }
+            // Reauthorization may rotate an existing registration. Invalidate
+            // its old local session before attempting exchange.
+            if let Some(account) = &prior {
+                vault.begin_change(&account.client_id).map_err(error)?;
             }
             let session = exchange
                 .verify(prior.as_ref().map(|a| a.subject.as_str()))
                 .await
                 .map_err(error)?;
-            if cancel.load(Ordering::Acquire) {
-                return Err("Sign-in cancelled.".into());
-            }
             // The local record is never replaced before signature, subject and client binding pass.
-            vault.save(&session).map_err(error)?;
+            if vault.save(&session).is_err() {
+                return Err("ChatGPT authorization succeeded, but local credential persistence could not be confirmed. Reopen Settings to reconcile; disconnect the registration in ChatGPT if needed.".into());
+            }
             let selected = Some(session.client_id().to_owned());
             let (models, notice) = match models(&session).await {
                 Ok(models) => (
@@ -242,11 +302,15 @@ async fn operate(action: Action, cancel: &AtomicBool) -> Result<AuthResult, Stri
         }
         Action::SignOut(client) => {
             let account = vault.registration(&client).map_err(error)?;
-            let confirmed = match vault.load(&client, &account.subject) {
-                Ok(session) => session.revoke().await,
-                Err(_) => false,
+            let session = vault.load_for_revocation(&client, &account.subject).ok();
+            vault.begin_change(&client).map_err(error)?;
+            let confirmed = match session {
+                Some(session) => session.revoke().await,
+                None => false,
             };
-            vault.clear(&client, &account.subject).map_err(error)?;
+            if vault.clear(&client, &account.subject).is_err() {
+                return Err(if confirmed{"Remote revocation confirmed, but local credential removal failed. Retry local sign-out before using this registration."}else{"Local credential removal failed; remote revocation was not confirmed. Disconnect in ChatGPT and retry local sign-out."}.into());
+            }
             Ok(AuthResult {
                 accounts: vault.accounts().map_err(error)?,
                 models: Vec::new(),
@@ -336,6 +400,7 @@ pub async fn inference(
     client_id: &str,
     body: &Value,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
+    dispatch: &AtomicU8,
     mut emit: impl FnMut(String),
 ) -> Result<(), String> {
     use tokio::sync::oneshot::error::TryRecvError;
@@ -371,6 +436,7 @@ pub async fn inference(
         biased;
         _ = &mut cancel => Err("Response stopped.".into()),
         result = async {
+    dispatch.store(1,Ordering::Release);
     let mut response = client
         .post(RESPONSES_URL)
         .bearer_auth(session.access_token())
@@ -379,6 +445,7 @@ pub async fn inference(
         .await
         .map_err(|_| "ChatGPT request failed.")?;
     if !response.status().is_success() {
+        dispatch.store(2,Ordering::Release);
         return Err(format!(
             "ChatGPT returned HTTP {}.",
             response.status().as_u16()
@@ -438,5 +505,42 @@ mod tests {
                 assert!(p.finish().is_err());
             }
         }
+    }
+    #[test]
+    fn launcher_environment_is_allowlist_only() {
+        let vars = [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/synthetic"),
+            ("DISPLAY", ":0"),
+            ("STILLROOM_API_KEY", "synthetic"),
+            ("OPENAI_API_KEY", "synthetic"),
+            ("HTTP_PROXY", "synthetic"),
+            ("BROWSER", "synthetic"),
+            ("LD_PRELOAD", "synthetic"),
+            ("TARA_STUB_RECEIPT", "synthetic"),
+        ];
+        let allowed = desktop_environment(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
+        assert_eq!(allowed.len(), 3);
+        assert!(
+            allowed
+                .iter()
+                .all(|(k, _)| ["PATH", "HOME", "DISPLAY"].iter().any(|v| k == *v))
+        );
+        let command = browser_command("https://auth.openai.com/");
+        assert!(
+            command
+                .get_envs()
+                .all(|(k, _)| k != "STILLROOM_API_KEY" && k != "OPENAI_API_KEY")
+        );
+    }
+    #[test]
+    fn cancellation_and_exchange_have_exclusive_phase_boundary() {
+        let phase = AtomicU8::new(0);
+        assert!(request_cancel(&phase));
+        assert!(!begin_exchange(&phase));
+        let phase = AtomicU8::new(0);
+        assert!(begin_exchange(&phase));
+        assert!(!request_cancel(&phase));
+        assert_eq!(phase.load(Ordering::Acquire), 2);
     }
 }

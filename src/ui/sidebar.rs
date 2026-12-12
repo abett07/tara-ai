@@ -22,7 +22,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         {
             continue;
         }
-        if chat.title == "Main chat" || chat.title == "Garden club" {
+        if state.is_demo() && (chat.title == "Main chat" || chat.title == "Garden club") {
             continue;
         }
         history = history.child(
@@ -51,7 +51,9 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .justify_start(),
                 )
                 .child(
-                    text(if index == state.active {
+                    text(if !state.is_demo() {
+                        ""
+                    } else if index == state.active {
                         "12h"
                     } else {
                         "Nov 28"
@@ -111,59 +113,65 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key("history-menu")
                         .size(28.0, 28.0),
                 ),
-        )
-        .child(
-            Button::new("Main chat")
-                .label_with(|style, ink| {
-                    row()
-                        .w_full()
-                        .center_y()
-                        .child(text("Main chat").font(style).color(ink).grow(1.0))
-                        .child(
-                            text("12h")
-                                .font(rune::TextStyle::new(11.0, 400.0))
-                                .color(ink),
-                        )
-                })
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.open_named_chat("Main chat"))
-                .build(kit)
-                .key("main-chat")
-                .w_full()
-                .h(36.0)
-                .radius(14.0)
-                .justify_start()
-                .fill(kit.c.layer_01),
-        )
-        .child(heading("Channels"))
-        .child(
-            Button::new("Garden club")
-                .label_with(|style, ink| {
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.0)
-                        .child(rune::icon(&widgets::CHAT, 16.0).color(ink))
-                        .child(text("Garden club").font(style).color(ink).grow(1.0))
-                        .child(
-                            el().size(7.0, 7.0)
-                                .radius(4.0)
-                                .fill(rune::color::hex("#0075e9").unwrap()),
-                        )
-                        .child(
-                            text("Sun")
-                                .font(rune::TextStyle::new(11.0, 400.0))
-                                .color(ink),
-                        )
-                })
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.open_named_chat("Garden club"))
-                .build(kit)
-                .key("channel-garden")
-                .w_full()
-                .h(38.0)
-                .justify_start(),
-        )
+        );
+    let panel = if state.is_demo() {
+        panel
+            .child(
+                Button::new("Main chat")
+                    .label_with(|style, ink| {
+                        row()
+                            .w_full()
+                            .center_y()
+                            .child(text("Main chat").font(style).color(ink).grow(1.0))
+                            .child(
+                                text("12h")
+                                    .font(rune::TextStyle::new(11.0, 400.0))
+                                    .color(ink),
+                            )
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.open_named_chat("Main chat"))
+                    .build(kit)
+                    .key("main-chat")
+                    .w_full()
+                    .h(36.0)
+                    .radius(14.0)
+                    .justify_start()
+                    .fill(kit.c.layer_01),
+            )
+            .child(heading("Channels"))
+            .child(
+                Button::new("Garden club")
+                    .label_with(|style, ink| {
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(10.0)
+                            .child(rune::icon(&widgets::CHAT, 16.0).color(ink))
+                            .child(text("Garden club").font(style).color(ink).grow(1.0))
+                            .child(
+                                el().size(7.0, 7.0)
+                                    .radius(4.0)
+                                    .fill(rune::color::hex("#0075e9").unwrap()),
+                            )
+                            .child(
+                                text("Sun")
+                                    .font(rune::TextStyle::new(11.0, 400.0))
+                                    .color(ink),
+                            )
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.open_named_chat("Garden club"))
+                    .build(kit)
+                    .key("channel-garden")
+                    .w_full()
+                    .h(38.0)
+                    .justify_start(),
+            )
+    } else {
+        panel
+    };
+    let panel = panel
         .child(
             row()
                 .w_full()

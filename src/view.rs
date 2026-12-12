@@ -309,12 +309,11 @@ mod tests {
         click(&mut runtime, "settings");
         click(&mut runtime, "provider-settings");
         click(&mut runtime, "provider-live");
-        click(&mut runtime, "save-settings");
-        assert!(runtime.state.settings_error.is_some());
+        assert!(!runtime.state.settings.live);
         click(&mut runtime, "provider-model");
         key(&mut runtime, Key::Text("test-model".into()));
         click(&mut runtime, "save-settings");
-        assert!(runtime.state.provider.live);
+        assert!(!runtime.state.provider.live);
         assert_eq!(runtime.state.provider.model, "test-model");
     }
     #[test]

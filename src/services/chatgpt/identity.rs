@@ -26,6 +26,7 @@ pub enum IdentityError {
     Storage,
     Transport,
     Missing,
+    ReconciliationRequired,
 }
 pub(super) fn now() -> Result<u64, IdentityError> {
     SystemTime::now()
@@ -397,6 +398,7 @@ pub struct AccountInfo {
     pub email: Option<String>,
     pub signed_in: bool,
     pub plan: bool,
+    pub reconciliation_required: bool,
 }
 impl AccountInfo {
     pub fn label(&self) -> String {
@@ -410,9 +412,14 @@ impl AccountInfo {
             .rev()
             .collect::<String>();
         format!(
-            "{} · {}",
+            "{} · {}{}",
             self.email.as_deref().unwrap_or("ChatGPT account"),
-            suffix
+            suffix,
+            if self.reconciliation_required {
+                " · Reauthorization required"
+            } else {
+                ""
+            }
         )
     }
 }
@@ -550,6 +557,35 @@ impl Vault {
             URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, client.as_bytes()).as_ref())
         )
     }
+    fn pending_path(&self, client: &str) -> String {
+        format!("pending-{}", self.path(client))
+    }
+    pub(super) fn pending(&self, client: &str) -> Result<bool, IdentityError> {
+        match self.read(&self.pending_path(client)) {
+            Ok(_) => Ok(true),
+            Err(IdentityError::Missing) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    // Durable nonsecret marker written before any operation that may rotate or
+    // revoke credentials remotely. An interrupted operation fails closed.
+    pub(super) fn begin_change(&self, client: &str) -> Result<(), IdentityError> {
+        self.atomic(
+            &self.pending_path(client),
+            b"Account credential reconciliation required",
+        )
+    }
+    fn finish_change(&self, client: &str) -> Result<(), IdentityError> {
+        match rfs::unlinkat(
+            &self.root,
+            self.pending_path(client).as_str(),
+            AtFlags::empty(),
+        ) {
+            Ok(()) => self.root.sync_all().map_err(|_| IdentityError::Storage),
+            Err(rustix::io::Errno::NOENT) => Ok(()),
+            Err(_) => Err(IdentityError::Storage),
+        }
+    }
     pub fn host_id(&self) -> Result<String, IdentityError> {
         let path = "host-id";
         match self.read(path) {
@@ -581,13 +617,16 @@ impl Vault {
         {
             return Err(IdentityError::Storage);
         }
+        let reconciliation_required = self.pending(&client)?;
         Ok(AccountInfo {
             client_id: client,
+            reconciliation_required,
             subject: nonempty(&value, "subject")?.to_owned(),
             email: value["email"].as_str().map(str::to_owned),
-            signed_in: value["access_token"]
-                .as_str()
-                .is_some_and(|s| !s.trim().is_empty()),
+            signed_in: !reconciliation_required
+                && value["access_token"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()),
             plan: value["scope"].as_str().is_some_and(plan_authorized),
         })
     }
@@ -623,8 +662,13 @@ impl Vault {
             return Err(IdentityError::Expired);
         }
         if session.refresh_needed() {
-            session.refresh().await?;
-            self.save(&session)?;
+            self.begin_change(client)?;
+            session
+                .refresh()
+                .await
+                .map_err(|_| IdentityError::ReconciliationRequired)?;
+            self.save(&session)
+                .map_err(|_| IdentityError::ReconciliationRequired)?;
         }
         if !session.can_infer() {
             return Err(IdentityError::Expired);
@@ -650,11 +694,22 @@ impl Vault {
         }
         let value = json!({"issuer":ISSUER,"client_id":session.client_id,"subject":session.subject,"email":session.email,"id_token":session.id_token.as_str(),"access_token":session.access_token.as_str(),"refresh_token":session.refresh_token.as_ref().map(|s|s.as_str()),"scope":session.scope,"expires_at":session.expires_at,"host_id":self.host_id()?});
         let bytes = Zeroizing::new(serde_json::to_vec(&value).map_err(|_| IdentityError::Storage)?);
-        self.atomic(&path, &bytes)
+        self.atomic(&path, &bytes)?;
+        self.finish_change(&session.client_id)
     }
     // Stored credentials are trusted local records, never model-supplied data.
     // Expired records are retained for reauthorization but cannot infer.
     pub fn load(&self, client: &str, subject: &str) -> Result<VerifiedSession, IdentityError> {
+        if self.pending(client)? {
+            return Err(IdentityError::ReconciliationRequired);
+        }
+        self.load_for_revocation(client, subject)
+    }
+    pub(super) fn load_for_revocation(
+        &self,
+        client: &str,
+        subject: &str,
+    ) -> Result<VerifiedSession, IdentityError> {
         let bytes = self.read(&self.path(client))?;
         let mut v: Value = serde_json::from_slice(&bytes).map_err(|_| IdentityError::Storage)?;
         if v["issuer"] != ISSUER
@@ -693,7 +748,8 @@ impl Vault {
         }
         let value = json!({"issuer":ISSUER,"client_id":account.client_id,"subject":account.subject,"email":account.email,"host_id":self.host_id()?});
         let bytes = Zeroizing::new(serde_json::to_vec(&value).map_err(|_| IdentityError::Storage)?);
-        self.atomic(&self.path(client), &bytes)
+        self.atomic(&self.path(client), &bytes)?;
+        self.finish_change(client)
     }
 }
 
@@ -785,6 +841,43 @@ mod tests {
         let host = vault.host_id().unwrap();
         assert!(Vault::open(&dir).is_err());
         vault.save(&session).unwrap();
+        vault.begin_change("oaiapp_fixture").unwrap();
+        assert!(
+            vault
+                .registration("oaiapp_fixture")
+                .unwrap()
+                .reconciliation_required
+        );
+        assert!(matches!(
+            vault.load("oaiapp_fixture", "fixture-sub"),
+            Err(IdentityError::ReconciliationRequired)
+        ));
+        // Inject a write failure using a directory at the record target. No network.
+        let record = dir.join(vault.path("oaiapp_fixture"));
+        let backup = dir.join("saved-record");
+        fs::rename(&record, &backup).unwrap();
+        fs::create_dir(&record).unwrap();
+        assert!(vault.save(&session).is_err());
+        fs::remove_dir(&record).unwrap();
+        fs::rename(&backup, &record).unwrap();
+        drop(vault);
+        let vault = Vault::open(&dir).unwrap();
+        assert!(matches!(
+            vault.load("oaiapp_fixture", "fixture-sub"),
+            Err(IdentityError::ReconciliationRequired)
+        ));
+        assert!(
+            vault
+                .load_for_revocation("oaiapp_fixture", "fixture-sub")
+                .is_ok()
+        );
+        vault.save(&session).unwrap();
+        assert!(
+            !vault
+                .registration("oaiapp_fixture")
+                .unwrap()
+                .reconciliation_required
+        );
         assert_eq!(
             fs::metadata(dir.join(vault.path("oaiapp_fixture")))
                 .unwrap()

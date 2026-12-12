@@ -20,3 +20,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Independent Verification]] — prior independent QA evidence
 - [[Independent Verification Request]] — current acceptance checklist for the Dot
+
+- [[Release Hold Retest]] — independent acceptance findings, remediation and release gates

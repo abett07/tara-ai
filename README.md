@@ -81,6 +81,8 @@ Live requests send only the active conversation and its owning bot’s instructi
 
 **ChatGPT subscription authorization:** In the new development build, open **Settings → Provider settings → ChatGPT subscription → Continue with ChatGPT**. Complete the official browser sign-in and plan-sharing consent yourself, then select an eligible model and save. Account registration is verified cryptographically before protected credentials are saved. This provider uses official endpoints only and never falls back to a paid API key. Account eligibility, consent, usage limits and actual remote responses are controlled by OpenAI. The implementation is locally tested with synthetic identity and protocol fixtures; live OAuth and subscription inference are not yet verified. Linux credential records are separate owner-only files (0700 directory, 0600 files, locked and atomically replaced), not encrypted keyring entries. SQLite retains only the selected registration ID and provider settings, not tokens. See [ChatGPT provider specification](docs/ChatGPT%20Provider.md).
 
+**Release status: HOLD.** Independent acceptance of 174ffd4 identified security and recovery issues. This remediation branch includes local fixes; the separate live-account and independent retest gates remain open. Demo/temporary workspaces are offline-only. See [release hold retest](docs/Release%20Hold%20Retest.md).
+
 ## Approved execution
 
 Enter a command in the existing chat composer of a saved workspace:
@@ -109,7 +111,7 @@ rune check --pins-only
 
 Optional QA tools are Nextest, cargo-llvm-cov, cargo-mutants and Rune Inspector. Run `python3 scripts/qa-execution.py --binary target/debug/muse-inspired --out target/qa-execution-new` against a current build to exercise the native approval and recovery path with a disposable DB and no real account credentials. The QA scripts and methodology are described in [QA.md](QA.md).
 
-The latest verified application-development checkpoint passed **69/69 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
+The latest verified application-development checkpoint passed **75/75 library tests** with Nextest, strict all-target Clippy, and an isolated native execution journey with a synthetic loopback provider. Earlier baseline coverage was 86.73% of lines and 76.95% of functions; those figures do not measure the current expanded branch. A sampled mutation audit detected three of five mutations. These are partial verification results, not proof of complete feature parity.
 
 For native rendering and live inspection, use a synthetic fixture rather than private workspace data:
 

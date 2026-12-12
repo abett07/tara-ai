@@ -1,4 +1,12 @@
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use reqwest::{Client, Url, redirect::Policy};
 use rune::Waker;
@@ -39,8 +47,18 @@ pub enum Event {
 pub struct Stream {
     pub events: mpsc::Receiver<Event>,
     cancel: Option<oneshot::Sender<()>>,
+    dispatch: Arc<AtomicU8>,
 }
 
+impl Stream {
+    // 0 preflight, 1 send attempted (remote outcome uncertain), 2 explicit terminal failure.
+    pub fn may_have_dispatched(&self) -> bool {
+        self.dispatch.load(Ordering::Acquire) != 0
+    }
+    pub fn uncertain_failure(&self) -> bool {
+        self.dispatch.load(Ordering::Acquire) == 1
+    }
+}
 impl Drop for Stream {
     fn drop(&mut self) {
         if let Some(cancel) = self.cancel.take() {
@@ -163,6 +181,8 @@ fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<()
 fn spawn_chatgpt(client_id: String, body: Value, wake: Option<Waker>) -> Result<Stream, String> {
     let (events, receiver) = mpsc::channel();
     let (cancel, canceled) = oneshot::channel();
+    let dispatch = Arc::new(AtomicU8::new(0));
+    let worker_dispatch = dispatch.clone();
     thread::Builder::new()
         .name("tara-chatgpt-inference".into())
         .spawn(move || {
@@ -181,6 +201,7 @@ fn spawn_chatgpt(client_id: String, body: Value, wake: Option<Waker>) -> Result<
                         &client_id,
                         &body,
                         canceled,
+                        &worker_dispatch,
                         |part| publish(Event::Delta(part)),
                     ))
                 });
@@ -190,6 +211,7 @@ fn spawn_chatgpt(client_id: String, body: Value, wake: Option<Waker>) -> Result<
     Ok(Stream {
         events: receiver,
         cancel: Some(cancel),
+        dispatch,
     })
 }
 
@@ -202,6 +224,8 @@ fn spawn(
 ) -> Result<Stream, String> {
     let (events, receiver) = mpsc::channel();
     let (cancel, canceled) = oneshot::channel();
+    let dispatch = Arc::new(AtomicU8::new(0));
+    let worker_dispatch = dispatch.clone();
     thread::Builder::new().name("stillroom-provider".into()).spawn(move || {
         let publish = |event| {
             let _ = events.send(event);
@@ -215,7 +239,7 @@ fn spawn(
                 tokio::select! {
                     biased;
                     _ = canceled => Err("Response stopped.".into()),
-                    result = stream_response(endpoint, &key, &body, timeout, |part| publish(Event::Delta(part))) => result,
+                    result = stream_response(endpoint, &key, &body, timeout, &worker_dispatch, |part| publish(Event::Delta(part))) => result,
                 }
             }));
         publish(Event::Done(result));
@@ -223,6 +247,7 @@ fn spawn(
     Ok(Stream {
         events: receiver,
         cancel: Some(cancel),
+        dispatch,
     })
 }
 
@@ -249,6 +274,7 @@ async fn stream_response(
     key: &str,
     body: &Value,
     timeout: Duration,
+    dispatch: &AtomicU8,
     mut emit: impl FnMut(String),
 ) -> Result<(), String> {
     const LIMIT: usize = 512 * 1024;
@@ -259,6 +285,7 @@ async fn stream_response(
         .timeout(timeout)
         .build()
         .map_err(|_| "Could not initialize the HTTP client.")?;
+    dispatch.store(1, Ordering::Release);
     let mut response = client
         .post(endpoint)
         .bearer_auth(key)
@@ -267,6 +294,7 @@ async fn stream_response(
         .await
         .map_err(network_error)?;
     if !response.status().is_success() {
+        dispatch.store(2, Ordering::Release);
         return Err(format!(
             "Provider returned HTTP {}.",
             response.status().as_u16()
@@ -304,6 +332,7 @@ async fn stream_response(
                 let packet: Value =
                     serde_json::from_slice(&data).map_err(|_| "Invalid provider stream event.")?;
                 if packet.get("error").is_some() {
+                    dispatch.store(2, Ordering::Release);
                     return Err("The provider reported a stream error.".into());
                 }
                 let choice = &packet["choices"][0];

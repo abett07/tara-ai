@@ -106,6 +106,7 @@ struct PendingRun {
     stream: Option<Stream>,
     text: String,
     outcome: Option<Result<String, String>>,
+    uncertain: bool,
 }
 
 pub struct State {
@@ -155,8 +156,10 @@ pub struct State {
     pub auth_models: Vec<ChatGptModel>,
     pub auth_notice: Option<String>,
     auth_job: Option<AuthJob>,
+    auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
     pub run_error: Option<String>,
+    pub unreadable_runs: usize,
     notice: Option<(i64, String)>,
     pub storage_error: Option<String>,
     pub settings_error: Option<String>,
@@ -223,8 +226,10 @@ impl Default for State {
             auth_models: Vec::new(),
             auth_notice: None,
             auth_job: None,
+            auth_exchange_notified: false,
             runs: Vec::new(),
             run_error: None,
+            unreadable_runs: 0,
             notice: None,
             storage_error: None,
             settings_error: None,
@@ -305,6 +310,9 @@ impl State {
         state.push_chat(UNTITLED, Vec::new());
         state.dirty = false;
         state
+    }
+    pub fn live_allowed(&self) -> bool {
+        self.store.is_some()
     }
     pub fn is_demo(&self) -> bool {
         self.store.is_none() && self.storage_error.is_none()
@@ -413,16 +421,10 @@ impl State {
             }
             state.load_active_bot_profile();
         }
-        state.runs = store.runs().map_err(|e| e.to_string())?;
-        // Prevent reusing a conversation ID retained in durable run history.
-        state.next_id = state.next_id.max(
-            state
-                .runs
-                .iter()
-                .map(|r| r.chat.saturating_add(1))
-                .max()
-                .unwrap_or(1),
-        );
+        let report = store.runs_checked().map_err(|e| e.to_string())?;
+        state.runs = report.valid;
+        state.unreadable_runs = report.unreadable;
+        state.next_id = state.next_id.max(report.max_chat.saturating_add(1));
         state.store = Some(store);
         if is_new {
             state.mark_dirty();
@@ -1073,8 +1075,8 @@ impl State {
     }
 
     pub fn open_settings(&mut self) {
-        self.settings.live = self.provider.live;
-        self.settings.chatgpt = self.provider.live && self.provider.chatgpt_client.is_some();
+        self.settings.live = self.live_allowed() && self.provider.live;
+        self.settings.chatgpt = self.settings.live && self.provider.chatgpt_client.is_some();
         self.settings.chatgpt_client = self.provider.chatgpt_client.clone();
         self.settings
             .base_url
@@ -1098,6 +1100,13 @@ impl State {
             }
         }
     }
+    pub fn open_chatgpt_usage(&mut self) {
+        if self.live_allowed()
+            && let Err(error) = runtime::open_usage()
+        {
+            self.auth_notice = Some(error);
+        }
+    }
     pub fn auth_cancellable(&self) -> bool {
         self.auth_job.as_ref().is_some_and(AuthJob::cancellable)
     }
@@ -1106,6 +1115,10 @@ impl State {
     }
     pub fn select_provider_mode(&mut self, live: bool, chatgpt: bool) {
         if self.auth_busy() {
+            return;
+        }
+        if live && !self.live_allowed() {
+            self.settings_error=Some("Live providers require a saved workspace. Demo and temporary sessions are offline only.".into());
             return;
         }
         self.settings.live = live;
@@ -1127,6 +1140,7 @@ impl State {
         self.settings.live = true;
         match runtime::start(action, self.wake.clone()) {
             Ok(job) => {
+                self.auth_exchange_notified = !job.cancellable();
                 self.auth_job = Some(job);
                 self.auth_notice=Some("Working on ChatGPT account. Complete any requested authorization in your browser.".into());
             }
@@ -1135,9 +1149,8 @@ impl State {
     }
     pub fn cancel_auth(&mut self) {
         if let Some(job) = &self.auth_job
-            && job.cancellable()
+            && job.request_cancel()
         {
-            job.request_cancel();
             self.auth_notice =
                 Some("Cancellation requested. Waiting for the account operation to finish.".into());
         }
@@ -1149,6 +1162,13 @@ impl State {
     }
     fn poll_auth(&mut self) -> bool {
         let Some(result) = self.auth_job.as_ref().and_then(AuthJob::poll) else {
+            if self.auth_job.as_ref().is_some_and(AuthJob::exchanging)
+                && !self.auth_exchange_notified
+            {
+                self.auth_exchange_notified = true;
+                self.auth_notice=Some("Browser authorization received. Finishing token verification and protected storage; cancellation is no longer available.".into());
+                return true;
+            }
             return false;
         };
         self.auth_job.take();
@@ -1190,6 +1210,10 @@ impl State {
     }
 
     pub fn save_settings(&mut self) {
+        if self.settings.live && !self.live_allowed() {
+            self.settings_error=Some("Live providers require a saved workspace. Demo and temporary sessions are offline only.".into());
+            return;
+        }
         let base_url = self.settings.base_url.text.trim();
         let model = self.settings.model.text.trim();
         if self.auth_busy() {
@@ -1400,8 +1424,11 @@ impl State {
 
     fn refresh_runs(&mut self) {
         if let Some(store) = &self.store {
-            match store.runs() {
-                Ok(runs) => self.runs = runs,
+            match store.runs_checked() {
+                Ok(report) => {
+                    self.runs = report.valid;
+                    self.unreadable_runs = report.unreadable;
+                }
                 Err(_) => self.run_error = Some("Could not load durable runs.".into()),
             }
         }
@@ -1484,6 +1511,7 @@ impl State {
             && p.stream.is_some()
         {
             p.stream.take();
+            p.uncertain = true;
             p.outcome = Some(Err(
                 "Stopped by user; provider usage may have occurred.".into()
             ));
@@ -1501,12 +1529,17 @@ impl State {
                 match stream.events.try_recv() {
                     Ok(Event::Delta(text)) => p.text.push_str(&text),
                     Ok(Event::Done(result)) => {
+                        p.uncertain = result.is_err() && stream.uncertain_failure();
                         p.outcome = Some(result.map(|_| std::mem::take(&mut p.text)));
                         break;
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        p.outcome = Some(Err("Reasoning worker stopped unexpectedly.".into()));
+                        p.uncertain = stream.may_have_dispatched();
+                        p.outcome = Some(Err(
+                            "Reasoning worker stopped unexpectedly; provider outcome is unknown."
+                                .into(),
+                        ));
                         break;
                     }
                 }
@@ -1522,7 +1555,7 @@ impl State {
         let result = self
             .store
             .as_mut()
-            .map(|s| s.finish_run(p.id, &p.claim, p.outcome.as_ref().unwrap()));
+            .map(|s| s.finish_run(p.id, &p.claim, p.outcome.as_ref().unwrap(), p.uncertain));
         match result {
             Some(Ok(saved)) => {
                 self.pending_run.take();
@@ -1588,6 +1621,7 @@ impl State {
                     stream,
                     text: String::new(),
                     outcome,
+                    uncertain: false,
                 });
                 self.refresh_runs();
                 if let Some(wake) = &self.wake {
@@ -1670,10 +1704,13 @@ impl State {
                 return;
             }
         };
-        match self
-            .provider
-            .start(history, instructions, self.wake.clone())
-        {
+        let offline = ProviderConfig::default();
+        let provider = if self.live_allowed() {
+            &self.provider
+        } else {
+            &offline
+        };
+        match provider.start(history, instructions, self.wake.clone()) {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
                 self.mark_dirty();
@@ -1722,6 +1759,35 @@ impl State {
 mod provider_context_tests {
     use super::*;
 
+    #[test]
+    fn demo_and_temporary_dispatch_are_mock_only_even_with_live_config() {
+        for mut state in [
+            State::default(),
+            State::start_with_storage(Err("fixture".into()), None),
+        ] {
+            assert!(!state.live_allowed());
+            state.open_settings();
+            state.select_provider_mode(true, false);
+            assert!(!state.settings.live);
+            state.settings.live = true;
+            state.save_settings();
+            assert!(!state.provider.live);
+            state.provider = ProviderConfig {
+                live: true,
+                base_url: "http://127.0.0.1:9/v1".into(),
+                model: "synthetic".into(),
+                chatgpt_client: None,
+            };
+            state.new_conversation();
+            assert!(state.send("synthetic offline turn"));
+            assert_eq!(state.current().messages.len(), 2);
+            assert!(!state.busy());
+            state.conversations[state.active].messages.pop();
+            state.retry();
+            assert_eq!(state.current().messages.len(), 2);
+            assert!(!state.busy());
+        }
+    }
     #[test]
     fn startup_storage_failure_is_explicit_and_temporary() {
         let mut s = State::start_with_storage(Err("fixture unavailable".into()), None);
