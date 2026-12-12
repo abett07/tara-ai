@@ -1,5 +1,7 @@
 # T.A.R.A
 
+**Development checkpoint — HOLD, not release-ready.** See [cross-branch requirements and integration status](docs/Development%20Checkpoint.md). Persistent intelligence and ordered goals/plans are separately committed; advanced avatars are deferred.
+
 **Task Automation & Reasoning Assistant**
 
 *A native AI companion with a unified interface and modular capabilities.*

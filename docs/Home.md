@@ -25,3 +25,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Muse Recording Frontend]] — recording-derived UI workflows and scope
 - [[Dot Frontend Handoff]] — current independent acceptance checklist and open release blockers
+
+- [[Development Checkpoint]] — cross-branch status and release gates
