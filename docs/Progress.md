@@ -289,3 +289,12 @@ Prepared DOT-52–61, MUSE-52–61 and cumulative Codex prompt at f5e8692. Nativ
 ## Computer, Job Buddy and intelligence
 
 Batch 07 retained in full (20 modules, 20/20 standalone tests per contributor), Batch 08 prepared 0619975. Ported Codex fd53af7 while retaining latest Office/dashboard schema, added native ATS fixture manifest/receipt review, controlled benchmark case/rubric/score UI, same-agent project dependencies, worker reconciliation and bounded heartbeat cadence. Actual authenticated synthetic Playwright smoke passed (separation, replay/credential checks, takeover, ordered frames), Node 17/17, combined focused Rust 42/42, 341 not selected, compile clean. Real website/profile/upload/submission and independent/live acceptance blocked by unverified isolation/Docker access, no bypass. See [[Computer Job and Intelligence Integration]] and [[Computer Job and Intelligence Research]].
+
+## Owner-ready infrastructure acceptance
+Created isolated worktree at 23bb3cf. Normal authorized remote session has Docker
+access; stale Codex-shell groups were not bypassed or changed. Actual desktop
+smoke and additional Chromium namespace/seccomp/default-deny local ATS route,
+redirect/subresource denial, synthetic profile isolation and TEST-NET TCP
+blocking tests passed. Docker security configuration retained. No credentials
+printed; no live site or employer accessed. This is local-fixture acceptance,
+not unrestricted real-site certification. See Owner Ready Security Acceptance.
