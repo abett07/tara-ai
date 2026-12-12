@@ -71,9 +71,6 @@ impl Preview {
             return Err("Input too large or invalid owner.".into());
         }
         let rule = crate::zoned_calendar::Rule::parse(input, offset_input)?;
-        if rule.is_some() && briefing {
-            return Err("Indefinite recurrence currently supports reviewed task proposals; use finite dates for briefings.".into());
-        }
         let (offset, due, offsets, named_labels, skipped) = if let Some(rule) = &rule {
             let occ = rule.next_after(now)?;
             (
@@ -159,7 +156,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN named_label TEXT NOT NULL DEFAULT '' CHECK(length(named_label)<=160)"))?;
         }
     }
-    Ok(())
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS recurring_local_briefings(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,rule TEXT NOT NULL CHECK(length(rule)<=512),next_due INTEGER NOT NULL,offset_minutes INTEGER NOT NULL,named_label TEXT NOT NULL CHECK(length(named_label)<=160),status TEXT NOT NULL CHECK(status IN ('active','cancelled','paused')),generated_at INTEGER,last_due INTEGER,body TEXT,delivery_count INTEGER NOT NULL DEFAULT 0,UNIQUE(bot_id,rule));")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Briefing {
@@ -230,6 +227,9 @@ pub fn save(tx: &Transaction<'_>, p: &Preview, now: i64) -> rusqlite::Result<()>
         return Err(invalid());
     }
     if p.briefing {
+        if let Some(rule) = &p.rule {
+            return save_recurring(tx, p, rule);
+        }
         if list(tx, p.bot)?.len() + p.due.len() > 100 {
             return Err(invalid());
         }
@@ -308,11 +308,16 @@ pub fn has_due(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<bool> {
     }
     Ok(list(c, bot)?
         .iter()
-        .any(|b| b.status == "pending" && b.due <= now))
+        .any(|b| b.status == "pending" && b.due <= now)
+        || recurring_list(c, bot)?
+            .iter()
+            .any(|r| r.status == "active" && r.next_due <= now))
 }
-fn body(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<String> {
+pub(crate) fn body(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<String> {
     let mut due = Vec::new();
-    for p in crate::project_store::list(c, bot)?
+    let projects = crate::project_store::list(c, bot)?;
+    let edges = crate::project_links::list(c, bot)?;
+    for p in projects
         .iter()
         .filter(|p| p.record.state == crate::project_record::ProjectState::Active)
     {
@@ -373,14 +378,46 @@ fn body(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<String> {
             out.push_str(&format!("{} more not shown.\n", records.len() - 12));
         }
     }
+    out.push_str("\nProject prerequisites (advisory, no dispatch)\n");
+    let mut blocked = 0;
+    for p in projects
+        .iter()
+        .filter(|p| p.record.state == crate::project_record::ProjectState::Active)
+    {
+        let unresolved = crate::project_links::unresolved(&projects, &edges, p.record.key.id);
+        if !unresolved.is_empty() {
+            blocked += 1;
+            if blocked <= 12 {
+                out.push_str(&format!(
+                    "- Project #{}: {} unresolved prerequisite(s)\n",
+                    p.record.key.id,
+                    unresolved.len()
+                ));
+            }
+        }
+    }
+    if blocked == 0 {
+        out.push_str("No unresolved prerequisites on active local projects.\n");
+    }
+    if blocked > 12 {
+        out.push_str(&format!("{} more not shown.\n", blocked - 12));
+    }
     if out.len() > 8192 {
-        return Err(invalid());
+        let mut end = 8000;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+        out.push_str("\n[Briefing truncated to local display limit.]");
     }
     Ok(out)
 }
 pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
     if crate::dispatch_pause::get(tx)?.paused {
         return Ok(false);
+    }
+    if tick_recurring(tx, bot, now)? {
+        return Ok(true);
     }
     let Some(b) = list(tx, bot)?
         .into_iter()
@@ -396,9 +433,189 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> 
     if tx.execute("UPDATE local_scheduled_briefings SET status='ready',generated_at=?,body=? WHERE id=? AND status='pending'",params![now,text,b.id])?!=1{return Err(invalid());}
     Ok(true)
 }
+/// Explicit latest-only local briefing policy. Each delivery atomically
+/// replaces its previous snapshot, records the actual due time and advances
+/// the rule. No external calls or implicit task approvals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecurringBriefing {
+    pub id: i64,
+    pub bot: i64,
+    pub chat: i64,
+    pub rule: crate::zoned_calendar::Rule,
+    pub next_due: i64,
+    pub offset: i16,
+    pub named_label: String,
+    pub status: String,
+    pub generated: Option<i64>,
+    pub last_due: Option<i64>,
+    pub body: Option<String>,
+    pub deliveries: i64,
+}
+pub fn recurring_list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<RecurringBriefing>> {
+    let mut q=c.prepare("SELECT id,chat_id,rule,next_due,offset_minutes,named_label,status,generated_at,last_due,body,delivery_count FROM recurring_local_briefings WHERE bot_id=? ORDER BY next_due,id LIMIT 33")?;
+    let rows = q
+        .query_map([bot], |r| {
+            let raw: String = r.get(2)?;
+            let rule =
+                serde_json::from_str::<crate::zoned_calendar::Rule>(&raw).map_err(|_| invalid())?;
+            let b = RecurringBriefing {
+                id: r.get(0)?,
+                bot,
+                chat: r.get(1)?,
+                rule,
+                next_due: r.get(3)?,
+                offset: r.get(4)?,
+                named_label: r.get(5)?,
+                status: r.get(6)?,
+                generated: r.get(7)?,
+                last_due: r.get(8)?,
+                body: r.get(9)?,
+                deliveries: r.get(10)?,
+            };
+            if raw.len() > 512
+                || b.id <= 0
+                || b.chat < 0
+                || b.next_due <= 0
+                || b.named_label.len() > 160
+                || b.named_label.chars().any(char::is_control)
+                || from_epoch_seconds(b.next_due, b.offset).is_err()
+                || !matches!(b.status.as_str(), "active" | "paused" | "cancelled")
+                || b.deliveries < 0
+                || match (b.generated, b.last_due, &b.body) {
+                    (None, None, None) => b.deliveries != 0,
+                    (Some(g), Some(d), Some(t)) => {
+                        b.deliveries == 0 || d <= 0 || g < d || d >= b.next_due || t.len() > 8192
+                    }
+                    _ => true,
+                }
+            {
+                return Err(invalid());
+            }
+            Ok(b)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 32 {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+fn save_recurring(
+    tx: &Transaction<'_>,
+    p: &Preview,
+    rule: &crate::zoned_calendar::Rule,
+) -> rusqlite::Result<()> {
+    if recurring_list(tx, p.bot)?.len() >= 32 || p.due.len() != 1 {
+        return Err(invalid());
+    }
+    let raw = serde_json::to_string(rule).map_err(|_| invalid())?;
+    tx.execute("INSERT INTO recurring_local_briefings(bot_id,chat_id,rule,next_due,offset_minutes,named_label,status) VALUES(?,?,?,?,?,?,'active')",params![p.bot,p.chat,raw,p.due[0],p.offsets[0],p.named_labels[0]])?;
+    Ok(())
+}
+pub fn cancel_recurring(
+    tx: &Transaction<'_>,
+    bot: i64,
+    b: &RecurringBriefing,
+) -> rusqlite::Result<()> {
+    if b.bot != bot || b.status == "cancelled" || !recurring_list(tx, bot)?.contains(b) {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "UPDATE recurring_local_briefings SET status='cancelled' WHERE id=? AND bot_id=?",
+        params![b.id, bot],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+fn tick_recurring(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
+    let Some(b) = recurring_list(tx, bot)?
+        .into_iter()
+        .find(|r| r.status == "active" && r.next_due <= now)
+    else {
+        return Ok(false);
+    };
+    if !crate::runs::owner_exists(tx, bot, b.chat)? {
+        cancel_recurring(tx, bot, &b)?;
+        return Ok(true);
+    }
+    let old = b.rule.next_after(b.next_due - 1);
+    let next = b.rule.next_after(now);
+    if !old.is_ok_and(|o| {
+        o.due == b.next_due
+            && o.offset == b.offset
+            && crate::zoned_calendar::validate_identity(&b.rule, b.bot, b.id, &o).is_ok()
+    }) || !next
+        .as_ref()
+        .is_ok_and(|o| crate::zoned_calendar::validate_identity(&b.rule, b.bot, b.id, o).is_ok())
+    {
+        tx.execute(
+            "UPDATE recurring_local_briefings SET status='paused' WHERE id=? AND bot_id=?",
+            params![b.id, bot],
+        )?;
+        return Ok(true);
+    }
+    let next = next.map_err(|_| invalid())?;
+    let content = body(tx, bot, now)?;
+    let count = b.deliveries.checked_add(1).ok_or_else(invalid)?;
+    if tx.execute("UPDATE recurring_local_briefings SET next_due=?,offset_minutes=?,named_label=?,generated_at=?,last_due=?,body=?,delivery_count=? WHERE id=? AND bot_id=? AND status='active' AND next_due=?",params![next.due,next.offset,next.label,now,b.next_due,content,count,b.id,bot,b.next_due])?!=1{return Err(invalid());}
+    Ok(true)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn indefinite_local_briefing_replaces_latest_snapshot_without_dispatch() {
+        use crate::{app::State, storage::Store};
+        let path = std::env::temp_dir().join(format!(
+            "tara-recurring-briefing-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        let now = 1_800_000_000;
+        let p = Preview::prepare(
+            0,
+            chat,
+            now,
+            "2027-03-07 02:30\nweekly forever",
+            "America/Chicago;earlier;skip",
+            true,
+            "",
+        )
+        .unwrap();
+        store.save_calendar(&p, now).unwrap();
+        let b = store.recurring_briefings(0).unwrap().remove(0);
+        assert!(!store.tick_briefing(0, b.next_due - 1).unwrap());
+        assert!(store.tick_briefing(0, b.next_due).unwrap());
+        let next = store.recurring_briefings(0).unwrap().remove(0);
+        assert_eq!(next.deliveries, 1);
+        assert_eq!(next.next_due - b.next_due, 14 * 86400 - 3600);
+        assert!(
+            next.body
+                .as_ref()
+                .unwrap()
+                .contains("Project prerequisites")
+        );
+        assert!(!store.tick_briefing(0, b.next_due).unwrap());
+        assert!(store.recurring_briefings(1).unwrap().is_empty());
+        drop(store);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = s.store.unwrap();
+        assert!(store.tick_briefing(0, next.next_due + 21 * 86400).unwrap());
+        let last = store.recurring_briefings(0).unwrap().remove(0);
+        assert_eq!(last.deliveries, 2);
+        assert!(last.next_due > next.next_due + 21 * 86400);
+        assert!(store.cancel_recurring_briefing(0, &next).is_err());
+        store.cancel_recurring_briefing(0, &last).unwrap();
+        assert!(!store.tick_briefing(0, last.next_due).unwrap());
+        assert!(store.runs().unwrap().is_empty());
+        assert_eq!(store.recurring_briefings(0).unwrap()[0].body, last.body);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn named_calendar_persists_finite_recurrence_and_reviewed_zone() {
         use crate::{app::State, storage::Store};

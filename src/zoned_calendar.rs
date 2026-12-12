@@ -219,6 +219,32 @@ impl Rule {
         Err("No occurrence within bounded search.".into())
     }
 }
+/// Recheck resolved local/UTC binding using the immutable reviewed rule.
+pub fn validate_identity(rule: &Rule, bot: i64, id: i64, o: &Occurrence) -> Result<(), String> {
+    use crate::routine_occurrence_identity::{OccurrenceKey, RecurrenceKey, validate_occurrences};
+    use crate::zoned_occurrence_policy::UtcCandidate;
+    let zone = rule.zone.split(';').next().ok_or("Missing zone.")?.trim();
+    let key = RecurrenceKey {
+        owner_agent: bot,
+        routine_id: id,
+        revision: 1,
+        zone,
+    };
+    let original_local =
+        crate::local_time_offset::from_epoch_seconds(o.due, o.offset).map_err(str::to_owned)?;
+    validate_occurrences(
+        key,
+        &[OccurrenceKey {
+            recurrence: key,
+            original_local,
+            instant: UtcCandidate {
+                epoch_seconds: o.due,
+                offset_minutes: o.offset,
+            },
+        }],
+    )
+    .map_err(str::to_owned)
+}
 pub fn migrate(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS zoned_schedule_rules(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),rule TEXT NOT NULL CHECK(length(rule)<=512));")
 }

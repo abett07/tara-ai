@@ -92,3 +92,8 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - An additive column migration needs a readiness check, not only table presence; test upgrade from existing v11.
 - Headless proposal maintenance must never consume an existing approval. Test both awaiting and already approved rows under actual supervisor.
 - Local OAuth grant presence is not live verification; failed/expired callback never establishes connection.
+
+- Headless worker must not silently create or migrate a legacy workspace. Require explicit existing private v11 target and separate owner activation.
+- A recent heartbeat is recorded evidence, not proof a worker is alive now.
+- rmcp defaults can recover expired sessions by retrying POSTs; disable reinitialization and retry, keep exact raw review and one-shot call.
+- Stagehand attachment does not establish browser sandbox acceptance; retain Playwright until verified.

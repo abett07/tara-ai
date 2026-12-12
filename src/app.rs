@@ -357,6 +357,8 @@ pub struct State {
     auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
     pub worker_quarantines: Vec<crate::backend_worker::Quarantine>,
+    pub scheduler_presence: Option<crate::scheduler_presence::Presence>,
+    pub scheduler_recent: bool,
     pub worker_reconcile_review: Option<crate::backend_worker::Quarantine>,
     pub worker_stop_evidence: TextEdit,
     pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
@@ -370,6 +372,7 @@ pub struct State {
     pub calendar_preview: Option<crate::calendar_plan::Preview>,
     pub calendar_labels: Vec<(i64, String)>,
     pub scheduled_briefings: Vec<crate::calendar_plan::Briefing>,
+    pub recurring_briefings: Vec<crate::calendar_plan::RecurringBriefing>,
     briefing_poll_at: Option<Instant>,
     pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
@@ -604,6 +607,8 @@ impl Default for State {
             auth_exchange_notified: false,
             runs: Vec::new(),
             worker_quarantines: Vec::new(),
+            scheduler_presence: None,
+            scheduler_recent: false,
             worker_reconcile_review: None,
             worker_stop_evidence: TextEdit::default(),
             dispatch_pause: None,
@@ -617,6 +622,7 @@ impl Default for State {
             calendar_preview: None,
             calendar_labels: Vec::new(),
             scheduled_briefings: Vec::new(),
+            recurring_briefings: Vec::new(),
             briefing_poll_at: None,
             calendar_notice: None,
             schedule_edit_text: TextEdit::default(),
@@ -4994,6 +5000,7 @@ impl State {
         self.calendar_offset.replace_text("");
         self.calendar_labels.clear();
         self.scheduled_briefings.clear();
+        self.recurring_briefings.clear();
         self.calendar_notice = None;
         self.briefing_poll_at = None;
         self.dashboard_rect_edit = None;
@@ -5660,6 +5667,7 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.refresh_scheduler_presence();
         self.worker_quarantines = self
             .store
             .as_ref()
@@ -5745,9 +5753,15 @@ impl State {
         let bot = self.active_bot_id();
         self.calendar_labels.clear();
         self.scheduled_briefings.clear();
+        self.recurring_briefings.clear();
         if let Some(s) = &self.store {
             if let Ok(v) = s.calendar_labels(bot) {
                 self.calendar_labels = v;
+            }
+            if let Ok(v) = s.recurring_briefings(bot) {
+                self.recurring_briefings = v;
+            } else {
+                self.calendar_notice = Some("Cannot read recurring briefings.".into());
             }
             if let Ok(v) = s.briefings(bot) {
                 self.scheduled_briefings = v;
@@ -5837,13 +5851,47 @@ impl State {
                 self.calendar_notice = Some("A scheduled local briefing is ready in Inbox.".into());
                 true
             }
-            Ok(false) => false,
+            Ok(false) => {
+                let old = (
+                    self.scheduled_briefings.clone(),
+                    self.recurring_briefings.clone(),
+                );
+                self.refresh_calendar();
+                old != (
+                    self.scheduled_briefings.clone(),
+                    self.recurring_briefings.clone(),
+                )
+            }
             Err(_) => {
                 self.calendar_notice =
                     Some("Local briefing generation pending; storage unavailable.".into());
                 true
             }
         }
+    }
+    pub fn cancel_recurring_briefing(&mut self, b: &crate::calendar_plan::RecurringBriefing) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.calendar_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .cancel_recurring_briefing(b.bot, b)
+                .is_ok()
+            {
+                "Recurring briefing cancelled; latest snapshot retained."
+            } else {
+                "Briefing changed; refresh Inbox."
+            }
+            .into(),
+        );
+        self.refresh_calendar();
     }
     pub fn cancel_briefing(&mut self, b: &crate::calendar_plan::Briefing) {
         if !self.live_allowed() || b.bot != self.active_bot_id() {
@@ -5999,6 +6047,18 @@ impl State {
             .into(),
         );
     }
+    fn refresh_scheduler_presence(&mut self) -> bool {
+        let old = (self.scheduler_presence, self.scheduler_recent);
+        self.scheduler_presence = self
+            .store
+            .as_ref()
+            .and_then(|s| s.scheduler_presence().ok())
+            .flatten();
+        self.scheduler_recent = self
+            .scheduler_presence
+            .is_some_and(|p| p.recent(crate::runs::unix_now() as i64));
+        old != (self.scheduler_presence, self.scheduler_recent)
+    }
     fn poll_schedules(&mut self) -> bool {
         if !self.live_allowed()
             || self.dirty
@@ -6008,6 +6068,7 @@ impl State {
             return false;
         }
         self.schedule_poll_at = Some(Instant::now() + Duration::from_secs(2));
+        let worker_changed = self.refresh_scheduler_presence();
         let before = self.dispatch_pause;
         self.dispatch_pause = self.store.as_ref().and_then(|s| s.dispatch_pause().ok());
         if before != self.dispatch_pause {
@@ -6041,7 +6102,7 @@ impl State {
             // Refresh only if a batch changed (e.g. automatically paused).
             let old = self.team_batches.clone();
             self.refresh_registry();
-            return old != self.team_batches;
+            return worker_changed || old != self.team_batches;
         }
         let ready = schedules.valid.iter().any(|s| {
             s.bot == self.active_bot_id()

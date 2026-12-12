@@ -361,3 +361,5 @@ SR-044, SR-047, SR-052–054, SR-070–072, SR-080–082, SR-188, SR-206, SR-214
 SR-061–064, SR-074, SR-134, SR-140 and SR-214 gain partial evidence from named-zone finite recurrence, bounded MCP discovery, shaped local PDF/table reports and renewed local fixture security acceptance. No full closure; perpetual named recurrence, authenticated Gmail, actual fixture upload/submission and external browser acceptance remain open.
 
 SR-061–064, SR-069, SR-074–076, SR-079, SR-086–088 and SR-214 gain partial evidence from indefinite named task schedules, supervised local maintenance, foreground Gmail lifecycle and ported local ATS review/submission runtime. Live Gmail consent, native ATS/connector action UI, permanent service and external acceptance remain open.
+
+SR-061–064, SR-069, SR-074–076, SR-078–082, SR-087–088 gain partial evidence from live Gmail profile verification, persistent latest-only recurring briefings, native worker heartbeat and supervised restart, named occurrence identity validation and bounded MCP SDK prototype. Native Gmail inbox/ATS/Computer, production SDK and active workspace supervision remain open; no full closure.

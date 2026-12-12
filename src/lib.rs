@@ -100,8 +100,16 @@ pub fn run() {
             }
         };
         let once = args.iter().any(|a| a == "--once");
+        let mut next_heartbeat = std::time::Instant::now();
         loop {
-            if let Err(error) = store.scheduler_maintenance() {
+            let result = store.scheduler_maintenance().and_then(|_| {
+                if !once && std::time::Instant::now() >= next_heartbeat {
+                    store.scheduler_heartbeat()?;
+                    next_heartbeat = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
                 let busy = storage::SaveError::from(error) == storage::SaveError::Busy;
                 let category = if busy {
                     "database busy/locked"
@@ -327,3 +335,101 @@ mod project_links;
 mod local_pdf;
 
 mod zoned_calendar;
+
+mod scheduler_presence;
+
+#[allow(dead_code)]
+mod zoned_occurrence_policy;
+
+#[allow(dead_code)]
+mod routine_occurrence_identity;
+
+// Contributor contracts compile together in regression tests. Only the
+// named occurrence identity is wired into the production runtime here.
+#[cfg(test)]
+#[allow(dead_code)]
+mod ats_answer_provenance;
+#[cfg(test)]
+#[allow(dead_code)]
+mod ats_attachment_preview;
+#[cfg(test)]
+#[allow(dead_code)]
+mod ats_field_descriptor;
+#[cfg(test)]
+#[allow(dead_code)]
+mod attachment_observation_check;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_destination;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_observation_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_observation_revision;
+#[cfg(test)]
+#[allow(dead_code)]
+mod browser_profile_identity;
+#[cfg(test)]
+#[allow(dead_code)]
+mod connector_connection_status;
+#[cfg(test)]
+#[allow(dead_code)]
+mod connector_permission_card;
+#[cfg(test)]
+#[allow(dead_code)]
+mod connector_response_provenance;
+#[cfg(test)]
+#[allow(dead_code)]
+mod document_style_controls;
+#[cfg(test)]
+#[allow(dead_code)]
+mod external_dependency_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod fixture_action_manifest;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_message_preview;
+#[cfg(test)]
+#[allow(dead_code)]
+mod gmail_read_projection;
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_response_envelope;
+#[cfg(test)]
+#[allow(dead_code)]
+mod mcp_schema_revision;
+#[cfg(test)]
+#[allow(dead_code)]
+mod oauth_callback_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod oauth_scope_transition;
+#[cfg(test)]
+#[allow(dead_code)]
+mod office_acceptance_record;
+#[cfg(test)]
+#[allow(dead_code)]
+mod pdf_export_preview;
+#[cfg(test)]
+#[allow(dead_code)]
+mod pdf_table_page_model;
+#[cfg(test)]
+#[allow(dead_code)]
+mod report_page_rows;
+#[cfg(test)]
+#[allow(dead_code)]
+mod resume_attachment_receipt;
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_calendar_preview;
+#[cfg(test)]
+#[allow(dead_code)]
+mod routine_run_history;
+#[cfg(test)]
+#[allow(dead_code)]
+mod worker_reconciliation_review;
+#[cfg(test)]
+#[allow(dead_code)]
+mod worker_supervisor_status;

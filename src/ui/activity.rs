@@ -169,6 +169,22 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .color(kit.c.text_base),
         );
         if state.live_allowed() {
+            let worker_status = state.scheduler_presence.map_or_else(
+                || "No headless worker heartbeat recorded.".to_owned(),
+                |p| {
+                    format!(
+                        "Headless proposal worker: {} · last successful poll UTC epoch {}",
+                        if state.scheduler_recent {
+                            "recent heartbeat"
+                        } else {
+                            "stale heartbeat / status unknown"
+                        },
+                        p.last_poll
+                    )
+                },
+            );
+            entries=entries.child(text(worker_status).font(kit.ty.small).wrap_anywhere())
+                .child(text("Supervisor status: systemctl --user status tara-proposal-worker.service. Stop or start the installed local proposal service with systemctl --user. No external operations execute headlessly.").font(kit.ty.small).wrap_anywhere());
             entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
             entries = entries.child(
                 Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {
@@ -250,7 +266,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         if state.live_allowed() {
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
-                .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
+                .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
                 .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
                 .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
                 .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
@@ -274,7 +290,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
             if let Some(p) = &state.calendar_preview {
                 if let Some(rule) = &p.rule {
-                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. Coalesce missed occurrences, fresh task approval each time. Cancel/pause anytime.",rule.days,rule.zone)).font(kit.ty.small).wrap_anywhere());
+                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. {} Coalesces missed occurrences.",rule.days,rule.zone,if p.briefing{"Latest-only local briefing replaces the previous snapshot; cancel in Inbox."}else{"Fresh task approval each time; pause/cancel in Approvals."})).font(kit.ty.small).wrap_anywhere());
                 }
                 for (i, d) in p.due.iter().enumerate() {
                     entries = entries.child(
@@ -1109,7 +1125,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }
-        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while this agent is selected and the app is open, unless dispatch is paused.").font(kit.ty.small).wrap_anywhere());
+        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while the app is open or the supervised proposal worker is running, unless dispatch is paused. Recurring policies retain only their latest snapshot.").font(kit.ty.small).wrap_anywhere());
         if let Some(note) = &state.calendar_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }
@@ -1153,6 +1169,49 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 );
             }
             entries = entries.child(card.key(format!("scheduled-briefing-{}", b.id)));
+        }
+        for b in state
+            .recurring_briefings
+            .iter()
+            .filter(|b| b.bot == state.active_bot_id())
+            .take(32)
+        {
+            let mut card = col()
+                .w_full()
+                .gap(5.)
+                .padding(10.)
+                .radius(9.)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!(
+                        "Recurring briefing #{} · {} · {} deliveries",
+                        b.id, b.status, b.deliveries
+                    ))
+                    .font(kit.ty.ui_medium)
+                    .wrap_anywhere(),
+                )
+                .child(
+                    text(format!(
+                        "Next reviewed date: {} · latest-only",
+                        b.named_label
+                    ))
+                    .font(kit.ty.small)
+                    .wrap_anywhere(),
+                );
+            if let Some(body) = &b.body {
+                card = card.child(text(body).font(kit.ty.small).wrap_anywhere());
+            }
+            if b.status != "cancelled" {
+                let snap = b.clone();
+                card = card.child(
+                    Button::new("Cancel recurring briefing")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.cancel_recurring_briefing(&snap))
+                        .build(kit)
+                        .key(format!("recurring-briefing-cancel-{}", b.id)),
+                );
+            }
+            entries = entries.child(card.key(format!("recurring-briefing-{}", b.id)));
         }
         let visible = state
             .deadline_inbox

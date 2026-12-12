@@ -1,0 +1,9 @@
+[package]
+name="tara-rmcp-evaluation"
+version="0.1.0"
+edition="2024"
+[dependencies]
+rmcp={version="=3.13.0",default-features=false,features=["client","transport-streamable-http-client-reqwest"]}
+reqwest={version="=0.13.2",default-features=false}
+serde_json="1"
+tokio={version="1",features=["rt-multi-thread","macros","time"]}

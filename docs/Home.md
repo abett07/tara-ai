@@ -126,3 +126,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Gmail and Recurring Worker Integration]] — Gmail lifecycle, indefinite named task recurrence, systemd supervision and SDK evaluation
 - [[Owner Ready Backend Acceptance]] — Codex local ATS and foreground Gmail evidence
+
+- [[P0 P1 Integration and SDK Acceptance]] — actual Gmail verification, recurring briefings, supervised restart, Batch 09 and SDK probes

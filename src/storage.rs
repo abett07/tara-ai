@@ -61,6 +61,30 @@ impl Store {
         Self::open_with_timeout(path, Duration::from_millis(250))
     }
     pub fn open_scheduler(path: &Path) -> Result<Self, String> {
+        // Do not create a workspace or silently upgrade a legacy database from
+        // an unattended process. Explicit foreground migration is required.
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(path).map_err(|_| "Select an existing workspace.")?;
+        if !path.is_absolute()
+            || !m.is_file()
+            || m.uid() != rustix::process::geteuid().as_raw()
+            || m.mode() & 0o077 != 0
+            || m.nlink() != 1
+        {
+            return Err("Worker requires an existing private owned workspace.".into());
+        }
+        let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| "Cannot validate workspace.")?;
+        let v: u32 = c
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(|_| "Cannot validate workspace version.")?;
+        if v != 11 {
+            return Err(
+                "Open the selected workspace in the current native app before enabling the worker."
+                    .into(),
+            );
+        }
+        drop(c);
         // The opt-in headless worker has no UI thread to block. Allow a
         // bounded longer SQLite lock wait for concurrent proposal workers.
         Self::open_with_timeout(path, Duration::from_secs(10))
@@ -97,7 +121,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=69 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies','zoned_schedule_rules')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=71 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies','zoned_schedule_rules','recurring_local_briefings','scheduler_presence')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         let backend_ready:bool=self.0.query_row("SELECT count(*)=12 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions')",[],|r|r.get(0))?;
         let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label')",[],|r|r.get(0))?;
         if version == 11 && components && backend_ready && calendar_ready {
@@ -189,6 +213,7 @@ impl Store {
         crate::goal_tracking::migrate(&tx)?;
         crate::project_store::migrate(&tx)?;
         crate::project_links::migrate(&tx)?;
+        crate::scheduler_presence::migrate(&tx)?;
         crate::deadline_inbox::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
         if version < 11 {
@@ -1066,6 +1091,22 @@ impl Store {
     pub fn calendar_labels(&self, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
         crate::calendar_plan::occurrence_labels(&self.0, bot)
     }
+    pub fn recurring_briefings(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<Vec<crate::calendar_plan::RecurringBriefing>> {
+        crate::calendar_plan::recurring_list(&self.0, bot)
+    }
+    pub fn cancel_recurring_briefing(
+        &mut self,
+        bot: i64,
+        b: &crate::calendar_plan::RecurringBriefing,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::calendar_plan::cancel_recurring(tx, bot, b))
+    }
     pub fn briefings(&self, bot: i64) -> rusqlite::Result<Vec<crate::calendar_plan::Briefing>> {
         crate::calendar_plan::list(&self.0, bot)
     }
@@ -1144,12 +1185,27 @@ impl Store {
         crate::schedule::pause(&tx, bot, id, pause, crate::runs::unix_now())?;
         tx.commit()
     }
+    pub fn scheduler_presence(
+        &self,
+    ) -> rusqlite::Result<Option<crate::scheduler_presence::Presence>> {
+        crate::scheduler_presence::get(&self.0)
+    }
+    pub fn scheduler_heartbeat(&mut self) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        crate::scheduler_presence::record(&tx, crate::runs::unix_now() as i64, std::process::id())?;
+        tx.commit()
+    }
     pub fn scheduler_maintenance(&mut self) -> rusqlite::Result<bool> {
         if !self.2 {
             return Ok(false);
         }
         let now = crate::runs::unix_now() as i64;
-        let due:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE status='running' AND lease_until<=?) OR EXISTS(SELECT 1 FROM backend_worker_leases WHERE status='cancel_requested' OR (status='running' AND lease_until<=?)) OR EXISTS(SELECT 1 FROM local_scheduled_briefings WHERE status='pending' AND due<=?) OR EXISTS(SELECT 1 FROM local_dashboard_refresh WHERE active=1 AND next_due<=?)",rusqlite::params![now,now,now,now],|r|r.get(0))?;
+        let due:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE status='running' AND lease_until<=?) OR EXISTS(SELECT 1 FROM backend_worker_leases WHERE status='cancel_requested' OR (status='running' AND lease_until<=?)) OR EXISTS(SELECT 1 FROM local_scheduled_briefings WHERE status='pending' AND due<=?) OR EXISTS(SELECT 1 FROM local_dashboard_refresh WHERE active=1 AND next_due<=?) OR EXISTS(SELECT 1 FROM recurring_local_briefings WHERE status='active' AND next_due<=?)",rusqlite::params![now,now,now,now,now],|r|r.get(0))?;
         let mut changed = false;
         if due {
             let tx = self
@@ -1157,7 +1213,7 @@ impl Store {
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             changed |= !crate::runs::recover_expired_in(&tx, now as u64)?.is_empty();
             if !crate::dispatch_pause::get(&tx)?.paused {
-                let bot:Option<i64>=tx.query_row("SELECT bot_id FROM local_scheduled_briefings WHERE status='pending' AND due<=? ORDER BY due,id LIMIT 1",[now],|r|r.get(0)).optional()?;
+                let bot:Option<i64>=tx.query_row("SELECT bot_id FROM (SELECT bot_id,due AS due_at FROM local_scheduled_briefings WHERE status='pending' UNION ALL SELECT bot_id,next_due AS due_at FROM recurring_local_briefings WHERE status='active') WHERE due_at<=? ORDER BY due_at,bot_id LIMIT 1",[now],|r|r.get(0)).optional()?;
                 if let Some(bot) = bot {
                     changed |= crate::calendar_plan::tick(&tx, bot, now)?;
                 }

@@ -333,10 +333,10 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
         let rule = crate::zoned_calendar::rule(&tx, s.id);
         let next = match rule {
             Ok(Some(rule)) if s.interval.is_none() => {
-                if !rule
-                    .next_after(s.due as i64 - 1)
-                    .is_ok_and(|o| o.due as u64 == s.due)
-                {
+                if !rule.next_after(s.due as i64 - 1).is_ok_and(|o| {
+                    o.due as u64 == s.due
+                        && crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o).is_ok()
+                }) {
                     tx.execute(
                         "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
                         [s.id],
@@ -345,8 +345,13 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
                     return Ok(true);
                 }
                 match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
-                    Ok(o) => Some(u64::try_from(o.due).map_err(|_| invalid())?),
-                    Err(_) => {
+                    Ok(o)
+                        if crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o)
+                            .is_ok() =>
+                    {
+                        Some(u64::try_from(o.due).map_err(|_| invalid())?)
+                    }
+                    _ => {
                         tx.execute(
                             "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
                             [s.id],

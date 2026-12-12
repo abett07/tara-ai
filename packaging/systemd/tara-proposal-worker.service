@@ -2,6 +2,7 @@
 Description=T.A.R.A. local proposal and maintenance worker
 StartLimitIntervalSec=60
 StartLimitBurst=5
+ConditionPathExists=%h/.config/tara/proposal-worker.env
 
 [Service]
 Type=exec
