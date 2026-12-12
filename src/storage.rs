@@ -97,7 +97,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=56 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=61 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -186,6 +186,7 @@ impl Store {
         crate::personal::migrate(&tx)?;
         crate::goal_tracking::migrate(&tx)?;
         crate::project_store::migrate(&tx)?;
+        crate::deadline_inbox::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
         if version < 11 {
             crate::runs::migrate_tools(&tx)?;
@@ -198,6 +199,7 @@ impl Store {
         crate::search::migrate(&tx)?;
         crate::job_saved::migrate(&tx)?;
         crate::table_store::migrate(&tx)?;
+        crate::document_store::migrate(&tx)?;
         crate::dashboard_store::migrate(&tx)?;
         crate::coordinator::migrate(&tx)?;
         crate::team_registry::migrate(&tx)?;
@@ -292,6 +294,43 @@ impl Store {
     }
     pub fn runs_checked(&self) -> rusqlite::Result<crate::runs::RunList> {
         crate::runs::list_checked(&self.0)
+    }
+    pub fn local_mcp_policy(&self, bot: i64) -> rusqlite::Result<crate::connector_policy::Policy> {
+        crate::connector_policy::get(&self.0, bot)
+    }
+    pub fn toggle_local_mcp(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        expected: crate::connector_policy::Policy,
+    ) -> rusqlite::Result<usize> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::connector_policy::toggle(tx, bot, chat, expected))
+    }
+    pub fn deadline_inbox(&self, bot: i64) -> rusqlite::Result<Vec<crate::deadline_inbox::Item>> {
+        crate::deadline_inbox::list(&self.0, bot)
+    }
+    pub fn scan_deadlines(&mut self, bot: i64, chat: i64, now: i64) -> rusqlite::Result<usize> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        if !crate::deadline_inbox::has_due(&self.0, bot, now)? {
+            return Ok(0);
+        }
+        self.intelligence_write(|tx| crate::deadline_inbox::scan(tx, bot, chat, now))
+    }
+    pub fn change_deadline(
+        &mut self,
+        bot: i64,
+        item: &crate::deadline_inbox::Item,
+        dismiss: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::deadline_inbox::change(tx, bot, item, dismiss))
     }
     pub fn projects(&self, bot: i64) -> rusqlite::Result<Vec<crate::project_store::Project>> {
         crate::project_store::list(&self.0, bot)
@@ -676,6 +715,57 @@ impl Store {
     }
     pub fn source_records(&self, bot: i64) -> rusqlite::Result<Vec<crate::records::Record>> {
         crate::records::list(&self.0, bot)
+    }
+    pub fn documents(&self, bot: i64) -> rusqlite::Result<Vec<crate::document_store::Document>> {
+        crate::document_store::list(&self.0, bot)
+    }
+    pub fn save_document(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        old: Option<&crate::document_store::Document>,
+        kind: crate::document_store::Kind,
+        title: &str,
+        body: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::document_store::save(tx, bot, chat, old, kind, title, body)
+        })
+    }
+    pub fn remove_document(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        d: &crate::document_store::Document,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| crate::document_store::remove(tx, bot, chat, d))
+    }
+    pub fn dashboard_events(
+        &self,
+        bot: i64,
+    ) -> rusqlite::Result<Vec<crate::dashboard_history::Event>> {
+        crate::dashboard_history::events(&self.0, bot)
+    }
+    pub fn move_dashboard_card(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        expected: &[crate::dashboard_store::Widget],
+        w: &crate::dashboard_store::Widget,
+        earlier: bool,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::dashboard_history::move_card(tx, bot, chat, expected, w, earlier)
+        })
     }
     pub fn dashboard_widgets(
         &self,

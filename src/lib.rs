@@ -242,3 +242,14 @@ mod milestone_record;
 mod project_activity_rows;
 mod project_record;
 mod project_store;
+
+mod document_store;
+
+mod dashboard_grid_layout;
+mod dashboard_history;
+
+mod deadline_inbox;
+
+mod connector_capability_meta;
+mod connector_policy;
+mod connector_scope_review;

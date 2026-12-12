@@ -39,6 +39,7 @@ pub struct Widget {
     pub config: Config,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    crate::dashboard_history::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS local_dashboard_widgets(
     id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,
     revision INTEGER NOT NULL CHECK(revision>0),source_id INTEGER NOT NULL REFERENCES local_table_artifacts(id),
@@ -71,7 +72,7 @@ fn metadata(w: &Widget) -> meta::WidgetMetadata<'_> {
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Widget>> {
     let mut q=c.prepare("SELECT id,bot_id,revision,source_id,source_revision,config FROM local_dashboard_widgets WHERE bot_id=? ORDER BY id LIMIT 25")?;
-    let rows = q
+    let mut rows = q
         .query_map([bot], |r| {
             let raw: String = r.get(5)?;
             if raw.len() > 2048 {
@@ -92,6 +93,8 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Widget>> {
     if rows.len() > 24 {
         return Err(invalid());
     }
+    let ids = crate::dashboard_history::order(c, bot, &rows)?;
+    rows.sort_by_key(|w| ids.iter().position(|id| *id == w.id).unwrap_or(usize::MAX));
     Ok(rows)
 }
 pub fn save(
@@ -129,11 +132,26 @@ pub fn save(
         }
         let next = old.revision.checked_add(1).ok_or_else(invalid)?;
         if tx.execute("UPDATE local_dashboard_widgets SET revision=?,source_revision=?,config=? WHERE id=? AND bot_id=? AND revision=?",params![next,source.revision,raw,old.id,bot,old.revision])?!=1{return Err(invalid());}
+        crate::dashboard_history::event(
+            tx,
+            bot,
+            old.id,
+            next,
+            if old.source_revision != source.revision {
+                "refreshed"
+            } else {
+                "edited"
+            },
+        )?;
     } else {
         if widgets.len() >= 24 {
             return Err(invalid());
         }
         tx.execute("INSERT INTO local_dashboard_widgets(bot_id,revision,source_id,source_revision,config) VALUES(?,1,?,?,?)",params![bot,source.id,source.revision,raw])?;
+        let id = tx.last_insert_rowid();
+        let ids = widgets.iter().map(|w| w.id).collect::<Vec<_>>();
+        crate::dashboard_history::append(tx, bot, &ids, id)?;
+        crate::dashboard_history::event(tx, bot, id, 1, "created")?;
     }
     Ok(())
 }
@@ -156,7 +174,12 @@ pub fn duplicate(
     }
     config.title = format!("{} copy", config.title[..end].trim_end());
     save(tx, bot, chat, None, source, &config)?;
-    let id = tx.last_insert_rowid();
+    let id = list(tx, bot)?
+        .iter()
+        .find(|w| !widgets.iter().any(|old| old.id == w.id))
+        .ok_or_else(invalid)?
+        .id;
+    crate::dashboard_history::event(tx, bot, id, 1, "duplicated")?;
     let current = widgets.iter().map(metadata).collect::<Vec<_>>();
     crate::dashboard_card_duplicate::propose_widget_duplicate(
         metadata(expected),
@@ -171,6 +194,7 @@ pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite
     if w.bot != bot || !crate::runs::owner_exists(tx, bot, chat)? || !list(tx, bot)?.contains(w) {
         return Err(invalid());
     }
+    let ids = list(tx, bot)?.iter().map(|w| w.id).collect::<Vec<_>>();
     if tx.execute(
         "DELETE FROM local_dashboard_widgets WHERE id=? AND bot_id=? AND revision=?",
         params![w.id, bot, w.revision],
@@ -178,6 +202,8 @@ pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite
     {
         return Err(invalid());
     }
+    crate::dashboard_history::remove(tx, bot, &ids, w.id)?;
+    crate::dashboard_history::event(tx, bot, w.id, w.revision, "removed")?;
     Ok(())
 }
 pub fn source<'a>(w: &Widget, tables: &'a [Table]) -> Option<&'a Table> {
@@ -249,6 +275,15 @@ mod tests {
         let copy = list(&tx, 0).unwrap().pop().unwrap();
         assert_ne!(copy.id, w.id);
         assert_eq!(copy.source_revision, w.source_revision);
+        let expected = list(&tx, 0).unwrap();
+        crate::dashboard_history::move_card(&tx, 0, 10, &expected, &copy, true).unwrap();
+        assert_eq!(list(&tx, 0).unwrap()[0].id, copy.id);
+        assert!(crate::dashboard_history::move_card(&tx, 0, 10, &expected, &copy, true).is_err());
+        assert!(crate::dashboard_history::move_card(&tx, 1, 11, &expected, &copy, true).is_err());
+        assert_eq!(
+            crate::dashboard_history::events(&tx, 0).unwrap()[0].action,
+            "moved"
+        );
         remove(&tx, 0, 10, &copy).unwrap();
 
         assert_eq!(tracker(&t, 0).unwrap().done_percent, Some(50));

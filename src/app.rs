@@ -162,6 +162,9 @@ pub struct State {
     pub library_remove_confirm: Option<i64>,
     pub connector_query: TextEdit,
     pub connector_connected: bool,
+    pub connector_policy: Option<crate::connector_policy::Policy>,
+    pub connector_policy_review: Option<crate::connector_policy::Policy>,
+    pub connector_policy_notice: Option<String>,
 
     pub show_history: bool,
     pub history_menu: bool,
@@ -195,6 +198,10 @@ pub struct State {
     pub personal: Vec<crate::personal::Record>,
     pub tracking: Vec<crate::goal_tracking::Item>,
     pub projects: Vec<crate::project_store::Project>,
+    pub deadline_inbox: Vec<crate::deadline_inbox::Item>,
+    pub deadline_monitor: Option<i64>,
+    deadline_poll_at: Option<Instant>,
+    pub deadline_notice: Option<String>,
     pub project_events: Vec<crate::project_store::Event>,
     pub project_edit: Option<(i64, Option<crate::project_record::ProjectRecord>)>,
     pub project_title: TextEdit,
@@ -253,7 +260,17 @@ pub struct State {
     pub selected_spaces: Vec<String>,
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
+    pub documents: Vec<crate::document_store::Document>,
+    pub document_edit: Option<(
+        i64,
+        Option<crate::document_store::Document>,
+        crate::document_store::Kind,
+    )>,
+    pub document_title: TextEdit,
+    pub document_body: TextEdit,
+    pub document_remove: Option<crate::document_store::Document>,
     pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
+    pub dashboard_events: Vec<crate::dashboard_history::Event>,
     pub dashboard_edit: Option<(
         Option<crate::dashboard_store::Widget>,
         crate::table_store::Table,
@@ -358,6 +375,9 @@ impl Default for State {
             library_remove_confirm: None,
             connector_query: TextEdit::default(),
             connector_connected: false,
+            connector_policy: None,
+            connector_policy_review: None,
+            connector_policy_notice: None,
 
             show_history: true,
             history_menu: false,
@@ -393,6 +413,10 @@ impl Default for State {
             personal: Vec::new(),
             tracking: Vec::new(),
             projects: Vec::new(),
+            deadline_inbox: Vec::new(),
+            deadline_monitor: None,
+            deadline_poll_at: None,
+            deadline_notice: None,
             project_events: Vec::new(),
             project_edit: None,
             project_title: TextEdit::default(),
@@ -444,7 +468,13 @@ impl Default for State {
             selected_spaces: Vec::new(),
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
+            documents: Vec::new(),
+            document_edit: None,
+            document_title: TextEdit::default(),
+            document_body: TextEdit::default(),
+            document_remove: None,
             dashboard_widgets: Vec::new(),
+            dashboard_events: Vec::new(),
             dashboard_edit: None,
             dashboard_title: TextEdit::default(),
             dashboard_kind: crate::dashboard_store::Kind::Table,
@@ -844,6 +874,7 @@ impl State {
             | self.poll_run_stream()
             | self.poll_computer_live()
             | self.poll_schedules()
+            | self.poll_deadlines()
             | self.poll_runs()
     }
 
@@ -1439,8 +1470,18 @@ impl State {
     }
     pub fn refresh_tables(&mut self) {
         self.tables.clear();
+        self.documents.clear();
         self.dashboard_widgets.clear();
+        self.dashboard_events.clear();
         if let Some(store) = &self.store {
+            if let Ok(v) = store.documents(self.active_bot_id()) {
+                self.documents = v;
+            } else {
+                self.table_notice = Some("Unable to load documents.".into());
+            }
+            if let Ok(v) = store.dashboard_events(self.active_bot_id()) {
+                self.dashboard_events = v;
+            }
             if let Ok(v) = store.dashboard_widgets(self.active_bot_id()) {
                 self.dashboard_widgets = v;
             }
@@ -1449,6 +1490,123 @@ impl State {
                 Err(_) => self.table_notice = Some("Unable to read local tables.".into()),
             }
         }
+    }
+    pub fn begin_document(
+        &mut self,
+        kind: crate::document_store::Kind,
+        old: Option<&crate::document_store::Document>,
+    ) {
+        let bot = self.active_bot_id();
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || old.is_some_and(|d| d.bot != bot || d.kind != kind || !self.documents.contains(d))
+        {
+            return;
+        }
+        self.document_edit = Some((bot, old.cloned(), kind));
+        self.document_remove = None;
+        self.document_title
+            .replace_text(old.map_or(kind.label(), |d| &d.title));
+        self.document_body
+            .replace_text(old.map_or(kind.starter(), |d| &d.body));
+        self.space_filter = 1;
+    }
+    pub fn save_document(&mut self) {
+        let Some((bot, old, kind)) = self.document_edit.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.active_bot_id() != bot
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .save_document(
+                    bot,
+                    chat,
+                    old.as_ref(),
+                    kind,
+                    self.document_title.text.trim(),
+                    &self.document_body.text,
+                )
+                .is_ok()
+            {
+                self.document_edit = None;
+                "Text artifact saved."
+            } else {
+                "Save rejected: invalid content, stale revision or capacity."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    pub fn remove_document(&mut self) {
+        let Some(d) = self.document_remove.clone() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || d.bot != self.active_bot_id()
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .remove_document(d.bot, chat, &d)
+                .is_ok()
+            {
+                "Document removed from local registry."
+            } else {
+                "Document changed; reopen before removing."
+            }
+            .into(),
+        );
+        self.document_remove = None;
+        self.document_edit = None;
+        self.refresh_tables();
+    }
+    pub fn export_document(&mut self, d: &crate::document_store::Document, path: &std::path::Path) {
+        if !self.live_allowed()
+            || d.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        if !self
+            .store
+            .as_ref()
+            .unwrap()
+            .documents(d.bot)
+            .is_ok_and(|v| v.contains(d))
+        {
+            self.table_notice = Some("Document changed; reopen before export.".into());
+            return;
+        }
+        self.table_notice = Some(
+            match crate::document_store::export(d).and_then(|s| crate::tools::export_new(path, &s))
+            {
+                Ok(()) => "Text artifact exported as a new file.".into(),
+                Err(e) => e,
+            },
+        );
     }
     pub fn begin_dashboard_widget(
         &mut self,
@@ -1509,6 +1667,34 @@ impl State {
                 "Local dashboard card saved against exact table revision."
             } else {
                 "Card save rejected: stale source, invalid settings or capacity."
+            }
+            .into(),
+        );
+        self.refresh_tables();
+    }
+    pub fn move_dashboard_card(&mut self, w: &crate::dashboard_store::Widget, earlier: bool) {
+        if !self.live_allowed()
+            || w.bot != self.active_bot_id()
+            || self.section != Some(Section::Spaces)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.table_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .move_dashboard_card(w.bot, chat, &self.dashboard_widgets, w, earlier)
+                .is_ok()
+            {
+                "Dashboard order saved."
+            } else {
+                "Cannot move: layout changed or card is already at edge."
             }
             .into(),
         );
@@ -1601,6 +1787,8 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.document_edit = None;
+        self.document_remove = None;
         self.domain_template = None;
         self.table_column_offset = 0;
         self.table_grid = true;
@@ -2470,14 +2658,154 @@ impl State {
         self.mark_dirty();
         self.show_chat();
     }
+    pub fn refresh_connector_policy(&mut self) {
+        self.connector_policy = self
+            .store
+            .as_ref()
+            .and_then(|s| s.local_mcp_policy(self.active_bot_id()).ok());
+    }
+    pub fn review_connector_policy(&mut self) {
+        self.refresh_connector_policy();
+        if self.live_allowed() {
+            self.connector_policy_review = self.connector_policy;
+        }
+    }
+    pub fn save_connector_policy(&mut self) {
+        let Some(expected) = self.connector_policy_review else {
+            return;
+        };
+        let bot = self.active_bot_id();
+        if !self.live_allowed() || expected.bot != bot || self.section != Some(Section::Connectors)
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let chat = self.current().id;
+        self.connector_policy_notice = Some(
+            match self
+                .store
+                .as_mut()
+                .unwrap()
+                .toggle_local_mcp(bot, chat, expected)
+            {
+                Ok(n) => {
+                    if expected.blocked {
+                        "Local MCP proposal access restored. Fresh approval required.".into()
+                    } else {
+                        format!(
+                            "Local MCP access blocked. {n} queued approvals cancelled or revoked. Already dispatched effects may continue."
+                        )
+                    }
+                }
+                Err(_) => "Access change rejected: review current policy again.".into(),
+            },
+        );
+        self.connector_policy_review = None;
+        self.refresh_connector_policy();
+        self.refresh_runs();
+    }
     pub fn open_connectors(&mut self) {
+        self.refresh_connector_policy();
+        self.connector_policy_review = None;
+        self.connector_policy_notice = None;
         self.dialog = Dialog::None;
         self.connector_query.replace_text("");
         self.connector_connected = false;
         self.open_section(Section::Connectors);
     }
 
+    pub fn refresh_deadline_inbox(&mut self) {
+        let bot = self.active_bot_id();
+        self.deadline_inbox.clear();
+        if let Some(store) = &self.store {
+            match store.deadline_inbox(bot) {
+                Ok(v) => self.deadline_inbox = v,
+                Err(_) => {
+                    self.deadline_notice = Some("Unable to load local deadline inbox.".into())
+                }
+            }
+        }
+    }
+    pub fn scan_deadlines(&mut self) {
+        if !self.live_allowed() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        self.deadline_notice = Some(
+            match self.store.as_mut().unwrap().scan_deadlines(
+                bot,
+                chat,
+                crate::runs::unix_now() as i64,
+            ) {
+                Ok(n) => format!("{n} new local deadline records."),
+                Err(_) => {
+                    "Deadline scan failed or inbox limit reached (200 records per agent).".into()
+                }
+            },
+        );
+        self.refresh_deadline_inbox();
+    }
+    pub fn toggle_deadline_monitor(&mut self) {
+        if !self.live_allowed() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        if self.deadline_monitor == Some(bot) {
+            self.deadline_monitor = None;
+        } else {
+            self.deadline_monitor = Some(bot);
+            self.deadline_poll_at = None;
+            self.scan_deadlines();
+        }
+    }
+    fn poll_deadlines(&mut self) -> bool {
+        if !self.live_allowed()
+            || self.deadline_monitor != Some(self.active_bot_id())
+            || self.dirty
+            || self.storage_blocked
+            || self.deadline_poll_at.is_some_and(|at| Instant::now() < at)
+        {
+            return false;
+        }
+        self.deadline_poll_at = Some(Instant::now() + Duration::from_secs(60));
+        let before = self.deadline_inbox.clone();
+        self.scan_deadlines();
+        before != self.deadline_inbox
+    }
+    pub fn change_deadline(&mut self, item: &crate::deadline_inbox::Item, dismiss: bool) {
+        if !self.live_allowed() || item.bot != self.active_bot_id() {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.deadline_notice = Some(
+            if self
+                .store
+                .as_mut()
+                .unwrap()
+                .change_deadline(item.bot, item, dismiss)
+                .is_ok()
+            {
+                "Inbox updated."
+            } else {
+                "Inbox record changed; refresh."
+            }
+            .into(),
+        );
+        self.refresh_deadline_inbox();
+    }
     pub fn refresh_projects(&mut self) {
+        self.refresh_deadline_inbox();
         let bot = self.active_bot_id();
         self.projects.clear();
         self.project_events.clear();
@@ -3581,6 +3909,10 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        if section == Section::Connectors {
+            self.refresh_connector_policy();
+            self.connector_policy_review = None;
+        }
         if section == Section::Spaces {
             self.table_edit = None;
             self.refresh_tables();
@@ -3602,6 +3934,15 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.connector_policy = None;
+        self.connector_policy_review = None;
+        self.connector_policy_notice = None;
+        self.deadline_inbox.clear();
+        self.deadline_notice = None;
+        self.document_edit = None;
+        self.document_remove = None;
+        self.documents.clear();
+        self.document_body.replace_text("");
         self.project_edit = None;
         self.project_item = None;
         self.projects.clear();

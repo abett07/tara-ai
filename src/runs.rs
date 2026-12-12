@@ -384,6 +384,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 /// Independent component migration, avoiding a core schema version collision.
 pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    crate::connector_policy::migrate(tx)?;
     crate::dispatch_pause::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
         run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),
@@ -512,6 +513,9 @@ pub fn insert_proposal(
     if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD || !owner_exists(tx, bot, chat)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
+    if !crate::connector_policy::permits(tx, bot, operation)? {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let tool_payload;
     let payload = if operation.is_tool() {
         tool_payload = crate::tools::snapshot(tx, bot, operation, payload)?;
@@ -577,6 +581,8 @@ pub fn decide(
         || (matches!(decision, Decision::Approve)
             && !crate::coordinator::can_dispatch(&tx, &current)?)
         || (matches!(decision, Decision::Approve) && !crate::team_ai::can_dispatch(&tx, &current)?)
+        || (matches!(decision, Decision::Approve)
+            && !crate::connector_policy::permits(&tx, current.bot, current.operation)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -699,6 +705,10 @@ pub fn execute_with_capacity(
         || !crate::team_ai::can_dispatch(&tx, &run)?
     {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
+        event(&tx, id, "cancelled")?;
+        crate::plans::terminal(&tx, id, Status::Cancelled)?;
+    } else if !crate::connector_policy::permits(&tx, run.bot, run.operation)? {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Local MCP access blocked; review a fresh proposal after restoration.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if run.operation.is_tool() && !tools_allowed {
@@ -840,6 +850,62 @@ mod tests {
             t.commit().unwrap();
         }
         c
+    }
+    #[test]
+    fn local_mcp_policy_revokes_pending_and_requires_fresh_review() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let payload = "http://127.0.0.1:8765/mcp";
+        let a = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
+        let b = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let before = crate::connector_policy::get(&c, 0).unwrap();
+        let tx = c.transaction().unwrap();
+        assert_eq!(
+            crate::connector_policy::toggle(&tx, 0, 10, before).unwrap(),
+            2
+        );
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == a.id)
+                .unwrap()
+                .status,
+            Status::Revoked
+        );
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == b.id)
+                .unwrap()
+                .status,
+            Status::Cancelled
+        );
+        assert!(propose(&mut c, 0, 10, Operation::McpList, payload).is_err());
+        let blocked = crate::connector_policy::get(&c, 0).unwrap();
+        assert!(blocked.blocked);
+        assert!(crate::connector_policy::permits(&c, 0, Operation::Reason).unwrap());
+        assert!(!crate::connector_policy::get(&c, 1).unwrap().blocked);
+        let tx = c.transaction().unwrap();
+        assert!(crate::connector_policy::toggle(&tx, 0, 10, before).is_err());
+        assert_eq!(
+            crate::connector_policy::toggle(&tx, 0, 10, blocked).unwrap(),
+            0
+        );
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|v| v.id == a.id)
+                .unwrap()
+                .status,
+            Status::Revoked
+        );
+        let fresh = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
+        assert_eq!(fresh.status, Status::AwaitingApproval);
     }
     #[test]
     fn paused_workspace_fences_new_claims_without_erasing_approvals() {

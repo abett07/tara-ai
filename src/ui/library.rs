@@ -920,6 +920,53 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                         .radius(18.)
                 })),
         );
+    if s.live_allowed() {
+        body = body.child(detail("Reviewed local tool access · selected agent", k));
+        for c in crate::connector_policy::catalog() {
+            body = body
+                .child(text(c.display_name).font(k.ty.ui_medium))
+                .child(detail(c.description, k))
+                .child(detail(
+                    &format!("{:?} · {}", c.access, c.scopes.join(", ")),
+                    k,
+                ));
+        }
+        if let Some(policy) = s.connector_policy.filter(|p| p.bot == s.active_bot_id()) {
+            body = body
+                .child(detail(
+                    if policy.blocked {
+                        "Local MCP blocked"
+                    } else {
+                        "Local MCP proposals permitted; each requires approval"
+                    },
+                    k,
+                ))
+                .child(
+                    Button::new(if policy.blocked {
+                        "Review restoring local MCP access"
+                    } else {
+                        "Review blocking local MCP access"
+                    })
+                    .variant(ButtonVariant::Outline)
+                    .on_press(State::review_connector_policy)
+                    .build(k)
+                    .key("connector-policy-review"),
+                );
+            if let Some(review) = s.connector_policy_review.filter(|p| *p == policy)
+                && let Ok(delta) = crate::connector_policy::review(review)
+            {
+                body=body.child(detail(&format!("Eligibility change · add: {} · remove: {}",delta.added.iter().map(|v|v.id).collect::<Vec<_>>().join(", "),delta.removed.iter().map(|v|v.id).collect::<Vec<_>>().join(", ")),k))
+                    .child(detail("Blocking cancels queued proposals and revokes queued approvals. It does not cancel remote effects or revoke third-party OAuth.",k))
+                    .child(Button::new("Apply reviewed local access change").variant(ButtonVariant::Submit).on_press(State::save_connector_policy).build(k).key("connector-policy-save"))
+                    .child(Button::new("Discard review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.connector_policy_review=None).build(k));
+            }
+        } else {
+            body = body.child(detail("Local policy unavailable; reopen Connectors.", k));
+        }
+        if let Some(note) = &s.connector_policy_notice {
+            body = body.child(detail(note, k));
+        }
+    }
     // A configured provider is not proof of a verified external connection.
     if s.connector_connected {
         body=body.child(detail("No external connector sessions verified. AI inference settings are managed separately.",k));
@@ -993,7 +1040,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     body=body.child(col().w_full().gap(6.).padding(14.).radius(14.).fill(k.c.layer_01)
                         .child(text("Local MCP").font(k.ty.ui_medium).color(k.c.text_base))
                         .child(detail("Available · explicit trusted loopback server · each call requires approval",k))
-                        .child(Button::new("Prepare discovery").disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/mcp-list http://127.0.0.1:8765/mcp")).build(k).key("connector-mcp-discover")));
+                        .child(Button::new("Prepare discovery").disabled(!s.live_allowed()||s.connector_policy.is_none_or(|p|p.blocked||p.bot!=s.active_bot_id())).on_press(|s:&mut State|s.prepare_tool("/mcp-list http://127.0.0.1:8765/mcp")).build(k).key("connector-mcp-discover")));
                     continue;
                 }
                 body = body.child(

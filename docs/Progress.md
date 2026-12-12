@@ -269,3 +269,7 @@ Batch 05 all twenty staged files received and committed. Native paginated table 
 ## Batch 06 and project registry
 
 Prepared DOT-42–51, MUSE-42–51 and direct-owner Codex integration prompt at 0ab9a4c. Integrated Dot project, milestone, commitment and activity models into four additive SQLite tables and Goals. Scoped create/edit/lifecycle, explicit deadline/progress, history, no implicit dispatch/context. 14/14 focused tests passed (304 not selected), all-target compile clean. No contributor process launched; no full/native/live/independent acceptance. See [[Agent Projects and Responsibilities]].
+
+## Native text artifacts and local controls
+
+Implemented revisioned local text documents/report drafts/presentation outlines, guarded text export; dashboard ordered stack and mutation history; opt-in local deadline inbox; reviewed agent-local MCP block/restore with queued-run invalidation and proposal/approval/claim gates. 18/18 combined focused tests passed (310 not selected), all-target compile clean. PDF/slide rendering, scheduled refresh/briefings, third-party connection and native/live/independent acceptance open. See [[Native Text Artifacts and Local Controls]].

@@ -78,6 +78,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         tabs = tabs.child(
             icon_action(glyph, label)
                 .on_press(move |s: &mut State| {
+                    if i == 3 {
+                        s.refresh_deadline_inbox();
+                    }
                     if i == 4 {
                         s.open_computer()
                     } else {
@@ -937,6 +940,70 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .build(kit)
                     .key("identity-context"),
             );
+    } else if state.live_allowed() {
+        entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
+            .child(text("Recorded overdue project, milestone and responsibility snapshots. No email or OS push. Monitoring is optional, selected-agent only, and stops when the app exits.").font(kit.ty.small).wrap_anywhere())
+            .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines"))
+            .child(Button::new(if state.deadline_monitor==Some(state.active_bot_id()){"Stop deadline monitoring"}else{"Monitor deadlines while open"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
+        if let Some(note) = &state.deadline_notice {
+            entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+        }
+        let visible = state
+            .deadline_inbox
+            .iter()
+            .filter(|i| i.bot == state.active_bot_id() && !i.dismissed);
+        if visible.clone().count() == 0 {
+            entries = entries.child(text("No active deadline records.").font(kit.ty.small));
+        }
+        for item in visible.take(50) {
+            let read = item.clone();
+            let dismiss = item.clone();
+            let mut card = col()
+                .w_full()
+                .gap(5.)
+                .padding(10.)
+                .radius(9.)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!(
+                        "{} · {}",
+                        if item.read { "Read" } else { "Unread" },
+                        item.title
+                    ))
+                    .font(kit.ty.ui_medium)
+                    .wrap_anywhere(),
+                )
+                .child(
+                    text(format!(
+                        "{} #{} v{} · due UTC epoch {} · recorded {}",
+                        item.kind, item.source, item.revision, item.due, item.recorded
+                    ))
+                    .font(kit.ty.small)
+                    .wrap_anywhere(),
+                )
+                .child(
+                    text("Historical deadline snapshot; current source may have changed.")
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                );
+            if !item.read {
+                card = card.child(
+                    Button::new("Mark read")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.change_deadline(&read, false))
+                        .build(kit)
+                        .key(format!("deadline-read-{}", item.id)),
+                );
+            }
+            card = card.child(
+                Button::new("Dismiss")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| s.change_deadline(&dismiss, true))
+                    .build(kit)
+                    .key(format!("deadline-dismiss-{}", item.id)),
+            );
+            entries = entries.child(card.key(format!("deadline-{}", item.id)));
+        }
     } else {
         entries = entries
             .child(

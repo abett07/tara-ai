@@ -1636,6 +1636,151 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         if let Some(notice) = &state.table_notice {
             body = body.child(p(notice, k));
         }
+        if state.space_filter == 1 {
+            body=body.child(sub("Local text artifacts",k)).child(p("Editable documents, report drafts and presentation outlines. Export plain UTF-8 text; no PDF, DOCX or PPTX rendering yet.",k));
+            for kind in crate::document_store::Kind::ALL {
+                body = body.child(
+                    Button::new(format!("New {}", kind.label()))
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_document(kind, None))
+                        .build(k)
+                        .key(format!("document-new-{kind:?}")),
+                );
+            }
+            if let Some((bot, _, kind)) = &state.document_edit
+                && *bot == state.active_bot_id()
+            {
+                body = body
+                    .child(sub(kind.label(), k))
+                    .child(
+                        TextInput::new(&state.document_title)
+                            .label("Title")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.document_title)
+                            .build(k)
+                            .key("document-title"),
+                    )
+                    .child(
+                        TextInput::new(&state.document_body)
+                            .label("Editable plain text")
+                            .width(None)
+                            .height(300.)
+                            .on_edit(|s: &mut State| &mut s.document_body)
+                            .build(k)
+                            .key("document-body"),
+                    )
+                    .child(p(&format!("{} bytes", state.document_body.text.len()), k))
+                    .child(
+                        Button::new("Save document")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(
+                                crate::document_store::validate(
+                                    state.document_title.text.trim(),
+                                    &state.document_body.text,
+                                )
+                                .is_err(),
+                            )
+                            .on_press(State::save_document)
+                            .build(k)
+                            .key("document-save"),
+                    )
+                    .child(
+                        Button::new("Discard document draft")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.document_edit = None)
+                            .build(k),
+                    );
+            }
+            for d in state.documents.iter().filter(|d| {
+                d.bot == state.active_bot_id()
+                    && d.title
+                        .to_lowercase()
+                        .contains(&state.search.text.trim().to_lowercase())
+            }) {
+                let edit = d.clone();
+                let export = d.clone();
+                let remove = d.clone();
+                let mut card = col()
+                    .w_full()
+                    .gap(7.)
+                    .padding(12.)
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .child(sub(&d.title, k))
+                    .child(p(
+                        &format!(
+                            "{} · revision {} · {} bytes",
+                            d.kind.label(),
+                            d.revision,
+                            d.body.len()
+                        ),
+                        k,
+                    ))
+                    .child(
+                        Button::new("Edit document")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.begin_document(edit.kind, Some(&edit)))
+                            .build(k)
+                            .key(format!("document-edit-{}", d.id)),
+                    )
+                    .child(
+                        Button::new("Export text")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                let snap = export.clone();
+                                tx.save_file(
+                                    rune::file_dialog::FileDialogOptions {
+                                        title: "Export a new text file".into(),
+                                        file_name: Some(
+                                            crate::artifact_export_name::suggest_export_name(
+                                                &snap.title,
+                                                "txt",
+                                            )
+                                            .unwrap_or_else(|_| "document.txt".into()),
+                                        ),
+                                        ..Default::default()
+                                    },
+                                    move |s: &mut State, result, _| match result {
+                                        Ok(Some(path)) => s.export_document(&snap, &path),
+                                        Ok(None) => {}
+                                        Err(_) => {
+                                            s.table_notice = Some("Save dialog unavailable.".into())
+                                        }
+                                    },
+                                );
+                            })
+                            .build(k)
+                            .key(format!("document-export-{}", d.id)),
+                    )
+                    .child(
+                        Button::new("Review removal")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| s.document_remove = Some(remove.clone()))
+                            .build(k)
+                            .key(format!("document-remove-{}", d.id)),
+                    );
+                if state.document_remove.as_ref() == Some(d) {
+                    card = card
+                        .child(p(
+                            "Remove this exact saved document? Exported copies are unaffected.",
+                            k,
+                        ))
+                        .child(
+                            Button::new("Confirm removal")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(State::remove_document)
+                                .build(k),
+                        )
+                        .child(
+                            Button::new("Cancel removal")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut State| s.document_remove = None)
+                                .build(k),
+                        );
+                }
+                body = body.child(card.key(format!("document-card-{}", d.id)));
+            }
+        }
         if state.space_filter == 0 {
             body=body.child(sub("Domain tracker templates",k)).child(p("Create an editable local draft from your supplied data. Empty templates contain headers only; no actual activity or money is invented.",k));
             for kind in crate::domain_tables::Template::ALL {
@@ -1755,10 +1900,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k),
                     );
             }
-            for w in state
+            for (position, w) in state
                 .dashboard_widgets
                 .iter()
                 .filter(|w| w.bot == state.active_bot_id())
+                .enumerate()
             {
                 let mut card = col()
                     .w_full()
@@ -1872,6 +2018,25 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key(format!("dashboard-edit-{}", w.id)),
                     );
                 }
+                let up = w.clone();
+                let down = w.clone();
+                card = card
+                    .child(
+                        Button::new("Move card earlier")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(position == 0)
+                            .on_press(move |s: &mut State| s.move_dashboard_card(&up, true))
+                            .build(k)
+                            .key(format!("dashboard-up-{}", w.id)),
+                    )
+                    .child(
+                        Button::new("Move card later")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(position + 1 == state.dashboard_widgets.len())
+                            .on_press(move |s: &mut State| s.move_dashboard_card(&down, false))
+                            .build(k)
+                            .key(format!("dashboard-down-{}", w.id)),
+                    );
                 let duplicate = w.clone();
                 card = card.child(
                     Button::new("Duplicate card")
@@ -1890,6 +2055,21 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .key(format!("dashboard-remove-{}", w.id)),
                 );
                 body = body.child(card.key(format!("dashboard-card-{}", w.id)));
+            }
+            if !state.dashboard_events.is_empty() {
+                body = body.child(sub("Recent dashboard changes", k)).child(p(
+                    "Local edit history, not automatic usage telemetry. Latest 20 events.",
+                    k,
+                ));
+                for e in state.dashboard_events.iter().take(20) {
+                    body = body.child(p(
+                        &format!(
+                            "#{} · card {} v{} · {} · UTC epoch {}",
+                            e.id, e.widget, e.revision, e.action, e.at
+                        ),
+                        k,
+                    ));
+                }
             }
         }
         for table in state.tables.iter().filter(|t| {
