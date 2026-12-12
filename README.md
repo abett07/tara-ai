@@ -26,7 +26,7 @@ T.A.R.A is an experimental, local-first AI workspace built in Rust using Rune an
 | SQLite persistence | Implemented for supported local state |
 | OpenAI-compatible provider | API-key streaming, error handling and cancellation implemented |
 | Job application capability | Tested in-memory application lifecycle; resume parsing, discovery and submission not connected |
-| Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; live consent/exchange/inference not yet verified |
+| Sign in with ChatGPT | Verified-account and credential-vault implementation wired to Settings and streaming; owner-authorized live catalog, subscription inference and process restart verified; refresh/revocation remain unverified |
 | Personal goals and preferences | Editable, persistent, private by default; exact revision-specific sharing |
 | Ordered task plans | User-authored steps, per-step review, durable progression and restart protection |
 | Shared approvals and durable execution | Typed checklist, note and reasoning commands; persisted review, deny, revoke, stop, restart and expired-claim recovery |

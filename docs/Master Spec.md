@@ -42,3 +42,6 @@ sync and imported ChatGPT Memory remain separate, unverified capabilities.
 
 ## Personal context and ordered planning
 Private-by-default user goals/preferences, stable revisions, explicit per-agent read grants, and a durable ordered plan use the existing Goals and Activity surfaces. Every plan step requires review and an exact contextual snapshot. See [[Memory Access Contract]] and [[Personal Goals and Planning]]. The separate Soul/memory implementation must integrate this same policy and revalidate memory and goal/preference context before dispatch.
+
+## Verified subscription integration refinement
+Official SIWC account authorization, account-specific model discovery, subscription-backed text inference and native process-restart recovery now pass with the owner-authorized isolated workspace. No API-key fallback or hosted-tool grants. Catalog and stream parsing are independently bounded; no incomplete response is persisted as successful. Actual renewal/revocation and independent acceptance are separate gates. See [[Integrated Acceptance]].

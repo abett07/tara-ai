@@ -58,3 +58,6 @@ Gitleaks scanned 14 new commits across the core, intelligence and goals historie
 
 ## Superseding integration checkpoint
 The branch separation and open implementation findings described above were the historical backup state. See [[Integrated Acceptance]] for subsequent local remediation, merged core, exact test evidence and still-open independent/live acceptance.
+
+## Owner-attended live milestone
+Subsequent real account catalog, model selection, inference and full process restart passed; see [[Integrated Acceptance]]. Keep HOLD for independent review and unverified credential lifecycle checks.

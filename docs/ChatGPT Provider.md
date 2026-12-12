@@ -41,3 +41,6 @@ Independent Codex review identified malformed optional refresh-token parsing and
 
 ## Reliability and integrated core checkpoint — 2026-12-11
 First registration now journals nonsecret client/host reconciliation before exchange, surfaces recoverable pending-only registrations, and fails closed until verified credentials are persisted. Explicit failed/incomplete Responses events are known unsuccessful outcomes, not success; transport uncertainty stays unknown. Local regression and native synthetic scope verified; real exchange, model availability, subscription inference and refresh/revocation remain owner-attended acceptance gates. See [[Integrated Acceptance]].
+
+## Live-account acceptance (superseding local-only status)
+Owner-authorized identity and plan scopes accepted; real account catalog, model selection, completed Responses inference and full native restart recovered and verified with gpt-6.2-sol. Dedicated 16 MiB catalog bound; credential/JWKS bound unchanged. Headerless SSE accepted only after bounded framing validation; explicit non-SSE and missing completion rejected. Live refresh/rotation, revocation, expired-session recovery and independent review remain unverified. See [[Integrated Acceptance]].

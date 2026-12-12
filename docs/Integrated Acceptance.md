@@ -1,6 +1,6 @@
 # Integrated core acceptance — 2026-12-11
 
-**Release status: HOLD.** Reliability remediation and branch integration are locally implemented and tested. Owner-authorized live ChatGPT acceptance and independent Dot acceptance are still required. This is not a production or complete requirements-parity claim.
+**Release status: HOLD pending independent acceptance and remaining lifecycle checks.** Scoped reliability/integration and owner-authorized live model discovery, inference and process-restart recovery have passed. See the superseding live evidence below. This is not a production or complete requirements-parity claim.
 
 ## Source checkpoints
 
@@ -34,8 +34,28 @@ Run `scripts/launch-live-acceptance.sh` (or pass the exact verified executable).
 4. Close and reopen with the same launcher. Verify selected account/model recovery and a second minimal test response. Record separately whether refresh was actually exercised (restart alone does not prove refresh). Test cancellation/denial and sign-out/revocation only with explicit owner consent; record remote revocation confirmation accurately. Do not change plans, buy credits or switch billing without approval.
 5. Record redacted evidence: model slug, success/known failure, completion and persistence, whether refresh/revocation confirmed. No tokens, authorization codes, raw browser URLs or private account screenshots in Git or Obsidian.
 
-**Live status: not executed.** No real account sign-in, exchange, catalog discovery, inference, refresh or revocation is claimed. Protected credential storage is owner-only plaintext on Linux, not an OS-encrypted keyring. Account-specific eligibility and plan allowance remain external gates.
+**Historical pre-authorization status (superseded below):** live checks had not yet been executed. Protected credential storage is owner-only plaintext on Linux, not an OS-encrypted keyring. Account-specific eligibility and plan allowance remain external gates.
 
 ## Independent handoff
 
 Ask the Dot to retest the final source and native digest, all IR-01–06 reproductions, keyboard drawer/contrast, integrated Soul/memory/personal grants, stale approval revocation, startup under lock and legacy upgrade. Then review the redacted owner-attended live results. Preserve HOLD until independent and live gates close. See [[Independent Verification Request]].
+
+
+## Owner-authorized live acceptance — superseding evidence (2026-12-11)
+
+The owner completed official browser authorization in the isolated live acceptance workspace. The application reported verified identity and stored the authorized session, but model discovery initially failed. Two separate integration defects were reproduced and repaired:
+
+- The catalog shared the 128 KiB identity-response cap. Catalog transport now has a separate 16 MiB bound, explicit model/format/status diagnostics and no token/JWKS limit increase. A 256 KiB loopback fixture passed. The real account catalog returned nine selectable models after the repair.
+- The official Responses endpoint returned HTTP 200 with SSE-framed data but no Content-Type header. The prior gate rejected it before parsing. The client explicitly requests SSE and permits a missing header only after a bounded prefix check recognizes SSE framing; explicit incompatible media types, JSON-only responses, truncated streams and failed/incomplete terminal events remain unsuccessful. The native failed attempt did not persist an assistant message. Safe error diagnostics report only known status/format/code categories, not raw response content.
+
+Final source: `09863e9e866091a6aa211345ae419604d208059e`. Native executable SHA256 `3a93c840025b99cbb9c7d5c05f3d22498fe4d9a2d7690078a2b4fab3ba7a7e52` (`target/core-qa/tara-live-final`). No dependency changes. 118/118 offline Nextest regression tests passed; two explicitly owner-attended tests are ignored in the default suite and passed when separately invoked against the authorized isolated vault. Strict all-target Clippy, fmt, Rune pins and diff checks passed.
+
+Native live process test on a new synthetic database, sharing only the owner-authorized isolated vault:
+1. Native Settings listed available account models, selected `gpt-6.2-sol` and saved the subscription configuration with no API-key environment or fallback.
+2. Actual official Responses streaming returned exactly `TARA live test`; completed assistant reply persisted.
+3. Closed the process and relaunched; selected account/model and first reply restored.
+4. Actual second official Responses streaming returned exactly `TARA restart test`; second completed reply persisted. SQLite integrity check passed.
+
+**Live milestone: PASS for account authorization, catalog, subscription inference, terminal completion, persisted reply and full process restart.** No private conversations or files were submitted. Actual token refresh/rotation, reauthorization after expiry, revocation and eligibility across other accounts remain separate unverified lifecycle checks; no forced refresh or sign-out performed. No new independent Dot verdict or refreshed coverage/mutation score. No token, account identifiers, raw authenticated trees or private screenshots are in Git/Obsidian. The original acceptance workspace is preserved. The redacted local evidence is in `target/core-qa/live-catalog.log`, `live-inference-verified.log`, `live-native-final.log`, `live-final-tests.log`, `live-final-clippy.log`, and `live-final-binary.sha256`.
+
+The verified test workspace can be opened again with `scripts/launch-live-acceptance.sh "$PWD/target/core-qa/tara-live-final" native-smoke-v2.sqlite3`. This is separate from the original workspace; both use the same protected isolated vault. Do not operate concurrent account changes across windows. Main remains unchanged; no push.
