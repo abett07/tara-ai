@@ -1,7 +1,7 @@
 //! Native, explicitly user-initiated ChatGPT account operations and inference.
 use super::{
     CallbackError, MODELS_URL, PendingAuthorization, RESPONSES_URL,
-    identity::{AccountInfo, IdentityError, Vault, VerifiedSession, bounded_json},
+    identity::{AccountInfo, IdentityError, Vault, VerifiedSession},
     token_client,
 };
 use rune::Waker;
@@ -121,6 +121,48 @@ fn parse_models(packet: &Value) -> Result<Vec<Model>, String> {
     }
     Ok(result)
 }
+// Model catalog entries can include large instruction and capability metadata.
+// Keep the credential/JWKS limit unchanged, and bound this separate response.
+const MODEL_CATALOG_LIMIT: usize = 16 * 1024 * 1024;
+fn catalog_http_error(status: u16) -> String {
+    let detail = match status {
+        401 => "The selected account or plan permission was not accepted.",
+        403 => "Check account eligibility or service policy.",
+        429 => "Check ChatGPT plan usage.",
+        503 => "Model discovery is temporarily unavailable.",
+        _ => "Model discovery failed.",
+    };
+    format!("ChatGPT model catalog HTTP {status}. {detail} No API-key fallback.")
+}
+async fn read_catalog(mut response: reqwest::Response) -> Result<Vec<Model>, String> {
+    if !response.status().is_success() {
+        return Err(catalog_http_error(response.status().as_u16()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|n| n > MODEL_CATALOG_LIMIT as u64)
+    {
+        return Err("ChatGPT model catalog exceeds 16 MiB local limit.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "ChatGPT model catalog connection failed.")?
+    {
+        if chunk.len() > MODEL_CATALOG_LIMIT.saturating_sub(bytes.len()) {
+            return Err("ChatGPT model catalog exceeds 16 MiB local limit.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let packet: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "ChatGPT model catalog returned invalid JSON.")?;
+    let models = parse_models(&packet)?;
+    if models.is_empty() {
+        return Err("No selectable models are available for this ChatGPT account.".into());
+    }
+    Ok(models)
+}
 async fn models(session: &VerifiedSession) -> Result<Vec<Model>, String> {
     if !session.can_infer() {
         return Err(error(IdentityError::Expired));
@@ -132,7 +174,7 @@ async fn models(session: &VerifiedSession) -> Result<Vec<Model>, String> {
         .send()
         .await
         .map_err(|_| "Could not fetch ChatGPT models.")?;
-    parse_models(&bounded_json(response).await.map_err(error)?)
+    read_catalog(response).await
 }
 fn desktop_environment(
     values: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
@@ -296,12 +338,15 @@ async fn operate(
         }
         Action::Select(client) => {
             let session = vault.session_for_inference(&client).await.map_err(error)?;
-            let models = models(&session).await?;
+            let (models, notice) = match models(&session).await {
+                Ok(models) => (models, "Account selected. Choose a model and save.".into()),
+                Err(e) => (Vec::new(), format!("Identity verified and stored. {e}")),
+            };
             Ok(AuthResult {
                 accounts: vault.accounts().map_err(error)?,
                 models,
                 selected: Some(client),
-                notice: "Account selected. Choose a model and save.".into(),
+                notice,
                 signed_out: None,
             })
         }
@@ -402,6 +447,152 @@ impl ResponsesParser {
         }
     }
 }
+// Only known response-format and error categories may appear in diagnostics;
+// arbitrary service bodies/headers can contain identifiers or echoed input.
+fn media_type(response: &reqwest::Response) -> &'static str {
+    let Some(value) = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return "missing";
+    };
+    let base = value.split(';').next().unwrap_or("").trim();
+    for known in [
+        "text/event-stream",
+        "application/json",
+        "application/octet-stream",
+        "text/plain",
+        "text/html",
+        "application/x-ndjson",
+    ] {
+        if base.eq_ignore_ascii_case(known) {
+            return known;
+        }
+    }
+    "other"
+}
+fn safe_error_code(packet: &Value) -> &'static str {
+    let code = packet["error"]["code"]
+        .as_str()
+        .or_else(|| packet["response"]["error"]["code"].as_str());
+    for known in [
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_usage_unavailable",
+        "subscription_sharing_unsupported_capability",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_invalid_user",
+        "subscription_sharing_user_unavailable",
+        "chatpass_v2_scope_not_authorized",
+        "chatpass_v2_invalid_authorization_context",
+    ] {
+        if code == Some(known) {
+            return known;
+        }
+    }
+    if packet.get("detail").is_some() {
+        "admission detail"
+    } else if packet.get("error").is_some() {
+        "error object"
+    } else {
+        "unrecognized"
+    }
+}
+async fn unexpected_response(mut response: reqwest::Response) -> String {
+    let status = response.status().as_u16();
+    let media = media_type(&response);
+    let mut body = Vec::new();
+    // Bounded diagnostic; discard contents without logging or reflecting text.
+    while let Ok(Some(chunk)) = response.chunk().await {
+        let remaining = (128usize * 1024).saturating_sub(body.len());
+        if chunk.len() > remaining {
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let shape = if let Ok(packet) = serde_json::from_slice::<Value>(&body) {
+        if packet["object"] == "response" {
+            "response object"
+        } else {
+            safe_error_code(&packet)
+        }
+    } else if body.starts_with(b"data:") || body.starts_with(b"event:") {
+        "SSE framing"
+    } else {
+        "non-JSON body"
+    };
+    format!(
+        "ChatGPT response HTTP {status}; media {media}; {shape}. Expected event stream. No API-key fallback."
+    )
+}
+#[derive(Default)]
+struct SsePrefix {
+    bytes: Vec<u8>,
+}
+impl SsePrefix {
+    fn push(&mut self, chunk: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        // The parser will enforce its overall limit as soon as framing is recognized.
+        if self.bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
+            return Err("ChatGPT response exceeded the local limit.".into());
+        }
+        self.bytes.extend_from_slice(chunk);
+        let prefixes: [&[u8]; 3] = [b"data:", b"event:", b":"];
+        if prefixes.iter().any(|prefix| self.bytes.starts_with(prefix)) {
+            return Ok(Some(std::mem::take(&mut self.bytes)));
+        }
+        if prefixes
+            .iter()
+            .any(|prefix| prefix.starts_with(&self.bytes))
+        {
+            return Ok(None);
+        }
+        Err("ChatGPT omitted Content-Type and the body is not an SSE stream.".into())
+    }
+}
+async fn read_inference_stream(
+    mut response: reqwest::Response,
+    dispatch: &AtomicU8,
+    mut emit: impl FnMut(String),
+) -> Result<(), String> {
+    if !response.status().is_success() {
+        dispatch.store(2, Ordering::Release);
+        return Err(unexpected_response(response).await);
+    }
+    let media = media_type(&response);
+    if media != "text/event-stream" && media != "missing" {
+        return Err(unexpected_response(response).await);
+    }
+    let mut probe = (media == "missing").then(SsePrefix::default);
+    let mut parser = ResponsesParser::default();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "ChatGPT stream disconnected.")?
+    {
+        let result = if let Some(prefix) = probe.as_mut() {
+            match prefix.push(&chunk)? {
+                Some(framed) => {
+                    probe = None;
+                    parser.push(&framed, &mut emit)
+                }
+                None => continue,
+            }
+        } else {
+            parser.push(&chunk, &mut emit)
+        };
+        if let Err(error) = result {
+            if parser.known_failure {
+                dispatch.store(2, Ordering::Release);
+            }
+            return Err(error);
+        }
+    }
+    if probe.is_some() {
+        return Err("ChatGPT stream ended before SSE framing was verified.".into());
+    }
+    parser.finish()
+}
 pub async fn inference(
     client_id: &str,
     body: &Value,
@@ -443,40 +634,15 @@ pub async fn inference(
         _ = &mut cancel => Err("Response stopped.".into()),
         result = async {
     dispatch.store(1,Ordering::Release);
-    let mut response = client
+    let response = client
         .post(RESPONSES_URL)
         .bearer_auth(session.access_token())
+        .header(reqwest::header::ACCEPT,"text/event-stream")
         .json(body)
         .send()
         .await
         .map_err(|_| "ChatGPT request failed.")?;
-    if !response.status().is_success() {
-        dispatch.store(2,Ordering::Release);
-        return Err(format!(
-            "ChatGPT returned HTTP {}.",
-            response.status().as_u16()
-        ));
-    }
-    if !response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|h| h.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-    {
-        return Err("ChatGPT did not return a stream.".into());
-    }
-    let mut parser = ResponsesParser::default();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "ChatGPT stream disconnected.")?
-    {
-        if let Err(error)=parser.push(&chunk,&mut emit){
-            if parser.known_failure{dispatch.store(2,Ordering::Release);}
-            return Err(error);
-        }
-    }
-    parser.finish()
+    read_inference_stream(response,dispatch,&mut emit).await
         } => result,
     }
 }
@@ -484,6 +650,175 @@ pub async fn inference(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn missing_content_type_requires_sse_prefix_and_terminal() {
+        let mut prefix = SsePrefix::default();
+        assert!(prefix.push(b"ev").unwrap().is_none());
+        assert_eq!(
+            prefix.push(b"ent: response.created\n").unwrap().unwrap(),
+            b"event: response.created\n"
+        );
+        assert!(
+            SsePrefix::default()
+                .push(b"{\"object\":\"response\"}")
+                .is_err()
+        );
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let complete = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n";
+        for (header, body, success) in [
+            ("", complete, true),
+            (
+                "Content-Type: text/event-stream; charset=utf-8\r\n",
+                complete,
+                true,
+            ),
+            ("Content-Type: application/json\r\n", complete, false),
+            (
+                "",
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n",
+                false,
+            ),
+            (
+                "",
+                "{\"object\":\"response\",\"status\":\"completed\"}",
+                false,
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let worker = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).unwrap();
+                write!(socket,"HTTP/1.1 200 OK\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            });
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let mut output = String::new();
+            let result = rt.block_on(async {
+                let response = reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .unwrap()
+                    .get(format!("http://{addr}"))
+                    .send()
+                    .await
+                    .unwrap();
+                read_inference_stream(response, &AtomicU8::new(1), |d| output.push_str(&d)).await
+            });
+            worker.join().unwrap();
+            assert_eq!(result.is_ok(), success);
+            if success {
+                assert_eq!(output, "fixture");
+            }
+        }
+    }
+    #[test]
+    fn large_catalog_is_not_limited_like_identity_tokens() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let payload=json!({"models":[{"visibility":"list","slug":"fixture-model","display_name":"Fixture","metadata":"x".repeat(256*1024)}]}).to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).unwrap();
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",payload.len(),payload).unwrap();
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = rt
+            .block_on(async {
+                let response = reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .unwrap()
+                    .get(format!("http://{addr}"))
+                    .send()
+                    .await
+                    .unwrap();
+                read_catalog(response).await
+            })
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(result[0].slug, "fixture-model");
+        assert!(catalog_http_error(403).contains("eligibility"));
+    }
+    // Explicitly owner-attended acceptance only. No token values, IDs or emails printed.
+    #[test]
+    #[ignore = "requires an owner-authorized, isolated live acceptance vault"]
+    fn owner_attended_live_catalog() {
+        assert_eq!(
+            std::env::var("TARA_OWNER_LIVE_ACCEPTANCE").as_deref(),
+            Ok("1")
+        );
+        assert!(std::env::var_os("STILLROOM_CREDENTIAL_DIR").is_some());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let vault = Vault::open_default().map_err(error).unwrap();
+            let accounts = vault.accounts().map_err(error).unwrap();
+            let eligible: Vec<_> = accounts.iter().filter(|a| a.signed_in && a.plan).collect();
+            assert_eq!(
+                eligible.len(),
+                1,
+                "select exactly one authorized account in isolated vault"
+            );
+            let account = eligible[0];
+            let session = vault
+                .load(&account.client_id, &account.subject)
+                .map_err(error)
+                .unwrap();
+            assert!(
+                session.can_infer(),
+                "stored authorization expired; use Continue with ChatGPT"
+            );
+            let choices = models(&session).await.unwrap();
+            println!("LIVE catalog: {} selectable models", choices.len());
+            for model in choices {
+                println!("Available model: {}", model.slug);
+            }
+        });
+    }
+    #[test]
+    #[ignore = "requires owner-authorized live acceptance vault and consumes plan usage"]
+    fn owner_attended_live_inference() {
+        assert_eq!(
+            std::env::var("TARA_OWNER_LIVE_ACCEPTANCE").as_deref(),
+            Ok("1")
+        );
+        assert!(std::env::var_os("STILLROOM_CREDENTIAL_DIR").is_some());
+        let client = {
+            let vault = Vault::open_default().map_err(error).unwrap();
+            let accounts = vault.accounts().map_err(error).unwrap();
+            let eligible: Vec<_> = accounts.iter().filter(|a| a.signed_in && a.plan).collect();
+            assert_eq!(eligible.len(), 1);
+            eligible[0].client_id.clone()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async{
+            let (_cancel,receiver)=tokio::sync::oneshot::channel();
+            let dispatch=AtomicU8::new(0);
+            let mut text=String::new();
+            let body=json!({"model":"gpt-6.2-sol","input":[{"role":"user","content":"Reply exactly: TARA live test"}],"store":false,"stream":true,"instructions":"Respond concisely."});
+            inference(&client,&body,receiver,&dispatch,|delta|text.push_str(&delta)).await.unwrap();
+            assert!(text.trim()=="TARA live test","unexpected synthetic response");
+            println!("PASS live subscription inference with explicit terminal completion");
+        });
+    }
     #[test]
     fn model_visibility_and_unique_slugs() {
         let models=parse_models(&json!({"models":[{"visibility":"list","slug":"one","display_name":"One"},{"visibility":"hidden","slug":"two","display_name":"Two"}]})).unwrap();
