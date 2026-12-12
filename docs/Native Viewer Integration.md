@@ -37,3 +37,16 @@ Integration overlaps: src/lib.rs (one module plus setup switch),
 src/desktop_live.rs and tools/browser/* only. Lead app/storage changes are
 untouched. Cherry-pick into the lead checkout only after ownership review;
 no merge or push has been performed.
+
+## Authorized local credential setup completed
+The cumulative binary's dedicated setup command successfully created
+`/run/media/gypsy/frr/tara-build/private-native-viewer-20261212/credential`.
+Metadata verified: parent owner gypsy/mode 0700; regular file owner gypsy/mode
+0600. Contents were not displayed or read into tool output, and are outside Git.
+Set TARA_NATIVE_AUTH_FILE to this path in both foreground app and bridge launches.
+No infrastructure or shell-global configuration was changed. No browser/provider
+credential was reused. This does not resolve the separate Docker restriction.
+From a normally authorized host login, the existing infrastructure command
+`./smoke --desktop` in tara-local-infra is the next sandbox/fixture acceptance
+step. No no-new-privileges, socket ownership or approval setting may be changed
+just to make this process pass.

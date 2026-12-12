@@ -658,7 +658,7 @@ pub fn execute_with_capacity(
         });
     }
     let running: i64 = tx.query_row(
-        "SELECT count(*) FROM agent_runs WHERE status='running'",
+        "SELECT count(*) FROM agent_runs r WHERE status='running' OR EXISTS(SELECT 1 FROM backend_worker_leases w WHERE w.run_id=r.id AND w.status IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id))",
         [],
         |r| r.get(0),
     )?;
@@ -670,7 +670,7 @@ pub fn execute_with_capacity(
         )
         .optional()?
     } else if running < (capacity as i64) {
-        tx.query_row("SELECT a.id FROM agent_runs a WHERE a.status='approved' AND a.operation='reason' AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE r.status='running' AND (r.operation!='reason' OR r.bot_id=a.bot_id)) ORDER BY a.id LIMIT 1",[],|r|r.get(0)).optional()?
+        tx.query_row("SELECT a.id FROM agent_runs a WHERE a.status='approved' AND a.operation='reason' AND NOT EXISTS(SELECT 1 FROM agent_runs r WHERE (r.status='running' OR EXISTS(SELECT 1 FROM backend_worker_leases w WHERE w.run_id=r.id AND w.status IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=w.run_id))) AND (r.operation!='reason' OR r.bot_id=a.bot_id)) ORDER BY a.id LIMIT 1",[],|r|r.get(0)).optional()?
     } else {
         None
     };
@@ -802,12 +802,16 @@ pub fn finish_reason(
             .as_ref()
             .is_ok_and(|text| crate::search::reserved_result_marker(text));
     let (status, result, error) = match outcome {
+        _ if uncertain => (
+            "unknown",
+            None,
+            Some("Execution outcome is uncertain; review before new work."),
+        ),
         Ok(_) if reserved => (
             "failed",
             None,
             Some("Unexpected local-cache marker in remote result."),
         ),
-        Err(e) if uncertain => ("unknown", None, Some(e.as_str())),
         Ok(text) if !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024 => {
             ("completed", Some(text.as_str()), None)
         }
@@ -948,6 +952,76 @@ mod tests {
         ));
     }
     #[test]
+    fn quarantine_preserves_agent_exclusion_until_exact_owner_reconciliation() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "uncertain first task").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        execute_one(&mut c, 1000).unwrap();
+        execute_one(&mut c, 1030).unwrap();
+        let next = propose(
+            &mut c,
+            0,
+            10,
+            Operation::Reason,
+            "separately reviewed new task",
+        )
+        .unwrap();
+        decide(&mut c, 0, &next, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_with_capacity(&mut c, 1031, true, 2).unwrap(),
+            Execution::Idle
+        ));
+        let held = crate::backend_worker::quarantines(&c, 0).unwrap().remove(0);
+        let tx = c.transaction().unwrap();
+        assert!(
+            crate::backend_worker::reconcile(&tx, 1, &held, true, "synthetic stop evidence")
+                .is_err()
+        );
+        assert!(
+            crate::backend_worker::reconcile(&tx, 0, &held, false, "synthetic stop evidence")
+                .is_err()
+        );
+        crate::backend_worker::reconcile(&tx, 0, &held, true, "synthetic stop evidence").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .into_iter()
+                .find(|run| run.id == r.id)
+                .unwrap()
+                .status,
+            Status::OutcomeUnknown
+        );
+        let Execution::Reason { run, .. } = execute_with_capacity(&mut c, 1032, true, 2).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(run.id, next.id);
+    }
+    #[test]
+    fn uncertain_success_is_not_a_completed_receipt() {
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        let r = propose(&mut c, 0, 10, Operation::Reason, "uncertain fixture").unwrap();
+        decide(&mut c, 0, &r, Decision::Approve).unwrap();
+        let Execution::Reason { claim, .. } = execute_one(&mut c, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(
+            finish_reason(
+                &mut c,
+                r.id,
+                &claim,
+                &Ok("partial apparent success".into()),
+                1001,
+                true
+            )
+            .unwrap()
+        );
+        let saved = list(&c).unwrap().remove(0);
+        assert_eq!(saved.status, Status::OutcomeUnknown);
+        assert!(saved.result.is_none());
+    }
+    #[test]
     fn integrated_worker_cancel_fences_success_and_retains_history() {
         let mut c = fixture(std::path::Path::new(":memory:"));
         let r = propose(&mut c, 0, 10, Operation::Reason, "cancel fixture").unwrap();
@@ -980,6 +1054,7 @@ mod tests {
             Status::OutcomeUnknown
         );
     }
+
     #[test]
     fn paused_workspace_fences_new_claims_without_erasing_approvals() {
         let mut c = fixture(std::path::Path::new(":memory:"));

@@ -1,0 +1,416 @@
+//! Shared owned connector grants and exact read reviews. No credential storage.
+use crate::connector_oauth::{self, Session};
+use rusqlite::{Connection, Transaction, params};
+use serde::{Deserialize, Serialize};
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub id: i64,
+    pub owner: i64,
+    pub revision: i64,
+    pub binding: String,
+    pub active: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Review {
+    pub grant: Grant,
+    pub capability: String,
+    pub method: String,
+    pub destination: String,
+    pub disclosure: String,
+}
+pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_sessions(id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL REFERENCES bots(id),revision INTEGER NOT NULL,binding TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('active','revoked')));
+ CREATE TABLE IF NOT EXISTS connector_read_reviews(id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL REFERENCES connector_sessions(id),bot_id INTEGER NOT NULL,preview TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('proposed','approved','running','completed','unknown','cancelled')),claim TEXT, result TEXT,deadline INTEGER);")
+}
+fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
+    c.query_row(
+        "SELECT id,bot_id,revision,binding,status FROM connector_sessions WHERE id=? AND bot_id=?",
+        params![id, owner],
+        |r| {
+            Ok(Grant {
+                id: r.get(0)?,
+                owner: r.get(1)?,
+                revision: r.get(2)?,
+                binding: r.get(3)?,
+                active: r.get::<_, String>(4)? == "active",
+            })
+        },
+    )
+}
+pub fn register(tx: &Transaction<'_>, owner: i64, session: &Session) -> rusqlite::Result<Grant> {
+    if !session.active() {
+        return Err(invalid());
+    }
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
+        [owner],
+        |r| r.get(0),
+    )?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM connector_sessions WHERE bot_id=?",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if !exists || count >= 100 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO connector_sessions(bot_id,revision,binding,status) VALUES(?,1,?,'active')",
+        params![owner, session.binding()],
+    )?;
+    get(tx, owner, tx.last_insert_rowid())
+}
+pub fn revoke(tx: &Transaction<'_>, owner: i64, grant: &Grant) -> rusqlite::Result<()> {
+    if !grant.active || get(tx, owner, grant.id)? != *grant {
+        return Err(invalid());
+    }
+    tx.execute(
+        "UPDATE connector_sessions SET revision=revision+1,status='revoked' WHERE id=?",
+        [grant.id],
+    )?;
+    tx.execute("UPDATE connector_read_reviews SET status='cancelled' WHERE grant_id=? AND status IN ('proposed','approved')",[grant.id])?;
+    Ok(())
+}
+pub fn preview(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Review> {
+    if !grant.active || get(c, owner, grant.id)? != *grant {
+        return Err(invalid());
+    }
+    crate::connector_capability_meta::validate_capability(&crate::connector_capability_meta::ConnectorCapability{stable_id:"github.public-profile.read",display_name:"Read public GitHub identity",access:crate::connector_capability_meta::CapabilityAccess::Read,scopes:&[],description:"GET public identity projection from the official API, without OAuth scopes."}).map_err(|_|invalid())?;
+    Ok(Review {
+        grant: grant.clone(),
+        capability: "github.public-profile.read".into(),
+        method: "GET".into(),
+        destination: "https://api.github.com/user".into(),
+        disclosure:
+            "Public GitHub user ID and login; no private fields, files or repository access".into(),
+    })
+}
+fn exact(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<String> {
+    if preview(tx, owner, &r.grant)? != *r {
+        return Err(invalid());
+    }
+    serde_json::to_string(r).map_err(|_| invalid())
+}
+pub fn propose(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<i64> {
+    let raw = exact(tx, owner, r)?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM connector_read_reviews WHERE bot_id=?",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if count >= 1000 {
+        return Err(invalid());
+    }
+    tx.execute("INSERT INTO connector_read_reviews(grant_id,bot_id,preview,status) VALUES(?,?,?,'proposed')",params![r.grant.id,owner,raw])?;
+    Ok(tx.last_insert_rowid())
+}
+pub fn approve(tx: &Transaction<'_>, owner: i64, id: i64, r: &Review) -> rusqlite::Result<()> {
+    let raw = exact(tx, owner, r)?;
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='approved' WHERE id=? AND bot_id=? AND preview=? AND status='proposed'",params![id,owner,raw])?;
+    if changed != 1 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+fn claim(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    session: &Session,
+) -> rusqlite::Result<String> {
+    tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()])?;
+    let raw = exact(tx, owner, r)?;
+    if !session.active()
+        || session.binding() != r.grant.binding
+        || crate::dispatch_pause::get(tx)?.paused
+    {
+        return Err(invalid());
+    }
+    let claim = crate::native_session_auth::nonce().map_err(|_| invalid())?;
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='running',claim=?,deadline=? WHERE id=? AND bot_id=? AND preview=? AND status='approved'",params![claim,crate::runs::unix_now()+30,id,owner,raw])?;
+    if changed != 1 {
+        return Err(invalid());
+    }
+    Ok(claim)
+}
+fn finish(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    claim: &str,
+    result: &Result<String, ()>,
+) -> rusqlite::Result<()> {
+    let deadline:u64=tx.query_row("SELECT deadline FROM connector_read_reviews WHERE id=? AND bot_id=? AND status='running' AND claim=?",params![id,owner,claim],|r|r.get(0))?;
+    let still_active = deadline > crate::runs::unix_now()
+        && preview(tx, owner, &r.grant).is_ok_and(|current| current == *r)
+        && !crate::dispatch_pause::get(tx)?.paused;
+    let (status, result) = match result {
+        Ok(value) if still_active => ("completed", Some(value.as_str())),
+        _ => ("unknown", None),
+    };
+    let n=tx.execute("UPDATE connector_read_reviews SET status=?,result=?,claim=NULL WHERE id=? AND bot_id=? AND status='running' AND claim=?",params![status,result,id,owner,claim])?;
+    if n != 1 {
+        return Err(invalid());
+    }
+    Ok(())
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadResult {
+    pub status: String,
+    pub public_projection: Option<String>,
+}
+impl crate::storage::Store {
+    pub fn recover_connector_reads(&mut self, owner: i64) -> rusqlite::Result<usize> {
+        self.intelligence_write(|tx|tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()]))
+    }
+    pub fn connector_grants(&self, owner: i64) -> rusqlite::Result<Vec<Grant>> {
+        let mut q = self.connection().prepare(
+            "SELECT id FROM connector_sessions WHERE bot_id=? ORDER BY id DESC LIMIT 100",
+        )?;
+        let ids = q
+            .query_map([owner], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        ids.into_iter()
+            .map(|id| get(self.connection(), owner, id))
+            .collect()
+    }
+    pub fn connector_read_result(&self, owner: i64, id: i64) -> rusqlite::Result<ReadResult> {
+        self.connection().query_row(
+            "SELECT status,result FROM connector_read_reviews WHERE id=? AND bot_id=?",
+            params![id, owner],
+            |r| {
+                Ok(ReadResult {
+                    status: r.get(0)?,
+                    public_projection: r.get(1)?,
+                })
+            },
+        )
+    }
+
+    pub fn register_connector(&mut self, owner: i64, session: &Session) -> rusqlite::Result<Grant> {
+        self.intelligence_write(|tx| register(tx, owner, session))
+    }
+    pub fn revoke_connector(&mut self, owner: i64, grant: &Grant) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| revoke(tx, owner, grant))
+    }
+    pub fn connector_preview(&self, owner: i64, grant: &Grant) -> rusqlite::Result<Review> {
+        preview(self.connection(), owner, grant)
+    }
+    pub fn propose_connector_read(&mut self, owner: i64, r: &Review) -> rusqlite::Result<i64> {
+        self.intelligence_write(|tx| propose(tx, owner, r))
+    }
+    pub fn approve_connector_read(
+        &mut self,
+        owner: i64,
+        id: i64,
+        r: &Review,
+    ) -> rusqlite::Result<()> {
+        self.intelligence_write(|tx| approve(tx, owner, id, r))
+    }
+    /// Foreground only. Caller retains its own independently consented OAuth Session.
+    /// Persist the consumed claim before I/O. Unknown results are never reset/replayed.
+    pub async fn execute_connector_read(
+        &mut self,
+        owner: i64,
+        id: i64,
+        r: &Review,
+        session: &Session,
+    ) -> rusqlite::Result<()> {
+        let claim = self.intelligence_write(|tx| claim(tx, owner, id, r, session))?;
+        let result = connector_oauth::read_public_profile(session).await;
+        self.intelligence_write(|tx| finish(tx, owner, id, r, &claim, &result))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{app::State, storage::Store};
+    #[test]
+    fn scopes_ownership_revision_pause_revocation_and_one_use_are_fenced() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-connector-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let session = Session::synthetic();
+        let other = Session::synthetic();
+        let grant = store.register_connector(0, &session).unwrap();
+        assert!(store.register_connector(0, &session).is_err());
+        assert!(store.connector_preview(1, &grant).is_err());
+        let review = store.connector_preview(0, &grant).unwrap();
+        let id = store.propose_connector_read(0, &review).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
+                .is_err()
+        );
+        let mut changed = review.clone();
+        changed.method = "POST".into();
+        assert!(store.approve_connector_read(0, id, &changed).is_err());
+        store.approve_connector_read(0, id, &review).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &review, &other))
+                .is_err()
+        );
+        let initial = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(initial, true).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
+                .is_err()
+        );
+        let current = store.dispatch_pause().unwrap();
+        store.set_dispatch_pause(current, false).unwrap();
+        let token = store
+            .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &review, &session))
+                .is_err()
+        );
+        store.revoke_connector(0, &grant).unwrap();
+        // A result racing revocation is unknown, never completed or automatically retried.
+        store
+            .intelligence_write(|tx| {
+                finish(
+                    tx,
+                    0,
+                    id,
+                    &review,
+                    &token,
+                    &Ok("synthetic public projection".into()),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .connection()
+                .query_row(
+                    "SELECT status FROM connector_read_reviews WHERE id=?",
+                    [id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "unknown"
+        );
+        assert!(store.connector_preview(0, &grant).is_err());
+        assert!(store.register_connector(0, &session).is_err());
+        let second = store.register_connector(0, &other).unwrap();
+        let second_review = store.connector_preview(0, &second).unwrap();
+        let second_id = store.propose_connector_read(0, &second_review).unwrap();
+        store
+            .approve_connector_read(0, second_id, &second_review)
+            .unwrap();
+        let second_claim = store
+            .intelligence_write(|tx| claim(tx, 0, second_id, &second_review, &other))
+            .unwrap();
+        store
+            .intelligence_write(|tx| {
+                finish(
+                    tx,
+                    0,
+                    second_id,
+                    &second_review,
+                    &second_claim,
+                    &Ok("{\"id\":1,\"login\":\"synthetic\"}".into()),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            store.connector_read_result(0, second_id).unwrap().status,
+            "completed"
+        );
+        assert!(store.connector_read_result(1, second_id).is_err());
+        let third_id = store.propose_connector_read(0, &second_review).unwrap();
+        store
+            .approve_connector_read(0, third_id, &second_review)
+            .unwrap();
+        store
+            .intelligence_write(|tx| claim(tx, 0, third_id, &second_review, &other))
+            .unwrap();
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE connector_read_reviews SET deadline=0 WHERE id=?",
+                    [third_id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.recover_connector_reads(1).unwrap(), 0);
+        assert_eq!(store.recover_connector_reads(0).unwrap(), 1);
+        assert_eq!(
+            store.connector_read_result(0, third_id).unwrap().status,
+            "unknown"
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, third_id, &second_review, &other))
+                .is_err()
+        );
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(store.connector_preview(0, &grant).is_err());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use crate::{app::State, storage::Store};
+    #[test]
+    fn existing_integrated_v11_workspace_gets_additive_tables_without_losing_data() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-upgrade-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let proposal = store
+            .intelligence_write(|tx| {
+                crate::runs::insert_proposal(
+                    tx,
+                    0,
+                    chat,
+                    crate::runs::Operation::Reason,
+                    "preserved upgrade proposal",
+                    None,
+                )
+            })
+            .unwrap();
+        store
+            .decide_run(0, &proposal, crate::runs::Decision::Approve)
+            .unwrap();
+        let before = store.runs().unwrap();
+        store.connection().execute_batch("DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE ats_reviewed_manifests;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE backend_worker_events;DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_leases;").unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.runs().unwrap(), before);
+        let count:i64=store.connection().query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','backend_worker_reconciliations')",[],|r|r.get(0)).unwrap();
+        assert_eq!(count, 9);
+        assert_eq!(
+            store
+                .connection()
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
