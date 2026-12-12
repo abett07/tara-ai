@@ -203,6 +203,7 @@ impl Store {
         crate::skill_selection::migrate(&tx)?;
         crate::team_batches::migrate(&tx)?;
         crate::team_ai::migrate(&tx)?;
+        crate::backend_worker::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -951,6 +952,17 @@ impl Store {
     #[cfg(test)]
     pub fn execute_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {
         crate::runs::execute_one_scoped(&mut self.0, crate::runs::unix_now(), self.2)
+    }
+    pub fn cancel_worker(&mut self, owner: i64, id: i64) -> rusqlite::Result<bool> {
+        crate::backend_worker::request_cancel(
+            &mut self.0,
+            id,
+            owner,
+            crate::runs::unix_now() as i64,
+        )
+    }
+    pub fn heartbeat_run(&mut self, id: i64, claim: &str) -> rusqlite::Result<bool> {
+        crate::backend_worker::pulse(&mut self.0, id, claim, crate::runs::unix_now())
     }
     pub fn finish_run(
         &mut self,

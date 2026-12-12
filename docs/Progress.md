@@ -272,3 +272,10 @@ and existing owner/takeover lifecycle. Setup refuses overwrites and unsafe files
 17 Node + 3 Rust focused tests passed. Actual container acceptance remains
 blocked by Docker membership/no-new-privileges; no bypass, real-site enablement
 or infrastructure changes. See Native Viewer Integration.md.
+
+## Backend integration: shared worker runtime
+Worker checkpoint 363de49 now participates in authoritative claims, app stream
+heartbeats, cancellation, terminal transactions and unknown recovery. Existing
+pause/exact approvals retained. Library tests 316 passed, 2 ignored. Unknown
+leases deliberately retain capacity; reconciliation UI remains a gap. See
+Worker Runtime Integration.md. No unattended service or external actions.

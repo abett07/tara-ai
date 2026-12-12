@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod app;
+#[allow(dead_code)]
+mod backend_worker;
 mod catalog;
 mod context_access;
 mod coordinator;
