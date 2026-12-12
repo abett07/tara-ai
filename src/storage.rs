@@ -87,7 +87,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=22 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=24 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -180,6 +180,7 @@ impl Store {
         }
         crate::plans::reconcile(&tx)?;
         crate::schedule::migrate(&tx)?;
+        crate::suggestions::migrate(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -386,7 +387,21 @@ impl Store {
         if draft.trim() != command {
             return Err(rusqlite::Error::InvalidQuery);
         }
+        let suggested = crate::suggestions::is_command(command);
+        let generated;
+        let payload = if suggested {
+            if !self.2 || operation != crate::runs::Operation::Reason {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            generated = crate::suggestions::prepare(&tx, bot, chat, command)?;
+            generated.as_str()
+        } else {
+            payload
+        };
         let run = crate::runs::insert_proposal(&tx, bot, chat, operation, payload, Some(revision))?;
+        if suggested {
+            crate::suggestions::record(&tx, run.id, command)?;
+        }
         tx.execute(
             "UPDATE chats SET draft='' WHERE id=? AND bot_id=?",
             params![chat, bot],
@@ -398,6 +413,24 @@ impl Store {
         tx.commit()?;
         self.1 = Some(next_revision);
         Ok(run)
+    }
+    pub fn pending_suggestions(&self) -> rusqlite::Result<Vec<i64>> {
+        crate::suggestions::pending(&self.0)
+    }
+    pub fn expand_suggestions(
+        &mut self,
+        bot: i64,
+        parent: &crate::runs::Run,
+    ) -> rusqlite::Result<Vec<i64>> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let children = crate::suggestions::expand(&tx, bot, parent)?;
+        tx.commit()?;
+        Ok(children)
     }
     pub fn decide_run(
         &mut self,

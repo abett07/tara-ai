@@ -344,6 +344,23 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key(format!("run-{id}-stop")),
                 );
             }
+            if run.operation == crate::runs::Operation::McpList
+                && run.status == crate::runs::Status::Completed
+                && run.chat == state.current().id
+            {
+                let command = format!("/suggest-mcp {} * ", run.id);
+                card=card.child(Button::new("Suggest MCP actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
+                    .on_press(move|s:&mut State|s.prepare_tool(&command)).build(kit).key(format!("run-{}-suggest-mcp",run.id)))
+                    .child(text("Append a task, or replace * with comma-separated tool names for a smaller catalog. Sending prepares a reasoning review, not a tool call.").font(kit.ty.small).color(kit.c.text_base).wrap());
+            }
+            if run.status == crate::runs::Status::Completed
+                && state.pending_suggestions.contains(&run.id)
+            {
+                let snapshot = run.clone();
+                card=card.child(text("Model-suggested actions are untrusted. Create separate review proposals only; each requires your approval.").font(kit.ty.small).color(kit.c.text_base).wrap())
+                    .child(Button::new("Review suggested actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
+                        .on_press(move|s:&mut State|s.review_suggestions(&snapshot)).build(kit).key(format!("run-{}-review-suggestions",run.id)));
+            }
             if run.status == crate::runs::Status::Completed && run.result.is_some() {
                 let snapshot = run.clone();
                 card = card.child(

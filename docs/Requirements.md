@@ -297,3 +297,6 @@ The locally tested identity, memory, goals/preferences and ordered-plan slices d
 | SR-070–075 | Editable starter plans, typed local tools and reviewed trusted loopback MCP discovery/calls | Broader integrations, MCP authentication/transports/pagination, custom connectors |
 
 See [[Authorized Tools and Scheduling]] for exact evidence, scope and limitations. Original requirements and acceptance checkboxes are unchanged; no whole-product parity claim.
+
+## Reviewed model-action slice
+SR-070–075 and related planning/tool-use requirements gain a scoped model-suggested action path with explicit review, parent/child audit lineage and trusted local MCP definition binding. Actual adaptive plans, full browser/computer control, broad MCP support and independent acceptance remain open. See [[Reviewed Model Actions]]. Source requirements and acceptance checkboxes unchanged.

@@ -253,7 +253,11 @@ impl ReasonContext {
         Ok(())
     }
 }
-fn reason_context(tx: &Transaction<'_>, bot: i64, query: &str) -> rusqlite::Result<ReasonContext> {
+pub(crate) fn reason_context(
+    tx: &Transaction<'_>,
+    bot: i64,
+    query: &str,
+) -> rusqlite::Result<ReasonContext> {
     let provider = tx.query_row(
         "SELECT live,base_url,model,chatgpt_client FROM settings WHERE id=1",
         [],
@@ -360,7 +364,7 @@ fn approval_digest(run: &Run) -> ring::digest::Digest {
     let snapshot = json!({"id":run.id,"bot":run.bot,"chat":run.chat,"operation":run.operation.key(),"target":run.operation.target(),"payload":run.payload,"context":run.context.as_ref().map(ReasonContext::encode)});
     ring::digest::digest(&ring::digest::SHA256, snapshot.to_string().as_bytes())
 }
-fn approval_matches(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
+pub(crate) fn approval_matches(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
     let digest: Option<Option<Vec<u8>>> = tx
         .query_row(
             "SELECT CASE WHEN typeof(snapshot_digest)='blob' AND length(snapshot_digest)=32 THEN snapshot_digest END FROM agent_run_approvals WHERE run_id=?",
@@ -423,7 +427,7 @@ const COLUMNS: &str =
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Run>> {
     Ok(list_checked(conn)?.valid)
 }
-fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
+pub(crate) fn find(tx: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Run>> {
     tx.query_row(
         &format!("SELECT {COLUMNS} FROM agent_runs WHERE id=?"),
         [id],

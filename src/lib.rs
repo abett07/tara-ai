@@ -14,6 +14,7 @@ mod runs;
 mod schedule;
 mod services;
 mod storage;
+mod suggestions;
 pub mod theme;
 mod tools;
 mod ui;

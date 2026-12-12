@@ -49,3 +49,6 @@ Official SIWC account authorization, account-specific model discovery, subscript
 ## Authorized tools checkpoint
 
 See [[Authorized Tools and Scheduling]] for the implemented v11 execution contract. Default-deny, exact approval, no automatic replay, recipient-private context and non-authoritative model output remain foundational. Headless scheduling produces proposals only. Real interactive browser/computer control, adaptive orchestration, external domain adapters and independent acceptance remain separate gates.
+
+## Reviewed action suggestions
+Explicit model-action requests produce inert typed suggestions; user review creates independently approved child runs with durable lineage and no replay. Selected MCP definitions are bound into the reviewed request and revalidated before calling the trusted local server. See [[Reviewed Model Actions]]. Browser worker must fail closed without verified sandbox/egress isolation.

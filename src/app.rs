@@ -186,6 +186,7 @@ pub struct State {
     auth_job: Option<AuthJob>,
     auth_exchange_notified: bool,
     pub runs: Vec<crate::runs::Run>,
+    pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     schedule_clock: std::sync::Arc<()>,
     schedule_poll_at: Option<Instant>,
@@ -279,6 +280,7 @@ impl Default for State {
             auth_job: None,
             auth_exchange_notified: false,
             runs: Vec::new(),
+            pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             schedule_clock: std::sync::Arc::new(()),
             schedule_poll_at: None,
@@ -487,6 +489,7 @@ impl State {
         }
         let report = store.runs_checked().map_err(|e| e.to_string())?;
         state.runs = report.valid;
+        state.pending_suggestions = store.pending_suggestions().map_err(|e| e.to_string())?;
         state.unreadable_runs = report.unreadable;
         state.next_id = state.next_id.max(report.max_chat.saturating_add(1));
         // Memory provenance retains conversation IDs even after chat deletion.
@@ -1937,6 +1940,13 @@ impl State {
             }
             return done;
         }
+        if crate::suggestions::is_command(&prompt) {
+            if !self.live_allowed() {
+                self.run_error = Some("Action suggestions require a saved workspace.".into());
+                return false;
+            }
+            return self.propose_run(crate::runs::Operation::Reason, "", &prompt);
+        }
         if let Some(raw) = prompt.strip_prefix("/schedule ") {
             return self.schedule_run(raw, &prompt, false);
         }
@@ -1994,6 +2004,9 @@ impl State {
     fn refresh_runs(&mut self) {
         self.refresh_personal();
         if let Some(store) = &self.store {
+            if let Ok(ids) = store.pending_suggestions() {
+                self.pending_suggestions = ids;
+            }
             if let Ok(schedules) = store.schedules() {
                 self.schedules = schedules;
             }
@@ -2144,7 +2157,11 @@ impl State {
         self.activity_tab = 1;
         self.mobile_pane = MobilePane::Activity;
         self.run_error = if result.is_err() {
-            Some("Could not create proposal. Check the operation, destination, agent ownership and 4096-byte payload limit.".into())
+            Some(if crate::suggestions::is_command(command) {
+                "Could not prepare suggestions. Use a saved workspace, a completed discovery from this conversation, selected tool names and a task within the 4096-byte prompt limit.".into()
+            } else {
+                "Could not create proposal. Check the operation, destination, agent ownership and 4096-byte payload limit.".into()
+            })
         } else {
             None
         };
@@ -2153,6 +2170,25 @@ impl State {
         }
         self.refresh_runs();
         result.is_ok()
+    }
+    pub fn review_suggestions(&mut self, parent: &crate::runs::Run) {
+        if !self.live_allowed() || parent.bot != self.active_bot_id() {
+            return;
+        }
+        // Current UI edits and context must be durable before revalidation.
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        match self.store.as_mut().unwrap().expand_suggestions(bot,parent){
+            Ok(ids)=>{
+                self.run_error=None;
+                self.notice=Some((self.current().id,if ids.is_empty(){"The model suggested no actions. Nothing was queued.".into()}else{format!("{} suggested actions await individual approval. Nothing has been executed.",ids.len())}));
+            }
+            Err(_)=>self.run_error=Some("Suggestions are invalid, stale, already reviewed or unavailable. No new action was authorized.".into()),
+        }
+        self.refresh_runs();
     }
     pub fn export_run_result(&mut self, snapshot: &crate::runs::Run, path: &std::path::Path) {
         let same = self.live_allowed()

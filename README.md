@@ -121,6 +121,12 @@ STILLROOM_DB_PATH="$PWD/target/tara-dev.sqlite3" cargo run --locked -- --schedul
 
 Use `--once` after `--scheduler-worker` for a single scheduler pass. No service is installed automatically. Review scheduled proposals in the GUI. See [authorized tools and scheduling](docs/Authorized%20Tools%20and%20Scheduling.md) for constraints, migration, acceptance evidence and remaining gates.
 
+## Reviewed model-generated actions
+
+In a saved workspace, `/suggest-actions TASK` requests separately reviewed inference to draft typed actions. After completion, **Review suggested actions** creates up to four new awaiting-approval operations, never executing the model output automatically. Approve or deny each separately. For a completed local MCP discovery in this conversation, `/suggest-mcp DISCOVERY_ID TOOL_NAMES TASK` uses explicit comma-separated tool names (or `*` for a bounded catalog). The selected definition and endpoint are bound into the child review; changed definitions prevent a call. Model suggestions do not grant new permissions.
+
+The interactive browser worker remains blocked by the installed Chromium sandbox configuration; no sandbox bypass is used. See [Reviewed Model Actions](docs/Reviewed%20Model%20Actions.md) for the contract, tests and browser acceptance gate.
+
 ## Personal context and planning
 
 Open the existing **Goals** surface to create, edit, complete or remove goals and add personal preferences. The selected agent has no access until explicitly shared. Revoking access, editing, or completing a goal invalidates the previous grant; a new grant does not revive an old approval. Shared context is bounded, transient user data in chat requests. It does not grant tools.

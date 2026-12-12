@@ -19,3 +19,6 @@ For Job Buddy, Scout, Groovy, Orbit, Xboard, Crusoe and JARVIS, write prioritize
 ## Integration discipline
 
 No two agents write the same source files or active worktree. Dot remains independent and does not certify its own implementation. Muse proposals are evidence and design input, not authority to implement or approve. Lead engineer reviews and integrates. Every handoff names an immutable commit, explicit scope, tests, unresolved gates, and output location. Keep the Obsidian notes Git-backed, without private data or credentials. Requirements stay open until their actual acceptance criteria pass. Do not count an adapter stub, prompt template or unverified benchmark as completed capability.
+
+## Lead engineer update
+Reviewed model-action implementation and browser runtime feasibility findings are in [[Reviewed Model Actions]], on feat/reviewed-model-actions. Dot can independently retest this branch after its earlier 79778b4 review; Muse retains separate requirements and workflow research ownership. No direct dispatch or independent completion is claimed.

@@ -39,3 +39,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Authorized Tools and Scheduling]] — registered operations, schedule worker, delegation and workflow starter acceptance
 
 - [[Parallel Development Handoff]] — lead engineer, Dot QA, and Muse requirements/workflow ownership
+
+- [[Reviewed Model Actions]] — model suggestion lineage, MCP definition binding and browser security gate

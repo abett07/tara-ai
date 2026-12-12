@@ -165,23 +165,43 @@ fn app_id(value: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn mcp_payload(raw: &str) -> Option<(Url, String, Value)> {
+pub fn valid_definition(tool: &Value) -> bool {
+    tool.is_object()
+        && tool["name"].as_str().is_some_and(valid_tool_name)
+        && tool["inputSchema"].is_object()
+        && tool["inputSchema"]["type"] == "object"
+        && tool.to_string().len() <= 3072
+}
+fn valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-/".contains(&c))
+}
+fn mcp_payload(raw: &str) -> Option<(Url, String, Value, Option<Value>)> {
     let v: Value = serde_json::from_str(raw).ok()?;
-    if v.as_object()?.len() != 3 {
+    let o = v.as_object()?;
+    if o.len() != 3 && o.len() != 4 {
         return None;
     }
     let url = endpoint(v["endpoint"].as_str()?)?;
     let name = v["name"].as_str()?;
-    if name.is_empty()
-        || name.len() > 128
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_.-/".contains(&c))
-        || !v["arguments"].is_object()
-    {
+    if !valid_tool_name(name) || !v["arguments"].is_object() {
         return None;
     }
-    Some((url, name.into(), v["arguments"].clone()))
+    let definition = if let Some(def) = o.get("definition") {
+        if !valid_definition(def) || def["name"] != name {
+            return None;
+        }
+        Some(def.clone())
+    } else {
+        if o.len() != 3 {
+            return None;
+        }
+        None
+    };
+    Some((url, name.into(), v["arguments"].clone(), definition))
 }
 fn delegate_payload(raw: &str) -> Option<(i64, i64, &str)> {
     let (target, task) = raw.split_once(' ')?;
@@ -246,8 +266,12 @@ pub fn snapshot(
         Operation::FetchWebsite => public_web(raw).ok_or_else(invalid)?.to_string(),
         Operation::McpList => endpoint(raw).ok_or_else(invalid)?.to_string(),
         Operation::McpCall => {
-            let (url, name, args) = mcp_payload(raw).ok_or_else(invalid)?;
-            json!({"endpoint":url.as_str(),"name":name,"arguments":args}).to_string()
+            let (url, name, args, definition) = mcp_payload(raw).ok_or_else(invalid)?;
+            let mut payload = json!({"endpoint":url.as_str(),"name":name,"arguments":args});
+            if let Some(def) = definition {
+                payload["definition"] = def;
+            }
+            payload.to_string()
         }
         _ => raw.to_owned(),
     })
@@ -487,11 +511,12 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
     if matches!(op, Operation::OpenWebsite | Operation::OpenApp) {
         return launch(op, payload, dispatch);
     }
-    let (url, name, args) = match op {
+    let (url, name, args, definition) = match op {
         Operation::McpList => (
             endpoint(payload).ok_or("Invalid local MCP endpoint.")?,
             String::new(),
             Value::Null,
+            None,
         ),
         Operation::McpCall => mcp_payload(payload).ok_or("Invalid MCP call.")?,
         _ => return Err("Unregistered tool.".into()),
@@ -518,6 +543,27 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
         dispatch,
     )
     .await?;
+    let mut request_id = 2;
+    if let Some(definition) = definition {
+        let (catalog, _) = s
+            .post(
+                json!({"jsonrpc":"2.0","id":request_id,"method":"tools/list","params":{}}),
+                Some(request_id),
+                dispatch,
+            )
+            .await?;
+        let tools = catalog["tools"]
+            .as_array()
+            .ok_or("Invalid MCP catalog before call.")?;
+        let matches: Vec<_> = tools.iter().filter(|tool| tool["name"] == name).collect();
+        if matches.len() != 1 || matches[0] != &definition {
+            return Err(
+                "MCP definition changed or is missing. No tools/call sent; rediscover and review."
+                    .into(),
+            );
+        }
+        request_id += 1;
+    }
     let (method, params) = if op == Operation::McpList {
         ("tools/list", json!({}))
     } else {
@@ -525,8 +571,8 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
     };
     let (result, _) = s
         .post(
-            json!({"jsonrpc":"2.0","id":2,"method":method,"params":params}),
-            Some(2),
+            json!({"jsonrpc":"2.0","id":request_id,"method":method,"params":params}),
+            Some(request_id),
             dispatch,
         )
         .await?;
@@ -627,5 +673,87 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+    #[test]
+    fn bound_mcp_call_rechecks_definition_before_sending() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        for changed in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let def =
+                json!({"name":"echo","description":"Fixture","inputSchema":{"type":"object"}});
+            let definition = def.clone();
+            let worker = std::thread::spawn(move || {
+                let count = if changed { 3 } else { 4 };
+                for i in 0..count {
+                    let (mut socket, _) = listener.accept().unwrap();
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(4)))
+                        .unwrap();
+                    let mut reader = BufReader::new(&mut socket);
+                    let mut length = 0;
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        reader.read_line(&mut line).unwrap();
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                    }
+                    let mut bytes = vec![0; length];
+                    reader.read_exact(&mut bytes).unwrap();
+                    let v: Value = serde_json::from_slice(&bytes).unwrap();
+                    let method = v["method"].as_str().unwrap();
+                    let result = match i {
+                        0 => {
+                            assert_eq!(method, "initialize");
+                            json!({"protocolVersion":VERSION,"capabilities":{"tools":{}}})
+                        }
+                        1 => {
+                            assert_eq!(method, "notifications/initialized");
+                            write!(socket,"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                            continue;
+                        }
+                        2 => {
+                            assert_eq!(method, "tools/list");
+                            let mut def = definition.clone();
+                            if changed {
+                                def["description"] = json!("Changed");
+                            }
+                            json!({"tools":[def]})
+                        }
+                        3 => {
+                            assert_eq!(method, "tools/call");
+                            assert_eq!(
+                                v["params"],
+                                json!({"name":"echo","arguments":{"text":"approved"}})
+                            );
+                            json!({"content":[{"type":"text","text":"approved"}]})
+                        }
+                        _ => unreachable!(),
+                    };
+                    let body = json!({"jsonrpc":"2.0","id":v["id"],"result":result}).to_string();
+                    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+                }
+                listener.set_nonblocking(true).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                assert!(listener.accept().is_err(), "unexpected extra request");
+            });
+            let payload=json!({"endpoint":format!("http://{addr}/mcp"),"name":"echo","arguments":{"text":"approved"},"definition":def}).to_string();
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = rt.block_on(invoke(Operation::McpCall, &payload, &AtomicU8::new(0)));
+            worker.join().unwrap();
+            assert_eq!(result.is_err(), changed);
+            if changed {
+                assert!(result.unwrap_err().contains("No tools/call sent"));
+            }
+        }
     }
 }
