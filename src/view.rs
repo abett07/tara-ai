@@ -9,6 +9,11 @@ use crate::{
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let kit = state.appearance.kit(cx.system_dark());
     let layout = ShellLayout::for_width(cx.window_size().0);
+    if state.startup_recovery.is_some() {
+        return rune::col().w_full().h_full().fill(kit.c.page).items_center().justify_center().padding(24.).gap(12.)
+            .child(rune::text("Opening saved workspace").font(kit.ty.ui_medium).color(kit.c.text_base))
+            .child(rune::text("Local storage is unavailable. Retrying automatically. Your saved data is not being replaced.").font(kit.ty.body).color(kit.c.text_base).wrap());
+    }
 
     let body = if layout.handheld {
         let content = if let Some(section) = state
@@ -23,14 +28,17 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .child(ui::chat::chat(state, kit, &layout))
+                    .child(rune::el().w_full().h_full().fill(kit.c.page).a11y_hidden())
                     .child(
                         rune::el()
                             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                             .fill(rune::Color::BLACK.alpha(0.35))
                             .key("history-scrim")
                             .label("Dismiss history")
-                            .on_press(|s: &mut State| s.mobile_pane = MobilePane::Chat),
+                            .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                                s.mobile_pane = MobilePane::Chat;
+                                tx.focus_when_shown("open-history", true);
+                            }),
                     )
                     .child(
                         ui::sidebar::sidebar(state, kit, &layout)
@@ -43,14 +51,20 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 MobilePane::Activity => ui::activity::panel(state, kit, &layout),
             }
         };
-        rune::col()
+        let drawer = state.mobile_pane == MobilePane::History && state.section.is_none();
+        let shell = rune::col()
             .key("stillroom")
             .w_full()
             .h_full()
             .fill(kit.c.page)
-            .child(content)
-            .child(crate::widgets::horizontal_rule(kit))
-            .child(ui::sidebar::rail(state, kit, &layout))
+            .child(content);
+        if drawer {
+            shell
+        } else {
+            shell
+                .child(crate::widgets::horizontal_rule(kit))
+                .child(ui::sidebar::rail(state, kit, &layout))
+        }
     } else {
         let rule = || el().w(1.0).h_full().fill(kit.c.border_base).a11y_hidden();
         let shell = row()
@@ -259,7 +273,9 @@ mod tests {
         click(&mut runtime, "dialog-cancel");
         click(&mut runtime, "show-chats");
         assert!(runtime.find("history-search").is_some());
-        click(&mut runtime, "show-chats");
+        assert!(runtime.find("message-input").is_none());
+        assert!(runtime.find("show-chats").is_none());
+        click(&mut runtime, "history-scrim");
         click(&mut runtime, "mobile-profile");
         assert!(runtime.find("activity").is_some());
         click(&mut runtime, "show-chats");

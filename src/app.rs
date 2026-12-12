@@ -188,6 +188,9 @@ pub struct State {
     storage_retry_at: Option<Instant>,
     run_retry_at: Option<Instant>,
     storage_blocked: bool,
+    pub startup_recovery: Option<std::path::PathBuf>,
+    startup_theme: Option<Appearance>,
+    startup_retry_at: Option<Instant>,
     detached_edit: TextEdit,
 }
 
@@ -268,6 +271,9 @@ impl Default for State {
             storage_retry_at: None,
             run_retry_at: None,
             storage_blocked: false,
+            startup_recovery: None,
+            startup_theme: None,
+            startup_retry_at: None,
             detached_edit: TextEdit::default(),
         };
         for (title, prompt) in STARTERS.into_iter().rev() {
@@ -397,6 +403,7 @@ impl State {
         path: Result<std::path::PathBuf, String>,
         theme: Option<Appearance>,
     ) -> Self {
+        let recovery = path.as_ref().ok().cloned();
         match path
             .and_then(|path| Store::open(&path))
             .and_then(Self::from_store)
@@ -408,9 +415,13 @@ impl State {
                 state
             }
             Err(_) => Self {
-                storage_error: Some(
-                    "Local storage could not be opened. This session is temporary.".into(),
-                ),
+                storage_error: Some(if recovery.is_some() {
+                    "Workspace unavailable. Retrying automatically; no edits are accepted until recovery.".into()
+                } else {
+                    "Local storage could not be opened. This session is temporary.".into()
+                }),
+                startup_recovery: recovery,
+                startup_theme: theme,
                 ..Self::empty_workspace()
             },
         }
@@ -466,6 +477,9 @@ impl State {
 
     pub fn setup(&mut self, wake: Waker) {
         self.wake = Some(wake);
+        if self.startup_recovery.is_some() {
+            self.schedule_startup_retry();
+        }
         if let Some(at) = self.storage_retry_at
             && let Some(wake) = self.wake.clone()
         {
@@ -485,7 +499,44 @@ impl State {
         }
     }
 
+    fn schedule_startup_retry(&mut self) {
+        let delay = Duration::from_millis(750);
+        self.startup_retry_at = Some(Instant::now() + delay);
+        if let Some(wake) = self.wake.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                wake();
+            });
+        }
+    }
+    fn poll_startup(&mut self) -> bool {
+        let Some(path) = self.startup_recovery.clone() else {
+            return false;
+        };
+        if self.startup_retry_at.is_some_and(|t| Instant::now() < t) {
+            return false;
+        }
+        match Store::open(&path).and_then(Self::from_store) {
+            Ok(mut loaded) => {
+                if let Some(theme) = self.startup_theme {
+                    loaded.appearance = theme;
+                }
+                if let Some(wake) = self.wake.clone() {
+                    loaded.setup(wake);
+                }
+                *self = loaded;
+                true
+            }
+            Err(_) => {
+                self.schedule_startup_retry();
+                false
+            }
+        }
+    }
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
+        if self.startup_recovery.is_some() {
+            return self.poll_startup();
+        }
         let mut changed = false;
         if let Some(pending) = &mut self.pending {
             let id = pending.chat;
@@ -516,6 +567,17 @@ impl State {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.startup_recovery.is_some() {
+            return true;
+        }
+        if event.key == Key::Escape
+            && self.mobile_pane == MobilePane::History
+            && self.dialog == Dialog::None
+        {
+            self.mobile_pane = MobilePane::Chat;
+            tx.focus_when_shown("open-history", true);
+            return true;
+        }
         if event.is_command('f') && self.dialog == Dialog::None {
             self.open_section(Section::Search);
             tx.focus_when_shown("global-search-input", true);
@@ -574,6 +636,7 @@ impl State {
         let error = match result {
             Ok(()) => {
                 self.dirty = false;
+                self.refresh_runs();
                 None
             }
             Err(SaveError::Busy) => {
@@ -1563,6 +1626,18 @@ impl State {
             return;
         };
         if self
+            .runs
+            .iter()
+            .any(|r| r.chat == id && r.status == crate::runs::Status::Running)
+        {
+            self.notice = Some((
+                id,
+                "Stop or reconcile the running task before deleting its conversation.".into(),
+            ));
+            self.close_dialog();
+            return;
+        }
+        if self
             .pending
             .as_ref()
             .is_some_and(|pending| pending.chat == id)
@@ -2002,6 +2077,35 @@ mod provider_context_tests {
             assert_eq!(state.current().messages.len(), 2);
             assert!(!state.busy());
         }
+    }
+    #[test]
+    fn blocked_upgrade_reopens_without_editable_temporary_workspace() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-startup-recovery-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut original = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(original.send("Saved fixture before migration"));
+        original.checkpoint();
+        drop(original);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE core_reliability_migrations; BEGIN IMMEDIATE;")
+            .unwrap();
+        let mut s = State::start_with_storage(Ok(path.clone()), None);
+        assert!(s.startup_recovery.is_some());
+        assert!(!s.live_allowed());
+        db.execute_batch("ROLLBACK").unwrap();
+        assert!(s.poll_startup());
+        assert!(s.startup_recovery.is_none());
+        assert!(s.live_allowed());
+        assert_eq!(
+            s.current().messages[0].body,
+            "Saved fixture before migration"
+        );
+        drop(s);
+        drop(db);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn startup_storage_failure_is_explicit_and_temporary() {

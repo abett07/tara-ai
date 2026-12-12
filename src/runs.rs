@@ -398,6 +398,18 @@ fn propose(
 }
 // Only the trusted native UI calls this method; model output is not dispatched here.
 // Exact snapshot equality includes owner, operation/target (typed constants), payload and state.
+pub fn cancel_orphans(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let ids: Vec<i64> = {
+        let mut q=tx.prepare("SELECT id FROM agent_runs r WHERE status IN ('awaiting','approved') AND NOT EXISTS(SELECT 1 FROM chats c JOIN bots b ON b.id=c.bot_id WHERE c.id=r.chat_id AND c.bot_id=r.bot_id)")?;
+        q.query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for id in ids {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Origin conversation deleted; pending approval cancelled.' WHERE id=?",[id])?;
+        event(tx, id, "cancelled")?;
+    }
+    Ok(())
+}
 pub fn decide(
     conn: &mut Connection,
     active_bot: i64,
@@ -408,7 +420,7 @@ pub fn decide(
     let current = find(&tx, snapshot.id)?.ok_or(rusqlite::Error::InvalidQuery)?;
     if &current != snapshot
         || current.bot != active_bot
-        || !owner_exists(&tx, current.bot, current.chat)?
+        || (matches!(decision, Decision::Approve) && !owner_exists(&tx, current.bot, current.chat)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }

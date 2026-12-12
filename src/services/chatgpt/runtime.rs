@@ -261,11 +261,16 @@ async fn operate(
             }
             // Reauthorization may rotate an existing registration. Invalidate
             // its old local session before attempting exchange.
-            if let Some(account) = &prior {
-                vault.begin_change(&account.client_id).map_err(error)?;
-            }
+            vault
+                .begin_change(exchange.registration_id())
+                .map_err(error)?;
             let session = exchange
-                .verify(prior.as_ref().map(|a| a.subject.as_str()))
+                .verify(
+                    prior
+                        .as_ref()
+                        .filter(|a| !a.subject.is_empty())
+                        .map(|a| a.subject.as_str()),
+                )
                 .await
                 .map_err(error)?;
             // The local record is never replaced before signature, subject and client binding pass.
@@ -333,6 +338,7 @@ struct ResponsesParser {
     data: Vec<u8>,
     total: usize,
     completed: bool,
+    known_failure: bool,
 }
 impl ResponsesParser {
     fn push(&mut self, chunk: &[u8], emit: &mut impl FnMut(String)) -> Result<(), String> {
@@ -368,10 +374,10 @@ impl ResponsesParser {
                         {
                             self.completed = true
                         }
-                        Some("response.failed" | "response.incomplete" | "error") => return Err(
-                            "ChatGPT response did not complete successfully. Retry or rephrase."
-                                .into(),
-                        ),
+                        Some("response.failed" | "response.incomplete" | "error") => {
+                            self.known_failure = true;
+                            return Err("ChatGPT response did not complete successfully. Retry or rephrase.".into());
+                        }
                         Some("response.completed" | "response.output_text.delta") => {
                             return Err("Invalid ChatGPT completion sequence.".into());
                         }
@@ -465,7 +471,10 @@ pub async fn inference(
         .await
         .map_err(|_| "ChatGPT stream disconnected.")?
     {
-        parser.push(&chunk, &mut emit)?;
+        if let Err(error)=parser.push(&chunk,&mut emit){
+            if parser.known_failure{dispatch.store(2,Ordering::Release);}
+            return Err(error);
+        }
     }
     parser.finish()
         } => result,

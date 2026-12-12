@@ -9,7 +9,14 @@ fn heading(title: &str, k: &Kit) -> El {
         .wrap()
 }
 fn detail(value: &str, k: &Kit) -> El {
-    text(value).font(k.ty.small).color(k.c.text_muted).wrap()
+    text(value)
+        .font(k.ty.small)
+        .color(if k.dark {
+            k.c.text_muted
+        } else {
+            rune::color::hex("#454545").unwrap()
+        })
+        .wrap()
 }
 fn frame(key: &str, body: El, k: &Kit) -> El {
     col()
@@ -73,8 +80,19 @@ pub fn page(s: &State, k: &Kit) -> El {
                         .disabled(!s.live_allowed())
                         .on_press(move |_: &mut State, tx: &mut rune::Tx| {
                             tx.open_file(file_options(media), move |s: &mut State, result, _| {
-                                if let Ok(Some(path)) = result {
-                                    s.import_library(bot, &path, media);
+                                match result {
+                                    Ok(Some(path)) => s.import_library(bot, &path, media),
+                                    Ok(None) => {}
+                                    Err(_) => {
+                                        if s.active_bot_id() == bot
+                                            && s.section == Some(Section::Library)
+                                        {
+                                            s.library_error = Some(
+                                                "The file chooser could not open. Try again."
+                                                    .into(),
+                                            );
+                                        }
+                                    }
                                 }
                             });
                         })

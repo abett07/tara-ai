@@ -570,10 +570,8 @@ impl Vault {
     // Durable nonsecret marker written before any operation that may rotate or
     // revoke credentials remotely. An interrupted operation fails closed.
     pub(super) fn begin_change(&self, client: &str) -> Result<(), IdentityError> {
-        self.atomic(
-            &self.pending_path(client),
-            b"Account credential reconciliation required",
-        )
+        let marker = json!({"client_id":client,"host_id":self.host_id()?});
+        self.atomic(&self.pending_path(client), marker.to_string().as_bytes())
     }
     fn finish_change(&self, client: &str) -> Result<(), IdentityError> {
         match rfs::unlinkat(
@@ -597,9 +595,21 @@ impl Vault {
                 Ok(s.to_owned())
             }
             Err(IdentityError::Missing) => {
+                use ring::rand::{SecureRandom, SystemRandom};
+                let mut b = [0u8; 16];
+                SystemRandom::new()
+                    .fill(&mut b)
+                    .map_err(|_| IdentityError::Storage)?;
+                b[6] = (b[6] & 0x0f) | 0x40;
+                b[8] = (b[8] & 0x3f) | 0x80;
+                let h = b.iter().map(|v| format!("{v:02x}")).collect::<String>();
                 let id = format!(
-                    "urn:tara:{}",
-                    random_value().map_err(|_| IdentityError::Storage)?.as_str()
+                    "urn:uuid:{}-{}-{}-{}-{}",
+                    &h[..8],
+                    &h[8..12],
+                    &h[12..16],
+                    &h[16..20],
+                    &h[20..]
                 );
                 self.atomic(path, id.as_bytes())?;
                 Ok(id)
@@ -646,11 +656,49 @@ impl Vault {
                 records.push(self.read_registration(name)?);
             }
         }
+        let mut directory = rfs::Dir::read_from(&self.root).map_err(|_| IdentityError::Storage)?;
+        while let Some(entry) = directory.read() {
+            let entry = entry.map_err(|_| IdentityError::Storage)?;
+            let name = entry
+                .file_name()
+                .to_str()
+                .map_err(|_| IdentityError::Storage)?;
+            if name.starts_with("pending-account-") && name.ends_with(".json") {
+                let bytes = self.read(name)?;
+                // Older pending markers for verified registrations have no JSON.
+                if let Ok(marker) = serde_json::from_slice::<Value>(&bytes) {
+                    let client = nonempty(&marker, "client_id")?;
+                    if self.pending_path(client) != name || marker["host_id"] != self.host_id()? {
+                        return Err(IdentityError::Storage);
+                    }
+                    if !records.iter().any(|a| a.client_id == client) {
+                        if records.len() >= 100 {
+                            return Err(IdentityError::Storage);
+                        }
+                        records.push(AccountInfo {
+                            client_id: client.into(),
+                            subject: String::new(),
+                            email: None,
+                            signed_in: false,
+                            plan: false,
+                            reconciliation_required: true,
+                        });
+                    }
+                }
+            }
+        }
         records.sort_by(|a, b| a.client_id.cmp(&b.client_id));
         Ok(records)
     }
     pub fn registration(&self, client: &str) -> Result<AccountInfo, IdentityError> {
-        self.read_registration(&self.path(client))
+        match self.read_registration(&self.path(client)) {
+            Err(IdentityError::Missing) => self
+                .accounts()?
+                .into_iter()
+                .find(|a| a.client_id == client)
+                .ok_or(IdentityError::Missing),
+            other => other,
+        }
     }
     pub async fn session_for_inference(
         &self,
@@ -743,6 +791,9 @@ impl Vault {
     }
     pub fn clear(&self, client: &str, subject: &str) -> Result<(), IdentityError> {
         let account = self.registration(client)?;
+        if account.subject.is_empty() && subject.is_empty() {
+            return self.finish_change(client);
+        }
         if account.subject != subject {
             return Err(IdentityError::WrongAccount);
         }
@@ -819,6 +870,35 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn first_grant_marker_survives_restart_without_any_credential() {
+        let dir = std::env::temp_dir().join(format!(
+            "tara-first-grant-{}",
+            random_value().unwrap().as_str()
+        ));
+        let client = "oaiapp_new_fixture";
+        let vault = Vault::open(&dir).unwrap();
+        let host = vault.host_id().unwrap();
+        assert!(host.starts_with("urn:uuid:"));
+        assert_eq!(host.len(), 45);
+        vault.begin_change(client).unwrap();
+        drop(vault);
+        let vault = Vault::open(&dir).unwrap();
+        assert_eq!(vault.host_id().unwrap(), host);
+        let a = vault.registration(client).unwrap();
+        assert!(a.reconciliation_required && !a.signed_in && !a.plan && a.subject.is_empty());
+        assert!(matches!(
+            vault.load(client, ""),
+            Err(IdentityError::ReconciliationRequired)
+        ));
+        assert_eq!(vault.accounts().unwrap().len(), 1);
+        assert!(!dir.join(vault.path(client)).exists());
+        vault.clear(client, "").unwrap();
+        assert!(vault.accounts().unwrap().is_empty());
+        drop(vault);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[cfg(unix)]
     #[test]

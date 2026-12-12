@@ -327,7 +327,11 @@ async fn stream_response(
             if line.is_empty() && !data.is_empty() {
                 data.pop();
                 if data == b"[DONE]" {
-                    return Ok(());
+                    return if finished {
+                        Ok(())
+                    } else {
+                        Err("Provider ended without a successful finish reason.".into())
+                    };
                 }
                 let packet: Value =
                     serde_json::from_slice(&data).map_err(|_| "Invalid provider stream event.")?;
@@ -336,7 +340,13 @@ async fn stream_response(
                     return Err("The provider reported a stream error.".into());
                 }
                 let choice = &packet["choices"][0];
-                finished |= finished_normally(&choice["finish_reason"])?;
+                match finished_normally(&choice["finish_reason"]) {
+                    Ok(done) => finished |= done,
+                    Err(error) => {
+                        dispatch.store(2, Ordering::Release);
+                        return Err(error);
+                    }
+                }
                 if let Some(part) = choice["delta"]["content"].as_str() {
                     emit(part.to_owned());
                 }
@@ -352,7 +362,14 @@ async fn stream_response(
         let packet: Value =
             serde_json::from_slice(&buffer).map_err(|_| "Invalid provider response.")?;
         let choice = &packet["choices"][0];
-        finished_normally(&choice["finish_reason"])?;
+        match finished_normally(&choice["finish_reason"]) {
+            Ok(true) => {}
+            Ok(false) => return Err("Provider response has no successful finish reason.".into()),
+            Err(error) => {
+                dispatch.store(2, Ordering::Release);
+                return Err(error);
+            }
+        }
         let part = choice["message"]["content"]
             .as_str()
             .ok_or("The provider returned no assistant message.")?;
@@ -501,7 +518,7 @@ mod tests {
             socket
                 .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\r\n\r\n")
                 .unwrap();
-            socket.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n\ndata: [DONE]\n\n").unwrap();
+            socket.write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"there\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n").unwrap();
         });
         let config = ProviderConfig {
             model: "fixture-model".into(),
@@ -607,15 +624,26 @@ mod tests {
     }
 
     #[test]
-    fn json_accepts_stop_and_legacy_text() {
-        for packet in [
-            json!({"choices":[{"message":{"content":"answer"}}]}),
-            json!({"choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}),
-        ] {
-            assert_eq!(
-                fixture_reply("application/json", packet.to_string()),
-                ("answer".into(), Ok(()))
+    fn json_and_sse_require_affirmative_success() {
+        for reason in [None, Some(Value::Null), Some(json!("stop"))] {
+            let success = reason == Some(json!("stop"));
+            let mut packet = json!({"choices":[{"message":{"content":"answer"}}]});
+            if let Some(value) = reason.clone() {
+                packet["choices"][0]["finish_reason"] = value;
+            }
+            let (text, result) = fixture_reply("application/json", packet.to_string());
+            assert_eq!(result.is_ok(), success);
+            assert_eq!(text, if success { "answer" } else { "" });
+            let mut packet = json!({"choices":[{"delta":{"content":"answer"}}]});
+            if let Some(value) = reason {
+                packet["choices"][0]["finish_reason"] = value;
+            }
+            let (text, result) = fixture_reply(
+                "text/event-stream",
+                format!("data: {packet}\n\ndata: [DONE]\n\n"),
             );
+            assert_eq!(text, "answer");
+            assert_eq!(result.is_ok(), success);
         }
     }
 

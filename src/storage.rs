@@ -86,10 +86,17 @@ impl Store {
         self.0.pragma_update(None, "foreign_keys", "ON")?;
         let version: u32 = self
             .0
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+            .pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=6 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        if version == 10 && components {
+            return Ok(());
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => {
-                let tx = self.0.transaction()?;
                 tx.execute_batch(
                     "CREATE TABLE IF NOT EXISTS chats (
                         id INTEGER PRIMARY KEY, title TEXT NOT NULL, draft TEXT NOT NULL,
@@ -107,67 +114,59 @@ impl Store {
                      );
                      PRAGMA user_version = 2;",
                 )?;
-                tx.commit()
+                Ok(())
             }
             1 => {
-                let tx = self.0.transaction()?;
                 tx.execute_batch(
                     "ALTER TABLE settings ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
                     PRAGMA user_version = 2;",
                 )?;
-                tx.commit()
+                Ok(())
             }
             2..=10 => Ok(()),
             _ => Err(rusqlite::Error::InvalidQuery),
         }?;
         if version < 3 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items (id INTEGER PRIMARY KEY, section TEXT NOT NULL, body TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=3;")?;
-            tx.commit()?;
         }
         if version < 4 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("ALTER TABLE messages ADD COLUMN reacted INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=4;")?;
-            tx.commit()?;
         }
         if version < 5 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, avatar BLOB NOT NULL); PRAGMA user_version=5;")?;
-            tx.commit()?;
         }
         if version < 6 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("ALTER TABLE messages ADD COLUMN reply_to INTEGER; ALTER TABLE chats ADD COLUMN reply_to INTEGER; PRAGMA user_version=6;")?;
-            tx.commit()?;
         }
         if version < 7 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("ALTER TABLE chats ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0; CREATE TABLE bots (id INTEGER PRIMARY KEY, name TEXT NOT NULL, avatar BLOB NOT NULL, instructions TEXT NOT NULL, notifications INTEGER NOT NULL DEFAULT 0, routine TEXT NOT NULL DEFAULT ''); INSERT INTO bots(id,name,avatar,instructions) SELECT 0,name,avatar,'' FROM profile WHERE id=1; PRAGMA user_version=7;")?;
-            tx.commit()?;
         }
         if version < 8 {
-            let tx = self.0.transaction()?;
             tx.execute_batch("CREATE TABLE feed_preferences(id INTEGER PRIMARY KEY CHECK(id=1), prompt TEXT NOT NULL, liked TEXT NOT NULL, generation INTEGER NOT NULL); PRAGMA user_version=8;")?;
-            tx.commit()?;
         }
         if version < 9 {
-            let tx = self.0.transaction()?;
             crate::runs::migrate(&tx)?;
-            tx.commit()?;
         }
         if version < 10 {
-            let tx = self.0.transaction()?;
             tx.execute_batch(
                 "ALTER TABLE settings ADD COLUMN chatgpt_client TEXT; PRAGMA user_version=10;",
             )?;
-            tx.commit()?;
         }
-        let tx = self
-            .0
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         crate::runs::migrate_receipts(&tx)?;
         crate::library::migrate(&tx)?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS presentation_preferences(id INTEGER PRIMARY KEY CHECK(id=1),palette TEXT NOT NULL,avatar_scale TEXT NOT NULL,avatar_backdrop TEXT NOT NULL); CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);")?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS core_reliability_migrations(version INTEGER PRIMARY KEY);",
+        )?;
+        let migrated: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM core_reliability_migrations WHERE version=1)",
+            [],
+            |r| r.get(0),
+        )?;
+        if !migrated {
+            crate::runs::cancel_orphans(&tx)?;
+            tx.execute("INSERT INTO core_reliability_migrations VALUES(1)", [])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -500,6 +499,7 @@ impl Store {
                 tx.execute("INSERT INTO profile(id,name,avatar) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, avatar=excluded.avatar",params![bot.profile.name,bot.profile.bytes])?;
             }
         }
+        crate::runs::cancel_orphans(&tx)?;
         tx.commit()?;
         self.1 = Some(next_revision);
         Ok(())
@@ -937,5 +937,37 @@ mod tests {
         );
         drop(s);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn current_schema_opens_during_a_short_writer_lock_and_deleted_chat_cancels_pending() {
+        use crate::runs::{Decision, Execution, Status};
+        let path =
+            std::env::temp_dir().join(format!("tara-core-lock-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        s.draft_for(chat).replace_text("/note fixture");
+        assert!(s.send_draft());
+        let run = s.runs[0].clone();
+        s.decide_run(&run, Decision::Approve);
+        drop(s);
+        let lock = Connection::open(&path).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, chat);
+        assert!(s.live_allowed());
+        lock.execute_batch("ROLLBACK").unwrap();
+        s.request_delete();
+        s.confirm_delete();
+        s.checkpoint();
+        assert_ne!(s.current().id, chat);
+        assert_eq!(s.runs[0].status, Status::Cancelled);
+        drop(s);
+        let mut store = Store::open(&path).unwrap();
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        drop(store);
+        drop(lock);
+        std::fs::remove_file(path).unwrap();
     }
 }

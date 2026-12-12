@@ -291,6 +291,9 @@ fn parse_callback_headers(bytes: &[u8], redirect: &Url) -> Result<Url, CallbackE
 }
 
 impl CodeExchange {
+    pub(super) fn registration_id(&self) -> &str {
+        &self.client_id
+    }
     /// Caller posts this form only to TOKEN_URL, without redirects or retries.
     /// Do not log the form. ID token verification must use the retained nonce.
     fn form(&self) -> [(&str, &str); 6] {
