@@ -54,3 +54,8 @@ Master Spec, Requirements, JOB_BUDDY_PARITY and Six Product References.
 No live account use, new provider spend or real ATS submission from this
 implementation assignment. System SSD nearly full; new worktrees on
 secondary drive. Shared existing Cargo cache used for focused checks only.
+
+## Implementation checkpoints
+
+- Lead: 3588273 saved-job visibility, restore and filters; offline all-target check and focused invariant test passed.
+- Codex: 0e72f9b on feat/workable-public-adapter. Codex wrote the adapter and tests, then its bounded session timed out; lead ran offline all-target check and four new Workable tests (4/4 passed). Search handoff is restricted to unambiguous account paths. No live endpoint request, native QA, full regression or independent review performed. Separate branch not yet integrated. Logs: /run/media/gypsy/frr/tara-build/evidence/.
