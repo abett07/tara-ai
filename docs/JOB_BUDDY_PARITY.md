@@ -56,3 +56,7 @@ Hosted billing remains an optional deployment feature, not a paywall for the own
 - The same job command contract is available to authorized specialists and the coordinator; no mandatory specialist switch. Job-specific service code and durable data are appropriate, but no job-specific navigation or independent product shell.
 - Keep all 34 acceptance IDs and reference capabilities. UI parity means equivalent functionality through the existing T.A.R.A interaction model, not copying Job Buddy's screen organization. Auth, provider, scheduling, billing and permissions are shared platform concerns.
 - Current implementation remains the in-memory guarded application lifecycle. Next implement durable candidate/application data and shared command/event interfaces, then connect those actions to chat, approvals and computer services; no standalone Jobs page.
+
+## Public-source slice evidence
+
+JB07–JB08: partial public Greenhouse/Lever (including EU endpoint) board retrieval and source provenance via reviewed native operations. JB12: partial explicit save and persistent agent-owned records; no unsave yet. No live search aggregation, match score, resume/profile or application lifecycle storage/ATS execution claim. See [[Public Source Records]] for exact scope and tests. Existing acceptance gates remain open.

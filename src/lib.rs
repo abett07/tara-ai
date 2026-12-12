@@ -10,6 +10,7 @@ mod library;
 mod personal;
 mod plans;
 mod profile;
+mod records;
 mod runs;
 mod schedule;
 mod services;

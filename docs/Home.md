@@ -47,3 +47,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Schedule and MCP Integrity]] — AT-01/02/03 repairs and acceptance evidence
 
 - [[Automated Review]] — advisory PR review selection, independent QA and AT-04 repair
+
+- [[Public Source Records]] — reviewed Greenhouse/Lever ingestion, durable provenance and completion-order deduplication

@@ -374,6 +374,24 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .child(Button::new("Review suggested actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
                         .on_press(move|s:&mut State|s.review_suggestions(&snapshot)).build(kit).key(format!("run-{}-review-suggestions",run.id)));
             }
+            if run.operation == crate::runs::Operation::FetchWebsite
+                && run.status == crate::runs::Status::Completed
+                && crate::records::Source::from_url(&run.payload).is_some()
+            {
+                if state.saved_sources.contains(&run.id) {
+                    card = card.child(
+                        text("Saved source observations · Library")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap(),
+                    );
+                } else {
+                    let snapshot = run.clone();
+                    card=card.child(text("Save the returned public job listings as local agent-owned records. No submission or account action.").font(kit.ty.small).color(kit.c.text_base).wrap())
+                        .child(Button::new("Save job records").disabled(!state.live_allowed()).variant(ButtonVariant::Outline).press_on_return(true)
+                            .on_press(move|s:&mut State|s.save_source_records(&snapshot)).build(kit).key(format!("run-{}-save-records",run.id)).h(44.));
+                }
+            }
             if run.status == crate::runs::Status::Completed && run.result.is_some() {
                 let snapshot = run.clone();
                 card = card.child(

@@ -20,3 +20,9 @@ Dot AT-04: quarantined and malformed rows must not count toward the 100 eligible
 Developer regression run on the combined source-records worktree: 142/142 tests passed, two owner-attended live tests skipped, strict Clippy passed. This includes the AT-04 regression and three new source-record tests. The independent native capacity test remains outstanding. Source-records work is separately uncommitted pending native verification.
 
 Dot's independent 66e0772 evidence directory was accessible again: build log and binary digest verified; existing runtime logs contained startup traces but no completed verdict. No independent rerun, result alteration or PASS claimed. Preserve HOLD.
+
+## Codex review and existing local Qwen option
+
+Owner permitted Codex code review again. Installed codex-cli 0.177.1, login status ChatGPT, official review --uncommitted invoked read-only with no escalation. Found and reproduced the latest-observation tie defect in source records; repaired with completion event ordering and a passing regression. Use Codex for targeted advisory review of production diffs while available. Do not treat it as an independent runtime acceptance verdict or grant unattended edits. No PR-Agent installation needed for this checkpoint.
+
+Owner also reports qwen4-35b-a3b-compact at 64 tokens/s (not independently benchmarked). Existing launcher /run/media/gypsy/frr/Qwen4-Strata/start.sh is present; inspection showed Strata Compact, context 4096, parallel 1, local access, port 18094. No process was listening. No launch, modification, model download, endpoint configuration or performance test performed. Keep local model off during resource-intensive compilation; optional future local review on small diff chunks after verifying loopback-only API compatibility. Never forward ChatGPT credentials to the local model.

@@ -38,3 +38,7 @@ Verify the committed tip of feat/reviewed-model-actions in a separate fixture, w
 
 ## Integrity repair retest handoff
 Use the committed tip of fix/schedule-and-mcp-integrity, descended from c765f08. Rebuild independently and reproduce Dot AT-01/02/03 using scripts/qa-integrity.py and scripts/qa-schedule-gui.py as references, not substitutes for independent tests. Check row quarantine and preservation, wrong types, GUI-only and headless contention, unique healthy occurrence, result shape JSON/SSE and valid controls, plan blocking and no replay, keyboard Tab/Enter at both widths. Resume interrupted populated v10 migration/concurrency, lease recovery, accessibility, coverage/mutations and Rust gates. Reconcile Muse source-only orphan claim with actual deletion regression; archive semantics separately. No real account actions required. No push/merge.
+
+## Source records checkpoint
+
+Independently review committed tip of feat/source-records including AT-04 from feb8a54. Check source owner/approval boundary, invalid batch rollback, exact URL and hash, repeated import prevention, completion-sequence ties, restart, agent switching and native Library. scripts/qa-records.py optionally uses actual public board GETs; no ATS write or private account. Include outstanding prior independent repair/migration/lease checks. See [[Public Source Records]]. Codex advisory P2 addressed; do not count as Dot acceptance.

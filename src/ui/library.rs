@@ -238,6 +238,83 @@ pub fn page(s: &State, k: &Kit) -> El {
                 )),
         );
     }
+    if !media && s.live_allowed() {
+        let records: Vec<_> = s
+            .source_records
+            .iter()
+            .filter(|r| {
+                r.bot == bot
+                    && (query.is_empty()
+                        || format!("{} {} {} {}", r.title, r.location, r.adapter, r.board)
+                            .to_lowercase()
+                            .contains(&query))
+            })
+            .collect();
+        let offset = s
+            .record_offset
+            .min(records.len().saturating_sub(1) / 20 * 20);
+        body=body.child(heading("Saved source records",k)).child(detail(&format!("{} matching public job listings · source snapshots, not verified availability",records.len()),k))
+            .child(detail("In chat use /jobs greenhouse BOARD or /jobs lever BOARD. Approve the read, then save the returned listings in Activity.",k));
+        for r in records.iter().skip(offset).take(20) {
+            body = body.child(
+                col()
+                    .key(format!("source-record-{}", r.id))
+                    .w_full()
+                    .gap(6.)
+                    .padding(12.)
+                    .radius(12.)
+                    .fill(k.c.layer_01)
+                    .child(
+                        text(&r.title)
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
+                    .child(detail(
+                        &format!(
+                            "{} · {} / {}",
+                            if r.location.is_empty() {
+                                "Location not supplied"
+                            } else {
+                                &r.location
+                            },
+                            r.adapter,
+                            r.board
+                        ),
+                        k,
+                    ))
+                    .child(detail(
+                        &format!(
+                            "Listing: {}\nSource: {}\nSource run #{} · fetched {} UTC · saved {} UTC",
+                            r.url, r.source, r.run, r.fetched_at, r.saved_at
+                        ),
+                        k,
+                    )),
+            );
+        }
+        if records.len() > 20 {
+            body = body.child(
+                row()
+                    .gap(8.)
+                    .child(
+                        Button::new("Previous records")
+                            .disabled(offset == 0)
+                            .on_press(move |s: &mut State| {
+                                s.record_offset = offset.saturating_sub(20)
+                            })
+                            .build(k)
+                            .key("records-prev"),
+                    )
+                    .child(
+                        Button::new("Next records")
+                            .disabled(offset + 20 >= records.len())
+                            .on_press(move |s: &mut State| s.record_offset = offset + 20)
+                            .build(k)
+                            .key("records-next"),
+                    ),
+            );
+        }
+    }
     body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · image previews up to 384 pixels. No automatic provider upload.",k))
         .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
     frame("library-page", body, k)

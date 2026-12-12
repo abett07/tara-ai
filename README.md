@@ -228,3 +228,7 @@ Architecture, API/migration coordination and precise limitations are in
 [verification evidence](docs/Persistent%20Intelligence%20Verification.md).
 
 Independent audit repairs: [Schedule and MCP Integrity](docs/Schedule%20and%20MCP%20Integrity.md) describes quarantine, structural MCP validation and schedule-state/keyboard fixes. [Independent Audit Reconciliation](docs/Independent%20Audit%20Reconciliation.md) records the historical requirements baseline. Release remains HOLD pending independent acceptance.
+
+### Public job-board records
+
+Send `/jobs greenhouse BOARD`, `/jobs lever BOARD` or `/jobs lever-eu BOARD`, approve the exact public read in Activity, then **Save job records**. Agent-owned source snapshots appear in Library Files with provenance. No automatic applications or external account actions. See [Public Source Records](docs/Public%20Source%20Records.md) for bounds, evidence and limitations.

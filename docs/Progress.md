@@ -138,3 +138,7 @@ AT-01/02/03 fixed on fix/schedule-and-mcp-integrity. Preserved corrupt schedules
 ## Follow-up schedule quota repair
 
 AT-04 repaired on feat/source-records, separate from uncommitted source ingestion work. Combined developer suite 142/142, strict Clippy passed, two owner-attended tests skipped. Independent 66e0772 logs recovered without terminal runtime verdict; HOLD remains. PR-Agent selected for future advisory review, not installed or connected. See [[Automated Review]].
+
+## Public source records and Codex review — 2026-12-11
+
+Implemented reviewed Greenhouse/Lever JSON reads, atomic explicit save, agent-owned stable source records, provenance/observation history and native Library. Codex advisory review reproduced a completion timestamp tie bug; fixed with durable event sequence and regression. 143/143 offline tests, two live tests skipped, strict Clippy/fmt/pins and isolated native build pass. See [[Public Source Records]] and [[Automated Review]]. Muse audit completed previously; use its briefs rather than reassigning. Qwen launcher inspected, left stopped; no PR-Agent deployment. Independent acceptance HOLD.

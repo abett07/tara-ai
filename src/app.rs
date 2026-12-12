@@ -128,6 +128,9 @@ pub struct State {
     pub presentation: crate::theme::Presentation,
     pub search: TextEdit,
     pub library_entries: Vec<crate::library::Entry>,
+    pub source_records: Vec<crate::records::Record>,
+    pub saved_sources: Vec<i64>,
+    pub record_offset: usize,
     pub library_media: bool,
     pub library_query: TextEdit,
     pub library_error: Option<String>,
@@ -221,6 +224,9 @@ impl Default for State {
             presentation: crate::theme::Presentation::default(),
             search: TextEdit::default(),
             library_entries: Vec::new(),
+            source_records: Vec::new(),
+            saved_sources: Vec::new(),
+            record_offset: 0,
             library_media: false,
             library_query: TextEdit::default(),
             library_error: None,
@@ -491,6 +497,9 @@ impl State {
         }
         let report = store.runs_checked().map_err(|e| e.to_string())?;
         state.runs = report.valid;
+        state.saved_sources = store
+            .saved_sources(state.active_bot_id())
+            .map_err(|e| e.to_string())?;
         state.pending_suggestions = store.pending_suggestions().map_err(|e| e.to_string())?;
         state.unreadable_runs = report.unreadable;
         state.next_id = state.next_id.max(report.max_chat.saturating_add(1));
@@ -1214,9 +1223,15 @@ impl State {
     }
     pub fn refresh_library(&mut self) {
         self.library_entries.clear();
+        self.source_records.clear();
+        self.record_offset = 0;
         self.library_error = None;
         let bot = self.active_bot_id();
         if let Some(store) = &self.store {
+            match store.source_records(bot) {
+                Ok(records) => self.source_records = records,
+                Err(_) => self.library_error = Some("Unable to read saved source records.".into()),
+            }
             match store.library(bot) {
                 Ok(entries) => self.library_entries = entries,
                 Err(_) => self.library_error = Some("Unable to read the local library.".into()),
@@ -1936,6 +1951,23 @@ impl State {
             }
             return done;
         }
+        if let Some(raw) = prompt.strip_prefix("/jobs ") {
+            let Some(source) = crate::records::Source::command(raw) else {
+                self.notice = Some((
+                    self.current().id,
+                    "Use /jobs greenhouse BOARD, /jobs lever BOARD or /jobs lever-eu BOARD.".into(),
+                ));
+                return false;
+            };
+            if !self.live_allowed() {
+                self.notice = Some((
+                    self.current().id,
+                    "Job retrieval requires a saved workspace.".into(),
+                ));
+                return false;
+            }
+            return self.propose_run(crate::runs::Operation::FetchWebsite, &source.url, &prompt);
+        }
         if crate::suggestions::is_command(&prompt) {
             if !self.live_allowed() {
                 self.run_error = Some("Action suggestions require a saved workspace.".into());
@@ -1999,7 +2031,12 @@ impl State {
 
     fn refresh_runs(&mut self) {
         self.refresh_personal();
+        let bot = self.active_bot_id();
+        self.saved_sources.clear();
         if let Some(store) = &self.store {
+            if let Ok(ids) = store.saved_sources(bot) {
+                self.saved_sources = ids;
+            }
             if let Ok(ids) = store.pending_suggestions() {
                 self.pending_suggestions = ids;
             }
@@ -2167,6 +2204,24 @@ impl State {
         }
         self.refresh_runs();
         result.is_ok()
+    }
+    pub fn save_source_records(&mut self, run: &crate::runs::Run) {
+        if !self.live_allowed() || self.active_bot_id() != run.bot {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        let bot = self.active_bot_id();
+        match self.store.as_mut().unwrap().save_source(bot,run){
+            Ok(count)=>{
+                self.run_error=None;
+                self.notice=Some((self.current().id,format!("Saved {count} source observations. Browse them in Library. No application submitted.")));
+            },
+            Err(_)=>self.run_error=Some("Source cannot be saved: invalid, stale, already saved, too large or unavailable. No partial records imported.".into()),
+        }
+        self.refresh_runs();
     }
     pub fn review_suggestions(&mut self, parent: &crate::runs::Run) {
         if !self.live_allowed() || parent.bot != self.active_bot_id() {

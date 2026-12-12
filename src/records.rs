@@ -1,0 +1,479 @@
+//! Agent-owned, source-grounded public record ingestion. A completed reviewed
+//! retrieval is data, never authority. Explicit save is atomic and idempotent.
+use crate::runs::{self, Operation, Run, Status};
+use reqwest::Url;
+use rusqlite::{Connection, Transaction, params};
+use serde_json::Value;
+
+const MAX_RECORDS: usize = 200;
+const MAX_OWNED: i64 = 2000;
+const MAX_OBSERVATIONS: i64 = 10000;
+const MAX_BATCHES: i64 = 2000;
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub adapter: &'static str,
+    pub board: String,
+    pub url: String,
+}
+fn slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+impl Source {
+    pub fn command(raw: &str) -> Option<Self> {
+        let (adapter, board) = raw.split_once(' ')?;
+        if !slug(board) {
+            return None;
+        }
+        let (adapter, url) = match adapter {
+            "greenhouse" => (
+                "greenhouse",
+                format!("https://boards-api.greenhouse.io/v1/boards/{board}/jobs"),
+            ),
+            "lever" => (
+                "lever",
+                format!("https://api.lever.co/v0/postings/{board}?mode=json"),
+            ),
+            "lever-eu" => (
+                "lever-eu",
+                format!("https://api.eu.lever.co/v0/postings/{board}?mode=json"),
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            adapter,
+            board: board.into(),
+            url,
+        })
+    }
+    pub fn from_url(raw: &str) -> Option<Self> {
+        let u = Url::parse(raw).ok()?;
+        let (adapter, board) = match u.host_str()? {
+            "boards-api.greenhouse.io" => (
+                "greenhouse",
+                u.path()
+                    .strip_prefix("/v1/boards/")?
+                    .strip_suffix("/jobs")?,
+            ),
+            "api.lever.co" => ("lever", u.path().strip_prefix("/v0/postings/")?),
+            "api.eu.lever.co" => ("lever-eu", u.path().strip_prefix("/v0/postings/")?),
+            _ => return None,
+        };
+        let source = Self::command(&format!("{adapter} {board}"))?;
+        (source.url == raw).then_some(source)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Posting {
+    external_id: String,
+    title: String,
+    location: String,
+    url: String,
+    hash: String,
+}
+fn digest(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn field(v: &Value, max: usize, required: bool) -> rusqlite::Result<String> {
+    let s = v.as_str().ok_or_else(invalid)?.trim();
+    if s.len() > max || s.chars().any(char::is_control) || (required && s.is_empty()) {
+        return Err(invalid());
+    }
+    Ok(s.into())
+}
+fn parse(source: &Source, body: &str) -> rusqlite::Result<Vec<Posting>> {
+    if body.len() > 256 * 1024 {
+        return Err(invalid());
+    }
+    let v: Value = serde_json::from_str(body).map_err(|_| invalid())?;
+    let rows = if source.adapter == "greenhouse" {
+        v["jobs"].as_array()
+    } else {
+        v.as_array()
+    }
+    .ok_or_else(invalid)?;
+    if rows.len() > MAX_RECORDS {
+        return Err(invalid());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for v in rows {
+        if !v.is_object() {
+            return Err(invalid());
+        }
+        let (external_id, title, location, url) = if source.adapter == "greenhouse" {
+            (
+                v["id"]
+                    .as_u64()
+                    .filter(|id| *id > 0)
+                    .ok_or_else(invalid)?
+                    .to_string(),
+                field(&v["title"], 512, true)?,
+                field(&v["location"]["name"], 512, false)?,
+                field(&v["absolute_url"], 2048, true)?,
+            )
+        } else {
+            let location = match v["categories"].get("location") {
+                Some(loc) => field(loc, 512, false)?,
+                None => String::new(),
+            };
+            (
+                field(&v["id"], 128, true)?,
+                field(&v["text"], 512, true)?,
+                location,
+                field(&v["hostedUrl"], 2048, true)?,
+            )
+        };
+        if !slug(&external_id)
+            || !seen.insert(external_id.clone())
+            || crate::tools::website(&url).is_none()
+        {
+            return Err(invalid());
+        }
+        // Store links as inert text, not automatic navigation. Board token is
+        // source identity, not an inferred or verified employer name.
+        out.push(Posting {
+            external_id,
+            title,
+            location,
+            url,
+            hash: digest(v.to_string().as_bytes()),
+        });
+    }
+    Ok(out)
+}
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS source_batches(
+      run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),bot_id INTEGER NOT NULL,
+      adapter TEXT NOT NULL,board TEXT NOT NULL,source_url TEXT NOT NULL,
+      body_sha256 TEXT NOT NULL CHECK(length(body_sha256)=64),
+      completed_seq INTEGER NOT NULL UNIQUE REFERENCES agent_run_events(seq),
+      fetched_at TEXT NOT NULL,saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,record_count INTEGER NOT NULL CHECK(record_count BETWEEN 0 AND 200)
+    );
+    CREATE TABLE IF NOT EXISTS source_records(
+      id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,kind TEXT NOT NULL CHECK(kind='job'),
+      adapter TEXT NOT NULL,board TEXT NOT NULL,external_id TEXT NOT NULL,
+      UNIQUE(bot_id,kind,adapter,board,external_id)
+    );
+    CREATE TABLE IF NOT EXISTS source_observations(
+      id INTEGER PRIMARY KEY,record_id INTEGER NOT NULL REFERENCES source_records(id),
+      run_id INTEGER NOT NULL REFERENCES source_batches(run_id),title TEXT NOT NULL,
+      location TEXT NOT NULL,url TEXT NOT NULL,raw_sha256 TEXT NOT NULL CHECK(length(raw_sha256)=64),
+      UNIQUE(record_id,run_id)
+    );
+    CREATE INDEX IF NOT EXISTS source_observation_lookup ON source_observations(record_id,run_id DESC);")
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: i64,
+    pub bot: i64,
+    pub adapter: String,
+    pub board: String,
+    pub external_id: String,
+    pub title: String,
+    pub location: String,
+    pub url: String,
+    pub run: i64,
+    pub source: String,
+    pub fetched_at: String,
+    pub saved_at: String,
+}
+pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
+    let mut q=c.prepare("SELECT r.id,r.bot_id,r.adapter,r.board,r.external_id,o.title,o.location,o.url,o.run_id,b.source_url,b.fetched_at,b.saved_at
+      FROM source_records r JOIN source_observations o ON o.record_id=r.id
+      JOIN source_batches b ON b.run_id=o.run_id AND b.bot_id=r.bot_id
+      WHERE r.bot_id=? AND o.run_id=(SELECT o2.run_id FROM source_observations o2 JOIN source_batches b2 ON b2.run_id=o2.run_id WHERE o2.record_id=r.id ORDER BY b2.completed_seq DESC LIMIT 1)
+      ORDER BY b.completed_seq DESC,r.id DESC")?;
+    q.query_map([bot], |r| {
+        Ok(Record {
+            id: r.get(0)?,
+            bot: r.get(1)?,
+            adapter: r.get(2)?,
+            board: r.get(3)?,
+            external_id: r.get(4)?,
+            title: r.get(5)?,
+            location: r.get(6)?,
+            url: r.get(7)?,
+            run: r.get(8)?,
+            source: r.get(9)?,
+            fetched_at: r.get(10)?,
+            saved_at: r.get(11)?,
+        })
+    })?
+    .collect()
+}
+pub fn saved(c: &Connection, bot: i64) -> rusqlite::Result<Vec<i64>> {
+    let mut q = c.prepare("SELECT run_id FROM source_batches WHERE bot_id=?")?;
+    q.query_map([bot], |r| r.get(0))?.collect()
+}
+pub fn save(tx: &Transaction<'_>, bot: i64, snapshot: &Run) -> rusqlite::Result<usize> {
+    let current = runs::find(tx, snapshot.id)?.ok_or_else(invalid)?;
+    if &current != snapshot
+        || current.bot != bot
+        || current.operation != Operation::FetchWebsite
+        || current.status != Status::Completed
+        || !runs::owner_exists(tx, bot, current.chat)?
+        || !runs::approval_matches(tx, &current)?
+    {
+        return Err(invalid());
+    }
+    let source = Source::from_url(&current.payload).ok_or_else(invalid)?;
+    let prefix = format!(
+        "Source: {}\nUntrusted retrieved text (not rendered or executed):\n",
+        source.url
+    );
+    let body = current
+        .result
+        .as_deref()
+        .and_then(|s| s.strip_prefix(&prefix))
+        .ok_or_else(invalid)?;
+    let postings = parse(&source, body)?;
+    let already: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_batches WHERE run_id=?)",
+        [current.id],
+        |r| r.get(0),
+    )?;
+    if already {
+        return Err(invalid());
+    }
+    let counts:(i64,i64,i64)=tx.query_row("SELECT (SELECT count(*) FROM source_records WHERE bot_id=?1),(SELECT count(*) FROM source_observations o JOIN source_records r ON r.id=o.record_id WHERE r.bot_id=?1),(SELECT count(*) FROM source_batches WHERE bot_id=?1)",[bot],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if counts.1 + postings.len() as i64 > MAX_OBSERVATIONS || counts.2 >= MAX_BATCHES {
+        return Err(invalid());
+    }
+    let (completed_seq,fetched_at):(i64,String)=tx.query_row("SELECT seq,recorded_at FROM agent_run_events WHERE run_id=? AND event='completed' ORDER BY seq DESC LIMIT 1",[current.id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    tx.execute("INSERT INTO source_batches(run_id,bot_id,adapter,board,source_url,body_sha256,record_count,completed_seq,fetched_at) VALUES(?,?,?,?,?,?,?,?,?)",params![current.id,bot,source.adapter,source.board,source.url,digest(body.as_bytes()),postings.len(),completed_seq,fetched_at])?;
+    let mut owned = counts.0;
+    for p in &postings {
+        owned+=tx.execute("INSERT INTO source_records(bot_id,kind,adapter,board,external_id) VALUES(?,'job',?,?,?) ON CONFLICT(bot_id,kind,adapter,board,external_id) DO NOTHING",params![bot,source.adapter,source.board,p.external_id])? as i64;
+        if owned > MAX_OWNED {
+            return Err(invalid());
+        }
+        let id:i64=tx.query_row("SELECT id FROM source_records WHERE bot_id=? AND kind='job' AND adapter=? AND board=? AND external_id=?",params![bot,source.adapter,source.board,p.external_id],|r|r.get(0))?;
+        tx.execute("INSERT INTO source_observations(record_id,run_id,title,location,url,raw_sha256) VALUES(?,?,?,?,?,?)",params![id,current.id,p.title,p.location,p.url,p.hash])?;
+    }
+    runs::event(tx, current.id, "source_records_saved")?;
+    Ok(postings.len())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn strict_sources_and_payloads() {
+        for raw in [
+            "greenhouse ../x",
+            "lever a/b",
+            "lever a?x=1",
+            "unknown demo",
+            "lever demo extra",
+        ] {
+            assert!(Source::command(raw).is_none(), "{raw}");
+        }
+        for raw in [
+            "http://api.lever.co/v0/postings/demo?mode=json",
+            "https://api.lever.co/v0/postings/demo?mode=json&x=1",
+            "https://api.lever.co.evil.example/v0/postings/demo?mode=json",
+        ] {
+            assert!(Source::from_url(raw).is_none());
+        }
+        let gh = Source::command("greenhouse demo").unwrap();
+        assert_eq!(Source::from_url(&gh.url), Some(gh.clone()));
+        let one = json!({"id":1,"title":"Engineer","location":{"name":"Remote"},"absolute_url":"https://example.com/job"});
+        assert_eq!(
+            parse(&gh, &json!({"jobs":[one.clone()]}).to_string()).unwrap()[0].external_id,
+            "1"
+        );
+        assert!(parse(&gh, &json!({"jobs":[one.clone(),one]}).to_string()).is_err());
+        let lever = Source::command("lever-eu demo").unwrap();
+        assert_eq!(parse(&lever,&json!([{"id":"a-b","text":"Developer","categories":{},"hostedUrl":"https://example.com/j"}]).to_string()).unwrap()[0].location,"");
+        assert!(
+            parse(
+                &lever,
+                &json!([{"id":"a","text":"x","hostedUrl":"javascript:alert(1)"}]).to_string()
+            )
+            .is_err()
+        );
+        assert!(parse(&gh, "{\"jobs\":[]}").unwrap().is_empty());
+    }
+    fn fixture(label: &str) -> (std::path::PathBuf, crate::app::State) {
+        let path = std::env::temp_dir().join(format!(
+            "tara-records-{label}-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        (path, state)
+    }
+    fn completed_fixture(state: &mut crate::app::State, command: &str, json: &Value) -> Run {
+        let chat = state.current().id;
+        state.draft_for(chat).replace_text(command);
+        assert!(state.send_draft());
+        let run = state.runs[0].clone();
+        assert_eq!(run.status, Status::AwaitingApproval);
+        assert!(state.store.as_mut().unwrap().save_source(0, &run).is_err());
+        state.decide_run(&run, runs::Decision::Approve);
+        let store = state.store.as_mut().unwrap();
+        let runs::Execution::Tool {
+            run: claimed,
+            claim,
+        } = store.execute_run().unwrap()
+        else {
+            panic!("expected a tool claim")
+        };
+        assert_eq!(claimed.id, run.id);
+        let result = format!(
+            "Source: {}\nUntrusted retrieved text (not rendered or executed):\n{}",
+            run.payload, json
+        );
+        assert!(
+            store
+                .finish_run(run.id, &claim, &Ok(result), false)
+                .unwrap()
+        );
+        store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run.id)
+            .unwrap()
+    }
+    #[test]
+    fn owned_records_are_atomic_deduplicated_and_preserve_observations() {
+        let (path, mut state) = fixture("dedup");
+        let posting = json!({"id":17,"title":"Engineer","location":{"name":"Remote"},"absolute_url":"https://example.com/job"});
+        let first = completed_fixture(
+            &mut state,
+            "/jobs greenhouse demo",
+            &json!({"jobs":[posting.clone()]}),
+        );
+        let store = state.store.as_mut().unwrap();
+        assert!(store.save_source(1, &first).is_err());
+        let mut altered = first.clone();
+        altered.payload.push_str("?different");
+        assert!(store.save_source(0, &altered).is_err());
+        assert_eq!(store.save_source(0, &first).unwrap(), 1);
+        assert!(store.save_source(0, &first).is_err());
+        let id = store.source_records(0).unwrap()[0].id;
+        let mut changed = posting.clone();
+        changed["title"] = json!("Senior Engineer");
+        let second = completed_fixture(
+            &mut state,
+            "/jobs greenhouse demo",
+            &json!({"jobs":[changed]}),
+        );
+        let store = state.store.as_mut().unwrap();
+        assert_eq!(store.save_source(0, &second).unwrap(), 1);
+        let rec = store.source_records(0).unwrap();
+        assert_eq!(rec.len(), 1);
+        assert_eq!(rec[0].id, id);
+        assert_eq!(rec[0].title, "Senior Engineer");
+        assert_eq!(rec[0].run, second.id);
+        assert_eq!(rec[0].source, second.payload);
+        assert!(store.source_records(1).unwrap().is_empty());
+        let bad = completed_fixture(
+            &mut state,
+            "/jobs greenhouse demo",
+            &json!({"jobs":[posting,{"id":18,"title":"missing destination"}]}),
+        );
+        let store = state.store.as_mut().unwrap();
+        assert!(store.save_source(0, &bad).is_err());
+        let c = store.connection();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM source_observations", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM source_batches", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        drop(state);
+        let store = crate::storage::Store::open(&path).unwrap();
+        assert_eq!(store.source_records(0).unwrap()[0].id, id);
+        assert_eq!(store.saved_sources(0).unwrap().len(), 2);
+        assert_eq!(
+            store
+                .connection()
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn older_sources_saved_later_do_not_replace_newer_observations() {
+        let (path, mut state) = fixture("order");
+        let p = |title: &str| json!({"jobs":[{"id":17,"title":title,"location":{"name":"Remote"},"absolute_url":"https://example.com/job"}]});
+        let first = completed_fixture(&mut state, "/jobs greenhouse demo", &p("Older"));
+        let second = completed_fixture(&mut state, "/jobs greenhouse demo", &p("Newer"));
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &second).unwrap();
+        store.save_source(0, &first).unwrap();
+        assert_eq!(store.source_records(0).unwrap()[0].title, "Newer");
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn same_second_out_of_order_completion_uses_event_sequence() {
+        let (path, mut state) = fixture("completion-order");
+        let chat = state.current().id;
+        state.draft_for(chat).replace_text("/jobs greenhouse demo");
+        assert!(state.send_draft());
+        let lower = state.runs[0].clone();
+        state.draft_for(chat).replace_text("/jobs greenhouse demo");
+        assert!(state.send_draft());
+        let higher = state.runs[0].clone();
+        assert!(lower.id < higher.id);
+        let store = state.store.as_mut().unwrap();
+        for (proposal, title) in [(&higher, "Completed first"), (&lower, "Completed last")] {
+            store
+                .decide_run(0, proposal, runs::Decision::Approve)
+                .unwrap();
+            let runs::Execution::Tool { run, claim } = store.execute_run().unwrap() else {
+                panic!("expected tool claim")
+            };
+            assert_eq!(run.id, proposal.id);
+            let body = json!({"jobs":[{"id":17,"title":title,"location":{"name":"Remote"},"absolute_url":"https://example.com/job"}]});
+            let result = format!(
+                "Source: {}\nUntrusted retrieved text (not rendered or executed):\n{body}",
+                run.payload
+            );
+            assert!(
+                store
+                    .finish_run(run.id, &claim, &Ok(result), false)
+                    .unwrap()
+            );
+        }
+        // Deterministic fixture: both completion times share the same second.
+        store.connection().execute("UPDATE agent_run_events SET recorded_at='2026-12-11 00:00:00' WHERE event='completed'",[]).unwrap();
+        let all = store.runs().unwrap();
+        for id in [lower.id, higher.id] {
+            store
+                .save_source(0, all.iter().find(|r| r.id == id).unwrap())
+                .unwrap();
+        }
+        let records = store.source_records(0).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].run, lower.id);
+        assert_eq!(records[0].title, "Completed last");
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
+}
