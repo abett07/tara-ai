@@ -302,3 +302,7 @@ not unrestricted real-site certification. See Owner Ready Security Acceptance.
 ## 2026-12-12 — Owner-ready local ATS and Gmail backend checkpoint
 
 Added authenticated opt-in local ATS transfer/submission transport and durable exact Rust review/claim/receipt/reconciliation contracts. 21 Node tests and focused Rust fences pass. Actual Docker fixture receipts and original-byte proof are recorded in [[Owner Ready Backend Acceptance]]; a receipt-length verifier mistake is documented with its held initial outcome, never replayed. Gmail official desktop PKCE/profile implementation has passing callback/scope tests; explicit owner consent received and normal Google consent opened. Live account success is pending, not claimed. Builds/evidence remain on SSD. Native review/connector UI integration and release gates remain open; no real employer access, push, merge, or service changes.
+
+## 2026-12-12 — Bounded Unicode reports and native table PDF export
+
+Added safe Pango/Cairo subprocess rendering for Unicode documents/slides and native table PDF export. Three focused tests pass; four-page Unicode document and table reports retain all rows in extraction and all eight rendered pages were inspected. Unsupported glyphs and overflow fail closed; Rust forbid(unsafe_code) preserved. Details and SSD evidence in [[Owner Ready Backend Acceptance]]. No dependency installation or infrastructure/security changes.

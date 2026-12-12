@@ -23,3 +23,11 @@ Callback attack cases and missing/extra scope tests pass. Foreground --gmail-pro
 Sources: [Google desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app), [Gmail getProfile](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile), [OAuth best practices](https://developers.google.com/identity/protocols/oauth2/resources/best-practices), consulted 2026-12-12.
 
 Release remains HOLD for remaining native integration and independent stabilization review. Local fixture acceptance is not real-employer or arbitrary Internet acceptance.
+
+## Unicode PDF verification
+
+Native structured-document export now chooses bounded Pango/Cairo for Unicode and retains the existing dependency-free ASCII path. The fixed bundled Python helper consumes literal JSON text through stdin, never HTML/markup or arbitrary file paths. Rust retains forbid(unsafe_code), clears child environment, applies 512 MiB address-space/5 CPU-second/64-FD limits and an 8-second wall deadline, and bounds JSON at 256 KiB/PDF at 2 MiB/200 pages. Unknown glyph coverage and overflowing slides/rows fail without exporting a partial file. System Pango/Cairo bindings and fonts are required for this path; no installation or security changes were made.
+
+Table PDF reports are available through the existing native table export save dialog, preserving current computed values and snapshot validation. Reports support at most 8 columns/500 rows, measured cell heights and repeated headers. The backend refuses oversized input or rows instead of clipping.
+
+Three focused PDF tests passed. Synthetic Unicode report (80 rows) and table (90 rows) each produced four pages. Poppler extraction verifies Greek/Latin text, literal <literal> content and final rows; unsupported U+10FFFF fails closed. All eight pages were rendered with pdftoppm and visually inspected in a contact sheet, with individual first-report/last-table inspection. No overlap, missing glyph boxes or clipped final rows observed. Evidence: pdf-tests.log, unicode-report.pdf, unicode-table.pdf, report-*.png, table-*.png and pdf-contact-sheet.png in the SSD evidence directory. These are synthetic export fixtures, not personal documents or universal glyph-coverage certification.

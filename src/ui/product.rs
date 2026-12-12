@@ -2704,13 +2704,15 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .contains(&state.search.text.trim().to_lowercase())
         }) {
             let edit = table.clone();
-            for format in ["xlsx", "docx"] {
+            for format in ["xlsx", "docx", "pdf"] {
                 let snap = table.clone();
                 body = body.child(
                     Button::new(if format == "xlsx" {
                         "Export XLSX"
-                    } else {
+                    } else if format == "docx" {
                         "Export table report DOCX"
+                    } else {
+                        "Export table report PDF"
                     })
                     .variant(ButtonVariant::Outline)
                     .on_press(move |_: &mut State, tx: &mut rune::Tx| {

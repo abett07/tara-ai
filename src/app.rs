@@ -2798,6 +2798,7 @@ impl State {
         let bytes = match format {
             "xlsx" => crate::office_export::xlsx(snapshot),
             "docx" => crate::office_export::table_report(snapshot),
+            "pdf" => crate::artifact_pdf::render_table(snapshot),
             _ => Err("Unsupported export.".into()),
         };
         self.table_notice = Some(

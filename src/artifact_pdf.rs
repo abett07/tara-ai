@@ -47,7 +47,7 @@ fn page_stream(lines: &[Line], height: u32) -> Result<String, String> {
     }
     Ok(out)
 }
-pub fn render(content: &Content) -> Result<Vec<u8>, String> {
+fn render_standard(content: &Content) -> Result<Vec<u8>, String> {
     content.validate()?;
     let (w, h, pages) = match content {
         Content::Document(d) => {
@@ -155,6 +155,99 @@ pub fn render(content: &Content) -> Result<Vec<u8>, String> {
     }
     Ok(out.into_bytes())
 }
+/// Existing ASCII export remains dependency-free; Unicode uses measured, embedded system fonts.
+pub fn render(content: &Content) -> Result<Vec<u8>, String> {
+    content.validate()?;
+    if content.encode().is_ascii() {
+        render_standard(content)
+    } else {
+        render_pango(content)
+    }
+}
+fn render_pango(content: &Content) -> Result<Vec<u8>, String> {
+    content.validate()?;
+    render_pango_input(serde_json::to_vec(content).map_err(|_| "Could not encode PDF input.")?)
+}
+fn render_pango_input(input: Vec<u8>) -> Result<Vec<u8>, String> {
+    use std::{
+        io::{Read, Write},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    if input.len() > 256 * 1024 {
+        return Err("PDF input exceeds 256 KiB.".into());
+    }
+    let mut child = Command::new("/usr/bin/prlimit")
+        .args([
+            "--as=536870912",
+            "--cpu=5",
+            "--nofile=64",
+            "--",
+            "/usr/bin/python3",
+            "-I",
+            "-B",
+            "-c",
+            include_str!("../tools/pdf-render.py"),
+        ])
+        .env_clear()
+        .env("LANG", "C.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Pango/Cairo PDF renderer unavailable.")?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let reader = std::thread::spawn(move || {
+        let mut output = Vec::new();
+        stdout
+            .take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut output)
+            .map(|_| output)
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let wrote = writer.join().ok().is_some_and(|r| r.is_ok());
+    let output = reader
+        .join()
+        .ok()
+        .and_then(Result::ok)
+        .ok_or("Could not read PDF output.")?;
+    if !wrote
+        || !status.is_some_and(|s| s.success())
+        || output.len() > 2 * 1024 * 1024
+        || !output.starts_with(b"%PDF-")
+        || !output.ends_with(b"%%EOF\n")
+    {
+        return Err("Unicode PDF rendering failed: unavailable glyphs/dependencies, page overflow, or resource limit. No partial PDF exported.".into());
+    }
+    Ok(output)
+}
+pub fn render_table(table: &crate::table_store::Table) -> Result<Vec<u8>, String> {
+    // Retain current formula values and enforce the shared table's existing bounds.
+    let data = crate::artifact_table::ArtifactTable::new(
+        table.data.columns.clone(),
+        table.data.rows.clone(),
+    )?;
+    if table.title.is_empty()
+        || table.title.len() > 160
+        || table.title.chars().any(char::is_control)
+    {
+        return Err("Invalid report title.".into());
+    }
+    render_pango_input(serde_json::to_vec(&serde_json::json!({"type":"Table","content":{"title":table.title,"columns":data.columns,"rows":data.rows}})).map_err(|_|"Could not encode table report.")?)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,12 +264,74 @@ mod tests {
             panic!()
         };
         d.blocks[0].text = "α".into();
-        assert!(render(&doc).is_err());
+        assert!(render(&doc).unwrap().starts_with(b"%PDF-"));
         let deck = render(&Content::starter(true)).unwrap();
         assert!(
             String::from_utf8(deck)
                 .unwrap()
                 .contains("/MediaBox [0 0 960 540]")
         );
+    }
+}
+
+#[cfg(test)]
+mod unicode_tests {
+    use super::*;
+    #[test]
+    fn unicode_literal_text_and_pagination_have_extractable_evidence() {
+        let mut doc = Content::starter(false);
+        let Content::Document(d) = &mut doc else {
+            panic!()
+        };
+        d.title = "Résumé — Απολογισμός".into();
+        d.blocks = (1..=80)
+            .map(|id| crate::document_block_model::DocumentBlock {
+                id,
+                kind: crate::document_block_model::BlockKind::Paragraph,
+                text: format!("Row {id}: Καλημέρα κόσμε — Résumé <literal> & no markup."),
+            })
+            .collect();
+        let pdf = render(&doc).unwrap();
+        let text = String::from_utf8(crate::resume::extract("pdf", pdf.clone()).unwrap()).unwrap();
+        assert!(text.contains("Καλημέρα κόσμε"));
+        assert!(text.contains("Row 80:"));
+        assert!(text.contains("<literal>"));
+        if let Some(dir) = std::env::var_os("TARA_PDF_EVIDENCE_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join("unicode-report.pdf"), pdf).unwrap();
+        }
+        let Content::Document(d) = &mut doc else {
+            panic!()
+        };
+        d.blocks[0].text = "unsupported \u{10ffff}".into();
+        assert!(render(&doc).is_err());
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    #[test]
+    fn unicode_table_report_repeats_headers_without_dropping_rows() {
+        let data = crate::artifact_table::ArtifactTable::new(
+            vec!["Record".into(), "Περιγραφή".into()],
+            (1..=90)
+                .map(|n| vec![n.to_string(), format!("Résumé {n} — κόσμε")])
+                .collect(),
+        )
+        .unwrap();
+        let table = crate::table_store::Table {
+            id: 1,
+            bot: 0,
+            revision: 1,
+            title: "Unicode table report".into(),
+            data,
+            formulas: None,
+        };
+        let pdf = super::render_table(&table).unwrap();
+        let text = String::from_utf8(crate::resume::extract("pdf", pdf.clone()).unwrap()).unwrap();
+        assert!(text.contains("Résumé 90"));
+        assert!(text.matches("Περιγραφή").count() >= 2);
+        if let Some(dir) = std::env::var_os("TARA_PDF_EVIDENCE_DIR") {
+            std::fs::write(std::path::Path::new(&dir).join("unicode-table.pdf"), pdf).unwrap();
+        }
     }
 }
