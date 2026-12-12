@@ -171,13 +171,15 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if state.unreadable_runs > 0 {
             entries=entries.child(text(format!("{} unreadable run record(s) isolated. Existing chats remain available; records retained for repair.",state.unreadable_runs)).role("alert").color(kit.c.danger.fg).wrap());
         }
+        if !state.unreadable_schedules.is_empty() {
+            entries=entries.child(text(format!("{} unreadable schedule record(s) isolated. Existing chats and healthy schedules remain available; records retained for inspection.",state.unreadable_schedules.len())).role("alert").color(kit.c.danger.fg).wrap());
+        }
         for schedule in state
             .schedules
             .iter()
             .filter(|s| s.bot == state.active_bot_id())
         {
             let id = schedule.id;
-            let remaining = schedule.due.saturating_sub(crate::runs::unix_now());
             let mut card = col()
                 .w_full()
                 .gap(6.)
@@ -191,16 +193,23 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap(),
                 )
                 .child(
-                    text(format!(
-                        "{} · due in {remaining} seconds · requires fresh approval",
-                        schedule.operation.label()
-                    ))
-                    .font(kit.ty.small)
-                    .color(kit.c.text_base)
-                    .wrap(),
+                    text(schedule.timing_label(crate::runs::unix_now()))
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap(),
                 )
                 .child(text(&schedule.payload).font(kit.ty.ui).wrap());
-            if let Some(interval) = schedule.interval {
+            if let Some(run) = schedule.run {
+                card = card.child(
+                    text(format!("Latest review: #{run} · retained in Activity"))
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap(),
+                );
+            }
+            if let Some(interval) = schedule.interval
+                && matches!(schedule.status.as_str(), "pending" | "paused")
+            {
                 card = card.child(
                     text(format!(
                         "Every {interval} seconds · missed intervals coalesced"
@@ -219,20 +228,24 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         "Resume schedule"
                     })
                     .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
                     .on_press(move |s: &mut State| s.pause_schedule(id, pause))
                     .build(kit)
-                    .key(format!("schedule-{id}-pause")),
+                    .key(format!("schedule-{id}-pause"))
+                    .h(44.),
                 );
 
                 card = card.child(
                     Button::new("Cancel schedule")
                         .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
                         .on_press(move |s: &mut State| s.cancel_schedule(id))
                         .build(kit)
-                        .key(format!("schedule-{id}-cancel")),
+                        .key(format!("schedule-{id}-cancel"))
+                        .h(44.),
                 );
             }
-            entries = entries.child(card);
+            entries = entries.child(card.key(format!("schedule-{id}")));
         }
         let mut count = 0;
         for run in state.runs.iter().filter(|r| r.bot == state.active_bot_id()) {

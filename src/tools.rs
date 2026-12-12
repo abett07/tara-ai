@@ -504,6 +504,98 @@ fn sse_reply(bytes: &[u8], id: u64) -> Result<Option<Value>, String> {
     }
     Ok(None)
 }
+// The supported 2025-11-25 CallToolResult shape. Returned media and
+// resource links remain inert JSON; no rendering, decoding to files or fetch.
+fn optional_field(v: &Value, key: &str, check: impl FnOnce(&Value) -> bool) -> bool {
+    v.get(key).is_none_or(check)
+}
+fn base64_data(v: &Value) -> bool {
+    use base64::Engine;
+    v.as_str()
+        .is_some_and(|s| base64::engine::general_purpose::STANDARD.decode(s).is_ok())
+}
+fn annotations(v: &Value) -> bool {
+    v.is_object()
+        && optional_field(v, "audience", |a| {
+            a.as_array().is_some_and(|a| {
+                a.iter()
+                    .all(|r| matches!(r.as_str(), Some("user" | "assistant")))
+            })
+        })
+        && optional_field(v, "priority", |p| {
+            p.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n))
+        })
+        && optional_field(v, "lastModified", Value::is_string)
+}
+fn uri(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| Url::parse(s).is_ok())
+}
+fn resource(v: &Value) -> bool {
+    v.is_object()
+        && uri(&v["uri"])
+        && optional_field(v, "mimeType", Value::is_string)
+        && optional_field(v, "_meta", Value::is_object)
+        && match (v.get("text"), v.get("blob")) {
+            (Some(text), None) => text.is_string(),
+            (None, Some(blob)) => base64_data(blob),
+            _ => false,
+        }
+}
+fn content_block(v: &Value) -> bool {
+    if !v.is_object()
+        || !optional_field(v, "annotations", annotations)
+        || !optional_field(v, "_meta", Value::is_object)
+    {
+        return false;
+    }
+    match v["type"].as_str() {
+        Some("text") => v["text"].is_string(),
+        Some("image" | "audio") => {
+            base64_data(&v["data"]) && v["mimeType"].as_str().is_some_and(|s| !s.trim().is_empty())
+        }
+        Some("resource") => resource(&v["resource"]),
+        Some("resource_link") => {
+            uri(&v["uri"])
+                && v["name"].is_string()
+                && ["title", "description", "mimeType"]
+                    .iter()
+                    .all(|k| optional_field(v, k, Value::is_string))
+                && optional_field(v, "size", |n| n.as_u64().is_some())
+                && optional_field(v, "icons", |icons| {
+                    icons.as_array().is_some_and(|items| {
+                        items.iter().all(|icon| {
+                            icon.is_object()
+                                && uri(&icon["src"])
+                                && optional_field(icon, "mimeType", Value::is_string)
+                                && optional_field(icon, "sizes", |s| {
+                                    s.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+                                })
+                                && optional_field(icon, "theme", |t| {
+                                    matches!(t.as_str(), Some("light" | "dark"))
+                                })
+                        })
+                    })
+                })
+        }
+        _ => false,
+    }
+}
+fn validate_tool_result(result: &Value) -> Result<(), String> {
+    if !result.is_object()
+        || !optional_field(result, "isError", Value::is_boolean)
+        || !optional_field(result, "structuredContent", Value::is_object)
+        || !optional_field(result, "_meta", Value::is_object)
+        || !result["content"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(content_block))
+    {
+        return Err("Malformed MCP tool result; external effects may have occurred.".into());
+    }
+    if result["isError"] == true {
+        return Err("MCP tool reported an error; inspect the server before retrying.".into());
+    }
+    Ok(())
+}
 pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
     if op == Operation::FetchWebsite {
         return fetch_public(payload, dispatch).await;
@@ -580,11 +672,8 @@ pub async fn invoke(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result
         if !result["tools"].is_array() {
             return Err("Invalid MCP tool catalog.".into());
         }
-    } else if result["isError"].as_bool() == Some(true) {
-        // A server-declared tool error does not prove absence of partial side effects.
-        return Err("MCP tool reported an error; inspect the server before retrying.".into());
-    } else if !result["content"].is_array() && !result["structuredContent"].is_object() {
-        return Err("MCP tool result has no recognized content.".into());
+    } else {
+        validate_tool_result(&result)?;
     }
     Ok(result.to_string())
 }
@@ -754,6 +843,33 @@ mod tests {
             if changed {
                 assert!(result.unwrap_err().contains("No tools/call sent"));
             }
+        }
+    }
+    #[test]
+    fn result_shape_requires_typed_content_and_error_indicator() {
+        for bad in [
+            json!({"content":[],"isError":"false"}),
+            json!({"content":[],"isError":null}),
+            json!({"content":[{}]}),
+            json!({"content":[{"type":"text","text":42}]}),
+            json!({"content":[{"type":"unknown","text":"x"}]}),
+            json!({"content":[{"type":"image","mimeType":"image/png","data":"%%%"}]}),
+            json!({"content":[{"type":"resource","resource":{"uri":"file:///x"}}]}),
+            json!({"content":[{"type":"resource_link","uri":"file:///x"}]}),
+            json!({"content":[],"structuredContent":[]}),
+            json!({"structuredContent":{"x":1}}),
+            json!({"content":[],"isError":true}),
+            json!({"content":[{"type":"text","text":"x","annotations":{"priority":4}}]}),
+        ] {
+            assert!(validate_tool_result(&bad).is_err(), "{bad}");
+        }
+        for good in [
+            json!({"content":[],"structuredContent":{"x":1}}),
+            json!({"content":[{"type":"text","text":"ok"}]}),
+            json!({"content":[{"type":"text","text":"ok"}],"isError":false}),
+            json!({"content":[{"type":"image","mimeType":"image/png","data":"YQ=="},{"type":"audio","mimeType":"audio/wav","data":"Yg=="},{"type":"resource","resource":{"uri":"file:///fixture","text":"data"}},{"type":"resource","resource":{"uri":"file:///fixture","blob":"YQ=="}},{"type":"resource_link","uri":"https://example.com","name":"fixture"}]}),
+        ] {
+            assert!(validate_tool_result(&good).is_ok(), "{good}");
         }
     }
 }

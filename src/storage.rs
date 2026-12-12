@@ -58,6 +58,14 @@ pub fn local_path() -> Result<PathBuf, String> {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with_timeout(path, Duration::from_millis(250))
+    }
+    pub fn open_scheduler(path: &Path) -> Result<Self, String> {
+        // The opt-in headless worker has no UI thread to block. Allow a
+        // bounded longer SQLite lock wait for concurrent proposal workers.
+        Self::open_with_timeout(path, Duration::from_secs(10))
+    }
+    fn open_with_timeout(path: &Path, timeout: Duration) -> Result<Self, String> {
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -77,17 +85,19 @@ impl Store {
         }
         let connection = Connection::open(path).map_err(|e| e.to_string())?;
         let mut store = Self(connection, None, true);
-        store.migrate().map_err(|e| e.to_string())?;
+        store
+            .migrate_with_timeout(timeout)
+            .map_err(|e| e.to_string())?;
         Ok(store)
     }
 
-    fn migrate(&mut self) -> rusqlite::Result<()> {
-        self.0.busy_timeout(Duration::from_millis(250))?;
+    fn migrate_with_timeout(&mut self, timeout: Duration) -> rusqlite::Result<()> {
+        self.0.busy_timeout(timeout)?;
         self.0.pragma_update(None, "foreign_keys", "ON")?;
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=24 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=25 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         if version == 11 && components {
             let ok:bool=self.0.query_row("SELECT (SELECT max(version) FROM intelligence_migrations)=1 AND (SELECT max(version) FROM personal_context_migrations)=1 AND (SELECT max(version) FROM core_reliability_migrations)=1",[],|r|r.get(0))?;
             return if ok {
@@ -197,7 +207,8 @@ impl Store {
             None,
             false,
         );
-        s.migrate().map_err(|e| e.to_string())?;
+        s.migrate_with_timeout(Duration::from_millis(250))
+            .map_err(|e| e.to_string())?;
         Ok(s)
     }
     pub(crate) fn intelligence_write<T>(
@@ -308,7 +319,7 @@ impl Store {
     pub fn runs(&self) -> rusqlite::Result<Vec<crate::runs::Run>> {
         crate::runs::list(&self.0)
     }
-    pub fn schedules(&self) -> rusqlite::Result<Vec<crate::schedule::Schedule>> {
+    pub fn schedules(&self) -> rusqlite::Result<crate::schedule::ScheduleList> {
         crate::schedule::list(&self.0)
     }
     pub fn schedule_proposal(

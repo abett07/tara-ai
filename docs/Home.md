@@ -41,3 +41,7 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Parallel Development Handoff]] — lead engineer, Dot QA, and Muse requirements/workflow ownership
 
 - [[Reviewed Model Actions]] — model suggestion lineage, MCP definition binding and browser security gate
+
+- [[Independent Audit Reconciliation]] — Dot HOLD findings, Muse requirement counts and reconciled roadmap
+
+- [[Schedule and MCP Integrity]] — AT-01/02/03 repairs and acceptance evidence

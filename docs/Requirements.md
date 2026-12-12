@@ -300,3 +300,6 @@ See [[Authorized Tools and Scheduling]] for exact evidence, scope and limitation
 
 ## Reviewed model-action slice
 SR-070–075 and related planning/tool-use requirements gain a scoped model-suggested action path with explicit review, parent/child audit lineage and trusted local MCP definition binding. Actual adaptive plans, full browser/computer control, broad MCP support and independent acceptance remain open. See [[Reviewed Model Actions]]. Source requirements and acceptance checkboxes unchanged.
+
+## Independent audit and repair evidence
+Muse audited 262 requirements at 79778b4/f6e7734: 13 complete, 108 partial, 134 missing, 7 deferred at local evidence scope. This is a historical source audit, not current acceptance certification. See [[Independent Audit Reconciliation]]; original wording/checkboxes unchanged. AT-01/02/03 repairs: [[Schedule and MCP Integrity]].

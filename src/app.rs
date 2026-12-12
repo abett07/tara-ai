@@ -188,6 +188,7 @@ pub struct State {
     pub runs: Vec<crate::runs::Run>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
+    pub unreadable_schedules: Vec<i64>,
     schedule_clock: std::sync::Arc<()>,
     schedule_poll_at: Option<Instant>,
     pub run_error: Option<String>,
@@ -282,6 +283,7 @@ impl Default for State {
             runs: Vec::new(),
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
+            unreadable_schedules: Vec::new(),
             schedule_clock: std::sync::Arc::new(()),
             schedule_poll_at: None,
             run_error: None,
@@ -504,16 +506,10 @@ impl State {
         state.next_id = state.next_id.max(memory_high_water.saturating_add(1));
         state.personal = store.personal().map_err(|e| e.to_string())?;
         state.plans = store.plans().map_err(|e| e.to_string())?;
-        state.schedules = store.schedules().map_err(|e| e.to_string())?;
-        state.next_id = state.next_id.max(
-            state
-                .schedules
-                .iter()
-                .map(|s| s.chat)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1),
-        );
+        let schedules = store.schedules().map_err(|e| e.to_string())?;
+        state.next_id = state.next_id.max(schedules.max_chat.saturating_add(1));
+        state.schedules = schedules.valid;
+        state.unreadable_schedules = schedules.unreadable;
         state.store = Some(store);
         if state.current().archived {
             state.new_conversation();
@@ -2008,7 +2004,8 @@ impl State {
                 self.pending_suggestions = ids;
             }
             if let Ok(schedules) = store.schedules() {
-                self.schedules = schedules;
+                self.schedules = schedules.valid;
+                self.unreadable_schedules = schedules.unreadable;
             }
             match store.runs_checked() {
                 Ok(report) => {
@@ -2105,10 +2102,10 @@ impl State {
         let Ok(schedules) = store.schedules() else {
             return false;
         };
-        if schedules == self.schedules {
+        if schedules.valid == self.schedules && schedules.unreadable == self.unreadable_schedules {
             return false;
         }
-        let ready = schedules.iter().any(|s| {
+        let ready = schedules.valid.iter().any(|s| {
             s.bot == self.active_bot_id()
                 && s.run.is_some()
                 && self

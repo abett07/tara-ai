@@ -52,3 +52,6 @@ See [[Authorized Tools and Scheduling]] for the implemented v11 execution contra
 
 ## Reviewed action suggestions
 Explicit model-action requests produce inert typed suggestions; user review creates independently approved child runs with durable lineage and no replay. Selected MCP definitions are bound into the reviewed request and revalidated before calling the trusted local server. See [[Reviewed Model Actions]]. Browser worker must fail closed without verified sandbox/egress isolation.
+
+## Independent integrity repair
+Malformed schedule records are quarantined without changing original data or blocking healthy reminders. Only pending schedules advertise due times. MCP result structure is validated before completion; unknown outcomes block plans and never replay. See [[Schedule and MCP Integrity]] and [[Independent Audit Reconciliation]].

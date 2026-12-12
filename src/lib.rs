@@ -33,7 +33,7 @@ pub fn run() {
             eprintln!("Set STILLROOM_DB_PATH explicitly for the proposal worker.");
             std::process::exit(2);
         };
-        let mut store = match storage::Store::open(std::path::Path::new(&path)) {
+        let mut store = match storage::Store::open_scheduler(std::path::Path::new(&path)) {
             Ok(s) => s,
             Err(_) => {
                 eprintln!("Could not open the selected workspace.");
@@ -42,11 +42,24 @@ pub fn run() {
         };
         let once = args.iter().any(|a| a == "--once");
         loop {
-            if store.tick_schedule().is_err() {
-                eprintln!("Schedule storage unavailable; no execution dispatched.");
+            if let Err(error) = store.tick_schedule() {
+                let category = if storage::SaveError::from(error) == storage::SaveError::Busy {
+                    "database busy/locked"
+                } else {
+                    "storage operation failed"
+                };
+                eprintln!("Schedule storage unavailable ({category}); no execution dispatched.");
                 if once {
                     std::process::exit(1);
                 }
+            }
+            if let Ok(report) = store.schedules()
+                && !report.unreadable.is_empty()
+            {
+                eprintln!(
+                    "{} unreadable schedule record(s) isolated; healthy schedules remain eligible. Records retained for inspection.",
+                    report.unreadable.len()
+                );
             }
             if once {
                 return;

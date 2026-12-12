@@ -226,3 +226,5 @@ known source aliases; it cannot recall already transmitted prompts or prior chat
 Architecture, API/migration coordination and precise limitations are in
 [the intelligence contract](docs/Persistent%20Intelligence%20Contract.md) and
 [verification evidence](docs/Persistent%20Intelligence%20Verification.md).
+
+Independent audit repairs: [Schedule and MCP Integrity](docs/Schedule%20and%20MCP%20Integrity.md) describes quarantine, structural MCP validation and schedule-state/keyboard fixes. [Independent Audit Reconciliation](docs/Independent%20Audit%20Reconciliation.md) records the historical requirements baseline. Release remains HOLD pending independent acceptance.

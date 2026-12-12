@@ -1,6 +1,6 @@
 //! Durable one-shot and periodic proposal schedules. A clock never grants execution authority.
 use crate::runs::{self, Operation};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub id: i64,
@@ -13,6 +13,22 @@ pub struct Schedule {
     pub status: String,
     pub run: Option<i64>,
 }
+impl Schedule {
+    pub fn timing_label(&self, now: u64) -> String {
+        let timing = match self.status.as_str() {
+            "pending" => format!(
+                "due in {} seconds · requires fresh approval",
+                self.due.saturating_sub(now)
+            ),
+            "paused" => "Paused · no future occurrence until resumed".into(),
+            "cancelled" => "Cancelled · no future occurrences".into(),
+            "failed" => "Failed · no future occurrences".into(),
+            "proposed" => "One-time proposal created · no future occurrences".into(),
+            _ => "Unavailable".into(),
+        };
+        format!("{} · {timing}", self.operation.label())
+    }
+}
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS scheduled_proposals(
         id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,
@@ -24,6 +40,10 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     CREATE TABLE IF NOT EXISTS scheduled_occurrences(
         schedule_id INTEGER NOT NULL REFERENCES scheduled_proposals(id), due INTEGER NOT NULL,
         run_id INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id), PRIMARY KEY(schedule_id,due)
+    );
+    CREATE TABLE IF NOT EXISTS schedule_quarantine(
+        schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),
+        reason TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );")
 }
 fn invalid() -> rusqlite::Error {
@@ -68,12 +88,16 @@ pub fn create(
     if count >= 100 || !runs::owner_exists(tx, bot, chat)? {
         return Err(invalid());
     }
-    let due = now.checked_add(delay).ok_or_else(invalid)?;
+    let due = now
+        .checked_add(delay)
+        .filter(|d| *d > 0 && *d <= MAX_TIMESTAMP)
+        .ok_or_else(invalid)?;
     tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,?,?,?,'pending')",params![bot,chat,due,recurring.then_some(delay),op.key(),payload])?;
     Ok(())
 }
+const MAX_TIMESTAMP: u64 = 253_402_300_799;
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
-    Ok(Schedule {
+    let s = Schedule {
         id: r.get(0)?,
         bot: r.get(1)?,
         chat: r.get(2)?,
@@ -83,13 +107,78 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         status: r.get(6)?,
         run: r.get(7)?,
         interval: r.get(8)?,
-    })
+    };
+    if s.id <= 0
+        || s.bot < 0
+        || s.chat < 0
+        || s.due == 0
+        || s.due > MAX_TIMESTAMP
+        || s.interval.is_some_and(|i| !(60..=31_536_000).contains(&i))
+        || !matches!(
+            s.operation,
+            Operation::DraftNote | Operation::DraftChecklist | Operation::Reason
+        )
+        || !s.operation.valid_payload(&s.payload)
+        || !matches!(
+            s.status.as_str(),
+            "pending" | "paused" | "cancelled" | "failed" | "proposed"
+        )
+        || s.run.is_some_and(|id| id <= 0)
+        || (s.status == "proposed" && s.run.is_none())
+    {
+        return Err(invalid());
+    }
+    Ok(s)
 }
-pub fn list(c: &Connection) -> rusqlite::Result<Vec<Schedule>> {
-    let mut q=c.prepare("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals ORDER BY id DESC")?;
-    q.query_map([], row)?.collect()
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleList {
+    pub valid: Vec<Schedule>,
+    pub unreadable: Vec<i64>,
+    pub max_chat: i64,
+}
+fn scan(c: &Connection, active_only: bool) -> rusqlite::Result<ScheduleList> {
+    let filter = if active_only {
+        "WHERE s.status IN ('pending','paused') AND q.schedule_id IS NULL"
+    } else {
+        ""
+    };
+    let mut q=c.prepare(&format!("SELECT s.id,s.bot_id,s.chat_id,s.due,s.operation,s.payload,s.status,s.run_id,s.interval_secs,q.schedule_id FROM scheduled_proposals s LEFT JOIN schedule_quarantine q ON q.schedule_id=s.id {filter} ORDER BY s.id DESC"))?;
+    let mut rows = q.query([])?;
+    let mut report = ScheduleList::default();
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get(0)?;
+        if let Ok(chat) = r.get::<_, i64>(2) {
+            report.max_chat = report.max_chat.max(chat);
+        }
+        if r.get::<_, Option<i64>>(9)?.is_some() {
+            report.unreadable.push(id);
+            continue;
+        }
+        match row(r) {
+            Ok(s) => report.valid.push(s),
+            Err(
+                rusqlite::Error::InvalidQuery
+                | rusqlite::Error::InvalidColumnType(..)
+                | rusqlite::Error::FromSqlConversionFailure(..)
+                | rusqlite::Error::IntegralValueOutOfRange(..),
+            ) => report.unreadable.push(id),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(report)
+}
+pub fn list(c: &Connection) -> rusqlite::Result<ScheduleList> {
+    scan(c, false)
+}
+fn validate_mutation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
+    let s=tx.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=?)",params![id,bot,id],row)?;
+    if !matches!(s.status.as_str(), "pending" | "paused") {
+        return Err(invalid());
+    }
+    Ok(())
 }
 pub fn cancel(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
+    validate_mutation(tx, bot, id)?;
     if tx.execute("UPDATE scheduled_proposals SET status='cancelled' WHERE id=? AND bot_id=? AND status IN ('pending','paused')",params![id,bot])?!=1{return Err(invalid());}
     Ok(())
 }
@@ -100,6 +189,10 @@ pub fn pause(
     pause: bool,
     now: u64,
 ) -> rusqlite::Result<()> {
+    validate_mutation(tx, bot, id)?;
+    if now > MAX_TIMESTAMP - 31_536_000 {
+        return Err(invalid());
+    }
     let changed = if pause {
         tx.execute("UPDATE scheduled_proposals SET status='paused' WHERE id=? AND bot_id=? AND status='pending'",params![id,bot])?
     } else {
@@ -113,25 +206,35 @@ pub fn pause(
     Ok(())
 }
 pub fn cancel_orphans(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute("UPDATE scheduled_proposals AS s SET status='cancelled' WHERE status IN ('pending','paused') AND NOT EXISTS(SELECT 1 FROM chats c JOIN bots b ON b.id=c.bot_id WHERE c.id=s.chat_id AND c.bot_id=s.bot_id)",[])?;
+    tx.execute("UPDATE scheduled_proposals AS s SET status='cancelled' WHERE status IN ('pending','paused') AND NOT EXISTS(SELECT 1 FROM schedule_quarantine q WHERE q.schedule_id=s.id) AND NOT EXISTS(SELECT 1 FROM chats c JOIN bots b ON b.id=c.bot_id WHERE c.id=s.chat_id AND c.bot_id=s.bot_id)",[])?;
     Ok(())
 }
 pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
-    // Steady-state reads do not take a writer slot. Due selection is repeated
-    // under an immediate transaction so two app instances cannot double-fire.
-    let due: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM scheduled_proposals WHERE status='pending' AND due<=?)",
-        [now],
-        |r| r.get(0),
-    )?;
-    if !due {
+    // Decode every active record independently. A read-only healthy idle
+    // pass takes no write lock. Re-read under an immediate transaction.
+    let report = scan(c, true)?;
+    if report.unreadable.is_empty()
+        && !report
+            .valid
+            .iter()
+            .any(|s| s.status == "pending" && s.due <= now)
+    {
         return Ok(false);
     }
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let schedule=tx.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE status='pending' AND due<=? ORDER BY due,id LIMIT 1",[now],row).optional()?;
-    let Some(s) = schedule else {
+    let report = scan(&tx, true)?;
+    let isolated = !report.unreadable.is_empty();
+    for id in report.unreadable {
+        tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Invalid schedule data; retained without execution.')",[id])?;
+    }
+    let Some(s) = report
+        .valid
+        .into_iter()
+        .filter(|s| s.status == "pending" && s.due <= now)
+        .min_by_key(|s| (s.due, s.id))
+    else {
         tx.commit()?;
-        return Ok(false);
+        return Ok(isolated);
     };
     if !runs::owner_exists(&tx, s.bot, s.chat)? {
         cancel(&tx, s.bot, s.id)?;
@@ -142,6 +245,11 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
             s.due
                 .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
         });
+        if next.is_some_and(|due| due > MAX_TIMESTAMP) {
+            tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Next occurrence exceeds supported timestamp range.')",[s.id])?;
+            tx.commit()?;
+            return Ok(true);
+        }
         let outstanding: bool = if let Some(run) = s.run {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status IN ('awaiting','approved','running'))",[run],|r|r.get(0))?
         } else {
@@ -205,7 +313,7 @@ mod tests {
         assert!(!tick(&mut c, 1004).unwrap());
         assert!(tick(&mut c, 1005).unwrap());
         assert!(tick(&mut c, 1400).unwrap());
-        let all = list(&c).unwrap();
+        let all = list(&c).unwrap().valid;
         let recurring = all.iter().find(|s| s.interval.is_some()).unwrap();
         assert_eq!(recurring.due, 1420);
         let run = recurring.run.unwrap();
@@ -213,6 +321,7 @@ mod tests {
         assert_eq!(
             list(&c)
                 .unwrap()
+                .valid
                 .iter()
                 .find(|s| s.id == recurring.id)
                 .unwrap()
@@ -229,6 +338,7 @@ mod tests {
         tx.commit().unwrap();
         let old = list(&c)
             .unwrap()
+            .valid
             .iter()
             .find(|s| s.id == recurring.id)
             .unwrap()
@@ -303,5 +413,133 @@ mod tests {
         );
         drop(c);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn corrupt_schedules_are_quarantined_and_healthy_work_survives_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-schedule-quarantine-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        drop(state);
+        let mut c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let tx = c.transaction().unwrap();
+        for name in ["negative", "wrong type", "healthy", "paused corrupt"] {
+            create(&tx, 0, chat, &format!("1 note: {name}"), 10, false).unwrap();
+        }
+        tx.commit().unwrap();
+        c.execute("UPDATE scheduled_proposals SET due=-1 WHERE id=1", [])
+            .unwrap();
+        c.execute(
+            "UPDATE scheduled_proposals SET due='unreadable' WHERE id=2",
+            [],
+        )
+        .unwrap();
+        c.execute("UPDATE scheduled_proposals SET status='paused',interval_secs='not an integer' WHERE id=4",[]).unwrap();
+        let report = list(&c).unwrap();
+        assert_eq!(report.unreadable.len(), 3);
+        assert_eq!(report.valid.len(), 1);
+        drop(c);
+        // Startup must keep the saved chat, not fall back to recovery/demo.
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(state.live_allowed());
+        assert_eq!(state.current().id, chat);
+        assert_eq!(state.unreadable_schedules.len(), 3);
+        drop(state);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let mut c = Connection::open(path).unwrap();
+                    c.busy_timeout(std::time::Duration::from_secs(3)).unwrap();
+                    barrier.wait();
+                    tick(&mut c, 100).unwrap()
+                })
+            })
+            .collect();
+        assert_eq!(
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .filter(|v| *v)
+                .count(),
+            1
+        );
+        let mut c = Connection::open(&path).unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM schedule_quarantine", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM agent_runs WHERE status='awaiting' AND payload='healthy'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM scheduled_occurrences", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.query_row("SELECT due FROM scheduled_proposals WHERE id=1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            -1
+        );
+        assert_eq!(
+            c.query_row("SELECT due FROM scheduled_proposals WHERE id=2", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            "unreadable"
+        );
+        assert!(!tick(&mut c, 101).unwrap());
+        let tx = c.transaction().unwrap();
+        assert!(cancel(&tx, 0, 1).is_err());
+        assert!(pause(&tx, 0, 4, false, 100).is_err());
+        tx.commit().unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn only_pending_schedules_display_future_due_labels() {
+        let mut s = Schedule {
+            id: 1,
+            bot: 0,
+            chat: 1,
+            due: 7200,
+            interval: Some(60),
+            operation: Operation::DraftNote,
+            payload: "fixture".into(),
+            status: "pending".into(),
+            run: None,
+        };
+        assert!(s.timing_label(1).contains("due in 7199 seconds"));
+        for status in ["paused", "cancelled", "failed", "proposed"] {
+            s.status = status.into();
+            assert!(!s.timing_label(1).contains("due in"));
+            assert!(!s.timing_label(1).contains("requires fresh approval"));
+        }
     }
 }
