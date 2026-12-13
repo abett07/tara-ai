@@ -1207,8 +1207,10 @@ impl State {
             std::thread::spawn(move || {
                 let mut elapsed_ms = 0u64;
                 loop {
-                    std::thread::sleep(Duration::from_millis(83));
-                    elapsed_ms += 83;
+                    std::thread::sleep(Duration::from_millis(
+                        crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS,
+                    ));
+                    elapsed_ms += crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS;
                     let (Some(_clock), Some(flag)) = (clock.upgrade(), ticking.upgrade()) else {
                         break;
                     };
@@ -1395,10 +1397,10 @@ impl State {
             self.avatar_live_started = now;
             self.avatar_last_frame = None;
         }
-        if self
-            .avatar_last_frame
-            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(83))
-        {
+        if self.avatar_last_frame.is_some_and(|t| {
+            now.duration_since(t)
+                < Duration::from_millis(crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS)
+        }) {
             return false;
         }
         self.avatar_last_frame = Some(now);
@@ -1879,10 +1881,8 @@ impl State {
             name.clone(),
             self.bot_instructions.text.trim().to_owned(),
         );
-        bot.profile.set_character(crate::avatar3d::Selection {
-            shape: id as usize % crate::avatar3d::NAMES.len(),
-            color: (id as usize + 2) % crate::profile::COLORS.len(),
-        });
+        bot.profile
+            .set_character(crate::avatar3d::Selection::default_for_agent(id as usize));
         self.bots.push(bot);
         let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
         chat.bot_id = id;
