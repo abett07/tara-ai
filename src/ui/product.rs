@@ -2227,6 +2227,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 s.interactive_report.clear();
                 s.itinerary.clear();
                 s.learning_plan.clear();
+                s.living_report.clear();
                 s.space_filter = i;
             })
             .build(k)
@@ -3193,6 +3194,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             body = body.child(crate::native_recipe_plan::card(state, k));
             body = body.child(crate::native_itinerary::card(state, k));
             body = body.child(crate::native_learning_plan::card(state, k));
+            body = body.child(crate::native_living_report::card(state, k));
             body=body.child(sub("Domain tracker templates",k)).child(p("Create an editable local draft from your supplied data. Empty templates contain headers only; no actual activity or money is invented.",k));
             for kind in crate::domain_tables::Template::ALL {
                 body = body.child(

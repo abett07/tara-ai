@@ -327,6 +327,7 @@ pub enum GeneratedSource {
     DashboardReport(crate::native_dashboard_report::Saved),
     Itinerary(crate::native_itinerary::Saved),
     LearningPlan(crate::native_learning_plan::Saved),
+    LivingReport(crate::native_living_report::Saved),
 }
 impl GeneratedSource {
     fn bot(&self) -> i64 {
@@ -339,6 +340,7 @@ impl GeneratedSource {
             Self::DashboardReport(r) => r.bot,
             Self::Itinerary(r) => r.record.bot,
             Self::LearningPlan(r) => r.record.bot,
+            Self::LivingReport(r) => r.record.bot,
         }
     }
     fn title(&self) -> &str {
@@ -351,6 +353,7 @@ impl GeneratedSource {
             Self::DashboardReport(r) => &r.projection.widget.config.title,
             Self::Itinerary(r) => &r.title,
             Self::LearningPlan(r) => &r.title,
+            Self::LivingReport(r) => &r.opened.inspection.page.draft.title,
         }
     }
     fn description(&self) -> String {
@@ -368,6 +371,9 @@ impl GeneratedSource {
             Self::Table(t) => format!("Table #{} · revision {} · {}", t.id, t.revision, t.title),
             Self::Itinerary(r) => {
                 format!("Local itinerary #{} r{}", r.record.key, r.record.revision)
+            }
+            Self::LivingReport(r) => {
+                format!("Local living page {} r{}", r.record.key, r.record.revision)
             }
             Self::LearningPlan(r) => format!(
                 "Local learning plan #{} r{}",
@@ -402,6 +408,7 @@ impl GeneratedSource {
             Self::DashboardReport(r) => Ok(crate::native_dashboard_report::exact_saved(c, r)),
             Self::Itinerary(r) => Ok(crate::native_itinerary::exact_saved(c, r)),
             Self::LearningPlan(r) => Ok(crate::native_learning_plan::exact_saved(c, r)),
+            Self::LivingReport(r) => Ok(crate::native_living_report::exact_saved(c, r)),
         };
         if matches.unwrap_or(false) {
             Ok(())
@@ -430,6 +437,7 @@ impl GeneratedSource {
             (Self::DashboardReport(r), "json") => Ok(r.bytes.clone()),
             (Self::Itinerary(r), "json") => Ok(r.export.as_bytes().to_vec()),
             (Self::LearningPlan(r), "json") => Ok(r.export.as_bytes().to_vec()),
+            (Self::LivingReport(r), "json") => Ok(r.bytes.clone()),
             (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
             (Self::Table(t), "docx") => crate::office_export::table_report(t),
             (Self::Table(t), "pdf") => crate::local_pdf::table(t),
@@ -453,6 +461,7 @@ impl GeneratedSource {
                         Self::DashboardReport(_) => "dashboard-report",
                         Self::Itinerary(_) => "itinerary",
                         Self::LearningPlan(_) => "learning-plan",
+                        Self::LivingReport(_) => "living-report",
                     },
                     extension
                 )
@@ -525,6 +534,7 @@ impl State {
             && !matches!(source,GeneratedSource::DashboardReport(r) if r.chat!=chat)
             && !matches!(source,GeneratedSource::Itinerary(r) if r.record.chat!=chat)
             && !matches!(source,GeneratedSource::LearningPlan(r) if r.record.chat!=chat)
+            && !matches!(source,GeneratedSource::LivingReport(r) if r.record.chat!=chat)
             && !self.current().archived
             && self.space_filter == filter
             && filter < 2
@@ -763,7 +773,8 @@ mod tests {
             | GeneratedSource::Fitness(_)
             | GeneratedSource::DashboardReport(_)
             | GeneratedSource::Itinerary(_)
-            | GeneratedSource::LearningPlan(_) => "json",
+            | GeneratedSource::LearningPlan(_)
+            | GeneratedSource::LivingReport(_) => "json",
         };
         let token = s.begin_generated_export(source.clone(), format).unwrap();
         s.review_generated_destination(&token, path);
@@ -789,7 +800,8 @@ mod tests {
                 | GeneratedSource::RecipePlan(_)
                 | GeneratedSource::DashboardReport(_)
                 | GeneratedSource::Itinerary(_)
-                | GeneratedSource::LearningPlan(_) => &["json"][..],
+                | GeneratedSource::LearningPlan(_)
+                | GeneratedSource::LivingReport(_) => &["json"][..],
                 GeneratedSource::Fitness(_) => &["json", "csv"][..],
             };
             for format in formats {
@@ -814,6 +826,7 @@ mod tests {
                         GeneratedSource::DashboardReport(r) => r.projection.widget.revision + 500,
                         GeneratedSource::Itinerary(r) => r.record.revision + 600,
                         GeneratedSource::LearningPlan(r) => r.record.revision + 700,
+                        GeneratedSource::LivingReport(r) => r.record.revision + 800,
                     },
                     format
                 ));
@@ -1129,7 +1142,8 @@ mod tests {
                 | GeneratedSource::Fitness(_)
                 | GeneratedSource::DashboardReport(_)
                 | GeneratedSource::Itinerary(_)
-                | GeneratedSource::LearningPlan(_) => "json",
+                | GeneratedSource::LearningPlan(_)
+                | GeneratedSource::LivingReport(_) => "json",
             };
             let token = s.begin_generated_export(source.clone(), format).unwrap();
             // Synthetic renderer result: no subprocess or installed PDF dependencies.

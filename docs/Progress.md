@@ -1041,3 +1041,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Batch A5 SR-045 bounded typed synthetic fixture contract; native blocked request/no runs/restart verified; no trusted worker or real dispatch, keep P, independent Muse verdict pending; C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #127 — native living page and reviewed source refresh
+
+B1 SR-142 local typed editable living pages, exact current source verification, reviewed refresh and immutable history. Native headless lifecycle and independent JSON inspection PASS; all 12 delivered tests enabled. B1–B5 all delivered, exact file/rustfmt audit PASS. Physical UI and Muse verdict pending; C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

@@ -1501,6 +1501,166 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr142_native_living_page_edit_refresh_reopen_export() {
+        use crate::{
+            artifact_table::ArtifactTable,
+            living_report::{Aggregate, Content, Draft, Projected, View},
+            reviewed_file_export::GeneratedSource,
+            storage::Store,
+            workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr142-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let (bot, chat) = (state.active_bot_id(), state.current().id);
+        let data = ArtifactTable {
+            columns: vec!["Amount".into()],
+            rows: vec![vec!["0".into()], vec!["5".into()], vec!["".into()]],
+        };
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_table(bot, chat, None, "Synthetic source", &data, None)
+            .unwrap();
+        state.open_section(Section::Spaces);
+        let table = state.tables[0].clone();
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, "living-new");
+        activate(&mut r, &format!("living-attach-Table-{}", table.id));
+        let mut draft = Draft::parse(&r.state.living_report.input.text).unwrap();
+        let Content::Linked { source, .. } = &draft.blocks[1].content else {
+            panic!()
+        };
+        draft.blocks[1].content = Content::Linked {
+            source: source.clone(),
+            view: View::Metric {
+                column: "Amount".into(),
+                aggregate: Aggregate::Sum,
+            },
+        };
+        draft.title = "Synthetic living report".into();
+        r.state
+            .living_report
+            .input
+            .replace_text(&serde_json::to_string(&draft).unwrap());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "living-review");
+        activate(&mut r, "living-save");
+        assert_eq!(
+            r.state.living_report.current.len(),
+            1,
+            "{:?}",
+            r.state.living_report.notice
+        );
+        let first = r.state.living_report.current[0].clone();
+        assert!(matches!(
+            first.opened.inspection.blocks[1].1,
+            Projected::Metric {
+                value: Some(5.),
+                missing: 1,
+                ..
+            }
+        ));
+        activate(&mut r, "living-open-page-1");
+        draft.blocks[0].content = Content::Text("Edited supplied notes".into());
+        r.state
+            .living_report
+            .input
+            .replace_text(&serde_json::to_string(&draft).unwrap());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "living-review");
+        activate(&mut r, "living-save");
+        let second = r.state.living_report.current[0].clone();
+        assert_eq!(second.record.revision, 2);
+        let mut changed = data;
+        changed.rows[1][0] = "9".into();
+        r.state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_table(bot, chat, Some(&table), "Synthetic source", &changed, None)
+            .unwrap();
+        r.state.refresh_tables();
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.state.living_report.current.is_empty());
+        assert_eq!(r.state.living_report.heads.len(), 1);
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::LivingReport(second), "json")
+                .is_none()
+        );
+        activate(&mut r, "living-open-page-1");
+        activate(&mut r, "living-refresh");
+        activate(&mut r, "living-save");
+        let saved = r.state.living_report.current[0].clone();
+        assert_eq!(saved.record.revision, 3);
+        assert!(matches!(
+            saved.opened.inspection.blocks[1].1,
+            Projected::Metric {
+                value: Some(9.),
+                missing: 1,
+                ..
+            }
+        ));
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.living_report.current[0], saved);
+        let mut foreign = saved.clone();
+        foreign.record.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::LivingReport(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::LivingReport(first), "json")
+                .is_none()
+        );
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::LivingReport(saved.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr142.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read(&dest).unwrap(), saved.bytes);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);
