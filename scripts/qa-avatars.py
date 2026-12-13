@@ -67,12 +67,22 @@ with app("mobile",True,"avatar-studio") as s:
     click(s,"avatar-shape-7");time.sleep(.3);snap(s,"frog")
 print("PASS live native animation, static grid, pause/resume and character swap",flush=True)
 with app("saved") as s:
-    click(s,"rail-avatar");click(s,"avatar-change");click(s,"avatar-shape-8");click(s,"avatar-color-2");click(s,"avatar-studio-done")
-    until(lambda:query("SELECT avatar_id,color FROM avatar_selections WHERE bot_id=0")==[("char_heart_01",2)])
-    snap(s,"saved-heart")
+    # Save a visible v1 preset (Frog); hidden legacy shapes are not selectable.
+    click(s,"rail-avatar");click(s,"avatar-change");click(s,"avatar-shape-7");click(s,"avatar-color-2");click(s,"avatar-studio-done")
+    until(lambda:query("SELECT avatar_id,color FROM avatar_selections WHERE bot_id=0")==[("char_frog_01",2)])
+    snap(s,"saved-frog")
 with app("restart") as s:
+    assert query("SELECT avatar_id,color FROM avatar_selections WHERE bot_id=0")==[("char_frog_01",2)]
+    click(s,"rail-avatar");click(s,"avatar-change");time.sleep(.3);snap(s,"restored-frog")
+    click(s,"avatar-studio-cancel");click(s,"call-control");snap(s,"call-preview");click(s,"dialog-cancel")
+# Legacy restoration: seed the disposable DB with a hidden legacy selection
+# (as saved before v1) and verify it restores unchanged, never rewritten.
+with contextlib.closing(sqlite3.connect(db)) as c:
+    c.execute("UPDATE avatar_selections SET avatar_id='char_heart_01',color=2 WHERE bot_id=0");c.commit()
+with app("legacy-restart") as s:
     assert query("SELECT avatar_id,color FROM avatar_selections WHERE bot_id=0")==[("char_heart_01",2)]
     click(s,"rail-avatar");click(s,"avatar-change");time.sleep(.3);snap(s,"restored-heart")
-    click(s,"avatar-studio-cancel");click(s,"call-control");snap(s,"call-preview");click(s,"dialog-cancel")
+    click(s,"avatar-studio-cancel")
+    assert query("SELECT avatar_id,color FROM avatar_selections WHERE bot_id=0")==[("char_heart_01",2)]
 assert not (out/"vault").exists()
 print("PASS persistent avatar selection and call preview, no credential vault",flush=True)

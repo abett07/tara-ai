@@ -1881,10 +1881,8 @@ impl State {
             name.clone(),
             self.bot_instructions.text.trim().to_owned(),
         );
-        bot.profile.set_character(crate::avatar3d::Selection {
-            shape: id as usize % crate::avatar3d::NAMES.len(),
-            color: (id as usize + 2) % crate::profile::COLORS.len(),
-        });
+        bot.profile
+            .set_character(crate::avatar3d::Selection::default_for_agent(id as usize));
         self.bots.push(bot);
         let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
         chat.bot_id = id;
