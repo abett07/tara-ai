@@ -259,6 +259,13 @@ pub struct State {
     pub scoped_suggestion_review: Option<(crate::scoped_proactive::Suggestion, std::time::Instant)>,
     pub tracking: Vec<crate::goal_tracking::Item>,
     pub projects: Vec<crate::project_store::Project>,
+    pub project_history: Option<(
+        i64,
+        i64,
+        crate::project_record::ProjectRecord,
+        Vec<crate::project_store::Version>,
+    )>,
+    pub project_restore: Option<(i64, i64, crate::project_store::RestoreReview, Instant)>,
     pub project_sharing: crate::project_status_sharing::Panel,
     pub project_links: Vec<crate::project_links::Edge>,
     pub project_link_review: Option<crate::project_record::ProjectRecord>,
@@ -601,6 +608,8 @@ impl Default for State {
             scoped_suggestion_review: None,
             tracking: Vec::new(),
             projects: Vec::new(),
+            project_history: None,
+            project_restore: None,
             project_links: Vec::new(),
             project_sharing: Default::default(),
             project_link_review: None,
@@ -1661,6 +1670,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.table_history.clear();
@@ -4911,7 +4922,122 @@ impl State {
         );
         self.refresh_deadline_inbox();
     }
+    fn project_history_allowed(
+        &self,
+        bot: i64,
+        chat: i64,
+        p: &crate::project_record::ProjectRecord,
+    ) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Goals)
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && !self.current().archived
+            && p.key.owner_agent == bot
+            && self.projects.iter().any(|v| v.record == *p)
+            && self.project_edit.is_none()
+            && self.project_item.is_none()
+    }
+    pub fn inspect_project_history(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        p: &crate::project_record::ProjectRecord,
+    ) {
+        if !self.project_history_allowed(bot, chat, p) {
+            return;
+        }
+        self.project_history = None;
+        self.project_restore = None;
+        match self
+            .store
+            .as_ref()
+            .map(|st| crate::project_store::history(st.connection(), bot, p))
+        {
+            Some(Ok(rows)) => self.project_history = Some((bot, chat, p.clone(), rows)),
+            _ => self.project_notice = Some("Project history unavailable.".into()),
+        }
+    }
+    pub fn review_project_restore(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        p: &crate::project_record::ProjectRecord,
+        v: &crate::project_store::Version,
+    ) {
+        if !self.project_history_allowed(bot, chat, p)
+            || !self
+                .project_history
+                .as_ref()
+                .is_some_and(|(b, c, r, rows)| {
+                    *b == bot && *c == chat && r == p && rows.contains(v)
+                })
+        {
+            return;
+        }
+        self.project_restore = None;
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::project_store::review_restore(
+                tx,
+                bot,
+                chat,
+                p,
+                v,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.project_restore = result
+            .ok()
+            .map(|r| (bot, chat, r, Instant::now() + Duration::from_secs(300)));
+        if self.project_restore.is_none() {
+            self.project_notice = Some("Exact project restoration review rejected.".into());
+        }
+    }
+    pub fn confirm_project_restore(&mut self, nonce: &str) {
+        if !self
+            .project_restore
+            .as_ref()
+            .is_some_and(|(_, _, r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let (bot, chat, r, until) = self.project_restore.take().unwrap();
+        if Instant::now() >= until || !self.project_history_allowed(bot, chat, &r.current.record) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::project_store::confirm_restore(
+                tx,
+                bot,
+                chat,
+                &r,
+                nonce,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.refresh_projects();
+        if let Ok(p) = result {
+            self.inspect_project_history(bot, chat, &p);
+            self.project_notice=Some("Project restored as a new revision; milestones, commitments and prior grants unchanged.".into());
+        } else {
+            self.project_notice = Some("Exact project evidence changed or review expired.".into());
+        }
+    }
+    pub fn close_project_history(&mut self) {
+        self.project_history = None;
+        self.project_restore = None;
+    }
     pub fn refresh_projects(&mut self) {
+        self.project_history = None;
+        self.project_restore = None;
         self.refresh_project_shares();
         self.refresh_deadline_inbox();
         let bot = self.active_bot_id();
@@ -4932,6 +5058,8 @@ impl State {
         }
     }
     pub fn review_project_link(&mut self, p: &crate::project_record::ProjectRecord) {
+        self.project_history = None;
+        self.project_restore = None;
         if !self.live_allowed()
             || self.section != Some(Section::Goals)
             || p.key.owner_agent != self.active_bot_id()
@@ -4998,6 +5126,8 @@ impl State {
         self.refresh_projects();
     }
     pub fn begin_project(&mut self, p: Option<&crate::project_record::ProjectRecord>) {
+        self.project_history = None;
+        self.project_restore = None;
         self.project_sharing.clear_reviews();
         let bot = self.active_bot_id();
         if !self.live_allowed()
@@ -6544,6 +6674,8 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.table_history.clear();
@@ -6639,6 +6771,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.table_history.clear();
@@ -6864,6 +6998,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.schedule_lifecycle = Default::default();
@@ -6911,6 +7047,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.schedule_lifecycle = Default::default();
@@ -6997,6 +7135,8 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.project_history = None;
+        self.project_restore = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.local_routines.clear_replacement();

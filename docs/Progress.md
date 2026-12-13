@@ -771,3 +771,9 @@ Exact review, local dependency and queued-read evidence, transactional cancellat
 Exact current observation, visibility revision, scope and five-minute nonce; immutable receipts, current-only legacy baseline, retained source, shortlist, draft and ATS evidence; lead Library history and exact nonce callback. Initial test fixture API corrected; unused compatibility wrapper warning remains.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #80 — feat: exact project history and reviewed revision restoration
+
+Immutable exact current-only legacy baseline, new project revision restores fields with responsibility/graph/grant fences, scoped Goals card and migration readiness.
+
+Independent acceptance remains pending. Release HOLD.

@@ -1033,6 +1033,50 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .key(format!("project-edit-{id}")),
                     );
                 card = card.child(crate::project_status_sharing::project_button(state, k, r));
+                let chat = state.current().id;
+                let snap = r.clone();
+                card = card.child(
+                    Button::new("Inspect project revision history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.inspect_project_history(bot, chat, &snap))
+                        .build(k)
+                        .key(format!("project-history-{id}")),
+                );
+                if let Some((b, c, current, rows)) = &state.project_history {
+                    if *b == bot && *c == chat && current == r && !state.current().archived {
+                        for v in rows.iter().rev() {
+                            card=card.child(p(&format!("r{} · {} · {} · {:?} · due {:?} · SHA-256 {} · current-only legacy {} · restored from {:?}",v.record.key.revision,v.record.title,v.record.objective,v.record.state,v.record.due,v.digest,v.baseline,v.source_revision),k));
+                            if v.record.key.revision < r.key.revision {
+                                let cur = r.clone();
+                                let hist = v.clone();
+                                card = card.child(
+                                    Button::new(format!(
+                                        "Review restoration of r{}",
+                                        v.record.key.revision
+                                    ))
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.review_project_restore(bot, chat, &cur, &hist)
+                                    })
+                                    .build(k)
+                                    .key(format!("project-restore-{id}-{}", v.record.key.revision)),
+                                );
+                            }
+                        }
+                        if let Some((b, c, v, _)) = &state.project_restore {
+                            if *b == bot && *c == chat && v.current.record == *r {
+                                let nonce = v.nonce.clone();
+                                card=card.child(p(&format!("Confirm exact current r{} {} → historical r{} {} as a NEW revision. No milestone, commitment or grant restoration. Linked-project state changes may be denied. Five-minute review.",v.current.record.key.revision,v.current.digest,v.historical.record.key.revision,v.historical.digest),k)).child(Button::new("Confirm reviewed project restoration").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_project_restore(&nonce)).build(k).key(format!("project-restore-confirm-{id}")));
+                            }
+                        }
+                        card = card.child(
+                            Button::new("Close project history")
+                                .on_press(State::close_project_history)
+                                .build(k),
+                        );
+                    }
+                }
+
                 let unresolved =
                     crate::project_links::unresolved(&state.projects, &state.project_links, id);
                 let dependencies = state
