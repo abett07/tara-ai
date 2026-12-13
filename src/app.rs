@@ -311,6 +311,7 @@ pub struct State {
     pub project_item_title: TextEdit,
     pub project_item_hours: TextEdit,
     pub project_notice: Option<String>,
+    pub commitment_followup: Box<crate::commitment_followup::Panel>,
     pub tracking_edit: Option<(crate::personal::Record, crate::goal_tracking::ItemKind)>,
     pub tracking_body: TextEdit,
     pub tracking_hours: TextEdit,
@@ -723,6 +724,7 @@ impl Default for State {
             project_item_title: TextEdit::default(),
             project_item_hours: TextEdit::default(),
             project_notice: None,
+            commitment_followup: Default::default(),
             tracking_edit: None,
             tracking_body: TextEdit::default(),
             tracking_hours: TextEdit::default(),
@@ -1845,6 +1847,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
+        self.commitment_followup.clear();
         self.schedule_inspection = None;
         self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
@@ -5986,6 +5989,7 @@ impl State {
         self.project_history = None;
         self.project_restore = None;
         self.project_sharing.clear_reviews();
+        self.commitment_followup.clear();
         let bot = self.active_bot_id();
         if !self.live_allowed()
             || self.section != Some(Section::Goals)
@@ -7897,6 +7901,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
+        self.commitment_followup.clear();
         self.schedule_inspection = None;
         self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
@@ -8363,6 +8368,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
+        self.commitment_followup.clear();
         self.stop_gmail_local();
         self.connector_history_scope = None;
         self.connector_read_policy_review = None;
@@ -8460,6 +8466,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
+        self.commitment_followup.clear();
         self.stop_gmail_local();
         self.history_menu = false;
         if self.busy() {

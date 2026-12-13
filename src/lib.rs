@@ -338,6 +338,7 @@ mod fitness_summary;
 #[allow(dead_code)]
 mod study_progress;
 
+mod commitment_followup;
 mod commitment_record;
 mod milestone_record;
 mod project_activity_rows;

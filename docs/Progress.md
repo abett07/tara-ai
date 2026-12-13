@@ -1111,3 +1111,7 @@ Locked offline all-target check, focused26/26 and full1176/1176 (7 opt-in skippe
 ## Queue #138 — reviewed local occasion reminder
 
 SR-215 native gift-plan snapshot selection, fixed-offset one-shot reminder review and persisted calendar/schedule. Exact source, owner/chat, pause generation, text and absolute due; stale/foreign/duplicate denial, reopen and one due occurrence producing an awaiting-approval local note proposal. Independent fixture JSON receipt inspection PASS. No purchase, provider access, OS/push delivery or live monitoring. Existing reviewed Activity lifecycle manages cancellation/changes. Locked offline all-target check, focused39/39 and full1177/1177 (7 opt-in skipped), formatting/diff checks PASS. Independent acceptance pending; counts unchanged. Batch D 0/5 quota-blocked, incomplete D3/D4 patches isolated.
+
+## Queue #139 — reviewed local commitment follow-up (SR-081)
+
+Editable native draft for an exact active project/open commitment in its originating agent/chat. Five-minute nonce, exact transaction recheck, local structured document with source revision, supplied due and draft digest; no sending, inferred completion or resolution. Native review/save/reopen, duplicate/foreign and stale-resolved rejection; independent fixture JSON inspected. Locked offline all-target check/fmt, focused12/12 full1178/1178 (7 opt-in skipped) PASS. Private personal commitments, automated/external follow-up and independent verdict remain open; no classification change.

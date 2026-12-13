@@ -1360,6 +1360,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .key(format!("project-commitment-{}", m.key.id)),
                         );
                     if m.state == C::Open {
+                        card = card.child(crate::commitment_followup::card(state, k, r, m));
                         card = card.child(
                             Button::new("Cancel responsibility")
                                 .variant(ButtonVariant::Ghost)

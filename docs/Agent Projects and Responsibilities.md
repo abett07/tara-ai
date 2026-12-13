@@ -63,3 +63,6 @@ await integration; Batch 06 produces supporting models only.
 Dashboard layout/scheduling/history, automatic notifications, external
 connectors, full ATS submission and deployment remain unfinished.
 Release HOLD. No push/merge.
+
+## SR-081 — reviewed local follow-up
+The native open-responsibility card in the exact originating conversation supports an editable deterministic follow-up draft. Five-minute review binds the exact current active project and open commitment, including owner, source chat, revision, supplied due and text. Saving revalidates those values transactionally and creates an inert structured Spaces document with a historical source snapshot and draft digest. Duplicate current draft, foreign, stale and resolved responsibility deny. No sending, agent execution, automatic follow-up, identity inference or resolution. Private personal commitment follow-up and external delivery remain outside this slice; independent verdict pending.
