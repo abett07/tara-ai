@@ -161,21 +161,22 @@ pub fn soul(s: &State, k: &Kit) -> El {
 }
 pub fn memories(s: &State, k: &Kit) -> El {
     let mut body=col().w_full().gap(12.0).child(text("User management. Personal records are private until explicitly shared with the selected agent. AI suggestions are excluded until accepted and remain inferences.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
-        .child(row().gap(8.0).child(button("Agent private").pressed(!s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=false;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-agent"))
-            .child(button("Personal private").pressed(s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=true;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-user")))
+        .child(row().gap(8.0).child(button("Agent private").pressed(!s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=false;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-agent").h(44.0))
+            .child(button("Personal private").pressed(s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=true;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-user").h(44.0)))
         .child(TextInput::new(&s.intelligence.query).label("Search memories").placeholder("Search memories").width(None).height(44.0).on_edit(|s:&mut State|&mut s.intelligence.query).on_change(|s:&mut State,_|s.refresh_memories()).build(k).key("memory-search"))
         .child(TextInput::new(&s.intelligence.topic).label("Memory topic").placeholder("Topic, e.g. garden").width(None).height(44.0).on_edit(|s:&mut State|&mut s.intelligence.topic).build(k).key("memory-topic"))
         .child(TextInput::new(&s.intelligence.body).label("Memory content").placeholder("Remember a fact — never a secret").width(None).height(60.0).on_edit(|s:&mut State|&mut s.intelligence.body).build(k).key("memory-body"))
         .child(row().gap(8.0).child(button(if s.intelligence.learning_source.is_some(){"Save pending learning suggestion"}else if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save").h(44.0))
             .child(button("Cancel edit").on_press(State::clear_memory_draft).build(k).key("memory-cancel").h(44.0)))
-        .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract"))
-            .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop")))
+        .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract").h(44.0))
+            .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop").h(44.0)))
         .child(error(s,k));
     body = body.child(
         button("Inspect explicit context-grant inventory")
             .on_press(State::inspect_context_grants)
             .build(k)
-            .key("context-grant-inventory"),
+            .key("context-grant-inventory")
+            .h(44.0),
     );
     if s.intelligence.grant_inventory_scope
         == Some((s.active_bot_id(), s.current().id, s.memory_owner()))
