@@ -266,6 +266,64 @@ pub fn memories(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key(format!("memory-{id}-forget")),
             );
+        if m.status == "accepted" {
+            actions = actions.child(
+                button("Inspect version history")
+                    .on_press(move |s: &mut State| s.inspect_memory_history(id, rev))
+                    .build(k)
+                    .key(format!("memory-{id}-history")),
+            );
+        }
+        if let Some(ui) = s
+            .visible_memory_history()
+            .filter(|ui| ui.snapshot.as_ref().is_some_and(|h| h.current == *m))
+        {
+            let h = ui.snapshot.as_ref().unwrap();
+            actions = actions.child(text("Selected owned memory history · local only · at most 100 validated revisions. Unknown legacy acceptance cannot be restored. Withdrawal removes history. Restoration creates a new revision and revokes grants; no sharing or review bypass.").font(k.ty.small).wrap_anywhere());
+            for v in &h.versions {
+                actions = actions.child(
+                    text(format!(
+                        "Revision {} · {} · {} · {}\nProvenance {}\n{}\n{}\nSHA-256 {}",
+                        v.revision,
+                        v.status,
+                        v.event,
+                        v.created,
+                        v.provenance,
+                        v.topic,
+                        v.body,
+                        v.digest
+                    ))
+                    .font(k.ty.small)
+                    .wrap_anywhere(),
+                );
+                if let Some(source) = v.restored_from {
+                    actions=actions.child(text(format!("Reviewed restoration from accepted revision {source}; grants were not restored.")).font(k.ty.small).wrap_anywhere());
+                }
+                if v.status == "accepted"
+                    && v.revision < m.revision
+                    && (v.topic != m.topic || v.body != m.body)
+                {
+                    let revision = v.revision;
+                    actions = actions.child(
+                        button("Review restoration of this revision")
+                            .on_press(move |s: &mut State| s.review_memory_restore(revision))
+                            .build(k)
+                            .key(format!("memory-{id}-restore-{revision}")),
+                    );
+                }
+            }
+            if let Some(r) = &ui.review {
+                let token = r.token().to_owned();
+                actions=actions.child(text(format!("Review exact before → after for memory #{}\nCurrent r{}: {}\n{}\nHistorical accepted r{}: {}\n{}\nCurrent source {}\nHistorical source {}\nCreates r{}. Five-minute one-use review; previous grants remain revoked.",id,m.revision,m.topic,m.body,r.source.revision,r.source.topic,r.source.body,h.versions.last().map(|v|v.digest.as_str()).unwrap_or("Unavailable"),r.source.digest,m.revision+1)).font(k.ty.small).wrap_anywhere())
+                    .child(button("Confirm reviewed restoration").on_press(move|s:&mut State|s.confirm_memory_restore(&token)).build(k).key("memory-restore-confirm"));
+            }
+            actions = actions.child(
+                button("Close history")
+                    .on_press(|s: &mut State| s.intelligence.memory_history = None)
+                    .build(k)
+                    .key("memory-history-close"),
+            );
+        }
         if let Some((bot, chat, r, _)) =
             s.intelligence
                 .withdrawal_review

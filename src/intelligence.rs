@@ -256,6 +256,51 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     if version != 1 {
         return Err(invalid());
     }
+    // Additive component tables: no core user_version change. Existing snapshots
+    // remain untouched; uncertain legacy status is never eligible for restoration.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS memory_history_schema(version INTEGER PRIMARY KEY CHECK(version=1));
+    CREATE TABLE IF NOT EXISTS memory_version_details(id INTEGER NOT NULL,revision INTEGER NOT NULL,status TEXT NOT NULL,provenance TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(id,revision));
+    CREATE TABLE IF NOT EXISTS memory_restore_reviews(token TEXT PRIMARY KEY,bot INTEGER NOT NULL,chat INTEGER NOT NULL,memory INTEGER NOT NULL,current_digest TEXT NOT NULL,historical_digest TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS memory_restorations(memory INTEGER NOT NULL,revision INTEGER NOT NULL,from_revision INTEGER NOT NULL,replaced_revision INTEGER NOT NULL,source_digest TEXT NOT NULL,review_token TEXT NOT NULL UNIQUE,PRIMARY KEY(memory,revision));")?;
+    // Validate additive column readiness even when the component was already
+    // initialized. Lead worker readiness must include these same columns.
+    for sql in [
+        "SELECT id,revision,status,provenance,digest FROM memory_version_details LIMIT 0",
+        "SELECT token,bot,chat,memory,current_digest,historical_digest,expires,used FROM memory_restore_reviews LIMIT 0",
+        "SELECT memory,revision,from_revision,replaced_revision,source_digest,review_token FROM memory_restorations LIMIT 0",
+    ] {
+        tx.prepare(sql)?;
+    }
+    let history_version: Option<i64> =
+        tx.query_row("SELECT max(version) FROM memory_history_schema", [], |r| {
+            r.get(0)
+        })?;
+    if history_version.is_some_and(|version| version != 1) {
+        return Err(invalid());
+    }
+    let initialized: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_history_schema WHERE version=1)",
+        [],
+        |r| r.get(0),
+    )?;
+    if !initialized {
+        let legacy = tx.prepare("SELECT v.id,v.revision,v.topic,v.body,v.event,v.created FROM memory_versions v LEFT JOIN memory_version_details d ON d.id=v.id AND d.revision=v.revision WHERE d.id IS NULL")?
+        .query_map([], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, revision, topic, body, event, created) in legacy {
+            let m = get(tx, id)?;
+            let status = match event.as_str() {
+                "accepted" => "accepted",
+                "created" if m.origin == "user" => "accepted",
+                "created" => "pending",
+                "deleted" => "deleted",
+                "rejected" => "rejected",
+                _ => "unknown",
+            };
+            record_version_details(tx, &m, revision, &topic, &body, &event, &created, status)?;
+        }
+        tx.execute("INSERT INTO memory_history_schema VALUES(1)", [])?;
+    }
     let ids = tx
         .prepare("SELECT id FROM bots WHERE id NOT IN (SELECT bot FROM agent_souls)")?
         .query_map([], |r| r.get::<_, i64>(0))?
@@ -381,6 +426,300 @@ fn audit(tx: &Transaction<'_>, m: &Memory, event: &str) -> rusqlite::Result<()> 
     tx.execute(
         "INSERT INTO memory_versions(id,revision,topic,body,event) VALUES(?,?,?,?,?)",
         params![m.id, m.revision, m.topic, m.body, event],
+    )?;
+    let created: String = tx.query_row(
+        "SELECT created FROM memory_versions WHERE id=? AND revision=?",
+        params![m.id, m.revision],
+        |r| r.get(0),
+    )?;
+    record_version_details(
+        tx, m, m.revision, &m.topic, &m.body, event, &created, &m.status,
+    )?;
+    Ok(())
+}
+// Hashes bind exact bytes, status and immutable provenance without another text copy.
+fn provenance(m: &Memory) -> String {
+    json!({"owner":owner_key(m.owner),"origin":m.origin,"source_chat":m.source_chat,"source_digest":m.source_digest,"confidence":m.confidence}).to_string()
+}
+#[allow(clippy::too_many_arguments)]
+fn version_digest(
+    id: i64,
+    revision: i64,
+    topic: &str,
+    body: &str,
+    event: &str,
+    created: &str,
+    status: &str,
+    provenance: &str,
+) -> String {
+    raw_digest(
+        &json!([
+            id, revision, topic, body, event, created, status, provenance
+        ])
+        .to_string(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn record_version_details(
+    tx: &Transaction<'_>,
+    m: &Memory,
+    revision: i64,
+    topic: &str,
+    body: &str,
+    event: &str,
+    created: &str,
+    status: &str,
+) -> rusqlite::Result<()> {
+    let p = provenance(m);
+    let digest = version_digest(m.id, revision, topic, body, event, created, status, &p);
+    tx.execute(
+        "INSERT INTO memory_version_details VALUES(?,?,?,?,?)",
+        params![m.id, revision, status, p, digest],
+    )?;
+    Ok(())
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryVersion {
+    pub revision: i64,
+    pub topic: String,
+    pub body: String,
+    pub event: String,
+    pub created: String,
+    pub status: String,
+    pub provenance: String,
+    pub digest: String,
+    pub restored_from: Option<i64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryHistory {
+    pub bot: i64,
+    pub chat: i64,
+    pub current: Memory,
+    pub versions: Vec<MemoryVersion>,
+}
+fn history_scope(c: &Connection, bot: i64, chat: i64, m: &Memory) -> rusqlite::Result<()> {
+    if !matches!(m.owner, Owner::User) && m.owner != Owner::Agent(bot) {
+        return Err(invalid());
+    }
+    validate_owner(c, m.owner)?;
+    if get(c,m.id)?!=*m || m.status!="accepted" || m.revision<=0 ||
+        !c.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON bots.id=chats.bot_id WHERE chats.id=? AND bots.id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,bot],|r|r.get::<_,bool>(0))? {
+        return Err(invalid());
+    }
+    validate(&m.topic, &m.body)?;
+    if m.id <= 0
+        || !matches!(m.origin.as_str(), "user" | "inference")
+        || !(0..=100).contains(&m.confidence)
+        || (!m.source_digest.is_empty()
+            && (m.source_digest.len() != 64
+                || !m.source_digest.bytes().all(|b| b.is_ascii_hexdigit())))
+    {
+        return Err(invalid());
+    }
+    if let (Owner::Agent(owner), Some(source_chat)) = (m.owner, m.source_chat) {
+        if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=?)",
+            params![source_chat, owner],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(invalid());
+        }
+    }
+    let suppressed:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM memory_sources s JOIN memory_suppressed_sources f ON f.digest=s.digest AND f.owner=? WHERE s.id=?) OR EXISTS(SELECT 1 FROM memory_suppressed_sources WHERE owner=? AND digest IN (?,?))",params![owner_key(m.owner),m.id,owner_key(m.owner),m.source_digest,fingerprint(&m.body)],|r|r.get(0))?;
+    if suppressed {
+        return Err(invalid());
+    }
+    Ok(())
+}
+/// Explicit selected owned memory only; no agent retrieval or provider API.
+/// Any malformed/withdrawn/suppressed snapshot denies the entire inspection.
+pub fn memory_history(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    m: &Memory,
+) -> rusqlite::Result<MemoryHistory> {
+    history_scope(c, bot, chat, m)?;
+    let mut q=c.prepare("SELECT v.revision,v.topic,v.body,v.event,v.created,d.status,d.provenance,d.digest,(SELECT from_revision FROM memory_restorations WHERE memory=v.id AND revision=v.revision) FROM memory_versions v LEFT JOIN memory_version_details d ON d.id=v.id AND d.revision=v.revision WHERE v.id=? ORDER BY v.revision LIMIT 101")?;
+    let versions = q
+        .query_map([m.id], |r| {
+            Ok(MemoryVersion {
+                revision: r.get(0)?,
+                topic: r.get(1)?,
+                body: r.get(2)?,
+                event: r.get(3)?,
+                created: r.get(4)?,
+                status: r.get(5)?,
+                provenance: r.get(6)?,
+                digest: r.get(7)?,
+                restored_from: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if versions.is_empty() || versions.len() > 100 || versions.len() as i64 != m.revision {
+        return Err(invalid());
+    }
+    for (i, v) in versions.iter().enumerate() {
+        validate(&v.topic, &v.body)?;
+        if v.revision != i as i64 + 1
+            || v.topic != v.topic.trim().to_lowercase()
+            || v.body != v.body.trim()
+            || (v.event == "created"
+                && (i != 0
+                    || (m.origin == "user" && v.status != "accepted")
+                    || (m.origin == "inference" && v.status != "pending")))
+            || (i == 0 && v.event != "created")
+            || (v.event == "accepted" && v.status != "accepted")
+            || (v.status == "pending" && versions[..i].iter().any(|old| old.status == "accepted"))
+            || v.provenance != provenance(m)
+            || v.created.is_empty()
+            || v.created.len() > 64
+            || !matches!(v.status.as_str(), "accepted" | "pending" | "unknown")
+            || !matches!(v.event.as_str(), "created" | "accepted" | "corrected")
+            || v.digest
+                != version_digest(
+                    m.id,
+                    v.revision,
+                    &v.topic,
+                    &v.body,
+                    &v.event,
+                    &v.created,
+                    &v.status,
+                    &v.provenance,
+                )
+            || source_suppressed(c, m.owner, &v.body)?
+        {
+            return Err(invalid());
+        }
+    }
+    for v in &versions {
+        if let Some(from) = v.restored_from {
+            let source = versions
+                .iter()
+                .find(|source| source.revision == from)
+                .ok_or_else(invalid)?;
+            if from>=v.revision-1 || source.status!="accepted" || source.topic!=v.topic || source.body!=v.body ||
+                !c.query_row("SELECT EXISTS(SELECT 1 FROM memory_restorations r JOIN memory_restore_reviews t ON t.token=r.review_token WHERE r.memory=? AND r.revision=? AND r.replaced_revision=? AND r.source_digest=? AND t.memory=r.memory AND t.historical_digest=r.source_digest AND t.used=1)",params![m.id,v.revision,v.revision-1,source.digest],|r|r.get::<_,bool>(0))? {
+                return Err(invalid());
+            }
+        }
+    }
+    let last = versions.last().ok_or_else(invalid)?;
+    if last.topic != m.topic
+        || last.body != m.body
+        || (last.status != "unknown" && last.status != m.status)
+    {
+        return Err(invalid());
+    }
+    Ok(MemoryHistory {
+        bot,
+        chat,
+        current: m.clone(),
+        versions,
+    })
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryRestoreReview {
+    pub history: MemoryHistory,
+    pub source: MemoryVersion,
+    token: String,
+    expires: u64,
+}
+impl MemoryRestoreReview {
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+pub fn preview_memory_restore(
+    tx: &Transaction<'_>,
+    history: &MemoryHistory,
+    revision: i64,
+    now: u64,
+) -> rusqlite::Result<MemoryRestoreReview> {
+    if now == 0
+        || now > i64::MAX as u64 - 300
+        || memory_history(tx, history.bot, history.chat, &history.current)? != *history
+    {
+        return Err(invalid());
+    }
+    let source = history
+        .versions
+        .iter()
+        .find(|v| {
+            v.revision == revision
+                && v.revision < history.current.revision
+                && v.status == "accepted"
+        })
+        .ok_or_else(invalid)?
+        .clone();
+    if source.topic == history.current.topic && source.body == history.current.body {
+        return Err(invalid());
+    }
+    tx.execute(
+        "DELETE FROM memory_restore_reviews WHERE used=0 AND (expires<=? OR memory=?)",
+        params![now, history.current.id],
+    )?;
+    let token: String = tx.query_row("SELECT lower(hex(randomblob(32)))", [], |r| r.get(0))?;
+    let current_digest = raw_digest(&format!("{:?}", history));
+    tx.execute(
+        "INSERT INTO memory_restore_reviews VALUES(?,?,?,?,?,?,?,0)",
+        params![
+            token,
+            history.bot,
+            history.chat,
+            history.current.id,
+            current_digest,
+            source.digest,
+            (now + 300) as i64
+        ],
+    )?;
+    Ok(MemoryRestoreReview {
+        history: history.clone(),
+        source,
+        token,
+        expires: now + 300,
+    })
+}
+pub fn confirm_memory_restore(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    review: &MemoryRestoreReview,
+    now: u64,
+) -> rusqlite::Result<()> {
+    let h = &review.history;
+    if bot != h.bot
+        || chat != h.chat
+        || now == 0
+        || now >= review.expires
+        || review.expires - now > 300
+        || memory_history(tx, bot, chat, &h.current)? != *h
+        || !h.versions.contains(&review.source)
+        || review.source.status != "accepted"
+        || review.source.revision >= h.current.revision
+    {
+        return Err(invalid());
+    }
+    if tx.execute("UPDATE memory_restore_reviews SET used=1 WHERE token=? AND bot=? AND chat=? AND memory=? AND current_digest=? AND historical_digest=? AND expires=? AND used=0",params![review.token,bot,chat,h.current.id,raw_digest(&format!("{:?}",h)),review.source.digest,review.expires as i64])?!=1 {return Err(invalid());}
+    // Edit preserves acceptance state, conflict/dedup/suppression checks and
+    // invalidates grants. Exact Reason context is rechecked at claim.
+    edit(
+        tx,
+        h.current.id,
+        h.current.revision,
+        &review.source.topic,
+        &review.source.body,
+    )?;
+    tx.execute(
+        "INSERT INTO memory_restorations VALUES(?,?,?,?,?,?)",
+        params![
+            h.current.id,
+            h.current.revision + 1,
+            review.source.revision,
+            h.current.revision,
+            review.source.digest,
+            review.token
+        ],
     )?;
     Ok(())
 }
@@ -1054,6 +1393,217 @@ mod tests {
         crate::plans::migrate(&t).unwrap();
         t.commit().unwrap();
         c
+    }
+    fn history_db() -> Connection {
+        let c = db();
+        c.execute_batch("CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY)")
+            .unwrap();
+        c
+    }
+    fn changed_history(c: &mut Connection) -> MemoryHistory {
+        let tx = c.transaction().unwrap();
+        let id = create(&tx, Owner::User, "garden", "Synthetic basil", None).unwrap();
+        edit(&tx, id, 1, "garden", "Synthetic mint").unwrap();
+        let h = memory_history(&tx, 0, 1, &get(&tx, id).unwrap()).unwrap();
+        tx.commit().unwrap();
+        h
+    }
+    #[test]
+    fn memory_restore_exact_one_use_expiry_scope_and_no_grants() {
+        let mut c = history_db();
+        let h = changed_history(&mut c);
+        let tx = c.transaction().unwrap();
+        set_share(&tx, h.current.id, 2, 0, true).unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        assert!(confirm_memory_restore(&tx, 1, 2, &r, 1001).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 2, &r, 1001).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 999).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1300).is_err());
+        assert_eq!(get(&tx, h.current.id).unwrap(), h.current);
+        confirm_memory_restore(&tx, 0, 1, &r, 1299).unwrap();
+        let after = get(&tx, h.current.id).unwrap();
+        assert_eq!(after.revision, 3);
+        assert_eq!(after.status, "accepted");
+        assert_eq!(after.body, "Synthetic basil");
+        assert_eq!(
+            memory_history(&tx, 0, 1, &after).unwrap().versions[2].restored_from,
+            Some(1)
+        );
+        assert!(memory_grants(&tx, Owner::User).unwrap().is_empty());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1299).is_err());
+        let lineage:(i64,i64,String)=tx.query_row("SELECT from_revision,replaced_revision,source_digest FROM memory_restorations WHERE memory=? AND revision=3",[after.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(lineage, (1, 2, r.source.digest));
+        assert_eq!(memory_history(&tx, 0, 1, &after).unwrap().versions.len(), 3);
+        tx.commit().unwrap();
+    }
+    #[test]
+    fn memory_history_denies_changed_sources_suppression_and_withdrawal() {
+        let mut c = history_db();
+        let h = changed_history(&mut c);
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        tx.execute(
+            "UPDATE memory_versions SET body='Changed historical bytes' WHERE id=? AND revision=1",
+            [h.current.id],
+        )
+        .unwrap();
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        assert!(memory_history(&tx, 0, 1, &h.current).is_err());
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        edit(&tx, h.current.id, 2, "garden", "Synthetic thyme").unwrap();
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        tx.execute(
+            "INSERT INTO memory_suppressed_sources VALUES(?,?)",
+            params!["user", fingerprint("Synthetic basil")],
+        )
+        .unwrap();
+        assert!(memory_history(&tx, 0, 1, &h.current).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        forget(&tx, h.current.id, 2).unwrap();
+        let deleted = get(&tx, h.current.id).unwrap();
+        assert!(memory_history(&tx, 0, 1, &deleted).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM memory_versions WHERE id=? AND body!=''",
+                [deleted.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert!(create(&tx, Owner::User, "other", "Synthetic basil", None).is_err());
+    }
+    #[test]
+    fn memory_history_rejects_pending_foreign_duplicate_conflict_and_bad_snapshots() {
+        let mut c = history_db();
+        let tx = c.transaction().unwrap();
+        let id = suggest(
+            &tx,
+            Owner::Agent(1),
+            "garden",
+            "Synthetic inference",
+            2,
+            "Synthetic source",
+            50,
+        )
+        .unwrap();
+        assert!(memory_history(&tx, 1, 2, &get(&tx, id).unwrap()).is_err());
+        review(&tx, id, 1, true).unwrap();
+        let m = get(&tx, id).unwrap();
+        assert!(memory_history(&tx, 0, 1, &m).is_err());
+        let h = memory_history(&tx, 1, 2, &m).unwrap();
+        assert_eq!(h.versions[0].status, "pending");
+        assert!(preview_memory_restore(&tx, &h, 1, 1000).is_err());
+        tx.rollback().unwrap();
+        let h = changed_history(&mut c);
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        // Historical fingerprint already belongs to this record; force a
+        // competing authoritative mapping to exercise edit's duplicate fence.
+        let other = create(&tx, Owner::User, "other", "Synthetic other", None).unwrap();
+        tx.execute(
+            "UPDATE memory_fingerprints SET id=? WHERE owner='user' AND digest=?",
+            params![other, fingerprint("Synthetic basil")],
+        )
+        .unwrap();
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        assert_eq!(get(&tx, h.current.id).unwrap(), h.current);
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        let other = create(&tx, Owner::User, "other", "Synthetic other", None).unwrap();
+        tx.execute("UPDATE memories SET topic='garden' WHERE id=?", [other])
+            .unwrap();
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        tx.rollback().unwrap();
+        for sql in [
+            "DELETE FROM memory_versions WHERE revision=1",
+            "UPDATE memory_version_details SET status='deleted' WHERE revision=1",
+            "UPDATE memory_versions SET revision=99 WHERE revision=1",
+            "UPDATE memory_versions SET body='' WHERE revision=1",
+        ] {
+            let tx = c.transaction().unwrap();
+            tx.execute(sql, []).unwrap();
+            assert!(memory_history(&tx, 0, 1, &h.current).is_err(), "{sql}");
+            tx.rollback().unwrap();
+        }
+    }
+    #[test]
+    fn memory_history_bounds_alias_suppression_and_consumed_review() {
+        let mut c = history_db();
+        let h = changed_history(&mut c);
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        tx.execute(
+            "UPDATE memory_restore_reviews SET used=1 WHERE token=?",
+            [&r.token],
+        )
+        .unwrap();
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        assert_eq!(get(&tx, h.current.id).unwrap(), h.current);
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        // An alias suppression blocks display and confirmation, even though
+        // both the selected old and current body remain unchanged.
+        tx.execute(
+            "INSERT INTO memory_sources VALUES(?,?)",
+            params![h.current.id, fingerprint("Synthetic alias")],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO memory_suppressed_sources VALUES('user',?)",
+            [fingerprint("Synthetic alias")],
+        )
+        .unwrap();
+        assert!(memory_history(&tx, 0, 1, &h.current).is_err());
+        assert!(confirm_memory_restore(&tx, 0, 1, &r, 1001).is_err());
+        tx.rollback().unwrap();
+        let tx = c.transaction().unwrap();
+        for revision in 2..101 {
+            edit(
+                &tx,
+                h.current.id,
+                revision,
+                "garden",
+                &format!("Synthetic version {revision}"),
+            )
+            .unwrap();
+        }
+        let m = get(&tx, h.current.id).unwrap();
+        assert_eq!(m.revision, 101);
+        assert!(memory_history(&tx, 0, 1, &m).is_err());
+    }
+    #[test]
+    fn memory_history_additive_schema_requires_columns() {
+        let mut c = history_db();
+        c.execute_batch("DROP TABLE memory_restore_reviews; CREATE TABLE memory_restore_reviews(token TEXT PRIMARY KEY)").unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(migrate(&tx).is_err());
+    }
+    #[test]
+    fn memory_history_legacy_upgrade_is_conservative_and_idempotent() {
+        let mut c = history_db();
+        let h = changed_history(&mut c);
+        c.execute_batch("DROP TABLE memory_version_details; DROP TABLE memory_restore_reviews; DROP TABLE memory_restorations; DROP TABLE memory_history_schema").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        migrate(&tx).unwrap();
+        let h = memory_history(&tx, 0, 1, &h.current).unwrap();
+        assert_eq!(h.versions[0].status, "accepted");
+        assert_eq!(h.versions[1].status, "unknown");
+        assert!(preview_memory_restore(&tx, &h, 2, 1000).is_err());
+        let r = preview_memory_restore(&tx, &h, 1, 1000).unwrap();
+        confirm_memory_restore(&tx, 0, 1, &r, 1001).unwrap();
     }
     #[test]
     fn preparation_metadata_is_scoped_and_does_not_retain_memory_bodies() {

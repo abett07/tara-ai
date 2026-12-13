@@ -692,6 +692,7 @@ pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqli
     Ok(count)
 }
 /// Absence of this additive table is a migration error, never permission to queue.
+#[cfg(test)]
 pub fn is_stopped(c: &Connection, batch: i64) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM coordinator_batch_stops WHERE batch_id=?)",

@@ -12,6 +12,7 @@ use rune::TextEdit;
 use std::sync::mpsc::TryRecvError;
 #[derive(Default)]
 pub struct IntelligenceUi {
+    pub memory_history: Option<MemoryHistoryUi>,
     pub soul: Option<Soul>,
     pub fields: Vec<TextEdit>,
     pub preview: bool,
@@ -40,6 +41,11 @@ pub struct IntelligenceUi {
     pub preparations: Vec<intelligence::Preparation>,
     pub preparation_review: Option<(intelligence::Preparation, std::time::Instant)>,
     extraction: Option<Extraction>,
+}
+#[derive(Default)]
+pub struct MemoryHistoryUi {
+    pub snapshot: Option<intelligence::MemoryHistory>,
+    pub review: Option<intelligence::MemoryRestoreReview>,
 }
 struct Extraction {
     owner: Owner,
@@ -134,6 +140,7 @@ impl State {
         }
     }
     pub fn open_memories(&mut self) {
+        self.clear_memory_draft();
         self.intelligence.grant_inventory_scope = None;
         self.intelligence.memory_share_source = None;
         self.intelligence.memory_share_review = None;
@@ -153,6 +160,7 @@ impl State {
             Some((self.active_bot_id(), self.current().id, self.memory_owner()));
     }
     pub fn refresh_memories(&mut self) {
+        self.intelligence.memory_history = None;
         self.intelligence.memory_grants.clear();
         if let Some(store) = &self.store {
             self.intelligence.memory_grants =
@@ -169,6 +177,7 @@ impl State {
         }
     }
     pub fn clear_memory_draft(&mut self) {
+        self.intelligence.memory_history = None;
         self.intelligence.grant_inventory_scope = None;
         self.intelligence.memory_share_source = None;
         self.intelligence.memory_share_review = None;
@@ -182,6 +191,7 @@ impl State {
         self.clear_memory_skill();
     }
     pub fn clear_memory_skill(&mut self) {
+        self.intelligence.memory_history = None;
         self.intelligence.skill_source = None;
         self.intelligence.skill_review = None;
         self.intelligence.skill_name.replace_text("");
@@ -267,8 +277,122 @@ impl State {
             }
         }
     }
+    /// Revalidate before rendering private historical text, including suppression.
+    pub fn visible_memory_history(&self) -> Option<&MemoryHistoryUi> {
+        let ui = self.intelligence.memory_history.as_ref()?;
+        let h = ui.snapshot.as_ref()?;
+        if self.dialog != Dialog::Memories
+            || self.current().archived
+            || h.bot != self.active_bot_id()
+            || h.chat != self.current().id
+            || h.current.owner != self.memory_owner()
+        {
+            return None;
+        }
+        let current = intelligence::memory_history(
+            self.store.as_ref()?.connection(),
+            h.bot,
+            h.chat,
+            &h.current,
+        )
+        .ok()?;
+        (current == *h).then_some(ui)
+    }
+    pub fn inspect_memory_history(&mut self, id: i64, revision: i64) {
+        self.clear_memory_draft();
+        if !self.live_allowed() || self.dialog != Dialog::Memories || self.current().archived {
+            return;
+        }
+        let result = self
+            .store
+            .as_ref()
+            .ok_or(rusqlite::Error::InvalidQuery)
+            .and_then(|s| {
+                let m = intelligence::get(s.connection(), id)?;
+                if m.owner != self.memory_owner() || m.revision != revision {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                intelligence::memory_history(
+                    s.connection(),
+                    self.active_bot_id(),
+                    self.current().id,
+                    &m,
+                )
+            });
+        match result {
+            Ok(h) => {self.intelligence.memory_history=Some(MemoryHistoryUi{snapshot:Some(h),review:None});self.intelligence.error=None;},
+            Err(_) => self.intelligence.error=Some("History unavailable: changed, withdrawn, suppressed, malformed, or outside the selected scope. No content restored.".into()),
+        }
+    }
+    pub fn review_memory_restore(&mut self, revision: i64) {
+        if !self.live_allowed() || self.visible_memory_history().is_none() {
+            self.intelligence.memory_history = None;
+            return;
+        }
+        let Some(ui) = self.intelligence.memory_history.as_mut() else {
+            return;
+        };
+        ui.review = None;
+        let Some(h) = ui.snapshot.clone() else {
+            return;
+        };
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            intelligence::preview_memory_restore(tx, &h, revision, crate::runs::unix_now())
+        });
+        match result {
+            Ok(r) => {
+                if let Some(ui) = self.intelligence.memory_history.as_mut() {
+                    ui.review = Some(r);
+                }
+            }
+            Err(_) => {
+                self.intelligence.memory_history = None;
+                self.intelligence.error=Some("Historical source changed or is not an eligible prior accepted revision. Inspect again.".into());
+            }
+        }
+    }
+    pub fn confirm_memory_restore(&mut self, token: &str) {
+        if !self
+            .intelligence
+            .memory_history
+            .as_ref()
+            .and_then(|ui| ui.review.as_ref())
+            .is_some_and(|r| r.token() == token)
+        {
+            return;
+        }
+
+        let Some(r) = self
+            .intelligence
+            .memory_history
+            .as_mut()
+            .and_then(|ui| ui.review.take())
+        else {
+            return;
+        };
+        if !self.live_allowed() || self.visible_memory_history().is_none() {
+            self.intelligence.memory_history = None;
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            intelligence::confirm_memory_restore(tx, bot, chat, &r, crate::runs::unix_now())
+        });
+        self.intelligence.memory_history = None;
+        self.memory_result(result);
+        self.refresh_runs();
+    }
     pub fn edit_memory(&mut self, id: i64) {
-        self.clear_memory_skill();
+        self.clear_memory_draft();
         self.intelligence.learning_source = None;
         if let Some(m) = self.intelligence.memories.iter().find(|m| m.id == id) {
             self.intelligence.topic.replace_text(&m.topic);
@@ -766,8 +890,15 @@ impl State {
         self.intelligence.error = Some("Extraction cancelled. No suggestions saved.".into());
     }
     pub fn poll_intelligence(&mut self) -> bool {
+        // Navigation entry points outside this module are scope-checked here
+        // before any extraction handling, even when no stream is running.
+        let cleared =
+            self.intelligence.memory_history.is_some() && self.visible_memory_history().is_none();
+        if cleared {
+            self.intelligence.memory_history = None;
+        }
         let Some(p) = &mut self.intelligence.extraction else {
-            return false;
+            return cleared;
         };
         let result = loop {
             match p.stream.events.try_recv() {
@@ -785,7 +916,7 @@ impl State {
             }
         };
         let Some(result) = result else {
-            return false;
+            return cleared;
         };
         let p = self.intelligence.extraction.take().unwrap();
         if result.is_err() {
@@ -855,6 +986,191 @@ mod tests {
     use crate::storage::Store;
     fn state() -> State {
         State::from_store(Store::memory().unwrap()).unwrap()
+    }
+    #[test]
+    fn memory_restore_reopen_lineage_reason_context_and_navigation() {
+        use crate::runs::{self, Decision, Execution, Operation, Status};
+        let path = std::env::temp_dir().join(format!(
+            "tara-memory-restore-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let id = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                let id = intelligence::create(tx, Owner::User, "garden", "Synthetic basil", None)?;
+                intelligence::edit(tx, id, 1, "garden", "Synthetic mint")?;
+                intelligence::set_share(tx, id, 2, bot, true)?;
+                Ok(id)
+            })
+            .unwrap();
+        let run = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, bot, chat, Operation::Reason, "garden", None)
+            })
+            .unwrap();
+        assert!(
+            run.context
+                .as_ref()
+                .unwrap()
+                .memory_data
+                .contains("Synthetic mint")
+        );
+        s.store
+            .as_mut()
+            .unwrap()
+            .decide_run(bot, &run, Decision::Approve)
+            .unwrap();
+        let awaiting = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, bot, chat, Operation::Reason, "garden awaiting", None)
+            })
+            .unwrap();
+        s.intelligence.personal = true;
+        s.open_memories();
+        s.inspect_memory_history(id, 2);
+        assert!(s.visible_memory_history().is_some());
+        s.review_memory_restore(1);
+        let review = s
+            .intelligence
+            .memory_history
+            .as_ref()
+            .unwrap()
+            .review
+            .clone()
+            .unwrap();
+        s.confirm_memory_restore(review.token());
+        assert!(s.intelligence.memory_history.is_none());
+        assert_eq!(
+            intelligence::get(s.store.as_ref().unwrap().connection(), id)
+                .unwrap()
+                .revision,
+            3
+        );
+        assert!(matches!(
+            s.store.as_mut().unwrap().execute_run().unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .runs()
+                .unwrap()
+                .iter()
+                .find(|r| r.id == run.id)
+                .unwrap()
+                .status,
+            Status::Cancelled
+        );
+        // An older awaiting snapshot cannot become dispatchable through a
+        // later approval either; the exact context claim fence still applies.
+        s.store
+            .as_mut()
+            .unwrap()
+            .decide_run(bot, &awaiting, Decision::Approve)
+            .unwrap();
+        assert!(matches!(
+            s.store.as_mut().unwrap().execute_run().unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .runs()
+                .unwrap()
+                .iter()
+                .find(|r| r.id == awaiting.id)
+                .unwrap()
+                .status,
+            Status::Cancelled
+        );
+        s.inspect_memory_history(id, 3);
+        assert_eq!(
+            s.visible_memory_history()
+                .unwrap()
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .versions
+                .len(),
+            3
+        );
+        s.clear_memory_draft();
+        assert!(s.intelligence.memory_history.is_none());
+        s.inspect_memory_history(id, 3);
+        s.close_dialog();
+        assert!(s.intelligence.memory_history.is_none());
+        s.open_memories();
+        s.inspect_memory_history(id, 3);
+        s.new_conversation();
+        assert!(s.visible_memory_history().is_none());
+        s.poll_intelligence();
+        assert!(s.intelligence.memory_history.is_none());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(s.intelligence.memory_history.is_none());
+        assert_eq!(
+            intelligence::get(s.store.as_ref().unwrap().connection(), id)
+                .unwrap()
+                .body,
+            "Synthetic basil"
+        );
+        assert!(
+            s.store
+                .as_mut()
+                .unwrap()
+                .intelligence_write(|tx| intelligence::confirm_memory_restore(
+                    tx,
+                    bot,
+                    chat,
+                    &review,
+                    crate::runs::unix_now()
+                ))
+                .is_err()
+        );
+        assert!(
+            intelligence::memory_grants(s.store.as_ref().unwrap().connection(), Owner::User)
+                .unwrap()
+                .is_empty()
+        );
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::forget(tx, id, 3))
+            .unwrap();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.intelligence.personal = true;
+        s.open_memories();
+        s.inspect_memory_history(id, 4);
+        assert!(s.intelligence.memory_history.is_none());
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row(
+                    "SELECT count(*) FROM memory_restorations WHERE memory=?",
+                    [id],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn run_learning_is_exact_pending_and_rejected_source_cannot_reenter() {

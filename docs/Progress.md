@@ -715,3 +715,7 @@ Explicit historical inspection and append-only restoration, pinned inputs unchan
 ## C92-A / #68 — reviewed permanent batch stop
 
 Exact local stop, future queue fences and independent child preservation; see [[Reviewed Permanent Team Batch Stop]].
+
+## C92-C / #70 — scoped memory version history
+
+Exact reviewed accepted historical restore, suppression and grant fences; see [[Reviewed Scoped Memory Revision History]].

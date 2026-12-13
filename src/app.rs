@@ -1668,6 +1668,7 @@ impl State {
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
         self.batch_stop = Default::default();
+        self.intelligence.memory_history = None;
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6247,6 +6248,7 @@ impl State {
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
         self.batch_stop = Default::default();
+        self.intelligence.memory_history = None;
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6329,6 +6331,7 @@ impl State {
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
         self.batch_stop = Default::default();
+        self.intelligence.memory_history = None;
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6539,6 +6542,7 @@ impl State {
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
         self.batch_stop = Default::default();
+        self.intelligence.memory_history = None;
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6578,6 +6582,7 @@ impl State {
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
         self.batch_stop = Default::default();
+        self.intelligence.memory_history = None;
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6894,6 +6899,7 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.intelligence.memory_history = None;
         self.batch_stop = Default::default();
         self.candidate_history = Default::default();
         self.profile_fixture.history_scope = None;
