@@ -734,12 +734,12 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .justify_start(),
         )
         .child(
-            Button::new(if s.profile.pixels.is_some() {
+            Button::new(if state.profile.pixels.is_some() {
                 "Export avatar image"
             } else {
                 "Export unavailable · choose custom image"
             })
-            .disabled(s.profile.pixels.is_none())
+            .disabled(state.profile.pixels.is_none())
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut State, tx: &mut rune::Tx| {
                 if let Some(pixels) = s.profile.pixels.as_ref() {
