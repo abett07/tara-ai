@@ -723,3 +723,7 @@ Exact reviewed accepted historical restore, suppression and grant fences; see [[
 ## C92-D / #71 — finite routine hold
 
 Reviewed hold and future-only resume with durable skipped-slot receipts; see [[Reviewed Finite Routine Hold]].
+
+## C92-E / #72 — structured revision history
+
+Bounded immutable local snapshots and exact reviewed append-only restoration; see [[Reviewed Structured Revision History]].

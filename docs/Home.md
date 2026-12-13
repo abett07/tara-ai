@@ -328,3 +328,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Scoped Memory Revision History]] — C92-C / #70.
 
 - [[Reviewed Finite Routine Hold]] — C92-D / #71.
+
+- [[Reviewed Structured Revision History]] — C92-E / #72.

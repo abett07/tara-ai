@@ -2441,6 +2441,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("structured-open-{}", r.id)),
                     );
+                body = body.child(crate::structured_store::history_card(state, r, k));
                 let source = r.clone();
                 body = body.child(
                     Button::new("Select for reviewed local copy")

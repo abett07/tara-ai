@@ -548,3 +548,5 @@ SR-022/027–029/087/234/241 gain partial permanent team-batch stop evidence. No
 SR-006/024/025/243 gain partial scoped memory revision review/restore evidence. No requirement-count change.
 
 SR-062–064/069/079/087/241 gain partial reviewed finite routine hold/resume evidence. No requirement-count change.
+
+SR-091/134/138/142/143 gain partial reviewed structured revision history and restoration evidence. No requirement-count change.
