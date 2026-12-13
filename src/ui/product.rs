@@ -1978,11 +1978,53 @@ pub fn goals(state: &State, k: &Kit) -> El {
             if plan.status == "active" {
                 let snapshot = plan.clone();
                 card = card.child(
-                    Button::new("Cancel remaining steps")
+                    Button::new("Review permanent stop of remaining steps")
                         .on_press(move |s: &mut State| s.cancel_plan(&snapshot))
                         .build(k)
                         .key(format!("plan-cancel-{id}")),
                 );
+            }
+            if plan.chat == state.current().id && !state.current().archived {
+                if let Some(r) = state.plan_stop.review.as_ref().filter(|r| r.plan == *plan) {
+                    let nonce = r.nonce.clone();
+                    card=card.child(p("Exact plan stop review: no progression, dispatch or recall of prior effects. Awaiting runs cancelled; approved runs revoked. Running, unknown, completed and independent work retained.",k))
+                        .child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(k.ty.small).wrap_anywhere())
+                        .child(Button::new("Confirm permanent plan stop").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_plan_stop(&nonce)).build(k).key(format!("plan-stop-confirm-{id}")))
+                        .child(Button::new("Discard stop review").on_press(State::clear_plan_stop).build(k));
+                }
+                if plan.status == "cancelled" {
+                    let snap = plan.clone();
+                    card = card.child(
+                        Button::new("Inspect permanent stop receipt")
+                            .on_press(move |s: &mut State| s.inspect_plan_stop(&snap))
+                            .build(k)
+                            .key(format!("plan-stop-history-{id}")),
+                    );
+                    if let Some((b, c, i, r)) = &state.plan_stop_history {
+                        if *b == plan.bot && *c == plan.chat && *i == id {
+                            if let Some(r) = r {
+                                card = card
+                                    .child(p(
+                                        &format!(
+                                            "Stopped UTC {} · SHA-256 {}",
+                                            r.stopped_at, r.snapshot_digest
+                                        ),
+                                        k,
+                                    ))
+                                    .child(
+                                        text(
+                                            serde_json::to_string_pretty(&r.evidence)
+                                                .unwrap_or_default(),
+                                        )
+                                        .font(k.ty.small)
+                                        .wrap_anywhere(),
+                                    );
+                            } else {
+                                card=card.child(p("No reviewed stop receipt; historical cancellation evidence unknown.",k));
+                            }
+                        }
+                    }
+                }
             }
             body = body.child(card);
         }

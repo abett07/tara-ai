@@ -301,6 +301,9 @@ pub struct State {
     pub formula_applied: Option<String>,
     pub formula_auto: bool,
     pub plans: Vec<crate::plans::Plan>,
+    pub plan_stop: crate::plans::Panel,
+    pub plan_stop_deadline: Option<Instant>,
+    pub plan_stop_history: Option<(i64, i64, i64, Option<crate::plans::StopReceipt>)>,
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
     pub specialist_task: TextEdit,
@@ -642,6 +645,9 @@ impl Default for State {
             formula_applied: None,
             formula_auto: false,
             plans: Vec::new(),
+            plan_stop: Default::default(),
+            plan_stop_deadline: None,
+            plan_stop_history: None,
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
             specialist_task: TextEdit::default(),
@@ -1670,6 +1676,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;
@@ -6660,20 +6667,112 @@ impl State {
             self.personal_error=Some("Plan rejected. Share the current goal with this agent, then enter up to 12 valid typed steps.".into());
         }
     }
+    pub fn clear_plan_stop(&mut self) {
+        self.plan_stop = Default::default();
+        self.plan_stop_deadline = None;
+        self.plan_stop_history = None;
+    }
+    fn plan_stop_allowed(&self, p: &crate::plans::Plan) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Goals)
+            && !self.current().archived
+            && self.active_bot_id() == p.bot
+            && self.current().id == p.chat
+            && self.plans.contains(p)
+    }
     pub fn cancel_plan(&mut self, plan: &crate::plans::Plan) {
-        let bot = self.active_bot_id();
-        let result = self
-            .store
-            .as_mut()
-            .ok_or(())
-            .and_then(|s| s.cancel_plan(plan, bot).map_err(|_| ()));
-        self.refresh_runs();
-        if result.is_err() {
-            self.personal_error = Some("Plan changed; review its current status.".into());
+        if !self.plan_stop_allowed(plan) {
+            return;
+        }
+        self.clear_plan_stop();
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::plans::preview_stop(
+                tx,
+                plan.bot,
+                plan.chat,
+                plan,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.plan_stop.review = result.ok();
+        self.plan_stop_deadline = self
+            .plan_stop
+            .review
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_secs(300));
+        if self.plan_stop.review.is_none() {
+            self.personal_error =
+                Some("Plan stop review unavailable; inspect current plan.".into());
         }
     }
-
+    pub fn confirm_plan_stop(&mut self, nonce: &str) {
+        if !self
+            .plan_stop
+            .review
+            .as_ref()
+            .is_some_and(|r| r.nonce == nonce)
+        {
+            return;
+        }
+        let r = self.plan_stop.review.take().unwrap();
+        if !self
+            .plan_stop_deadline
+            .take()
+            .is_some_and(|until| Instant::now() < until)
+            || !self.plan_stop_allowed(&r.plan)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::plans::confirm_stop(
+                tx,
+                r.plan.bot,
+                r.plan.chat,
+                &r,
+                nonce,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.refresh_runs();
+        if result.is_ok() {
+            if let Some(p) = self.plans.iter().find(|p| p.id == r.plan.id).cloned() {
+                self.inspect_plan_stop(&p);
+            }
+        }
+        self.personal_error = Some(
+            if result.is_ok() {
+                "Plan permanently stopped; prior effects not recalled."
+            } else {
+                "Exact plan evidence changed; review again."
+            }
+            .into(),
+        );
+    }
+    pub fn inspect_plan_stop(&mut self, p: &crate::plans::Plan) {
+        self.plan_stop_history = None;
+        if !self.plan_stop_allowed(p) {
+            return;
+        }
+        match crate::plans::stop_receipt(
+            self.store.as_ref().unwrap().connection(),
+            p.bot,
+            p.chat,
+            p.id,
+        ) {
+            Ok(r) => self.plan_stop_history = Some((p.bot, p.chat, p.id, r)),
+            Err(_) => self.personal_error = Some("Plan stop history unavailable.".into()),
+        }
+    }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;
@@ -6771,6 +6870,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;
@@ -6998,6 +7098,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;
@@ -7047,6 +7148,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;
@@ -7135,6 +7237,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
         self.library_remove_confirm = None;

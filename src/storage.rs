@@ -183,7 +183,9 @@ impl Store {
         let library_removal_ready:bool=self.0.query_row("SELECT count(*)=2 FROM sqlite_master WHERE type='trigger' AND name IN ('library_removals_no_update','library_removals_no_delete')",[],|r|r.get(0))? && self.0.prepare("SELECT nonce,bot_id,chat_id,library_id,payload,digest,recorded_at FROM local_library_removals LIMIT 0").is_ok();
         let saved_job_history_ready = crate::job_saved::history_ready(&self.0)?;
         let project_history_ready = crate::project_store::history_ready(&self.0)?;
+        let plan_stop_ready = crate::plans::stop_schema_ready(&self.0)?;
         if version == 11
+            && plan_stop_ready
             && project_history_ready
             && saved_job_history_ready
             && library_removal_ready
@@ -312,6 +314,8 @@ impl Store {
         crate::plans::migrate(&tx)?;
         if version < 11 {
             crate::runs::migrate_tools(&tx)?;
+            // The legacy step-table replacement drops its attached stop guards.
+            crate::plans::migrate(&tx)?;
         }
         crate::local_event_trigger::migrate(&tx)?;
         crate::synthetic_event_ingress::migrate(&tx)?;

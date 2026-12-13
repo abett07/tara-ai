@@ -777,3 +777,9 @@ Independent acceptance remains pending. Release HOLD.
 Immutable exact current-only legacy baseline, new project revision restores fields with responsibility/graph/grant fences, scoped Goals card and migration readiness.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #81 — feat: reviewed permanent ordered-plan stop and exact run receipts
+
+Exact current plan/grant and linked run/approval/event evidence, scoped nonce and immutable stop receipt; pending/approved steps cancelled/revoked, terminal/running/unknown and unrelated work preserved. Native Goals confirmation and readiness. Corrected invalid goal-expiry test fixture and full-suite legacy migration trigger loss; lock test added to focused gate.
+
+Independent acceptance remains pending. Release HOLD.
