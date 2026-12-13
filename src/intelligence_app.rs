@@ -191,23 +191,47 @@ impl State {
         }
     }
     /// Export the previewed exact revision as a new Markdown file.
-    /// Requires the live preview snapshot to still match the listed
-    /// record; existing files are never overwritten (export_new).
+    /// The picker callback holds BEGIN IMMEDIATE (Store::
+    /// intelligence_export_locked) while re-reading the authoritative
+    /// record and creating the file: exact owner/revision/status/
+    /// content equality with the preview snapshot is required, so a
+    /// Store edit/forget after the picker opened (with no list
+    /// refresh) writes nothing and no concurrent writer can race
+    /// between check and create. Closed dialog or changed owner
+    /// scope also reject. Existing files are never overwritten
+    /// (export_new); settings revision is fenced, not advanced.
     pub fn export_memory_markdown(&mut self, snapshot: &Memory, path: &std::path::Path) {
-        let valid = self.intelligence.memory_preview.as_ref() == Some(snapshot)
+        let valid = self.dialog == Dialog::Memories
+            && self.intelligence.memory_preview.as_ref() == Some(snapshot)
             && snapshot.owner == self.memory_owner()
+            && snapshot.status != "deleted"
+            && snapshot.status != "rejected"
             && self.intelligence.memories.contains(snapshot);
         if !valid {
             self.intelligence.error =
                 Some("Memory changed; preview the current record before export.".into());
             return;
         }
+        let snapshot = snapshot.clone();
+        let result = match self.store.as_mut() {
+            Some(store) => {
+                store.intelligence_export_locked(|tx| match intelligence::get(tx, snapshot.id) {
+                    Ok(current) if current == snapshot => {
+                        crate::tools::export_new(path, &snapshot.markdown())
+                            .map_err(|_| "export".to_string())
+                    }
+                    _ => Err("changed".to_string()),
+                })
+            }
+            None => Err("changed".to_string()),
+        };
         self.intelligence.error = Some(
-            match crate::tools::export_new(path, &snapshot.markdown()) {
+            match result {
                 Ok(()) => {
                     "Memory Markdown exported as a new file. Existing files are never overwritten."
                 }
-                Err(_) => "Export failed; existing files are never overwritten.",
+                Err(e) if e == "export" => "Export failed; existing files are never overwritten.",
+                Err(_) => "Memory changed; preview the current record before export.",
             }
             .into(),
         );
@@ -1543,6 +1567,97 @@ mod review_regressions {
         assert_eq!(s.intelligence.memory_preview.as_ref(), Some(&current));
         s.toggle_memory_preview(&current);
         assert!(s.intelligence.memory_preview.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn memory_markdown_export_rejects_store_change_without_refresh_and_closed_dialog() {
+        let dir = std::env::temp_dir().join(format!(
+            "tara-memory-export-authoritative-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let mut s = State::from_store(Store::memory().unwrap()).unwrap();
+        let id = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::create(tx, Owner::User, "garden", "Synthetic mint", None)
+            })
+            .unwrap();
+        s.intelligence.personal = true;
+        s.open_memories();
+        let snapshot = s.intelligence.memories[0].clone();
+        s.toggle_memory_preview(&snapshot);
+        // Picker pending: Store edited, NO refresh_memories on this State.
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::edit(tx, id, snapshot.revision, "garden", "Synthetic basil")
+            })
+            .unwrap();
+        let edited = dir.join("edited.md");
+        s.export_memory_markdown(&snapshot, &edited);
+        assert!(!edited.exists(), "stale cached snapshot must not export");
+        // Refresh, preview current, then forget in Store with NO refresh.
+        s.refresh_memories();
+        let current = s.intelligence.memories[0].clone();
+        s.toggle_memory_preview(&current);
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::forget(tx, id, current.revision))
+            .unwrap();
+        let forgotten = dir.join("forgotten.md");
+        s.export_memory_markdown(&current, &forgotten);
+        assert!(!forgotten.exists(), "forgotten record must not export");
+        // Closed dialog / changed scope fences on a live record.
+        let id2 = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::create(tx, Owner::User, "herbs", "Synthetic sage", None)
+            })
+            .unwrap();
+        s.refresh_memories();
+        let live = s
+            .intelligence
+            .memories
+            .iter()
+            .find(|m| m.id == id2)
+            .unwrap()
+            .clone();
+        s.toggle_memory_preview(&live);
+        s.dialog = Dialog::None;
+        let closed = dir.join("closed.md");
+        s.export_memory_markdown(&live, &closed);
+        assert!(!closed.exists(), "closed dialog must not export");
+        s.dialog = Dialog::Memories;
+        s.intelligence.personal = false;
+        let scoped = dir.join("scoped.md");
+        s.export_memory_markdown(&live, &scoped);
+        assert!(!scoped.exists(), "changed owner scope must not export");
+        // Restored scope + open dialog exports the exact live record.
+        s.intelligence.personal = true;
+        let ok = dir.join("ok.md");
+        s.export_memory_markdown(&live, &ok);
+        assert!(
+            std::fs::read_to_string(&ok)
+                .unwrap()
+                .contains("Synthetic sage")
+        );
+        // Export advanced no settings revision: a normal write at the
+        // same State revision still succeeds afterwards.
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::edit(tx, id2, live.revision, "herbs", "Synthetic thyme")
+            })
+            .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]

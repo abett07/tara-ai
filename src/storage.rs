@@ -468,6 +468,31 @@ impl Store {
         self.1 = Some(next);
         Ok(result)
     }
+    /// Hold BEGIN IMMEDIATE while the caller re-reads authoritative
+    /// intelligence state and performs a bounded exclusive export, so
+    /// a concurrent writer cannot race between check and file create.
+    /// No persistent change: settings revision is verified against
+    /// this State (same fence as intelligence_write) but not
+    /// advanced, and the transaction is rolled back.
+    pub(crate) fn intelligence_export_locked<T>(
+        &mut self,
+        export: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let revision: Option<i64> = tx
+            .query_row("SELECT revision FROM settings WHERE id=1", [], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if revision != self.1 {
+            return Err("stale state revision".into());
+        }
+        let result = export(&tx);
+        let _ = tx.rollback();
+        result
+    }
     pub fn library(&self, bot: i64) -> rusqlite::Result<Vec<crate::library::Entry>> {
         crate::library::list(&self.0, bot)
     }
