@@ -6,13 +6,13 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `77fb788` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `0edc3eb` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–104 and #110–121 integrated; #105–109 reserved for Codex; independent acceptance pending |
-| Rust full regression | **981 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#121) | **51 passed** |
+| Implementation queue | #1–121 integrated; next 15 ledger-confirmed partial closure attempts queued; independent acceptance pending |
+| Rust full regression | **1018 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#109) | **61 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
@@ -96,12 +96,17 @@ Selected agent instructions and authorized context are data for the configured p
 | #119 | Grounded evidence brief review integrity | `e05f891` | 981/981 |
 | #120 | Grounded evidence brief historical provenance | `9145375` | 981/981 |
 | #121 | Reviewed budget report integrity | `77fb788` | 981/981 |
+| #105 | SR-138 native pitch decks | `3f14418` | 988/988 |
+| #106 | SR-151 reusable calculator | `1c2eed8` | 994/994 |
+| #107 | SR-203 local grocery/cart draft | `76adaf6` | 1005/1005 |
+| #108 | SR-204 recipe revisions and weekly plans | `03d98a2` | 1011/1011 |
+| #109 | SR-207 private fitness goal tracking | `0edc3eb` | 1018/1018 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-The [build-first queue](docs/Build-first%20Queue%20rev180.md) records lead assignment #121, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Reviewed budget reports now require exact native confirmation and atomically save the document, history and receipt. Retained original and source history are verified through deterministic historical recomputation. No bank access, external verification, financial recommendations or erasure guarantee. Independent acceptance remains pending.
+Five ledger-confirmed Partial requirements received Codex patches and serial lead integration with disposable native headless accessibility-action lifecycle tests and independent exported artifact inspection. See [SR-138 pitch decks](docs/SR-138%20Pitch%20Deck%20Closure%20Evidence.md), [SR-151 calculator](docs/SR-151%20Calculator%20Closure%20Evidence.md), [SR-203 local grocery/cart](docs/SR-203%20Grocery%20Cart%20Closure%20Evidence.md), [SR-204 recipe/weekly plans](docs/SR-204%20Recipe%20Plan%20Closure%20Evidence.md) and [SR-207 fitness goals](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md). External merchant cart remains absent, finite calculator scope and actual physical UI/file-picker QA remain bounded, fitness Space links and stale-goal recovery remain open. Native fixture evidence is not live provider acceptance. All classifications remain unchanged pending independent verdicts. The next 15 confirmed Partial IDs are queued in three gated batches; external/security blockers are not waived.
 
 ## Evidence and release gates
 
