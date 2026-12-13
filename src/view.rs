@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    state.set_reduced_motion(cx.is_reduced_motion());
     let kit = state.appearance.kit(cx.system_dark());
     let layout = ShellLayout::for_width(cx.window_size().0);
     if state.startup_recovery.is_some() {
@@ -221,6 +222,19 @@ mod tests {
 
     use super::{State, view};
     use crate::{services::Role, theme::Appearance};
+    #[test]
+    fn avatar_host_reduced_motion_reaches_application_view() {
+        let mut rt =
+            super::boxed_test_runtime(State::default(), view, (1440., 900.), Env::default());
+        rt.frame(0.0);
+        assert!(!rt.state.reduced_motion.get());
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.1);
+        assert!(rt.state.reduced_motion.get());
+        rt.set_system_reduced_motion(false);
+        rt.frame(0.2);
+        assert!(!rt.state.reduced_motion.get());
+    }
 
     fn click(runtime: &mut Runtime<State>, key: &str) {
         let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("missing {key}"));

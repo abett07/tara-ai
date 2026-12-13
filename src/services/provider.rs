@@ -334,6 +334,7 @@ async fn stream_response(
     let mut response = client
         .post(endpoint)
         .bearer_auth(key)
+        .header(reqwest::header::CONNECTION, "close")
         .json(body)
         .send()
         .await
@@ -394,6 +395,14 @@ async fn stream_response(
                 }
                 if let Some(part) = choice["delta"]["content"].as_str() {
                     emit(part.to_owned());
+                }
+                // An explicit successful terminal choice is authoritative.
+                // Some compatible servers keep the socket open after this
+                // fully framed event (usage/[DONE] may be delayed). Do not
+                // hold an already terminal reply until transport timeout.
+                // No missing/null/length/error terminal is accepted.
+                if finished {
+                    return Ok(());
                 }
                 data.clear();
             } else if let Some(value) = line.strip_prefix(b"data:") {
@@ -684,6 +693,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn terminal_stop_commits_without_waiting_for_socket_eof_or_done() {
+        let (url, worker) = fake(|mut socket| {
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"19\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n").unwrap();
+            // Real socket stays open. Client must not need EOF or [DONE].
+            thread::sleep(Duration::from_secs(2));
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        assert!(
+            matches!(stream.events.recv_timeout(Duration::from_secs(1)).unwrap(),Event::Delta(s) if s=="19")
+        );
+        assert!(matches!(
+            stream.events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Event::Done(Ok(()))
+        ));
+        worker.join().unwrap();
+    }
     #[test]
     fn incomplete_replies_fail_even_with_done_or_json_text() {
         for (reason, detail) in [

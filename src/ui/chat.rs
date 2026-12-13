@@ -180,6 +180,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     if state.live_allowed()
         && state.provider.live
         && !state.busy()
+        && !state.can_retry_reply()
         && current
             .messages
             .last()

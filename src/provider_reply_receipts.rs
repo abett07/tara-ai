@@ -27,10 +27,12 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         CREATE TRIGGER IF NOT EXISTS provider_reply_claim_no_update BEFORE UPDATE ON provider_reply_claims BEGIN SELECT RAISE(ABORT,'immutable reply claim'); END;
         CREATE TRIGGER IF NOT EXISTS provider_reply_claim_no_delete BEFORE DELETE ON provider_reply_claims BEGIN SELECT RAISE(ABORT,'immutable reply claim'); END;
         CREATE TRIGGER IF NOT EXISTS provider_reply_outcome_no_update BEFORE UPDATE ON provider_reply_outcomes BEGIN SELECT RAISE(ABORT,'immutable reply outcome'); END;
-        CREATE TRIGGER IF NOT EXISTS provider_reply_outcome_no_delete BEFORE DELETE ON provider_reply_outcomes BEGIN SELECT RAISE(ABORT,'immutable reply outcome'); END;")
+        CREATE TRIGGER IF NOT EXISTS provider_reply_outcome_no_delete BEFORE DELETE ON provider_reply_outcomes BEGIN SELECT RAISE(ABORT,'immutable reply outcome'); END;
+        CREATE TRIGGER IF NOT EXISTS provider_reply_claim_no_replace BEFORE INSERT ON provider_reply_claims WHEN EXISTS(SELECT 1 FROM provider_reply_claims WHERE generation=NEW.generation OR id=NEW.id) BEGIN SELECT RAISE(ABORT,'immutable reply claim'); END;
+        CREATE TRIGGER IF NOT EXISTS provider_reply_outcome_no_replace BEFORE INSERT ON provider_reply_outcomes WHEN EXISTS(SELECT 1 FROM provider_reply_outcomes WHERE generation=NEW.generation) BEGIN SELECT RAISE(ABORT,'immutable reply outcome'); END;")
 }
 pub(crate) fn ready(c: &Connection) -> rusqlite::Result<bool> {
-    c.query_row("SELECT count(*)=7 FROM sqlite_master WHERE name IN ('provider_reply_claims','provider_reply_turn','provider_reply_outcomes','provider_reply_claim_no_update','provider_reply_claim_no_delete','provider_reply_outcome_no_update','provider_reply_outcome_no_delete')",[],|r|r.get(0))
+    c.query_row("SELECT count(*)=9 FROM sqlite_master WHERE name IN ('provider_reply_claims','provider_reply_turn','provider_reply_outcomes','provider_reply_claim_no_update','provider_reply_claim_no_delete','provider_reply_outcome_no_update','provider_reply_outcome_no_delete','provider_reply_claim_no_replace','provider_reply_outcome_no_replace')",[],|r|r.get(0))
 }
 type Prior = (String, String, Option<String>);
 fn prior(c: &Connection, b: &Binding) -> rusqlite::Result<Option<Prior>> {

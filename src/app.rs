@@ -265,10 +265,10 @@ pub struct State {
     /// Live window focus from the shell root handler. Starts false:
     /// unknown focus maps to the unfocused frame budget.
     pub window_focused: bool,
-    /// Reduced-motion seam: Rune tracks the system preference but
-    /// exposes no getter to the app, so this stays false until the
-    /// shell can feed it; policy and picker honor it when set.
-    pub reduced_motion: bool,
+    /// Latest Rune host preference, observed during view commit.
+    pub reduced_motion: std::cell::Cell<bool>,
+    /// Actual host visibility at the last poll (hidden/minimized pause).
+    avatar_window_visible: bool,
 
     pub feed_prompt: TextEdit,
     pub feed_draft: TextEdit,
@@ -720,7 +720,8 @@ impl Default for State {
             avatar_snapshot: false,
             avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             window_focused: false,
-            reduced_motion: false,
+            reduced_motion: std::cell::Cell::new(false),
+            avatar_window_visible: true,
 
             feed_prompt: TextEdit::new(
                 "Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.",
@@ -1249,9 +1250,19 @@ impl State {
                 let mut since_avatar_ms = 0u64;
                 let mut since_schedule_ms = 0u64;
                 loop {
-                    std::thread::sleep(Duration::from_millis(16));
-                    since_avatar_ms += 16;
-                    since_schedule_ms += 16;
+                    let sleep_ms = ticking
+                        .upgrade()
+                        .map(|flag| {
+                            if flag.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                                250
+                            } else {
+                                16
+                            }
+                        })
+                        .unwrap_or(250);
+                    std::thread::sleep(Duration::from_millis(sleep_ms));
+                    since_avatar_ms += sleep_ms;
+                    since_schedule_ms += sleep_ms;
                     let (Some(_clock), Some(flag)) = (clock.upgrade(), ticking.upgrade()) else {
                         break;
                     };
@@ -1363,6 +1374,7 @@ impl State {
                 tx.scroll_to_bottom_instant(format!("transcript-{id}"));
             }
         }
+        self.avatar_window_visible = tx.window_visible();
         changed
             | self.poll_intelligence()
             | self.poll_auth()
@@ -1450,20 +1462,18 @@ impl State {
             self.avatar_live_started = now;
             self.avatar_last_frame = None;
         }
-        // Live frame budget: window focus comes from the shell root
-        // handler; reduced motion is the seam documented on the field.
-        // Hidden/minimized visibility is not exposed to the app yet, so
-        // an occluded-but-focused window still animates at the focused
-        // budget until Rune surfaces that fact.
+        // Rune supplies host visibility via Tx and motion preference via Cx.
         let decision =
             crate::avatar_frame_budget::decide(crate::avatar_frame_budget::FrameRequest {
-                visibility: if self.window_focused {
+                visibility: if !self.avatar_window_visible {
+                    crate::avatar_frame_budget::Visibility::Hidden
+                } else if self.window_focused {
                     crate::avatar_frame_budget::Visibility::VisibleFocused
                 } else {
                     crate::avatar_frame_budget::Visibility::VisibleUnfocused
                 },
                 animating: true,
-                reduced_motion: self.reduced_motion,
+                reduced_motion: self.reduced_motion.get(),
                 surface_px: if studio { 224 } else { 128 },
             });
         self.avatar_ticker.store(
@@ -1695,9 +1705,18 @@ impl State {
     pub fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
     }
-    /// Reduced-motion seam; see the field doc for the shell blocker.
-    pub fn set_reduced_motion(&mut self, reduced: bool) {
-        self.reduced_motion = reduced;
+    /// Called by the view on a host preference change. Wake poll once so
+    /// an inactive ticker cannot strand a changed preference.
+    pub fn set_reduced_motion(&self, reduced: bool) {
+        if self.reduced_motion.replace(reduced) != reduced {
+            if reduced {
+                self.avatar_ticker
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
     }
     pub fn open_avatar_studio(&mut self) {
         self.avatar_studio = crate::profile::AvatarStudio::default();
@@ -11203,6 +11222,28 @@ mod provider_context_tests {
         );
         s.avatar_last_frame = Some(Instant::now() - Duration::from_secs(60));
         assert!(!s.poll_avatar(), "static frame is held, not re-rendered");
+    }
+    #[test]
+    fn avatar_host_visibility_pauses_and_restores_frame_budget() {
+        let mut s = State::default();
+        s.open_avatar_studio();
+        assert!(s.poll_avatar());
+        s.avatar_window_visible = false;
+        s.avatar_last_frame = Some(Instant::now() - Duration::from_secs(2));
+        assert!(!s.poll_avatar());
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        s.avatar_window_visible = true;
+        assert!(s.poll_avatar());
+        assert!(s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        s.set_reduced_motion(true);
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        assert!(!s.poll_avatar());
     }
     #[test]
     fn demo_and_temporary_dispatch_are_mock_only_even_with_live_config() {

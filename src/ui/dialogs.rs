@@ -1792,7 +1792,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                             .h(38.)
                                     }),
                                 ))
-                                .child(if state.reduced_motion {
+                                .child(if state.reduced_motion.get() {
                                     text("Reduced motion is on: preview is held still.")
                                         .font(k.ty.small)
                                         .color(k.c.text_base)
