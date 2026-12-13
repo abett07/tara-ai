@@ -6,24 +6,27 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified development code checkpoint is `4301025` on `integration/build-first`. This README records the integrated slices and outstanding acceptance gates; it is not a release declaration.
+As of 2026-12-13 (CST), the verified development code checkpoint is `843f260` on `integration/build-first`. This README records the integrated slices and outstanding acceptance gates; it is not a release declaration.
 
 | Item | Status |
 |---|---|
-| Combined Rust library regression | **1300 passed**, 7 ignored, test-thread stack 64 MiB |
+| Combined Rust library regression | **1316 passed**, 7 ignored, test-thread stack 64 MiB |
 | Locked offline all-target check, formatting | PASS on integrated checkpoint |
-| Native app build / Node tests | `4301025`: build PASS, 26/26 Node tests |
+| Native app build / Node tests | `843f260`: build PASS, 26/26 Node tests |
+| SR-190 | Integrated test-only supplied-offer comparison; independent 19/2 result, required-key count and raw-label bounds remain open |
 | SR-192 / SR-193 | Integrated test-only evaluators; original three boundary failures repaired; independent QA found three additional edge-case failures |
-| A1 avatar | Four V1 presets, legacy IDs preserved; native keyboard/defaults/legacy/pause tests passed; radio checked-state, light contrast, Done/Enter activation, copy and focus repair pending |
+| A1 avatar | Four V1 presets, legacy IDs preserved; native keyboard/defaults/legacy/pause tests passed; checked-state, contrast, Done/Enter, copy and focus repair integrated; independent full-lane acceptance pending |
 | M1 / M2 / M4 / G1 / G2 | Combined native repairs integrated; independent full-lane acceptance pending |
 | M3 | Synthetic discovery and local backend safety repair integrated; live Composio disabled, no native execution wiring |
 | SR-221 | Original Notion handoff missing; separately attributed bounded fixture investigation, not integrated |
 | Production baseline | `3c1153c` unchanged; no deployment |
 | Release | **HOLD** |
 
-The default-stack regression abort is independently reproduced on the earlier base. The 64 MiB test-stack workaround is disclosed, not a normal-stack pass. SR-192/193 are registered only in tests and do not implement live monitoring, notifications or purchases. Independent QA on those exact source blobs found one cooldown and two restock state/freshness failures; repair remains open. The archived native binary for this checkpoint passed independent discovery-only M3 catalog inspection at both 390 and 1440 pixels, with zero run rows and IP sockets denied. This is not a live connector or native execution acceptance test.
+The default-stack regression abort is independently reproduced on the earlier base. The 64 MiB test-stack workaround is disclosed, not a normal-stack pass. SR-192/193 are registered only in tests and do not implement live monitoring, notifications or purchases. Independent QA on those exact source blobs found one cooldown and two restock state/freshness failures; repair remains open. The archived native binary for the preceding `4301025` checkpoint passed independent discovery-only M3 catalog inspection at both 390 and 1440 pixels, with zero run rows and IP sockets denied. This is not a live connector or native execution acceptance test.
 
 Independent native QA on `4c8aadf` verified G1 private Spaces/Tasks and legacy migration, G2 bounded preview/deployment and legacy restart/dedup, and A1 keyboard traversal/activation and V1 defaults. On the exact newer `4301025` binary, G1 separately approved recipient-only offline Mock handoff and restart passed 5/5, and A1 Cancel preserved stored selections. M1 offline Retry produced exactly one scoped reply without automatic replay. Remaining gates include G1 agent-only stop and broader sharing, A1 Done/Enter and immediate focus return, checked state and 4.25:1 light preview text, M2 Activity entry/return focus at both widths, streaming and Stop, supervision and failure recovery, physical/OS/resource testing, browser enforcement and live connector authority.
+
+A1 repair `5db26e4` and SR-190 `475f92f` are now integrated in `843f260`. A1 retained engineering repair tests passed; coordinator execution of the Dot-authored disposable native harness on the exact combined archive recorded 17 passing, 0 failing and 0 blocked checks. These counts describe that harness only, not physical/OS/resource or full-lane acceptance. SR-190 remains test-only; two independent input-bound failures are unresolved. SR-192/193 retain three independent boundary failures pending repaired delivery. G1 agent stop and the new SR-221 fixture remain unmerged at this checkpoint. SR-100/101/179 original deliveries are not located. No new acceptance credits.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
