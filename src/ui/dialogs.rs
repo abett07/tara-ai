@@ -1446,6 +1446,13 @@ fn call_preview(state: &State, k: &Kit) -> El {
 
 fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
     let a = &state.avatar_studio;
+    // Launcher focus returns to on Done/Cancel: the Bot settings button
+    // when the studio was opened from Bot details, else Edit avatar.
+    let launcher = if state.return_to_bot {
+        "bot-more"
+    } else {
+        "edit-avatar"
+    };
     let bot = state.active_bot_id();
     let mut card = col()
         .w_full()
@@ -1517,7 +1524,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                             ""
                         }
                     ))
-                    .a11y_selected(!a.custom && a.color == i)
+                    .checked(!a.custom && a.color == i)
                     .focusable(true)
                     .border(
                         if !a.custom && a.color == i { 2.0 } else { 0.0 },
@@ -1526,7 +1533,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     .on_press(move |s: &mut State| s.avatar_studio.choose_color(i))
                     .on_key(
                         move |s: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
-                            if ev.key == rune::Key::Enter {
+                            if ev.key == rune::Key::Enter || ev.key == rune::Key::Text(" ".into()) {
                                 s.avatar_studio.choose_color(i);
                                 true
                             } else {
@@ -1572,7 +1579,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 ""
                             }
                         ))
-                        .a11y_selected(!a.custom && a.shape == i)
+                        .checked(!a.custom && a.shape == i)
                         .focusable(true)
                         .border(
                             if !a.custom && a.shape == i { 2.0 } else { 0.0 },
@@ -1581,7 +1588,9 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         .on_press(move |s: &mut State| s.avatar_studio.choose_shape(i))
                         .on_key(
                             move |s: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
-                                if ev.key == rune::Key::Enter {
+                                if ev.key == rune::Key::Enter
+                                    || ev.key == rune::Key::Text(" ".into())
+                                {
                                     s.avatar_studio.choose_shape(i);
                                     true
                                 } else {
@@ -1613,7 +1622,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
         if !a.custom && !crate::avatar3d::is_v1_preset(a.shape) {
             card = card.child(
                 text(format!(
-                    "Saved legacy character {} is kept until you choose a preset above.",
+                    "Saved legacy character {} is kept until you choose a preset.",
                     crate::profile::SHAPES[a.shape.min(crate::profile::SHAPES.len() - 1)]
                 ))
                 .font(k.ty.body)
@@ -1628,7 +1637,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(grid);
     } else if a.tab == 1 {
         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
-            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_muted).wrap())
+            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
             .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(42.0).radius(22.0));
     } else {
         card = card
@@ -1640,7 +1649,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(
                 text("PNG, JPEG or WebP. Your image is cropped locally and stays on this device.")
                     .font(k.ty.body)
-                    .color(k.c.text_muted)
+                    .color(k.c.text_base)
                     .wrap(),
             )
             .child(
@@ -1689,7 +1698,10 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .justify_between()
                 .child(
                     crate::widgets::icon_action(k.glyph.close, "Cancel avatar editing")
-                        .on_press(State::close_dialog)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.close_dialog();
+                            tx.focus_when_shown(launcher, true);
+                        })
                         .build(k)
                         .key("avatar-studio-cancel")
                         .size(44.0, 44.0)
@@ -1704,7 +1716,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .child(
                     Button::new("Done")
                         .variant(ButtonVariant::Submit)
-                        .on_press(State::save_avatar_studio)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.save_avatar_studio();
+                            tx.focus_when_shown(launcher, true);
+                        })
                         .build(k)
                         .key("avatar-studio-done")
                         .h(44.0)
@@ -1754,7 +1770,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .child(
                                     text("Live 3D · Animation preview")
                                         .font(k.ty.small)
-                                        .color(k.c.text_muted),
+                                        .color(k.c.text_base),
                                 )
                                 .child(row().w_full().gap(4.).children(
                                     crate::avatar3d::Pose::ALL.into_iter().map(|pose| {
@@ -1795,14 +1811,14 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                             col().child(
                                 text("Custom image · Static 2D")
                                     .font(k.ty.small)
-                                    .color(k.c.text_muted),
+                                    .color(k.c.text_base),
                             )
                         })
                         .child(card)
                         .child(
                             text("How your companion looks everywhere")
                                 .font(k.ty.small)
-                                .color(k.c.text_muted),
+                                .color(k.c.text_base),
                         ),
                 ),
         )

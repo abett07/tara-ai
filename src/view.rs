@@ -2713,13 +2713,110 @@ mod tests {
                     .find_all_by_role(
                         "status",
                         &format!(
-                            "Saved legacy character {} is kept until you choose a preset above.",
+                            "Saved legacy character {} is kept until you choose a preset.",
                             crate::profile::SHAPES[8]
                         ),
                     )
                     .is_empty(),
             "legacy note not rendered"
         );
+    }
+    #[test]
+    fn avatar_studio_checked_radios_done_enter_space_and_focus_return() {
+        use rune::accesskit::{Role, Toggled};
+        // Exactly one checked radio per group, consistent with the name.
+        let assert_checked = |runtime: &Runtime<State>| {
+            let tree = runtime.accessibility_tree();
+            let radios: Vec<_> = tree
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.role() == Role::RadioButton)
+                .collect();
+            assert_eq!(radios.len(), 12, "4 presets + 8 colors");
+            let checked: Vec<_> = radios
+                .iter()
+                .filter(|n| n.toggled() == Some(Toggled::True))
+                .collect();
+            assert_eq!(
+                checked.len(),
+                2,
+                "one preset + one color checked: {radios:?}"
+            );
+            for n in &radios {
+                let selected_name = n.label().is_some_and(|l| l.ends_with(", selected"));
+                assert_eq!(
+                    selected_name,
+                    n.toggled() == Some(Toggled::True),
+                    "name/state mismatch for {:?}",
+                    n.label()
+                );
+                assert!(
+                    n.toggled().is_some(),
+                    "radio without checked state: {:?}",
+                    n.label()
+                );
+            }
+        };
+        let focused_label = |runtime: &Runtime<State>| {
+            let tree = runtime.accessibility_tree();
+            tree.nodes
+                .iter()
+                .find(|(id, _)| *id == tree.focus)
+                .and_then(|(_, n)| n.label().map(str::to_owned))
+        };
+        for width in [390.0, 1440.0] {
+            for done_key in [Key::Enter, Key::Text(" ".into())] {
+                let mut state = State::default();
+                state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+                state.open_profile();
+                state.open_avatar_studio();
+                let mut runtime = Runtime::new(state, view, (width, 900.0), Env::new(false, 1.0));
+                runtime.frame(0.0);
+                assert_checked(&runtime);
+                runtime.focus_by_role("radio", "Frog character preset");
+                key(&mut runtime, Key::Enter);
+                assert_eq!(runtime.state.avatar_studio.shape, 7);
+                runtime.focus_by_role("radio", "Color 4");
+                key(&mut runtime, Key::Enter);
+                assert_eq!(runtime.state.avatar_studio.color, 3);
+                assert_checked(&runtime);
+                runtime.focus_by_role("button", "Done");
+                key(&mut runtime, done_key);
+                assert!(
+                    runtime.state.dialog != crate::app::Dialog::AvatarStudio,
+                    "Done must close at width {width}"
+                );
+                assert_eq!(
+                    runtime.state.profile.character,
+                    Some(crate::avatar3d::Selection { shape: 7, color: 3 }),
+                    "Done must persist exactly the draft at width {width}"
+                );
+                assert_eq!(
+                    focused_label(&runtime).as_deref(),
+                    Some("Edit avatar"),
+                    "focus must return to the launcher at width {width}"
+                );
+            }
+            // Cancel: Enter closes without persisting, focus returns.
+            let mut state = State::default();
+            state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+            state.open_profile();
+            state.open_avatar_studio();
+            let mut runtime = Runtime::new(state, view, (width, 900.0), Env::new(false, 1.0));
+            runtime.frame(0.0);
+            runtime.focus_by_role("radio", "Frog character preset");
+            key(&mut runtime, Key::Enter);
+            runtime.focus_by_role("button", "Cancel avatar editing");
+            key(&mut runtime, Key::Enter);
+            assert!(runtime.state.dialog != crate::app::Dialog::AvatarStudio);
+            assert_eq!(
+                runtime.state.profile.character,
+                Some(crate::avatar3d::Selection { shape: 1, color: 0 }),
+                "Cancel must not persist at width {width}"
+            );
+            assert_eq!(focused_label(&runtime).as_deref(), Some("Edit avatar"));
+        }
     }
     #[test]
     fn shortcuts_panel_opens_from_menu_and_settings_and_dismisses() {
