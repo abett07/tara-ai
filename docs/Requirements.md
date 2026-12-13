@@ -592,3 +592,5 @@ SR-209/211 gain partial exact-source local travel option organization and review
 SR-153/187/193 gain partial local exact-source inventory observation evidence only; no live availability, monitoring, replenishment or classification change. See [[Reviewed Local Inventory Observations]].
 
 SR-146/183 gain partial local exact-source expense/refund observation and reviewed save evidence, separate from budget variance. No banking, tax classification, payment or classification change. See [[Reviewed Local Expense Observations]].
+
+SR-206/080 gain partial exact-source local household responsibility reporting evidence; no assignment, completion, monitoring or classification change. See [[Reviewed Local Household Responsibilities]].

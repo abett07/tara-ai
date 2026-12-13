@@ -933,3 +933,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned dated expense/refund source rows, duplicate alias rejection, selected currency/category subtotals and unknown propagation; inert reviewed save. No bank access, cross-currency conversion, tax classification, advice or payment. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #114 — reviewed local household responsibilities
+
+Exact owned household responsibility source blocks, supplied assignee/status/date comparisons and separate unknowns; inert reviewed save. No assignment, completion, notification or dispatch. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

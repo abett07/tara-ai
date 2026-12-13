@@ -34,6 +34,7 @@ pub enum Kind {
     TravelOptions,
     InventoryObservations,
     ExpenseObservations,
+    HouseholdObservations,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -57,6 +58,7 @@ impl Kind {
         Self::TravelOptions,
         Self::InventoryObservations,
         Self::ExpenseObservations,
+        Self::HouseholdObservations,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -80,6 +82,7 @@ impl Kind {
             Self::TravelOptions => "Local travel option observations",
             Self::InventoryObservations => "Local inventory observations",
             Self::ExpenseObservations => "Local expense observations",
+            Self::HouseholdObservations => "Local household responsibilities",
         }
     }
     pub fn key(self) -> &'static str {
@@ -104,10 +107,14 @@ impl Kind {
             Self::TravelOptions => "travel_options",
             Self::InventoryObservations => "inventory_observations",
             Self::ExpenseObservations => "expense_observations",
+            Self::HouseholdObservations => "household_observations",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::HouseholdObservations => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: responsibility_alias, assignee_alias (or null), due (YYYY-MM-DD or null), status (pending/active/done/blocked/unknown), note (or null). Unique responsibility aliases. Supplied status and due-date comparisons only; unknown assignee stays unknown. No actual assignment, completion, reminder or dispatch."
+            }
             Self::ExpenseObservations => {
                 "JSON: start/end (inclusive YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: entry_alias, date, category, currency, direction (expense/refund), amount_minor (nonnegative integer or null), note (or null). Unique entry aliases. Separate currency/category subtotals; unknown entries remain unknown. No bank verification, tax classification, financial advice or payment."
             }
@@ -172,6 +179,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::HouseholdObservations => {
+                r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"responsibility_alias\":\"Example task\",\"assignee_alias\":null,\"due\":\"2027-03-02\",\"status\":\"pending\",\"note\":null}"}]}"#
+            }
             Self::ExpenseObservations => {
                 r#"{"start":"2027-03-01","end":"2027-03-31","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"entry_alias\":\"Example entry\",\"date\":\"2027-03-02\",\"category\":\"Supplies\",\"currency\":\"USD\",\"direction\":\"expense\",\"amount_minor\":1200,\"note\":null}"}]}"#
             }
@@ -2816,6 +2826,139 @@ fn expense_observations(
     paragraph(blocks,"Net expense subtracts supplied refunds only; no assumption of linked original transactions. A complete selected sum is not a complete account balance or real-world spending total. Unknown is not zero.".into());
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HouseholdInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HouseholdObservation {
+    responsibility_alias: String,
+    assignee_alias: Option<String>,
+    due: Option<String>,
+    status: String,
+    note: Option<String>,
+}
+#[derive(Default)]
+struct HouseholdCounts {
+    pending: usize,
+    active: usize,
+    done: usize,
+    blocked: usize,
+    unknown: usize,
+    past_open: usize,
+    unknown_due: usize,
+}
+fn household_observations(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: HouseholdInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    let mut groups: BTreeMap<Option<String>, HouseholdCounts> = BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: HouseholdObservation =
+            serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.responsibility_alias, 100, false)
+            || !aliases.insert(t.responsibility_alias.clone())
+            || t.assignee_alias
+                .as_ref()
+                .is_some_and(|s| !valid(s, 100, false))
+            || t.due.as_deref().is_some_and(|s| !date(s))
+            || t.note.as_ref().is_some_and(|s| !valid(s, 700, true))
+        {
+            return Err(invalid());
+        }
+        let count = groups.entry(t.assignee_alias.clone()).or_default();
+        match t.status.as_str() {
+            "pending" => count.pending += 1,
+            "active" => count.active += 1,
+            "done" => count.done += 1,
+            "blocked" => count.blocked += 1,
+            "unknown" => count.unknown += 1,
+            _ => return Err(invalid()),
+        }
+        if t.due.is_none() {
+            count.unknown_due += 1;
+        }
+        if matches!(t.status.as_str(), "pending" | "active" | "blocked")
+            && t.due.as_ref().is_some_and(|d| d < &input.as_of)
+        {
+            count.past_open += 1;
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((t, l, source.block_id));
+    }
+    rows.sort_by(|(a, _, _), (b, _, _)| {
+        a.due
+            .as_deref()
+            .unwrap_or("~")
+            .cmp(b.due.as_deref().unwrap_or("~"))
+            .then(a.responsibility_alias.cmp(&b.responsibility_alias))
+    });
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL HOUSEHOLD RESPONSIBILITIES — as of {} (supplied date). Selected source observations only; supplied assignee labels are not identity verification or new assignment. No completion mutation, reminder, notification or dispatch. Unknown status is not done or pending.",
+            input.as_of
+        ),
+    );
+    for (t, l, block) in rows {
+        let relation = match t.due.as_deref() {
+            None => "Unknown due date",
+            Some(d) if d < input.as_of.as_str() => "Past supplied due date",
+            Some(d) if d == input.as_of.as_str() => "Due on supplied date",
+            Some(_) => "Future supplied due date",
+        };
+        paragraph(
+            blocks,
+            format!(
+                "{} · Assignee: {} · Supplied status: {} · Due: {} · {} · {} · block #{}\nSupplied note: {}",
+                t.responsibility_alias,
+                t.assignee_alias
+                    .as_ref()
+                    .map(|s| format!("Supplied alias {s}"))
+                    .unwrap_or_else(|| "Unknown (no alias supplied)".into()),
+                t.status,
+                t.due.as_deref().unwrap_or("Unknown"),
+                relation,
+                reference(&l),
+                block,
+                t.note.as_deref().unwrap_or("Unknown")
+            ),
+        );
+    }
+    for (assignee, c) in groups {
+        let name = assignee
+            .map(|s| format!("Supplied alias {s}"))
+            .unwrap_or_else(|| "Unknown (no alias supplied)".into());
+        paragraph(
+            blocks,
+            format!(
+                "Assignee group: {name} · Pending {} · Active {} · Done {} · Blocked {} · Unknown status {} · Known open with past supplied due date {} · Unknown due date {}",
+                c.pending, c.active, c.done, c.blocked, c.unknown, c.past_open, c.unknown_due
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2848,6 +2991,7 @@ pub fn preview(
         Kind::TravelOptions => travel_options(&docs, raw, &mut blocks)?,
         Kind::InventoryObservations => inventory_observations(&docs, raw, &mut blocks)?,
         Kind::ExpenseObservations => expense_observations(&docs, raw, &mut blocks)?,
+        Kind::HouseholdObservations => household_observations(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -3251,6 +3395,90 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn household_observations_exact_sources_unknown_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-household-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let row = |alias: &str, assignee: Option<&str>, due: Option<&str>, status: &str| {
+            serde_json::json!({"responsibility_alias":alias,"assignee_alias":assignee,"due":due,"status":status,"note":null}).to_string()
+        };
+        let a = row("A", Some("Person"), Some("2027-02-28"), "blocked");
+        let b = row("B", Some("Person"), Some("2027-02-28"), "done");
+        let c = row("C", None, None, "unknown");
+        let d = row("D", Some("Unknown"), Some("2027-02-28"), "unknown");
+        let dup = row("A", None, None, "pending");
+        let source = Content::Document(Document {
+            title: "Synthetic responsibilities".into(),
+            blocks: [a.clone(), b.clone(), c.clone(), d.clone(), dup.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"as_of":"2027-03-01","sources":[mk(1,&a),mk(2,&b),mk(3,&c),mk(4,&d)]}).to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::HouseholdObservations, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(out.contains("Assignee group: Supplied alias Person · Pending 0 · Active 0 · Done 1 · Blocked 1 · Unknown status 0 · Known open with past supplied due date 1")&&out.contains("Assignee group: Unknown (no alias supplied)")&&out.contains("Assignee group: Supplied alias Unknown"));
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad =
+            serde_json::json!({"as_of":"2027-03-01","sources":[mk(1,&a),mk(5,&dup)]}).to_string();
+        assert!(preview(con, bot, chat, Kind::HouseholdObservations, "Review", &bad).is_err());
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::HouseholdObservations,
+                "Review",
+                &raw.replace("blocked", "active")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot + 1,
+                chat,
+                Kind::HouseholdObservations,
+                "Review",
+                &raw
+            )
+            .is_err()
+        );
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::HouseholdObservations);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "household_observations");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);

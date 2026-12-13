@@ -382,3 +382,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Inventory Observations]] — supplied stock chronology
 
 - [[Reviewed Local Expense Observations]] — supplied dated expense/refund rows
+
+- [[Build-first Queue rev161]] — disjoint lead batch
+- [[Reviewed Local Household Responsibilities]] — supplied responsibility observations
