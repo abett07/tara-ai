@@ -1000,6 +1000,97 @@ mod tests {
         c
     }
     #[test]
+    fn tool_restrictions_fence_cached_and_normal_calls_exact_identity() {
+        use crate::connector_policy as p;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let ep = crate::search::ENDPOINT;
+        let raw = crate::search::job_proposal("Rust engineer", false).unwrap();
+        let refresh = crate::search::job_proposal("Rust engineer", true).unwrap();
+        let first = propose(&mut c, 0, 10, Operation::McpCall, &raw).unwrap();
+        decide(&mut c, 0, &first, Decision::Approve).unwrap();
+        let Execution::Tool { claim, .. } = execute_one(&mut c, 100000).unwrap() else {
+            panic!("synthetic origin claim")
+        };
+        let body = json!({"content":[{"type":"text","text":"fixture"}],"structuredContent":{"source":"local SearXNG","mode":"jobs","query":"Rust engineer","effective_query":"(Rust engineer) (site:job-boards.greenhouse.io OR site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.eu.lever.co OR site:apply.workable.com OR site:wellfound.com)","retrieved_at":"2026-12-12T00:00:00Z","unresponsive_engine_count":0,"results":[{"title":"Rust Engineer","url":"https://jobs.lever.co/synthetic/fixture","snippet":"Synthetic listing"}]}});
+        assert!(
+            finish_reason(
+                &mut c,
+                first.id,
+                &claim,
+                &Ok(body.to_string()),
+                100001,
+                false
+            )
+            .unwrap()
+        );
+        let cached = propose(&mut c, 0, 10, Operation::McpCall, &raw).unwrap();
+        let normal = propose(&mut c, 0, 10, Operation::McpCall, &refresh).unwrap();
+        let other = json!({"endpoint":ep,"name":"another_tool","arguments":{}}).to_string();
+        let other = propose(&mut c, 0, 10, Operation::McpCall, &other).unwrap();
+        let foreign = propose(&mut c, 1, 11, Operation::McpCall, &raw).unwrap();
+        let list = propose(&mut c, 0, 10, Operation::McpList, ep).unwrap();
+        decide(&mut c, 0, &cached, Decision::Approve).unwrap();
+        let old = p::tool_policy(&c, 0, ep, "search_public").unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_tool(&tx, 1, 11, &old).is_err());
+        assert_eq!(p::toggle_tool(&tx, 0, 10, &old).unwrap(), 2);
+        assert!(p::toggle_tool(&tx, 0, 10, &old).is_err());
+        tx.commit().unwrap();
+        assert_eq!(
+            find(&c, cached.id).unwrap().unwrap().status,
+            Status::Revoked
+        );
+        assert_eq!(
+            find(&c, normal.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        for id in [other.id, foreign.id, list.id] {
+            assert_eq!(
+                find(&c, id).unwrap().unwrap().status,
+                Status::AwaitingApproval
+            );
+        }
+        assert!(propose(&mut c, 0, 10, Operation::McpCall, &raw).is_err());
+        assert!(propose(&mut c, 0, 10, Operation::McpCall, &refresh).is_err());
+        let blocked = p::tool_policy(&c, 0, ep, "search_public").unwrap();
+        let tx = c.transaction().unwrap();
+        assert_eq!(p::toggle_tool(&tx, 0, 10, &blocked).unwrap(), 0);
+        tx.commit().unwrap();
+        let fresh = propose(&mut c, 0, 10, Operation::McpCall, &raw).unwrap();
+        let change = |c: &Connection, b: i64| {
+            c.execute("UPDATE local_mcp_tool_policy SET blocked=?,revision=revision+1 WHERE bot_id=0 AND endpoint=? AND name='search_public'",params![b,ep]).unwrap();
+        };
+        change(&c, 1);
+        assert!(decide(&mut c, 0, &fresh, Decision::Approve).is_err());
+        change(&c, 0);
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        // Independently test claim denial with a fresh cache entry still available.
+        change(&c, 1);
+        assert!(matches!(
+            execute_one(&mut c, 100003).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        change(&c, 0);
+        let hit = propose(&mut c, 0, 10, Operation::McpCall, &raw).unwrap();
+        decide(&mut c, 0, &hit, Decision::Approve).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 100004).unwrap(),
+            Execution::Changed
+        ));
+        let result = find(&c, hit.id).unwrap().unwrap();
+        assert_eq!(result.status, Status::Completed);
+        assert!(crate::search::cache_label(&result).is_some());
+        assert!(p::tool_policy(&c, 0, ep, "bad name").is_err());
+    }
+    #[test]
     fn endpoint_restrictions_exact_transport_scope_restart_and_claim_fence() {
         use crate::connector_policy as p;
         let path = std::env::temp_dir().join(format!(

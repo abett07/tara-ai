@@ -175,7 +175,7 @@ pub fn valid_definition(tool: &Value) -> bool {
         && tool["inputSchema"]["type"] == "object"
         && tool.to_string().len() <= 3072
 }
-fn valid_tool_name(name: &str) -> bool {
+pub(crate) fn valid_tool_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && name
@@ -217,6 +217,9 @@ pub(crate) fn mcp_endpoint(op: Operation, raw: &str) -> Option<String> {
         Operation::McpCall => mcp_payload(raw).map(|(v, _, _, _)| v.to_string()),
         _ => None,
     }
+}
+pub(crate) fn mcp_identity(raw: &str) -> Option<(String, String)> {
+    mcp_payload(raw).map(|(url, name, _, _)| (url.to_string(), name))
 }
 fn delegate_payload(raw: &str) -> Option<(i64, i64, &str)> {
     let (target, task) = raw.split_once(' ')?;

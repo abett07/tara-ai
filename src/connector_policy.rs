@@ -37,7 +37,7 @@ pub fn catalog() -> [ConnectorCapability<'static>; 2] {
     ]
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name));")
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -215,10 +215,126 @@ pub fn permits_payload(
     };
     // Validate inventory so malformed stored identities cannot silently bypass
     // a restriction. Bounded to 64 historical destinations per agent.
-    Ok(!endpoint_policies(c, bot)?
+    if endpoint_policies(c, bot)?
         .iter()
-        .any(|p| p.endpoint == ep && p.blocked))
+        .any(|p| p.endpoint == ep && p.blocked)
+    {
+        return Ok(false);
+    }
+    if op == Operation::McpCall {
+        let Some((url, name)) = crate::tools::mcp_identity(raw) else {
+            return Ok(false);
+        };
+        return Ok(!tool_policies(c, bot)?
+            .iter()
+            .any(|p| p.endpoint == url && p.name == name && p.blocked));
+    }
+    Ok(true)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolPolicy {
+    pub bot: i64,
+    pub endpoint: String,
+    pub name: String,
+    pub revision: i64,
+    pub blocked: bool,
+}
+pub fn tool_policy(
+    c: &Connection,
+    bot: i64,
+    raw: &str,
+    name: &str,
+) -> rusqlite::Result<ToolPolicy> {
+    if bot < 0 || !crate::tools::valid_tool_name(name) {
+        return Err(invalid());
+    }
+    let endpoint = canonical_endpoint(raw)?;
+    let stored:Option<(i64,i64)>=c.query_row("SELECT revision,blocked FROM local_mcp_tool_policy WHERE bot_id=? AND endpoint=? AND name=?",params![bot,endpoint,name],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (revision, blocked) = match stored {
+        None => (0, false),
+        Some((r, b)) if r > 0 && (0..=1).contains(&b) => (r, b == 1),
+        _ => return Err(invalid()),
+    };
+    Ok(ToolPolicy {
+        bot,
+        endpoint,
+        name: name.into(),
+        revision,
+        blocked,
+    })
+}
+pub fn tool_policies(c: &Connection, bot: i64) -> rusqlite::Result<Vec<ToolPolicy>> {
+    let mut q=c.prepare("SELECT endpoint,name FROM local_mcp_tool_policy WHERE bot_id=? ORDER BY endpoint,name LIMIT 65")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 64 {
+        return Err(invalid());
+    }
+    rows.into_iter()
+        .map(|(ep, name)| {
+            let p = tool_policy(c, bot, &ep, &name)?;
+            if p.endpoint != ep || p.revision == 0 {
+                return Err(invalid());
+            }
+            Ok(p)
+        })
+        .collect()
+}
+pub fn toggle_tool(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: &ToolPolicy,
+) -> rusqlite::Result<usize> {
+    if expected.bot != bot
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || tool_policy(tx, bot, &expected.endpoint, &expected.name)? != *expected
+    {
+        return Err(invalid());
+    }
+    if expected.revision == 0 && tool_policies(tx, bot)?.len() >= 64 {
+        return Err(invalid());
+    }
+    let revision = expected.revision.checked_add(1).ok_or_else(invalid)?;
+    tx.execute("INSERT INTO local_mcp_tool_policy VALUES(?,?,?,?,?) ON CONFLICT(bot_id,endpoint,name) DO UPDATE SET revision=excluded.revision,blocked=excluded.blocked",params![bot,expected.endpoint,expected.name,revision,!expected.blocked])?;
+    let mut q=tx.prepare("SELECT id,payload,status FROM agent_runs WHERE bot_id=? AND operation='mcp_call' AND status IN ('awaiting','approved')")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = 0;
+    for (id, raw, status) in rows {
+        if !crate::tools::mcp_identity(&raw)
+            .is_some_and(|(ep, name)| ep == expected.endpoint && name == expected.name)
+        {
+            continue;
+        }
+        let next = if status == "approved" {
+            Status::Revoked
+        } else {
+            Status::Cancelled
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Local MCP tool restriction changed; fresh proposal required.' WHERE id=? AND bot_id=? AND status=?",params![next.key(),id,bot,status])?!=1{return Err(invalid());}
+        runs::event(tx, id, next.key())?;
+        crate::plans::terminal(tx, id, next)?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
 pub fn toggle_endpoint(
     tx: &Transaction<'_>,
     bot: i64,

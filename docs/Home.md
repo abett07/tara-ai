@@ -245,3 +245,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Memory Grant Limits]] — exact existing grant time restriction and scope fences.
 
 - [[Reviewed Synthetic Session Leases]] — exact local synthetic action lease and reviewed generation stop.
+
+- [[Build-first Queue rev56]] — next five permission/team/job/memory/scheduling increments.
+- [[Local MCP Tool Restrictions]] — exact tool eligibility and cache-path restriction.

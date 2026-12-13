@@ -1331,6 +1331,54 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard endpoint review").on_press(|s:&mut State|s.endpoint_policy_review=None).build(k));
             }
         }
+        body=body.child(detail("Exact MCP invocation restrictions at the endpoint above. Discovery remains separately controlled. No server contact.",k))
+            .child(TextInput::new(&s.tool_policy_name).label("Exact tool name").width(None).on_edit(|s:&mut State|&mut s.tool_policy_name).build(k).key("mcp-tool-policy-name"))
+            .child(Button::new("Review exact tool restriction").on_press(State::review_tool_policy).build(k).key("mcp-tool-policy-review"));
+        for p in s
+            .tool_policies
+            .iter()
+            .filter(|p| p.bot == s.active_bot_id())
+        {
+            let ep = p.endpoint.clone();
+            let name = p.name.clone();
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} · {} · r{} · {}",
+                        p.endpoint,
+                        p.name,
+                        p.revision,
+                        if p.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Select tool restriction")
+                        .on_press(move |s: &mut State| {
+                            s.tool_policy_review = None;
+                            s.endpoint_policy_review = None;
+                            s.endpoint_policy_input.replace_text(&ep);
+                            s.tool_policy_name.replace_text(&name);
+                        })
+                        .build(k)
+                        .key(format!("mcp-tool-policy-select-{}-{}", p.endpoint, p.name)),
+                );
+        }
+        if let Some((chat, p, _)) = &s.tool_policy_review {
+            if *chat == s.current().id
+                && p.bot == s.active_bot_id()
+                && s.endpoint_policy_input.text == p.endpoint
+                && s.tool_policy_name.text == p.name
+            {
+                body=body.child(detail(&format!("{} {} at {}. Both transitions invalidate matching queued calls, including cache-wrapped calls. No recall of dispatched effects.",if p.blocked{"Restore eligibility for"}else{"Restrict"},p.name,p.endpoint),k))
+                    .child(Button::new("Apply reviewed tool change").variant(ButtonVariant::Submit).on_press(State::save_tool_policy).build(k).key("mcp-tool-policy-save"))
+                    .child(Button::new("Discard tool review").on_press(|s:&mut State|s.tool_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }

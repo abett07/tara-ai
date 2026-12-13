@@ -187,6 +187,9 @@ pub struct State {
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
+    pub tool_policy_name: TextEdit,
+    pub tool_policies: Vec<crate::connector_policy::ToolPolicy>,
+    pub tool_policy_review: Option<(i64, crate::connector_policy::ToolPolicy, Instant)>,
     pub endpoint_policy_input: TextEdit,
     pub endpoint_policies: Vec<crate::connector_policy::EndpointPolicy>,
     pub endpoint_policy_review: Option<(i64, crate::connector_policy::EndpointPolicy, Instant)>,
@@ -502,6 +505,9 @@ impl Default for State {
             connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
+            tool_policy_name: TextEdit::default(),
+            tool_policies: vec![],
+            tool_policy_review: None,
             endpoint_policy_input: TextEdit::default(),
             endpoint_policies: vec![],
             endpoint_policy_review: None,
@@ -1586,6 +1592,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -3815,6 +3823,13 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        self.tool_policies = self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                crate::connector_policy::tool_policies(s.connection(), self.active_bot_id()).ok()
+            })
+            .unwrap_or_default();
         self.endpoint_policies = self
             .store
             .as_ref()
@@ -3843,6 +3858,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.current().archived
@@ -3900,7 +3917,71 @@ impl State {
         });
         self.refresh_gmail();
     }
+    pub fn review_tool_policy(&mut self) {
+        self.tool_policy_review = None;
+        self.endpoint_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+        {
+            return;
+        }
+        match crate::connector_policy::tool_policy(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            self.endpoint_policy_input.text.trim(),
+            self.tool_policy_name.text.trim(),
+        ) {
+            Ok(p) => {
+                self.endpoint_policy_input.replace_text(&p.endpoint);
+                self.tool_policy_name.replace_text(&p.name);
+                self.tool_policy_review = Some((
+                    self.current().id,
+                    p,
+                    Instant::now() + Duration::from_secs(300),
+                ));
+            }
+            Err(_) => {
+                self.connector_policy_notice =
+                    Some("Use a supported loopback MCP endpoint and exact valid tool name.".into())
+            }
+        }
+    }
+    pub fn save_tool_policy(&mut self) {
+        let Some((chat, p, until)) = self.tool_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != p.bot
+            || self.endpoint_policy_input.text != p.endpoint
+            || self.tool_policy_name.text != p.name
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::connector_policy::toggle_tool(tx, p.bot, chat, &p));
+        self.connector_policy_notice = Some(match result {
+            Ok(n) => format!(
+                "Exact tool restriction changed; {n} queued decisions invalidated. No access granted."
+            ),
+            Err(_) => "Tool policy changed or capacity reached; review again.".into(),
+        });
+        self.refresh_connector_policy();
+        self.refresh_runs();
+    }
     pub fn review_endpoint_policy(&mut self) {
+        self.tool_policy_review = None;
         self.endpoint_policy_review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
@@ -5718,6 +5799,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5780,6 +5863,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5971,6 +6056,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5992,6 +6079,8 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.tool_policy_review = None;
+        self.tool_policy_name.replace_text("");
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();

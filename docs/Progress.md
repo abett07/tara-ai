@@ -559,3 +559,11 @@ Exact existing explicit memory grant can be narrowed to a bounded UTC deadline; 
 ## Queue #35 — synthetic session lease and stop
 
 Bounded local offline profile action lease and exact current-generation stop review; unknown/late result fencing, no remote closure claim. See [[Reviewed Synthetic Session Leases]].
+
+## Build-first queue rev56 reconciliation
+
+Next five: exact MCP tool restrictions; delegation recipient restrictions; shortlist data rights; reviewed memory sharing; local routine history/next-slot inspection. All source IDs retained, no status reclassification. See [[Build-first Queue rev56]].
+
+## Queue #36 — local MCP tool restrictions
+
+Exact endpoint/name selected-agent deny/restore, matching queued cancellation/revocation and payload-bound checks before cache completion or dispatch. No new grants or server contact. See [[Local MCP Tool Restrictions]].
