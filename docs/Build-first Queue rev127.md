@@ -12,3 +12,5 @@ Base f925350 (946/946 Rust, seven opt-in skipped), clean verified origin. Reconc
 | 96 | C126-E | Reviewed source-side local template-sharing provenance retirement; independent recipient copies retained (SR-023/030–031/087/242/247–248). |
 
 All five requested gpt-6.1-sol medium sessions launched in disjoint worktrees but exited due to the Codex usage limit before producing patches. No Codex slice is accepted. Lead integration is independent, and the complete batch README/push remains gated on all six slices. No live permissions or deployment; release HOLD.
+
+Lead takeover: #91–96 were implemented as disjoint sequential lead slices after the recorded Codex quota failure. See Progress and the integration README for verified commits and gate counts; independent acceptance remains pending.

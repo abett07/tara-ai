@@ -855,3 +855,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Reviewed future-only enable binds exact current policy, monitor, pause, occurrence cursor and local history; safety disable separate even receipt failure; new claims exact monitor generation/item digest, no unknown replay or human delivery proof. Legacy provenance unknown, 256/16384 policy receipt cap and newest 200 claims display. No actual notification dispatch in tests, no new permission.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #96 — reviewed source-side template sharing provenance retirement
+
+Source-side completed copy provenance annotation binds exact origin/source chain and original copy r1, nonce and current nonarchived owner/chat; immutable metadata receipt, no recipient-private later revision evidence exposed, no recipient copy/authority change, no recall. Bound 128 source shares/16384 total retirement receipts; no physical erasure or new authority.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

@@ -829,6 +829,75 @@ pub fn builder(s: &State, k: &Kit) -> El {
                     );
             }
         }
+        let instance = s.agent_builder.instance;
+        body=body.child(title("Outgoing template provenance",k)).child(p("Retire a source-side historical copy label only. A completed local copy is not an outstanding grant; recipient-owned copies and versions cannot be recalled.",k)).child(Button::new("Inspect outgoing copy provenance").on_press(move|s:&mut State|s.inspect_outgoing_template_shares(instance)).build(k).key("template-outgoing-inspect"));
+        if let Some((owner, chat, rows)) =
+            s.agent_builder
+                .outgoing_shares
+                .as_ref()
+                .filter(|(b, c, _)| {
+                    *b == s.active_bot_id() && *c == s.current().id && !s.current().archived
+                })
+        {
+            let _ = (owner, chat);
+            for row in rows {
+                let e = &row.evidence;
+                body = body.child(p(
+                    &format!(
+                        "Source #{} v{} → recipient agent #{} copy #{} · {} · source digest {}",
+                        e.source,
+                        e.source_revision,
+                        e.recipient,
+                        e.copy,
+                        if row.retirement.is_some() {
+                            "provenance retired"
+                        } else {
+                            "completed local copy"
+                        },
+                        e.share_digest
+                    ),
+                    k,
+                ));
+                if let Some(r) = &row.retirement {
+                    body = body.child(p(
+                        &format!(
+                            "Source-side retirement UTC {} · SHA-256 {} · recipient copy unchanged",
+                            r.recorded, r.digest
+                        ),
+                        k,
+                    ));
+                } else {
+                    let snap = row.clone();
+                    body = body.child(
+                        Button::new("Review source-side provenance retirement")
+                            .on_press(move |s: &mut State| {
+                                s.review_template_share_retirement(instance, &snap)
+                            })
+                            .build(k)
+                            .key(format!("template-retire-review-{}", e.copy)),
+                    );
+                }
+            }
+            if let Some((i, r, until)) =
+                s.agent_builder
+                    .share_retirement_review
+                    .as_ref()
+                    .filter(|(i, r, _)| {
+                        *i == instance
+                            && r.chat == s.current().id
+                            && r.evidence.owner == s.active_bot_id()
+                    })
+            {
+                let _ = i;
+                let nonce = r.nonce.clone();
+                body=body.child(p("Exact metadata review; no recipient content, deletion, grant revocation, recall or new copy.",k)).child(p(&serde_json::to_string_pretty(&r.evidence).unwrap_or_default(),k)).child(Button::new("Confirm provenance retirement").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_template_share_retirement(instance,&nonce)).build(k).key("template-retire-confirm")).child(Button::new("Discard retirement review").on_press(|s:&mut State|s.agent_builder.share_retirement_review=None).build(k));
+            }
+            body = body.child(
+                Button::new("Close outgoing provenance")
+                    .on_press(State::clear_share_retirement)
+                    .build(k),
+            );
+        }
         if let Some(v) = &s.agent_builder.share_source {
             body=body.child(title("Review exact saved template sharing",k)).child(p(&format!("Template #{} v{} · {}. Full saved template data copied, including inert capability/schedule descriptions. No context, grants, credentials or actual schedules.",v.id,v.revision,v.draft.name),k));
             for c in s

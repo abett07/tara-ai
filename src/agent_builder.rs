@@ -15,6 +15,12 @@ pub struct Panel {
     pub share_source: Option<crate::agent_template_library::Revision>,
     pub share_review: Option<(crate::agent_template_library::Share, Instant)>,
     pub share_provenance: Vec<crate::agent_template_library::Provenance>,
+    pub outgoing_shares: Option<(i64, i64, Vec<crate::agent_template_library::OutgoingShare>)>,
+    pub share_retirement_review: Option<(
+        u64,
+        crate::agent_template_library::ShareRetirementReview,
+        Instant,
+    )>,
     pub library_base: Option<crate::agent_template_library::Revision>,
     pub name: TextEdit,
     pub objective: TextEdit,
@@ -37,6 +43,8 @@ impl Default for Panel {
             share_source: None,
             share_review: None,
             share_provenance: vec![],
+            outgoing_shares: None,
+            share_retirement_review: None,
             library_base: None,
             name: TextEdit::default(),
             objective: TextEdit::default(),
@@ -179,6 +187,7 @@ impl State {
         self.refresh_agent_template_library();
     }
     pub fn request_agent_builder_ai(&mut self) {
+        self.clear_share_retirement();
         if self.dialog != Dialog::AgentBuilder || !self.live_allowed() || self.current().archived {
             return;
         }
@@ -331,6 +340,7 @@ impl State {
         chat: i64,
         selected: &crate::agent_template_library::Revision,
     ) {
+        self.clear_share_retirement();
         if self.dialog != Dialog::AgentBuilder
             || self.agent_builder.instance != instance
             || self.current().id != chat
@@ -392,6 +402,7 @@ impl State {
         });
     }
     pub fn refresh_agent_template_library(&mut self) {
+        self.clear_share_retirement();
         self.agent_builder.restoration_review = None;
         self.agent_builder.restoration_history.clear();
         let result = self.store.as_ref().map(|s| {
@@ -427,6 +438,109 @@ impl State {
             }
         }
     }
+    pub fn clear_share_retirement(&mut self) {
+        self.agent_builder.outgoing_shares = None;
+        self.agent_builder.share_retirement_review = None;
+    }
+    fn share_retirement_scope(&self, instance: u64, owner: i64, chat: i64) -> bool {
+        self.dialog == Dialog::AgentBuilder
+            && self.agent_builder.instance == instance
+            && self.live_allowed()
+            && !self.current().archived
+            && self.active_bot_id() == owner
+            && self.current().id == chat
+    }
+    pub fn inspect_outgoing_template_shares(&mut self, instance: u64) {
+        self.clear_share_retirement();
+        let owner = self.active_bot_id();
+        let chat = self.current().id;
+        if !self.share_retirement_scope(instance, owner, chat) {
+            return;
+        }
+        match crate::agent_template_library::outgoing_shares(
+            self.store.as_ref().unwrap().connection(),
+            owner,
+            chat,
+        ) {
+            Ok(rows) => self.agent_builder.outgoing_shares = Some((owner, chat, rows)),
+            Err(_) => self.agent_builder.notice = Some("Outgoing template provenance unavailable."),
+        }
+    }
+    pub fn review_template_share_retirement(
+        &mut self,
+        instance: u64,
+        expected: &crate::agent_template_library::OutgoingShare,
+    ) {
+        self.agent_builder.share_retirement_review = None;
+        let owner = self.active_bot_id();
+        let chat = self.current().id;
+        if !self.share_retirement_scope(instance, owner, chat)
+            || !self
+                .agent_builder
+                .outgoing_shares
+                .as_ref()
+                .is_some_and(|(b, c, rows)| *b == owner && *c == chat && rows.contains(expected))
+        {
+            return;
+        }
+        match crate::agent_template_library::preview_retire_share(
+            self.store.as_ref().unwrap().connection(),
+            owner,
+            chat,
+            expected,
+            crate::runs::unix_now(),
+        ) {
+            Ok(r) => {
+                self.agent_builder.share_retirement_review =
+                    Some((instance, r, Instant::now() + Duration::from_secs(300)))
+            }
+            Err(_) => {
+                self.agent_builder.notice =
+                    Some("Exact sharing provenance changed or history capacity reached.")
+            }
+        }
+    }
+    pub fn confirm_template_share_retirement(&mut self, instance: u64, nonce: &str) {
+        if !self
+            .agent_builder
+            .share_retirement_review
+            .as_ref()
+            .is_some_and(|(i, r, _)| *i == instance && r.nonce == nonce)
+        {
+            return;
+        }
+        let (_, r, until) = self.agent_builder.share_retirement_review.take().unwrap();
+        if !self.share_retirement_scope(instance, r.evidence.owner, r.chat)
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::agent_template_library::confirm_retire_share(
+                    tx,
+                    r.evidence.owner,
+                    r.chat,
+                    &r,
+                    nonce,
+                    crate::runs::unix_now(),
+                )
+            })
+            .is_ok();
+        self.inspect_outgoing_template_shares(instance);
+        self.agent_builder.notice = Some(if ok {
+            "Source-side provenance retired. Recipient copy, versions and grants unchanged."
+        } else {
+            "Provenance changed or review expired."
+        });
+    }
     pub fn select_template_share(
         &mut self,
         instance: u64,
@@ -449,6 +563,7 @@ impl State {
         self.agent_builder.share_review = None;
     }
     pub fn review_template_share(&mut self, recipient: i64, chat: i64) {
+        self.clear_share_retirement();
         self.agent_builder.share_review = None;
         if self.dialog != Dialog::AgentBuilder || !self.live_allowed() || self.current().archived {
             return;
@@ -556,6 +671,7 @@ impl State {
         }
     }
     pub fn save_agent_template_revision(&mut self) {
+        self.clear_share_retirement();
         let Some(review) = self.agent_builder.review.clone() else {
             return;
         };
@@ -617,6 +733,7 @@ impl State {
         });
     }
     pub fn confirm_agent_builder(&mut self) {
+        self.clear_share_retirement();
         if self.dialog != Dialog::AgentBuilderReview {
             return;
         }

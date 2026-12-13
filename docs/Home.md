@@ -350,3 +350,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Deadline Inbox Lifecycle]] — scoped reviewed local inbox transitions
 
 - [[Reviewed Desktop Alert History]] — local policy and claim evidence
+
+- [[Reviewed Template Share Retirement]] — completed local copy provenance label

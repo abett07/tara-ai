@@ -16,7 +16,10 @@ pub struct Revision {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS local_agent_templates(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0)); CREATE TABLE IF NOT EXISTS local_agent_template_versions(template_id INTEGER NOT NULL REFERENCES local_agent_templates(id),revision INTEGER NOT NULL CHECK(revision>0),body TEXT NOT NULL CHECK(length(body)<=32768),PRIMARY KEY(template_id,revision)); CREATE TABLE IF NOT EXISTS local_agent_template_shares(copy_id INTEGER PRIMARY KEY REFERENCES local_agent_templates(id),source_id INTEGER NOT NULL,source_revision INTEGER NOT NULL,source_owner INTEGER NOT NULL,source_chat INTEGER NOT NULL,recipient_owner INTEGER NOT NULL,recipient_chat INTEGER NOT NULL,digest TEXT NOT NULL CHECK(length(digest)=64),UNIQUE(source_id,source_revision,recipient_owner));")?;
-    migrate_restoration(tx)
+    migrate_restoration(tx)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_agent_template_share_retirements(copy_id INTEGER PRIMARY KEY REFERENCES local_agent_template_shares(copy_id),source_owner INTEGER NOT NULL,review_chat INTEGER NOT NULL,nonce TEXT NOT NULL UNIQUE,issued INTEGER NOT NULL,recorded INTEGER NOT NULL,evidence TEXT NOT NULL CHECK(length(evidence)<=8192),digest TEXT NOT NULL CHECK(length(digest)=64));
+    CREATE TRIGGER IF NOT EXISTS template_share_retirement_no_update BEFORE UPDATE ON local_agent_template_share_retirements BEGIN SELECT RAISE(ABORT,'immutable provenance retirement'); END;
+    CREATE TRIGGER IF NOT EXISTS template_share_retirement_no_delete BEFORE DELETE ON local_agent_template_share_retirements BEGIN SELECT RAISE(ABORT,'immutable provenance retirement'); END;")
 }
 // A complete bounded chain is required, including the declared head and
 // every earlier revision. Stored bodies must be canonical portable drafts.
@@ -343,6 +346,271 @@ pub fn provenance(
     Ok(provenance)
 }
 
+/// Source-side archival label only. A completed copy is not an outstanding grant.
+pub fn retirement_ready(c: &Connection) -> rusqlite::Result<bool> {
+    Ok(c.prepare("SELECT copy_id,source_owner,review_chat,nonce,issued,recorded,evidence,digest FROM local_agent_template_share_retirements LIMIT 0").is_ok()&&c.query_row("SELECT count(*)=2 FROM sqlite_master WHERE type='trigger' AND name IN ('template_share_retirement_no_update','template_share_retirement_no_delete')",[],|r|r.get::<_,bool>(0))?)
+}
+const RETIRE_OWNER_CAP: usize = 128;
+const RETIRE_GLOBAL_CAP: usize = 16384;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareRetirementEvidence {
+    pub copy: i64,
+    pub source: i64,
+    pub source_revision: i64,
+    pub owner: i64,
+    pub source_chat: i64,
+    pub recipient: i64,
+    pub recipient_chat: i64,
+    pub share_digest: String,
+    pub source_head: i64,
+    pub copy_revision: i64,
+    pub source_chain_digest: String,
+    pub original_copy_digest: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRetirementReceipt {
+    pub evidence: ShareRetirementEvidence,
+    pub review_chat: i64,
+    pub recorded: u64,
+    pub digest: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutgoingShare {
+    pub evidence: ShareRetirementEvidence,
+    pub retirement: Option<ShareRetirementReceipt>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRetirementReview {
+    pub evidence: ShareRetirementEvidence,
+    pub chat: i64,
+    pub nonce: String,
+    issued: u64,
+    expires: u64,
+}
+fn encoded_digest<T: Serialize>(v: &T) -> rusqlite::Result<String> {
+    Ok(crate::library::digest(
+        &serde_json::to_vec(v).map_err(|_| invalid())?,
+    ))
+}
+fn outgoing_evidence(
+    c: &Connection,
+    owner: i64,
+    copy: i64,
+) -> rusqlite::Result<ShareRetirementEvidence> {
+    let o = origin(c, copy)?.ok_or_else(invalid)?;
+    if o.owner != owner {
+        return Err(invalid());
+    }
+    let source = chain(c, owner, o.source)?;
+    let recipient = chain(c, o.recipient, o.copy)?;
+    let first = recipient.last().ok_or_else(invalid)?;
+    if validate_origin(c, o.recipient, o.copy, first.draft.clone())? != Some(o.clone()) {
+        return Err(invalid());
+    }
+    // Also validate the source's own provenance chain. Never render recipient-private draft content.
+    validate_origin(
+        c,
+        owner,
+        o.source,
+        source.last().ok_or_else(invalid)?.draft.clone(),
+    )?;
+    Ok(ShareRetirementEvidence {
+        copy: o.copy,
+        source: o.source,
+        source_revision: o.revision,
+        owner: o.owner,
+        source_chat: o.source_chat,
+        recipient: o.recipient,
+        recipient_chat: o.recipient_chat,
+        share_digest: o.digest,
+        source_head: source.first().ok_or_else(invalid)?.revision,
+        copy_revision: first.revision,
+        source_chain_digest: encoded_digest(&source)?,
+        original_copy_digest: encoded_digest(first)?,
+    })
+}
+fn digest_valid(d: &str) -> bool {
+    d.len() == 64
+        && d.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn recorded_retirement(
+    c: &Connection,
+    owner: i64,
+    copy: i64,
+    current: &ShareRetirementEvidence,
+) -> rusqlite::Result<Option<ShareRetirementReceipt>> {
+    use rusqlite::OptionalExtension;
+    let row:Option<(i64,u64,u64,String,String,String)>=c.query_row("SELECT review_chat,issued,recorded,evidence,digest,nonce FROM local_agent_template_share_retirements WHERE copy_id=? AND source_owner=?",params![copy,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
+    let Some((chat, issued, recorded, raw, digest, nonce)) = row else {
+        return Ok(None);
+    };
+    if recorded < issued
+        || recorded - issued >= 300
+        || nonce.len() != 32
+        || !nonce
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || raw.len() > 8192
+        || crate::library::digest(raw.as_bytes()) != digest
+        || !historical_chat(c, owner, chat)?
+    {
+        return Err(invalid());
+    }
+    let e: ShareRetirementEvidence = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    if e.copy != current.copy
+        || e.source != current.source
+        || e.source_revision != current.source_revision
+        || e.owner != current.owner
+        || e.source_chat != current.source_chat
+        || e.recipient != current.recipient
+        || e.recipient_chat != current.recipient_chat
+        || e.share_digest != current.share_digest
+        || e.source_head < e.source_revision
+        || e.source_head > current.source_head
+        || e.copy_revision != 1
+        || current.copy_revision != 1
+        || !digest_valid(&e.source_chain_digest)
+        || !digest_valid(&e.original_copy_digest)
+    {
+        return Err(invalid());
+    }
+    // Recompute the exact historical prefixes, so later append-only edits preserve the recorded label.
+    let source = chain(c, owner, e.source)?
+        .into_iter()
+        .filter(|r| r.revision <= e.source_head)
+        .collect::<Vec<_>>();
+    let recipient = chain(c, e.recipient, e.copy)?;
+    if encoded_digest(&source)? != e.source_chain_digest
+        || encoded_digest(recipient.last().ok_or_else(invalid)?)? != e.original_copy_digest
+    {
+        return Err(invalid());
+    }
+    Ok(Some(ShareRetirementReceipt {
+        evidence: e,
+        review_chat: chat,
+        recorded,
+        digest,
+    }))
+}
+pub fn outgoing_shares(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+) -> rusqlite::Result<Vec<OutgoingShare>> {
+    if !eligible_chat(c, owner, chat)? || !retirement_ready(c)? {
+        return Err(invalid());
+    }
+    let mut q=c.prepare("SELECT copy_id FROM local_agent_template_shares WHERE source_owner=? ORDER BY copy_id DESC LIMIT 129")?;
+    let ids = q
+        .query_map([owner], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if ids.len() > RETIRE_OWNER_CAP {
+        return Err(invalid());
+    }
+    let mut out = vec![];
+    for copy in ids {
+        let e = outgoing_evidence(c, owner, copy)?;
+        let retirement = recorded_retirement(c, owner, copy, &e)?;
+        out.push(OutgoingShare {
+            evidence: e,
+            retirement,
+        });
+    }
+    Ok(out)
+}
+pub fn preview_retire_share(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    expected: &OutgoingShare,
+    now: u64,
+) -> rusqlite::Result<ShareRetirementReview> {
+    if !eligible_chat(c, owner, chat)?
+        || !retirement_ready(c)?
+        || expected.retirement.is_some()
+        || expected.evidence.owner != owner
+    {
+        return Err(invalid());
+    }
+    let fresh = outgoing_evidence(c, owner, expected.evidence.copy)?;
+    if fresh != expected.evidence
+        || recorded_retirement(c, owner, fresh.copy, &fresh)?.is_some()
+        || c.query_row(
+            "SELECT count(*) FROM local_agent_template_share_retirements WHERE source_owner=?",
+            [owner],
+            |r| r.get::<_, usize>(0),
+        )? >= RETIRE_OWNER_CAP
+        || c.query_row(
+            "SELECT count(*) FROM local_agent_template_share_retirements",
+            [],
+            |r| r.get::<_, usize>(0),
+        )? >= RETIRE_GLOBAL_CAP
+    {
+        return Err(invalid());
+    }
+    Ok(ShareRetirementReview {
+        evidence: fresh,
+        chat,
+        nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
+        issued: now,
+        expires: now.checked_add(300).ok_or_else(invalid)?,
+    })
+}
+pub fn confirm_retire_share(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    r: &ShareRetirementReview,
+    nonce: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    if r.chat != chat
+        || r.evidence.owner != owner
+        || r.nonce != nonce
+        || now < r.issued
+        || now >= r.expires
+        || r.expires - r.issued != 300
+    {
+        return Err(invalid());
+    }
+    let fresh = preview_retire_share(
+        tx,
+        owner,
+        chat,
+        &OutgoingShare {
+            evidence: r.evidence.clone(),
+            retirement: None,
+        },
+        r.issued,
+    )?;
+    if fresh.evidence != r.evidence {
+        return Err(invalid());
+    }
+    let raw = serde_json::to_string(&r.evidence).map_err(|_| invalid())?;
+    if raw.len() > 8192 {
+        return Err(invalid());
+    }
+    // No source, recipient, version, share or grant write. This is a single immutable annotation.
+    if tx.execute(
+        "INSERT INTO local_agent_template_share_retirements VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            r.evidence.copy,
+            owner,
+            chat,
+            nonce,
+            r.issued,
+            now,
+            raw,
+            crate::library::digest(raw.as_bytes())
+        ],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 // C110-E / SR-023/031/087/234/247. Lead integration contract:
 // - Include restoration_ready(connection) in Store's migration fast-path gate.
 //   migrate() adds empty tables only: existing revisions are never backfilled.
@@ -864,6 +1132,109 @@ mod restoration_tests {
         );
     }
 
+    #[test]
+    fn source_retirement_exact_scope_and_recipient_copy_unchanged() {
+        let mut c = Connection::open_in_memory().unwrap();
+        fixture(&mut c);
+        let (first, current) = seed(&mut c, 1, 10);
+        let tx = c.transaction().unwrap();
+        let r = preview_share(&tx, 1, 10, &first, 2, 20).unwrap();
+        let copy = share(&tx, 1, 10, &r).unwrap();
+        tx.commit().unwrap();
+        let shares = outgoing_shares(&c, 1, 10).unwrap();
+        assert_eq!(shares.len(), 1);
+        assert!(outgoing_shares(&c, 2, 10).is_err());
+        assert!(outgoing_shares(&c, 2, 20).unwrap().is_empty());
+        let review = preview_retire_share(&c, 1, 10, &shares[0], 100).unwrap();
+        for (owner, chat, nonce, now) in [
+            (2, 20, review.nonce.as_str(), 101),
+            (1, 11, review.nonce.as_str(), 101),
+            (1, 10, "wrong", 101),
+            (1, 10, review.nonce.as_str(), 400),
+        ] {
+            let tx = c.transaction().unwrap();
+            assert!(confirm_retire_share(&tx, owner, chat, &review, nonce, now).is_err());
+            tx.commit().unwrap();
+        }
+        let tx = c.transaction().unwrap();
+        let edited = save(&tx, 2, 20, Some(&copy), &draft("Recipient private changes")).unwrap();
+        tx.commit().unwrap();
+        let tx = c.transaction().unwrap();
+        confirm_retire_share(&tx, 1, 10, &review, &review.nonce, 101).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(versions(&c, 1).unwrap(), [current.clone(), first.clone()]);
+        assert_eq!(versions(&c, 2).unwrap(), [edited.clone(), copy.clone()]);
+        assert!(provenance(&c, 2, &versions(&c, 2).unwrap()).unwrap()[0].original);
+        let shares = outgoing_shares(&c, 1, 10).unwrap();
+        let receipt = shares[0].retirement.clone().unwrap();
+        assert_eq!(receipt.evidence.copy, copy.id);
+        assert_eq!(receipt.evidence.copy_revision, 1);
+        let raw: String = c
+            .query_row(
+                "SELECT evidence FROM local_agent_template_share_retirements",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!raw.contains("Recipient private changes"));
+        assert!(preview_share(&c, 1, 10, &first, 2, 20).is_err()); // existing duplicate rule preserved.
+        let tx = c.transaction().unwrap();
+        assert!(confirm_retire_share(&tx, 1, 10, &review, &review.nonce, 102).is_err());
+        save(&tx, 1, 10, Some(&current), &draft("Source later edit")).unwrap();
+        save(&tx, 2, 20, Some(&edited), &draft("Recipient later edit")).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            outgoing_shares(&c, 1, 10).unwrap()[0].retirement,
+            Some(receipt)
+        );
+        assert!(
+            c.execute("DELETE FROM local_agent_template_share_retirements", [])
+                .is_err()
+        );
+        untouched(&c);
+    }
+    #[test]
+    fn source_retirement_rejects_source_change_tamper_and_receipt_failure() {
+        let mut c = Connection::open_in_memory().unwrap();
+        fixture(&mut c);
+        let (first, current) = seed(&mut c, 1, 10);
+        let tx = c.transaction().unwrap();
+        let r = preview_share(&tx, 1, 10, &first, 2, 20).unwrap();
+        let copy = share(&tx, 1, 10, &r).unwrap();
+        tx.commit().unwrap();
+        let old =
+            preview_retire_share(&c, 1, 10, &outgoing_shares(&c, 1, 10).unwrap()[0], 100).unwrap();
+        let tx = c.transaction().unwrap();
+        save(&tx, 1, 10, Some(&current), &draft("Source new revision")).unwrap();
+        assert!(confirm_retire_share(&tx, 1, 10, &old, &old.nonce, 101).is_err());
+        tx.commit().unwrap();
+        let review =
+            preview_retire_share(&c, 1, 10, &outgoing_shares(&c, 1, 10).unwrap()[0], 102).unwrap();
+        c.execute("INSERT INTO archived_conversations VALUES(10)", [])
+            .unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(confirm_retire_share(&tx, 1, 10, &review, &review.nonce, 103).is_err());
+        tx.commit().unwrap();
+        c.execute("DELETE FROM archived_conversations WHERE chat_id=10", [])
+            .unwrap();
+        c.execute_batch("CREATE TRIGGER injected_retirement_failure BEFORE INSERT ON local_agent_template_share_retirements BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(confirm_retire_share(&tx, 1, 10, &review, &review.nonce, 103).is_err());
+        tx.commit().unwrap();
+        assert!(outgoing_shares(&c, 1, 10).unwrap()[0].retirement.is_none());
+        c.execute_batch("DROP TRIGGER injected_retirement_failure")
+            .unwrap();
+        let tx = c.transaction().unwrap();
+        confirm_retire_share(&tx, 1, 10, &review, &review.nonce, 104).unwrap();
+        tx.commit().unwrap();
+        c.execute(
+            "UPDATE local_agent_template_shares SET digest=? WHERE copy_id=?",
+            params!["0".repeat(64), copy.id],
+        )
+        .unwrap();
+        assert!(outgoing_shares(&c, 1, 10).is_err());
+        untouched(&c);
+    }
     #[test]
     fn exact_review_new_inert_revision_lineage_and_reopen() {
         let path = std::env::temp_dir().join(format!(

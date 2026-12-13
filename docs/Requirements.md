@@ -566,3 +566,5 @@ SR-008/017/018/080–082/087/242 gain partial private milestone and commitment r
 SR-016/079–082/087/206/242 gain partial local deadline inbox review/receipt and active-capacity recovery evidence. Occurrence and desktop claim retention preserved; no external delivery or status-count change. See [[Reviewed Deadline Inbox Lifecycle]].
 
 SR-079/086–088/234/241 gain partial reviewed local desktop alert policy and exact claim-context history evidence. No proof of display, remote notification, installed worker acceptance or status-count change. See [[Reviewed Desktop Alert History]].
+
+SR-023/030–031/087/242/247–248 gain partial reviewed source-side template copy provenance retirement evidence. No recipient copy recall, grant change, or status-count change. See [[Reviewed Template Share Retirement]].

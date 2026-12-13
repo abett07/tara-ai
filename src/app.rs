@@ -1752,6 +1752,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
@@ -7548,6 +7549,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
@@ -7658,6 +7660,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
@@ -7898,6 +7901,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
@@ -7960,6 +7964,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
@@ -8062,6 +8067,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
