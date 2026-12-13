@@ -7236,8 +7236,10 @@ impl State {
         self.schedule_poll_at = Some(Instant::now() + Duration::from_secs(2));
         let worker_changed = self.refresh_scheduler_presence();
         let old_local = self.local_routines.rows.clone();
+        let old_history = self.local_routines.history.clone();
         self.refresh_local_routines();
-        let local_changed = old_local != self.local_routines.rows;
+        let local_changed =
+            old_local != self.local_routines.rows || old_history != self.local_routines.history;
         let before = self.dispatch_pause;
         self.dispatch_pause = self.store.as_ref().and_then(|s| s.dispatch_pause().ok());
         if before != self.dispatch_pause {

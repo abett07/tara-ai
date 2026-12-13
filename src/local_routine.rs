@@ -7,6 +7,7 @@ use crate::{
 use rune::TextEdit;
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
@@ -150,6 +151,7 @@ pub fn deploy(
 pub struct Occurrence {
     pub ordinal: u64,
     pub due: u64,
+    pub generated: u64,
     pub body: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,10 +160,11 @@ pub struct Routine {
     pub spec: Spec,
     pub status: String,
     pub next: u64,
+    pub pause_revision: i64,
     pub outputs: Vec<Occurrence>,
 }
 pub fn list(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Routine>> {
-    let mut q=c.prepare("SELECT id,chat,spec,digest,next_index,status FROM local_output_routines WHERE owner=? ORDER BY id DESC LIMIT 17")?;
+    let mut q=c.prepare("SELECT id,chat,spec,digest,next_index,status,pause_revision FROM local_output_routines WHERE owner=? ORDER BY id DESC LIMIT 17")?;
     let rows = q
         .query_map([owner], |r| {
             Ok((
@@ -171,6 +174,7 @@ pub fn list(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Routine>> {
                 r.get::<_, String>(3)?,
                 r.get::<_, u64>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -178,30 +182,42 @@ pub fn list(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Routine>> {
         return Err(invalid());
     }
     let mut out = Vec::new();
-    for (id, chat, raw, digest, next, status) in rows {
+    for (id, chat, raw, digest, next, status, pause_revision) in rows {
         let spec: Spec = serde_json::from_str(&raw).map_err(|_| invalid())?;
         if spec.owner != owner
             || spec.chat != chat
             || crate::library::digest(raw.as_bytes()) != digest
+            || pause_revision <= 0
             || next > spec.count
+            || (status == "completed") != (next == spec.count)
+            || !matches!(
+                status.as_str(),
+                "active" | "completed" | "stopped" | "expired"
+            )
         {
             return Err(invalid());
         }
         let body = spec.output()?;
-        let mut q=c.prepare("SELECT ordinal,due,body FROM local_output_occurrences WHERE routine=? ORDER BY ordinal LIMIT 11")?;
+        let mut q=c.prepare("SELECT ordinal,due,generated,body FROM local_output_occurrences WHERE routine=? ORDER BY ordinal LIMIT 11")?;
         let outputs = q
             .query_map([id], |r| {
                 Ok(Occurrence {
                     ordinal: r.get(0)?,
                     due: r.get(1)?,
-                    body: r.get(2)?,
+                    generated: r.get(2)?,
+                    body: r.get(3)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if outputs.len() > 10
-            || outputs
-                .iter()
-                .any(|o| o.ordinal >= next || spec.due(o.ordinal) != Ok(o.due) || o.body != body)
+            || outputs.last().map_or(0, |o| o.ordinal.saturating_add(1)) != next
+            || outputs.iter().any(|o| {
+                o.ordinal >= next
+                    || spec.due(o.ordinal) != Ok(o.due)
+                    || o.body != body
+                    || o.generated < o.due
+                    || spec.due(o.ordinal + 1).is_ok_and(|end| o.generated >= end)
+            })
         {
             return Err(invalid());
         }
@@ -210,10 +226,114 @@ pub fn list(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Routine>> {
             spec,
             status,
             next,
+            pause_revision,
             outputs,
         });
     }
     Ok(out)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextSlot {
+    Waiting { ordinal: u64, due: u64 },
+    Eligible { ordinal: u64, due: u64 },
+    None(&'static str),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlotState {
+    Recorded(u64),
+    MissingPast,
+    Pending,
+    Due,
+    CoalescingCandidate,
+    NotEligible,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub routine: Routine,
+    pub next: NextSlot,
+    pub slots: Vec<(u64, u64, SlotState)>,
+}
+fn history(c: &Connection, r: &Routine, now: u64) -> rusqlite::Result<History> {
+    let pause = crate::dispatch_pause::get(c)?;
+    let next = if r.status != "active" {
+        NextSlot::None(match r.status.as_str() {
+            "completed" => "Finite policy completed",
+            "stopped" => "Stopped; reason not separately recorded",
+            "expired" => "Expired without backfill",
+            _ => "Unknown status",
+        })
+    } else if !runs::owner_exists(c, r.spec.owner, r.spec.chat)? {
+        NextSlot::None("Originating scope unavailable")
+    } else if pause.paused {
+        NextSlot::None("Workspace paused; future outputs held")
+    } else if pause.revision != r.pause_revision {
+        NextSlot::None("Pause revision changed; worker will stop this policy")
+    } else if now >= r.spec.expires {
+        NextSlot::None("Past expiry; worker will mark expired")
+    } else if now < r.spec.due(r.next)? {
+        NextSlot::Waiting {
+            ordinal: r.next,
+            due: r.spec.due(r.next)?,
+        }
+    } else {
+        let ordinal = ((now - r.spec.first) / r.spec.interval).min(r.spec.count - 1);
+        NextSlot::Eligible {
+            ordinal,
+            due: r.spec.due(ordinal)?,
+        }
+    };
+    let mut slots = Vec::new();
+    for ordinal in 0..r.spec.count {
+        let due = r.spec.due(ordinal)?;
+        let state = if let Some(o) = r.outputs.iter().find(|o| o.ordinal == ordinal) {
+            SlotState::Recorded(o.generated)
+        } else if ordinal < r.next {
+            SlotState::MissingPast
+        } else {
+            match next {
+                NextSlot::None(_) => SlotState::NotEligible,
+                NextSlot::Eligible { ordinal: n, .. } if ordinal == n => SlotState::Due,
+                NextSlot::Eligible { ordinal: n, .. } if ordinal < n => {
+                    SlotState::CoalescingCandidate
+                }
+                _ => SlotState::Pending,
+            }
+        };
+        slots.push((ordinal, due, state));
+    }
+    Ok(History {
+        routine: r.clone(),
+        next,
+        slots,
+    })
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StopReview {
+    pub chat: i64,
+    pub routine: Routine,
+}
+fn stop_preview(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    r: &Routine,
+) -> rusqlite::Result<StopReview> {
+    if r.spec.owner!=owner||r.status!="active"||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?||!list(c,owner)?.contains(r){return Err(invalid());}
+    Ok(StopReview {
+        chat,
+        routine: r.clone(),
+    })
+}
+fn stop_reviewed(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    r: &StopReview,
+) -> rusqlite::Result<()> {
+    if stop_preview(tx, owner, chat, &r.routine)? != *r {
+        return Err(invalid());
+    }
+    stop(tx, owner, &r.routine)
 }
 pub fn stop(tx: &Transaction<'_>, owner: i64, r: &Routine) -> rusqlite::Result<()> {
     if r.status != "active" || !list(tx, owner)?.contains(r) {
@@ -303,16 +423,48 @@ pub struct Panel {
     pub count: TextEdit,
     pub preview: Option<Preview>,
     pub rows: Vec<Routine>,
+    pub history: Option<History>,
+    history_scope: Option<(i64, i64, i64)>,
+    pub stop_review: Option<(StopReview, Instant)>,
     pub notice: String,
 }
 impl State {
     pub fn refresh_local_routines(&mut self) {
         let owner = self.active_bot_id();
-        self.local_routines.rows = self
-            .store
+        match self.store.as_ref().map(|s| list(s.connection(), owner)) {
+            Some(Ok(rows)) => self.local_routines.rows = rows,
+            _ => {
+                self.local_routines.rows.clear();
+                self.local_routines.notice =
+                    "Routine inventory unavailable; no history or next slot asserted.".into();
+            }
+        }
+        self.local_routines.history =
+            self.local_routines
+                .history_scope
+                .and_then(|(bot, chat, id)| {
+                    if bot != owner || chat != self.current().id {
+                        return None;
+                    }
+                    let r = self.local_routines.rows.iter().find(|r| r.id == id)?;
+                    history(self.store.as_ref()?.connection(), r, runs::unix_now()).ok()
+                });
+        if self.local_routines.history.is_none() {
+            self.local_routines.history_scope = None;
+        }
+        if self
+            .local_routines
+            .stop_review
             .as_ref()
-            .and_then(|s| list(s.connection(), owner).ok())
-            .unwrap_or_default();
+            .is_some_and(|(r, until)| {
+                r.chat != self.current().id
+                    || r.routine.spec.owner != owner
+                    || !self.local_routines.rows.contains(&r.routine)
+                    || Instant::now() >= *until
+            })
+        {
+            self.local_routines.stop_review = None;
+        }
         if self
             .local_routines
             .preview
@@ -389,8 +541,45 @@ impl State {
         .into();
         self.refresh_local_routines();
     }
-    pub fn stop_local_routine(&mut self, r: &Routine) {
+    pub fn inspect_local_routine(&mut self, r: &Routine) {
         if !self.live_allowed() || r.spec.owner != self.active_bot_id() {
+            return;
+        }
+        self.local_routines.history_scope = Some((self.active_bot_id(), self.current().id, r.id));
+        self.refresh_local_routines();
+    }
+    pub fn close_routine_history(&mut self) {
+        self.local_routines.history_scope = None;
+        self.local_routines.history = None;
+    }
+    pub fn review_local_routine_stop(&mut self, r: &Routine) {
+        self.local_routines.stop_review = None;
+        if !self.live_allowed() || self.current().archived || r.spec.owner != self.active_bot_id() {
+            return;
+        }
+        match stop_preview(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            self.current().id,
+            r,
+        ) {
+            Ok(v) => {
+                self.local_routines.stop_review =
+                    Some((v, Instant::now() + Duration::from_secs(300)))
+            }
+            Err(_) => self.local_routines.notice = "Routine changed; review current record.".into(),
+        }
+    }
+    pub fn confirm_local_routine_stop(&mut self) {
+        let Some((r, until)) = self.local_routines.stop_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.current().archived
+            || r.routine.spec.owner != self.active_bot_id()
+            || r.chat != self.current().id
+            || Instant::now() >= until
+        {
             return;
         }
         self.checkpoint();
@@ -401,7 +590,7 @@ impl State {
             .store
             .as_mut()
             .unwrap()
-            .intelligence_write(|tx| stop(tx, r.spec.owner, r))
+            .intelligence_write(|tx| stop_reviewed(tx, r.routine.spec.owner, r.chat, &r))
             .is_ok();
         self.local_routines.notice = if ok {
             "Future local outputs stopped; history retained."
@@ -459,14 +648,84 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 .wrap_anywhere(),
             );
         }
-        if r.status == "active" {
-            let r = r.clone();
+        let snap = r.clone();
+        out = out.child(
+            Button::new("Inspect all routine slots")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.inspect_local_routine(&snap))
+                .build(k)
+                .key(format!("routine-history-{}", r.id)),
+        );
+        if let Some(h) = s
+            .local_routines
+            .history
+            .as_ref()
+            .filter(|h| h.routine == *r)
+        {
+            let label = match h.next {
+                NextSlot::Waiting { ordinal, due } => {
+                    format!("Next scheduled slot {} · UTC epoch {due}", ordinal + 1)
+                }
+                NextSlot::Eligible { ordinal, due } => format!(
+                    "Next eligible on worker tick: slot {} · UTC epoch {due} (not a completion promise)",
+                    ordinal + 1
+                ),
+                NextSlot::None(reason) => format!("No eligible next slot: {reason}"),
+            };
+            out = out.child(text(label).font(k.ty.small).wrap_anywhere());
+            for (ordinal, due, state) in &h.slots {
+                let status = match state {
+                    SlotState::Recorded(at) => {
+                        format!("Recorded local output · generated UTC epoch {at}")
+                    }
+                    SlotState::MissingPast => {
+                        "No output receipt; consistent with coalescing, not proof of generation"
+                            .into()
+                    }
+                    SlotState::Pending => "Not yet eligible".into(),
+                    SlotState::Due => "Eligible now; no output receipt yet".into(),
+                    SlotState::CoalescingCandidate => {
+                        "Overdue; may coalesce on next tick, no receipt".into()
+                    }
+                    SlotState::NotEligible => "No receipt; future output ineligible".into(),
+                };
+                out = out.child(
+                    text(format!(
+                        "Slot {} · due UTC epoch {} · {}",
+                        ordinal + 1,
+                        due,
+                        status
+                    ))
+                    .font(k.ty.small)
+                    .wrap_anywhere(),
+                );
+            }
             out = out.child(
-                Button::new("Stop future local outputs")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut State| s.stop_local_routine(&r))
-                    .build(k),
+                Button::new("Close slot inspection")
+                    .on_press(State::close_routine_history)
+                    .build(k)
+                    .key("routine-history-close"),
             );
+        }
+        if r.status == "active" {
+            let snap = r.clone();
+            out = out.child(
+                Button::new("Review stop of future local outputs")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.review_local_routine_stop(&snap))
+                    .build(k)
+                    .key(format!("routine-stop-{}", r.id)),
+            );
+            if let Some((v, _)) = s
+                .local_routines
+                .stop_review
+                .as_ref()
+                .filter(|(v, _)| v.routine == *r && v.chat == s.current().id)
+            {
+                out=out.child(text(format!("Stop exact routine #{} at next index {}. Retain {} recorded output(s), no retry or remote action.",v.routine.id,v.routine.next,v.routine.outputs.len())).font(k.ty.small).wrap_anywhere())
+                    .child(Button::new("Confirm reviewed local stop").variant(ButtonVariant::Submit).on_press(State::confirm_local_routine_stop).build(k).key("routine-stop-confirm"))
+                    .child(Button::new("Keep routine").on_press(|s:&mut State|s.local_routines.stop_review=None).build(k));
+            }
         }
     }
     out
@@ -510,6 +769,34 @@ mod tests {
         assert_eq!(row.next, 2);
         assert_eq!(row.outputs.len(), 1);
         assert_eq!(row.outputs[0].ordinal, 1);
+        let h = history(store.connection(), &row, 221).unwrap();
+        assert_eq!(
+            h.next,
+            NextSlot::Waiting {
+                ordinal: 2,
+                due: 280
+            }
+        );
+        assert_eq!(h.slots[0].2, SlotState::MissingPast);
+        assert_eq!(h.slots[1].2, SlotState::Recorded(221));
+        assert_eq!(
+            history(store.connection(), &row, 341).unwrap().next,
+            NextSlot::Eligible {
+                ordinal: 3,
+                due: 340
+            }
+        );
+        assert_eq!(
+            history(store.connection(), &row, 341).unwrap().slots[2].2,
+            SlotState::CoalescingCandidate
+        );
+        assert!(matches!(
+            history(store.connection(), &row, 400).unwrap().next,
+            NextSlot::None(_)
+        ));
+        let stop_r = stop_preview(store.connection(), 0, chat, &row).unwrap();
+        assert!(stop_preview(store.connection(), 1, chat, &row).is_err());
+
         drop(store);
         let mut store = State::from_store(crate::storage::Store::open(&path).unwrap())
             .unwrap()
@@ -523,6 +810,52 @@ mod tests {
         assert!(store.intelligence_write(|tx| tick(tx, 281)).unwrap());
         assert_eq!(list(store.connection(), 0).unwrap()[0].status, "stopped");
         assert_eq!(list(store.connection(), 0).unwrap()[0].outputs.len(), 1);
+        assert!(
+            store
+                .intelligence_write(|tx| stop_reviewed(tx, 0, chat, &stop_r))
+                .is_err()
+        );
+        let stopped = list(store.connection(), 0).unwrap().remove(0);
+        assert!(matches!(
+            history(store.connection(), &stopped, 281).unwrap().next,
+            NextSlot::None(_)
+        ));
+        let other = store
+            .intelligence_write(|tx| preview(tx, 0, chat, "60 note: Synthetic stop", 2, 500))
+            .unwrap();
+        let id = store
+            .intelligence_write(|tx| deploy(tx, 0, chat, &other, 501))
+            .unwrap();
+        let r = list(store.connection(), 0)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        let before = stop_preview(store.connection(), 0, chat, &r).unwrap();
+        store.intelligence_write(|tx| tick(tx, 560)).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| stop_reviewed(tx, 0, chat, &before))
+                .is_err()
+        );
+        let r = list(store.connection(), 0)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        let exact = stop_preview(store.connection(), 0, chat, &r).unwrap();
+        store
+            .intelligence_write(|tx| stop_reviewed(tx, 0, chat, &exact))
+            .unwrap();
+        assert!(!store.intelligence_write(|tx| tick(tx, 621)).unwrap());
+        let r = list(store.connection(), 0)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        assert_eq!(r.status, "stopped");
+        assert_eq!(r.outputs.len(), 1);
+
         assert!(store.runs().unwrap().is_empty());
         assert!(list(store.connection(), 1).unwrap().is_empty());
         drop(store);

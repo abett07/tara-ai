@@ -480,3 +480,5 @@ SR-022/027–030/235/247 gain partial registered handoff restriction evidence. N
 SR-214/242 and JB12/33 gain partial reviewed logical shortlist removal evidence. No physical erasure or status-count change.
 
 SR-006/024–025/234/243 gain partial exact reviewed explicit memory grant creation evidence. No historical disclosure recall or status-count change.
+
+SR-061–064/069/079/087–088 gain partial finite local routine inspection and reviewed stop evidence. No push delivery or status-count change.

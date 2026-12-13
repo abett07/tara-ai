@@ -579,3 +579,7 @@ Owned shortlist document and creation receipt removal through exact revision/sco
 ## Queue #39 — reviewed explicit memory sharing
 
 Exact accepted personal or owned agent memory, explicit recipient, five-minute content/revision review and durable grant-sequence replay fence. Existing expiry/revoke preserved; no automatic sharing. See [[Reviewed Explicit Memory Sharing]].
+
+## Queue #40 — reviewed local routine history
+
+Existing Activity finite routines expose exact bounded output receipts, missing-slot and next eligibility inspection, and reviewed stop with stale history fence. No external dispatch or backfill. See [[Reviewed Local Routine History]].

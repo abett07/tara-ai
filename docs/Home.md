@@ -254,3 +254,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Shortlist Data Rights]] — exact local shortlist removal and dependency fence.
 
 - [[Reviewed Explicit Memory Sharing]] — exact local source/recipient read-grant review.
+
+- [[Reviewed Local Routine History]] — bounded slot inspection and exact local stop.
