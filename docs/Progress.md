@@ -927,3 +927,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned inventory observation blocks, explicit as-of date, item/location/unit groups, adjacent known quantities and supplied threshold comparison; unknowns preserved. Inert reviewed save. No live inventory, alerts, forecasting, reorder or purchase. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #113 — reviewed local expense observations
+
+Exact owned dated expense/refund source rows, duplicate alias rejection, selected currency/category subtotals and unknown propagation; inert reviewed save. No bank access, cross-currency conversion, tax classification, advice or payment. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

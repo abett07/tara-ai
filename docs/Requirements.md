@@ -590,3 +590,5 @@ SR-208/122 gain partial local supplied appointment preparation and reviewed save
 SR-209/211 gain partial exact-source local travel option organization and reviewed save evidence; no live search, booking, availability verification or classification change. See [[Reviewed Local Travel Options]].
 
 SR-153/187/193 gain partial local exact-source inventory observation evidence only; no live availability, monitoring, replenishment or classification change. See [[Reviewed Local Inventory Observations]].
+
+SR-146/183 gain partial local exact-source expense/refund observation and reviewed save evidence, separate from budget variance. No banking, tax classification, payment or classification change. See [[Reviewed Local Expense Observations]].

@@ -33,6 +33,7 @@ pub enum Kind {
     AppointmentPlan,
     TravelOptions,
     InventoryObservations,
+    ExpenseObservations,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -55,6 +56,7 @@ impl Kind {
         Self::AppointmentPlan,
         Self::TravelOptions,
         Self::InventoryObservations,
+        Self::ExpenseObservations,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -77,6 +79,7 @@ impl Kind {
             Self::AppointmentPlan => "Local appointment preparation",
             Self::TravelOptions => "Local travel option observations",
             Self::InventoryObservations => "Local inventory observations",
+            Self::ExpenseObservations => "Local expense observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -100,10 +103,14 @@ impl Kind {
             Self::AppointmentPlan => "appointment_plan",
             Self::TravelOptions => "travel_options",
             Self::InventoryObservations => "inventory_observations",
+            Self::ExpenseObservations => "expense_observations",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::ExpenseObservations => {
+                "JSON: start/end (inclusive YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: entry_alias, date, category, currency, direction (expense/refund), amount_minor (nonnegative integer or null), note (or null). Unique entry aliases. Separate currency/category subtotals; unknown entries remain unknown. No bank verification, tax classification, financial advice or payment."
+            }
             Self::InventoryObservations => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: item_alias, location_alias, unit, observed (YYYY-MM-DD), quantity, threshold (nonnegative integer or null). Group same item/location/unit, reject duplicate observation dates, show supplied chronology, latest quantity and delta only for adjacent observations with known quantities. No live inventory, demand forecast, alerts, reorder or purchases."
             }
@@ -165,6 +172,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::ExpenseObservations => {
+                r#"{"start":"2027-03-01","end":"2027-03-31","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"entry_alias\":\"Example entry\",\"date\":\"2027-03-02\",\"category\":\"Supplies\",\"currency\":\"USD\",\"direction\":\"expense\",\"amount_minor\":1200,\"note\":null}"}]}"#
+            }
             Self::InventoryObservations => {
                 r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"item_alias\":\"Example item\",\"location_alias\":\"Shelf A\",\"unit\":\"each\",\"observed\":\"2027-02-20\",\"quantity\":5,\"threshold\":3}"}]}"#
             }
@@ -2642,6 +2652,170 @@ fn inventory_observations(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpenseObservationsInput {
+    start: String,
+    end: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpenseObservation {
+    entry_alias: String,
+    date: String,
+    category: String,
+    currency: String,
+    direction: String,
+    amount_minor: Option<i64>,
+    note: Option<String>,
+}
+#[derive(Default)]
+struct ExpenseTotals {
+    expense: i128,
+    refund: i128,
+    missing_expense: usize,
+    missing_refund: usize,
+    known_expense: usize,
+    known_refund: usize,
+}
+impl ExpenseTotals {
+    fn add(&mut self, t: &ExpenseObservation) -> rusqlite::Result<()> {
+        match (t.direction.as_str(), t.amount_minor) {
+            ("expense", Some(n)) => {
+                self.expense = self
+                    .expense
+                    .checked_add(i128::from(n))
+                    .ok_or_else(invalid)?;
+                self.known_expense += 1;
+            }
+            ("refund", Some(n)) => {
+                self.refund = self.refund.checked_add(i128::from(n)).ok_or_else(invalid)?;
+                self.known_refund += 1;
+            }
+            ("expense", None) => self.missing_expense += 1,
+            ("refund", None) => self.missing_refund += 1,
+            _ => return Err(invalid()),
+        }
+        Ok(())
+    }
+    fn detail(&self) -> String {
+        let subtotal = |n, k| {
+            if k == 0 {
+                "None supplied".into()
+            } else {
+                display(Some(n))
+            }
+        };
+        format!(
+            "Known expense subtotal: {} ({} unknown) · Known refund subtotal: {} ({} unknown) · Complete selected expense sum: {} · Complete selected refund sum: {} · Complete selected net expense: {}",
+            subtotal(self.expense, self.known_expense),
+            self.missing_expense,
+            subtotal(self.refund, self.known_refund),
+            self.missing_refund,
+            display((self.missing_expense == 0).then_some(self.expense)),
+            display((self.missing_refund == 0).then_some(self.refund)),
+            display(
+                (self.missing_expense == 0 && self.missing_refund == 0)
+                    .then_some(self.expense - self.refund)
+            )
+        )
+    }
+}
+fn expense_observations(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: ExpenseObservationsInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.start)
+        || !date(&input.end)
+        || input.start > input.end
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+    {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    let mut totals: BTreeMap<(String, String), ExpenseTotals> = BTreeMap::new();
+    let mut currencies: BTreeMap<String, ExpenseTotals> = BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: ExpenseObservation = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.entry_alias, 100, false)
+            || !aliases.insert(t.entry_alias.clone())
+            || !date(&t.date)
+            || t.date < input.start
+            || t.date > input.end
+            || !valid(&t.category, 100, false)
+            || !currency(&t.currency)
+            || !matches!(t.direction.as_str(), "expense" | "refund")
+            || t.amount_minor.is_some_and(|n| n < 0)
+            || t.note.as_ref().is_some_and(|s| !valid(s, 700, true))
+        {
+            return Err(invalid());
+        }
+        totals
+            .entry((t.currency.clone(), t.category.clone()))
+            .or_default()
+            .add(&t)?;
+        currencies.entry(t.currency.clone()).or_default().add(&t)?;
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((t, l, source.block_id));
+    }
+    rows.sort_by(|(a, _, _), (b, _, _)| (&a.date, &a.entry_alias).cmp(&(&b.date, &b.entry_alias)));
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL EXPENSE OBSERVATIONS — {} through {} inclusive. Selected supplied rows only, not verified bank records or a complete ledger. Amounts are supplied currency minor units; categories and directions are supplied labels. No cross-currency conversion, inferred tax status, bank access, financial advice or payment.",
+            input.start, input.end
+        ),
+    );
+    for (t, l, block) in rows {
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · {} · {} · {} · {} · block #{}\nSupplied amount: {} · Supplied note: {}",
+                t.date,
+                t.entry_alias,
+                t.category,
+                t.currency,
+                t.direction,
+                reference(&l),
+                block,
+                display(t.amount_minor.map(i128::from)),
+                t.note.as_deref().unwrap_or("Unknown")
+            ),
+        );
+    }
+    for ((currency, category), t) in totals {
+        paragraph(
+            blocks,
+            format!("Category {category} · Currency {currency} · {}", t.detail()),
+        );
+    }
+    for (currency, t) in currencies {
+        paragraph(
+            blocks,
+            format!(
+                "Currency {currency} · All selected categories · {}",
+                t.detail()
+            ),
+        );
+    }
+    paragraph(blocks,"Net expense subtracts supplied refunds only; no assumption of linked original transactions. A complete selected sum is not a complete account balance or real-world spending total. Unknown is not zero.".into());
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2673,6 +2847,7 @@ pub fn preview(
         Kind::AppointmentPlan => appointment_plan(&docs, raw, &mut blocks)?,
         Kind::TravelOptions => travel_options(&docs, raw, &mut blocks)?,
         Kind::InventoryObservations => inventory_observations(&docs, raw, &mut blocks)?,
+        Kind::ExpenseObservations => expense_observations(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -3076,6 +3251,120 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn expense_observations_separate_currency_refund_unknown_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-expense-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let row = |alias: &str,
+                   currency: &str,
+                   category: &str,
+                   direction: &str,
+                   amount: Option<i64>| {
+            serde_json::json!({"entry_alias":alias,"date":"2027-03-02","category":category,"currency":currency,"direction":direction,"amount_minor":amount,"note":null}).to_string()
+        };
+        let a = row("A", "USD", "Food", "expense", Some(1000));
+        let b = row("B", "USD", "Food", "refund", Some(200));
+        let c = row("C", "USD", "Travel", "expense", None);
+        let d = row("D", "EUR", "Food", "expense", Some(500));
+        let dup = row("A", "USD", "Food", "expense", Some(999));
+        let source = Content::Document(Document {
+            title: "Synthetic expense rows".into(),
+            blocks: [a.clone(), b.clone(), c.clone(), d.clone(), dup.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"start":"2027-03-01","end":"2027-03-31","sources":[mk(1,&a),mk(2,&b),mk(3,&c),mk(4,&d)]}).to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::ExpenseObservations, "Review", &raw).unwrap();
+        let Content::Document(rendered) = &r.content else {
+            panic!()
+        };
+        assert!(
+            rendered
+                .blocks
+                .iter()
+                .any(|v| v.text.starts_with("Category Food · Currency USD")
+                    && v.text.ends_with("net expense: 800"))
+        );
+        assert!(rendered.blocks.iter().any(|v| {
+            v.text.starts_with("Currency USD · All selected categories")
+                && v.text.ends_with("net expense: Unknown")
+        }));
+        assert!(rendered.blocks.iter().any(|v| {
+            v.text.starts_with("Currency EUR · All selected categories")
+                && v.text.ends_with("net expense: 500")
+        }));
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad=serde_json::json!({"start":"2027-03-01","end":"2027-03-31","sources":[mk(1,&a),mk(5,&dup)]}).to_string();
+        assert!(preview(con, bot, chat, Kind::ExpenseObservations, "Review", &bad).is_err());
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::ExpenseObservations,
+                "Review",
+                &raw.replace("1000", "1001")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::ExpenseObservations,
+                "Review",
+                &raw.replace("2027-03-31", "2027-03-01")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot + 1,
+                chat,
+                Kind::ExpenseObservations,
+                "Review",
+                &raw
+            )
+            .is_err()
+        );
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::ExpenseObservations);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "expense_observations");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
