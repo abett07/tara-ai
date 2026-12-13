@@ -161,7 +161,7 @@ pub struct State {
     pub external_job_review: crate::external_job_review::Panel,
     pub ats_reviews: Vec<crate::ats_backend::ReviewRecord>,
     pub local_ats: crate::local_ats_native::Panel,
-    pub local_ats_history: Vec<(i64, String, String)>,
+    pub local_ats_history: Vec<crate::local_ats::History>,
     pub ats_preview: Option<crate::ats_backend::Manifest>,
     pub job_cancel_confirm: Option<i64>,
     pub job_removal: Option<(i64, crate::job_store::Removal, std::time::Instant)>,
@@ -3100,8 +3100,16 @@ impl State {
                     self.library_error = Some("Unable to read saved-job visibility.".into());
                 }
             }
-            self.local_ats_history =
-                crate::local_ats::history(store.connection(), bot).unwrap_or_default();
+            match crate::local_ats::history(store.connection(), bot) {
+                Ok(v) => self.local_ats_history = v,
+                Err(_) => {
+                    self.local_ats_history.clear();
+                    self.library_error = Some(
+                        "Fixture transfer history unreadable; recovery and deletion blocked."
+                            .into(),
+                    );
+                }
+            }
             if let Ok(v) = store.ats_reviews(bot) {
                 self.ats_reviews = v;
             }

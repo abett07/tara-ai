@@ -17,6 +17,7 @@ pub struct Panel {
     pub phase: &'static str,
     pub notice: String,
     pub manifest: Option<ats::Manifest>,
+    draft: Option<crate::job_store::Draft>,
     copied_candidate: Option<i64>,
     owner: i64,
     chat: i64,
@@ -33,6 +34,7 @@ impl Default for Panel {
             phase: "closed",
             notice: String::new(),
             manifest: None,
+            draft: None,
             copied_candidate: None,
             owner: -1,
             chat: -1,
@@ -208,6 +210,27 @@ impl State {
             "Copied a reviewed saved candidate token from revision #{version}. Check the exact field; it remains editable until transfer preview. No other answers inferred."
         );
     }
+    pub fn select_local_ats_draft(&mut self, d: &crate::job_store::Draft) {
+        if !self.local_ats_ready()
+            || self.local_ats.phase != "detected"
+            || self.local_ats.owner != self.active_bot_id()
+            || self.local_ats.chat != self.current().id
+        {
+            return;
+        }
+        if ats::draft_link(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            d,
+        )
+        .is_ok()
+        {
+            self.local_ats.draft = Some(d.clone());
+            self.local_ats.notice="Selected exact application preparation for synthetic exercise only. Fixture answers remain separately reviewed; no employer contacted.".into();
+        } else {
+            self.local_ats.notice = "Draft must be current and locally reviewed.".into();
+        }
+    }
     pub fn prepare_local_ats(&mut self) {
         if !self.local_ats_ready()
             || !self.local_ats.owned(self.active_bot_id())
@@ -260,13 +283,16 @@ impl State {
                             return Err(rusqlite::Error::InvalidQuery);
                         }
                     }
-                    let m = ats::prepare(
+                    let mut m = ats::prepare(
                         tx,
                         self.local_ats.owner,
                         self.local_ats.chat,
                         &self.local_ats.detection,
                         answers,
                     )?;
+                    if let Some(d) = &self.local_ats.draft {
+                        ats::bind_draft(tx, &mut m, d)?;
+                    }
                     let id = ats::propose(tx, &m)?;
                     Ok((id, m))
                 })
@@ -539,6 +565,36 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         )
         .child(text(&p.notice).color(k.c.text_base).wrap());
     if p.phase == "detected" {
+        card=card.child(text("Optional exact application-preparation link. This remains a synthetic fixture exercise, not an employer application. The fixture answers are separate from the employer preparation.").font(k.ty.small).wrap_anywhere());
+        for draft in s.job_data.drafts.iter().filter(|d| {
+            d.bot == s.active_bot_id()
+                && d.status == crate::jobs::Status::Queued
+                && d.field_review.reviewed
+        }) {
+            let snap = draft.clone();
+            card = card.child(
+                Button::new(format!(
+                    "Link draft #{} · {} · fields r{}",
+                    draft.id, draft.title, draft.field_review.revision
+                ))
+                .variant(ButtonVariant::Outline)
+                .pressed(p.draft.as_ref() == Some(draft))
+                .on_press(move |s: &mut State| s.select_local_ats_draft(&snap))
+                .build(k)
+                .key(format!("local-ats-link-{}", draft.id)),
+            );
+        }
+        card = card.child(
+            Button::new("Unlinked fixture exercise")
+                .variant(ButtonVariant::Outline)
+                .pressed(p.draft.is_none())
+                .on_press(|s: &mut State| {
+                    if s.local_ats.phase == "detected" {
+                        s.local_ats.draft = None;
+                    }
+                })
+                .build(k),
+        );
         let descriptors: Vec<Value> =
             serde_json::from_str(include_str!("../assets/tools/local-ats-catalog.json"))
                 .expect("bundled catalog");
@@ -600,6 +656,9 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         );
     }
     if let Some(m) = &p.manifest {
+        if let Some(link) = &m.draft_link {
+            card=card.child(text(format!("Synthetic exercise linked to draft #{} · source #{} / run #{} · fields r{}; no employer submission",link.draft,link.source_record,link.source_run,link.field_revision)).font(k.ty.small).wrap_anywhere());
+        }
         card = card.child(
             text(format!(
                 "Original: {} · {} bytes · SHA-256 {}",

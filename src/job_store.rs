@@ -336,13 +336,9 @@ pub fn recovery(c: &Connection, bot: i64, expected: &Draft) -> rusqlite::Result<
     {
         return Err(invalid());
     }
-    // Native fixture transfers lack a durable application-draft association.
-    // Do not assume unrelated intent or retry after uncertain/submitted transfer.
-    let blocked: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=? AND status!='cancelled')",
-        [bot],
-        |r| r.get(0),
-    )?;
+    // Legacy unlinked history still blocks all owner recovery; linked
+    // transfers block only their exact draft, including unknown outcomes.
+    let blocked = crate::local_ats::blocks_draft(c, bot, d.id, false)?;
     if blocked {
         return Err(invalid());
     }
@@ -439,8 +435,8 @@ pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<
         RemovalKind::CancelledDraft(id)=>{
             let d=current_draft(c,bot,*id)?;
             if d.status!=jobs::Status::Cancelled{return Err(invalid());}
-            let blocked=c.query_row("SELECT EXISTS(SELECT 1 FROM ats_reviewed_manifests WHERE draft_id=?1) OR EXISTS(SELECT 1 FROM external_job_reviews WHERE draft_id=?1) OR EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=?2)",params![id,bot],|r|r.get(0))?;
-            if blocked{return Err(invalid());}
+            let blocked:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM ats_reviewed_manifests WHERE draft_id=?1) OR EXISTS(SELECT 1 FROM external_job_reviews WHERE draft_id=?1)",params![id],|r|r.get(0))?;
+            if blocked||crate::local_ats::blocks_draft(c,bot,*id,true)?{return Err(invalid());}
             let raw=c.query_row("SELECT json_array(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status) FROM job_application_drafts WHERE id=? AND bot_id=?",params![id,bot],|r|r.get::<_,String>(0))?;
             let fields=c.query_row("SELECT json_array(revision,fields,reviewed) FROM job_field_reviews WHERE draft_id=?",[id],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default();
             let mut q=c.prepare("SELECT json_array(field_revision,old_candidate,old_resume,old_source,old_status,new_candidate,new_resume,new_source) FROM job_preparation_revisions WHERE draft_id=? ORDER BY field_revision")?;
@@ -654,7 +650,7 @@ fn read_field_review(conn: &Connection, id: i64) -> rusqlite::Result<FieldReview
     }
     Ok(review)
 }
-fn current_draft(conn: &Connection, bot: i64, id: i64) -> rusqlite::Result<Draft> {
+pub(crate) fn current_draft(conn: &Connection, bot: i64, id: i64) -> rusqlite::Result<Draft> {
     let mut draft = conn.query_row(
         &format!("{SELECT_DRAFT} WHERE bot_id=? AND id=?"),
         params![bot, id],
@@ -662,6 +658,9 @@ fn current_draft(conn: &Connection, bot: i64, id: i64) -> rusqlite::Result<Draft
     )?;
     draft.field_review = read_field_review(conn, id)?;
     Ok(draft)
+}
+pub(crate) fn field_digest(d: &Draft) -> String {
+    crate::library::digest(encode(&d.field_review.fields).as_bytes())
 }
 fn form_lifecycle(draft: &Draft, fields: Vec<jobs::Field>) -> rusqlite::Result<jobs::Application> {
     let mut lifecycle = jobs::Application::new(

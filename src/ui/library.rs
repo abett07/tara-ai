@@ -330,10 +330,15 @@ pub fn page(s: &State, k: &Kit) -> El {
         body = body
             .child(job_panel(s, k))
             .child(crate::local_ats_native::card(s, k));
-        for (id, status, name) in s.local_ats_history.iter().take(10) {
+        for h in s.local_ats_history.iter().take(10) {
+            let (id, status, name) = (&h.id, &h.status, &h.name);
             body = body.child(detail(
                 &format!(
-                    "Local ATS transfer #{id} · {name} · {status}{}",
+                    "Local ATS fixture transfer #{id} · {name} · {status}{}{}",
+                    h.link
+                        .as_ref()
+                        .map(|l| format!(" · draft #{} fields r{}", l.draft, l.field_revision))
+                        .unwrap_or(" · unlinked".into()),
                     if matches!(
                         status.as_str(),
                         "unknown" | "review_claimed" | "submit_claimed"
@@ -694,6 +699,28 @@ fn job_panel(s: &State, k: &Kit) -> El {
             crate::job_store::preparation_label(draft, current),
             k,
         ));
+        for h in s
+            .local_ats_history
+            .iter()
+            .filter(|h| h.link.as_ref().is_some_and(|l| l.draft == draft.id))
+        {
+            let l = h.link.as_ref().unwrap();
+            card = card.child(detail(
+                &format!(
+                    "Synthetic exercise #{} · {} · fields r{}{} — not an employer submission",
+                    h.id,
+                    h.status,
+                    l.field_revision,
+                    if l.field_revision == draft.field_review.revision {
+                        " (current field revision)"
+                    } else {
+                        " (historical revision)"
+                    }
+                ),
+                k,
+            ));
+        }
+
         if !current || draft.status == crate::jobs::Status::Cancelled {
             if let Some((chat, r, _)) = s
                 .job_recovery

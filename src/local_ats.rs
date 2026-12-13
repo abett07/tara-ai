@@ -34,6 +34,39 @@ pub struct Answer {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DraftLink {
+    pub draft: i64,
+    pub source_record: i64,
+    pub source_run: i64,
+    pub field_revision: i64,
+    pub fields_sha256: String,
+}
+pub fn draft_link(c: &Connection, owner: i64, d: &job_store::Draft) -> rusqlite::Result<DraftLink> {
+    let current = job_store::current_draft(c, owner, d.id)?;
+    let snap = job_store::snapshot(c, owner)?;
+    if current != *d
+        || d.status != crate::jobs::Status::Queued
+        || !d.field_review.reviewed
+        || !crate::job_saved::visible(c, owner, d.record_id)?
+        || !job_store::pinned_inputs_match(
+            d,
+            snap.candidate.as_ref(),
+            snap.resume.as_ref(),
+            &crate::records::list(c, owner)?,
+        )
+    {
+        return Err(invalid());
+    }
+    Ok(DraftLink {
+        draft: d.id,
+        source_record: d.record_id,
+        source_run: d.source_run,
+        field_revision: d.field_review.revision,
+        fields_sha256: job_store::field_digest(d),
+    })
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub owner: i64,
     pub chat: i64,
@@ -46,6 +79,8 @@ pub struct Manifest {
     pub original_sha256: String,
     pub original_size: usize,
     pub answers: BTreeMap<String, Answer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_link: Option<DraftLink>,
 }
 impl Manifest {
     pub fn digest(&self) -> String {
@@ -177,6 +212,20 @@ fn recheck(tx: &Transaction<'_>, m: &Manifest) -> rusqlite::Result<Vec<u8>> {
     {
         return Err(invalid());
     }
+    if let Some(link) = &m.draft_link {
+        let draft = job_store::current_draft(tx, m.owner, link.draft)?;
+        if draft_link(tx, m.owner, &draft)? != *link
+            || draft.candidate_version != m.candidate
+            || draft.resume_version != m.resume
+            || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+                [m.chat],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(invalid());
+        }
+    }
     let (info, bytes) = library::original(tx, m.owner, m.library)?.ok_or_else(invalid)?;
     if info.name != m.name
         || bytes.len() != m.original_size
@@ -253,12 +302,64 @@ pub fn prepare(
         original_sha256: info.sha256,
         original_size: bytes.len(),
         answers,
+        draft_link: None,
     };
     recheck(tx, &m)?;
     Ok(m)
 }
+pub fn bind_draft(
+    tx: &Transaction<'_>,
+    m: &mut Manifest,
+    d: &job_store::Draft,
+) -> rusqlite::Result<()> {
+    if m.draft_link.is_some() || d.candidate_version != m.candidate || d.resume_version != m.resume
+    {
+        return Err(invalid());
+    }
+    m.draft_link = Some(draft_link(tx, m.owner, d)?);
+    recheck(tx, m)?;
+    Ok(())
+}
+/// Digest-checked bounded history; malformed rows are errors, never unrelated.
+fn transfer_rows(c: &Connection, owner: i64) -> rusqlite::Result<Vec<(i64, String, Manifest)>> {
+    let mut q=c.prepare("SELECT id,status,manifest,digest FROM local_ats_transfers WHERE owner=? ORDER BY id DESC LIMIT 101")?;
+    let rows = q
+        .query_map([owner], |r| {
+            let raw: String = r.get(2)?;
+            if raw.len() > 32768 {
+                return Err(invalid());
+            }
+            let m: Manifest = serde_json::from_str(&raw).map_err(|_| invalid())?;
+            if m.owner != owner || m.digest() != r.get::<_, String>(3)? {
+                return Err(invalid());
+            }
+            validate(&m)?;
+            Ok((r.get(0)?, r.get(1)?, m))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 100 {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+pub fn blocks_draft(
+    c: &Connection,
+    owner: i64,
+    draft: i64,
+    include_cancelled: bool,
+) -> rusqlite::Result<bool> {
+    Ok(transfer_rows(c, owner)?.iter().any(|(_, status, m)| {
+        (include_cancelled || status != "cancelled")
+            && m.draft_link.as_ref().is_none_or(|l| l.draft == draft)
+    }))
+}
 pub fn propose(tx: &Transaction<'_>, m: &Manifest) -> rusqlite::Result<i64> {
     recheck(tx, m)?;
+    if let Some(link) = &m.draft_link {
+        if blocks_draft(tx, m.owner, link.draft, false)? {
+            return Err(invalid());
+        }
+    }
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM local_ats_transfers WHERE owner=?",
         [m.owner],
@@ -610,6 +711,131 @@ mod tests {
         json!({"session":"a".repeat(64),"fields":fields,"observation":library::digest(format!("[{cat}]").as_bytes()),"destination":format!("{ORIGIN}/review"),"receipt":{"action":"detect","agent":0,"fixture_only":true}})
     }
     #[test]
+    fn linked_fixture_exact_draft_and_field_revision_recovery_scope() {
+        use crate::{
+            job_store::{self as j, FieldAction as A},
+            runs::{self, Decision, Execution, Operation},
+        };
+        let (mut store, chat) = setup();
+        let candidate = store.job_snapshot(0).unwrap().candidate.unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        let url = crate::records::Source::command("lever demo").unwrap().url;
+        let run = store
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, 0, chat, Operation::FetchWebsite, &url, None)
+            })
+            .unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        let Execution::Tool { run, claim } = store.execute_run().unwrap() else {
+            panic!("expected local synthetic claim")
+        };
+        let data = json!([{"id":"a","text":"Synthetic A","categories":{},"hostedUrl":"https://example.com/a"},{"id":"b","text":"Synthetic B","categories":{},"hostedUrl":"https://example.com/b"}]);
+        let result = format!(
+            "Source: {}\nUntrusted retrieved text (not rendered or executed):\n{}",
+            run.payload, data
+        );
+        store
+            .finish_run(run.id, &claim, &Ok(result), false)
+            .unwrap();
+        let done = store.runs().unwrap().remove(0);
+        store.save_source(0, &done).unwrap();
+        let sources = store.source_records(0).unwrap();
+        for source in &sources {
+            store
+                .prepare_job(0, source, candidate.id, resume.id)
+                .unwrap();
+        }
+        let draft = store.job_snapshot(0).unwrap().drafts[0].clone();
+        assert!(draft_link(store.connection(), 0, &draft).is_err());
+        store
+            .change_job_fields(
+                0,
+                &draft,
+                A::Add {
+                    key: "Fixture note".into(),
+                    required: false,
+                },
+            )
+            .unwrap();
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        store.change_job_fields(0, &draft, A::Review).unwrap();
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        let other = store
+            .job_snapshot(0)
+            .unwrap()
+            .drafts
+            .into_iter()
+            .find(|d| d.id != draft.id)
+            .unwrap();
+        let mut m = store
+            .intelligence_write(|tx| prepare(tx, 0, chat, &fake_detection(), answers()))
+            .unwrap();
+        let legacy = serde_json::to_string(&m).unwrap();
+        assert!(!legacy.contains("draft_link"));
+        let legacy_parsed: Manifest = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(legacy_parsed.digest(), m.digest());
+        store
+            .intelligence_write(|tx| bind_draft(tx, &mut m, &draft))
+            .unwrap();
+        assert_eq!(
+            m.draft_link.as_ref().unwrap().field_revision,
+            draft.field_review.revision
+        );
+        let id = store.intelligence_write(|tx| propose(tx, &m)).unwrap();
+        assert!(blocks_draft(store.connection(), 0, draft.id, false).unwrap());
+        assert!(!blocks_draft(store.connection(), 0, other.id, false).unwrap());
+        assert_eq!(
+            history(store.connection(), 0).unwrap()[0].link,
+            m.draft_link
+        );
+        store.cancel_job(0, &other).unwrap();
+        let other = j::current_draft(store.connection(), 0, other.id).unwrap();
+        assert!(j::recovery(store.connection(), 0, &other).is_ok());
+        store
+            .change_job_fields(
+                0,
+                &draft,
+                A::Add {
+                    key: "Changed after review".into(),
+                    required: false,
+                },
+            )
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| approve(tx, id, &m, "review", None))
+                .is_err()
+        );
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        store.cancel_job(0, &draft).unwrap();
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        assert!(j::recovery(store.connection(), 0, &draft).is_err());
+        assert!(
+            j::removal(
+                store.connection(),
+                0,
+                j::RemovalKind::CancelledDraft(draft.id)
+            )
+            .is_err()
+        );
+        assert!(
+            j::removal(
+                store.connection(),
+                0,
+                j::RemovalKind::CancelledDraft(other.id)
+            )
+            .is_ok()
+        );
+        // Legacy unlinked record blocks unrelated draft recovery too.
+        let mut unlinked = legacy_parsed;
+        unlinked.session_sha256 = library::digest("b".repeat(64).as_bytes());
+        unlinked.answers.get_mut("cover_letter").unwrap().value = "Different synthetic test".into();
+        store
+            .intelligence_write(|tx| propose(tx, &unlinked))
+            .unwrap();
+        assert!(j::recovery(store.connection(), 0, &other).is_err());
+    }
+    #[test]
     fn exact_approvals_claims_pause_and_unknown_are_durable_fences() {
         let (mut store, chat) = setup();
         let m = store
@@ -732,19 +958,22 @@ mod tests {
     }
 }
 
-/// Bounded owner-only recovery inventory. Never exposes session handles or authentication.
-pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<(i64, String, String)>> {
-    let mut q=c.prepare("SELECT id,status,manifest FROM local_ats_transfers WHERE owner=? ORDER BY id DESC LIMIT 100")?;
-    q.query_map([owner], |r| {
-        let raw: String = r.get(2)?;
-        if raw.len() > 32768 {
-            return Err(invalid());
-        }
-        let m: Manifest = serde_json::from_str(&raw).map_err(|_| invalid())?;
-        if m.owner != owner {
-            return Err(invalid());
-        }
-        Ok((r.get(0)?, r.get(1)?, m.name))
-    })?
-    .collect()
+/// Bounded owner-only recovery inventory. No session handles/authentication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub id: i64,
+    pub status: String,
+    pub name: String,
+    pub link: Option<DraftLink>,
+}
+pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<History>> {
+    Ok(transfer_rows(c, owner)?
+        .into_iter()
+        .map(|(id, status, m)| History {
+            id,
+            status,
+            name: m.name,
+            link: m.draft_link,
+        })
+        .collect())
 }

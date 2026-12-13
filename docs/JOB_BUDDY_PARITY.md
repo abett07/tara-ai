@@ -90,3 +90,5 @@ JB16–20/JB22 gain native durable synthetic ATS manifest review from exact appr
 JB14/JB22/JB24 gain partial local reset and preparation-status evidence; no external retry or submission. See [[Local Job Recovery]].
 
 JB03/JB33 gain partial reviewed local logical deletion with reference fences; physical erasure, provider retention and referenced history remain open. See [[Reviewed Job Data Rights]].
+
+JB14/JB18–24/JB33 gain partial exact linked synthetic exercise and recovery evidence. Legacy unlinked transfers remain conservatively blocked; real employer lifecycle unchanged. See [[Linked ATS Fixture Exercises]].

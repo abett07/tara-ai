@@ -195,3 +195,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local Security Preflight]] — optional exact tool preflight restriction.
 
 - [[Expanded Discussion Membership]] — reviewed multi-agent discussion membership and immutable message audiences.
+
+- [[Linked ATS Fixture Exercises]] — optional exact draft linkage and scoped recovery fences.

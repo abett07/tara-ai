@@ -451,3 +451,7 @@ Optional exact selected-agent preflight restriction for registered tool proposal
 ## Queue #12 — expanded discussion membership
 
 Up to eight named local agents, owner-reviewed membership change, exact audience per message, no earlier history for additions, separate recipient reply proposals and queued-reply revocation on revision change. See [[Expanded Discussion Membership]].
+
+## Queue #13 — exact fixture application linkage
+
+Optional reviewed current draft linkage in synthetic ATS manifests and history, exact field/source/resume fences, linked-draft recovery restrictions and conservative unlinked history. No employer submission status. See [[Linked ATS Fixture Exercises]].
