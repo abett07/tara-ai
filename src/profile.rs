@@ -208,6 +208,7 @@ pub struct Bot {
     pub instructions: String,
     pub notifications: bool,
     pub routine: String,
+    pub hidden: bool,
 }
 impl Bot {
     pub fn new(id: i64, name: String, instructions: String) -> Self {
@@ -217,6 +218,7 @@ impl Bot {
             instructions,
             notifications: false,
             routine: String::new(),
+            hidden: false,
         }
     }
 }

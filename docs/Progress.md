@@ -391,3 +391,7 @@ Master Spec delivery order retained, all 262 IDs routed once by primary workstre
 ## Queue #1 — registered operation restrictions
 
 Selected-agent seven-operation restriction layer, exact review and transactional queued cancellation/revocation; no execution grants or approval replay. Focused 2/2, full 646/646 (7 opt-in skipped), offline check PASS. Scope excludes direct UI and already-dispatched effects. See [[Registered Operation Restrictions]].
+
+## Queue #2a — agent directory visibility
+
+Hide/unhide noncurrent agents via the native Bots directory, persist visibility across reopen without altering history or execution authority. See [[Agent Directory Visibility]].

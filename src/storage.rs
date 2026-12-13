@@ -166,7 +166,13 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
+        let visibility_ready: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='hidden')",
+            [],
+            |r| r.get(0),
+        )?;
         if version == 11
+            && visibility_ready
             && threads_ready
             && components
             && backend_ready
@@ -244,6 +250,14 @@ impl Store {
         }
         if version < 11 {
             crate::runs::normalize_legacy_run_columns(&tx)?;
+        }
+        let visibility_ready: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='hidden')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !visibility_ready {
+            tx.execute_batch("ALTER TABLE bots ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN(0,1));")?;
         }
         crate::runs::migrate_receipts(&tx)?;
         crate::library::migrate(&tx)?;
@@ -1725,7 +1739,7 @@ impl Store {
             .optional()?
             .unwrap_or_default();
         let mut bot_query = self.0.prepare(
-            "SELECT id,name,avatar,instructions,notifications,routine FROM bots ORDER BY id",
+            "SELECT id,name,avatar,instructions,notifications,routine,hidden FROM bots ORDER BY id",
         )?;
         let bots = bot_query
             .query_map([], |row| {
@@ -1735,6 +1749,7 @@ impl Store {
                     instructions: row.get(3)?,
                     notifications: row.get(4)?,
                     routine: row.get(5)?,
+                    hidden: row.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1865,7 +1880,7 @@ impl Store {
         tx.execute("INSERT INTO presentation_preferences VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET palette=excluded.palette,avatar_scale=excluded.avatar_scale,avatar_backdrop=excluded.avatar_backdrop",params![presentation.palette.label(),presentation.avatar_scale.label(),presentation.avatar_backdrop.label()])?;
         tx.execute("DELETE FROM bots", [])?;
         for bot in bots {
-            tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine) VALUES(?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine])?;
+            tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine,hidden) VALUES(?,?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine,bot.hidden])?;
             if bot.id == 0 {
                 tx.execute("INSERT INTO profile(id,name,avatar) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, avatar=excluded.avatar",params![bot.profile.name,bot.profile.bytes])?;
             }

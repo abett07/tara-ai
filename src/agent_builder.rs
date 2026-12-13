@@ -365,6 +365,47 @@ mod tests {
             .replace_text("Keep sources. Ask before acting.");
     }
     #[test]
+    fn agent_visibility_persists_without_deleting_or_changing_authority() {
+        let path =
+            std::env::temp_dir().join(format!("tara-agent-hide-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let original = s.active_bot_id();
+        let chat = s.current().id;
+        draft(&mut s);
+        s.preview_agent_builder();
+        s.confirm_agent_builder();
+        let new = s.active_bot_id();
+        s.open_bots();
+        s.set_bot_hidden(new, false);
+        assert!(!s.bots.iter().find(|b| b.id == new).unwrap().hidden);
+        s.set_bot_hidden(original, false);
+        s.set_bot_hidden(original, false);
+        assert!(s.bots.iter().find(|b| b.id == original).unwrap().hidden);
+        s.checkpoint();
+        assert!(s.storage_error.is_none());
+        drop(s);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        assert!(s.bots.iter().find(|b| b.id == original).unwrap().hidden);
+        assert!(
+            s.conversations
+                .iter()
+                .any(|c| c.id == chat && c.bot_id == original)
+        );
+        assert_eq!(s.active_bot_id(), new);
+        s.open_bots();
+        s.set_bot_hidden(original, true);
+        s.choose_bot(original);
+        assert_eq!(s.active_bot_id(), original);
+        s.checkpoint();
+        assert!(s.storage_error.is_none());
+        drop(s);
+        let s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        assert!(!s.bots.iter().find(|b| b.id == original).unwrap().hidden);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn review_is_inert_and_confirm_creates_one_isolated_bot() {
         let mut s = State::default();
         let bots = s.bots.len();

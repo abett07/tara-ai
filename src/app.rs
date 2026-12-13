@@ -191,6 +191,7 @@ pub struct State {
     pub profile: crate::profile::Profile,
     pub bots: Vec<crate::profile::Bot>,
     pub bot_search: TextEdit,
+    pub show_hidden_bots: bool,
     pub catalog_query: TextEdit,
     pub catalog_division: Option<String>,
     pub catalog_page: usize,
@@ -478,6 +479,7 @@ impl Default for State {
             profile: crate::profile::Profile::default(),
             bots: vec![crate::profile::Bot::new(0, "T.A.R.A".into(), String::new())],
             bot_search: TextEdit::default(),
+            show_hidden_bots: false,
             catalog_query: TextEdit::default(),
             catalog_division: None,
             catalog_page: 0,
@@ -1434,6 +1436,7 @@ impl State {
     pub fn open_bots(&mut self) {
         self.sync_bot_profile();
         self.bot_search.replace_text("");
+        self.show_hidden_bots = false;
         self.dialog = Dialog::Bots;
     }
     pub fn open_marketplace(&mut self) {
@@ -1508,6 +1511,20 @@ impl State {
         self.bot_library = false;
         self.dialog = Dialog::BotDetails;
         self.mark_dirty();
+    }
+    /// Directory visibility only; never changes execution, memory or ownership.
+    pub fn set_bot_hidden(&mut self, id: i64, expected: bool) {
+        if self.dialog != Dialog::Bots || id == self.active_bot_id() {
+            return;
+        }
+        if let Some(bot) = self
+            .bots
+            .iter_mut()
+            .find(|b| b.id == id && b.hidden == expected)
+        {
+            bot.hidden = !expected;
+            self.mark_dirty();
+        }
     }
     pub fn choose_bot(&mut self, id: i64) {
         if let Some(index) = self

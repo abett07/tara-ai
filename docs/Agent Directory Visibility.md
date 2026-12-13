@@ -1,0 +1,5 @@
+# Agent directory visibility — queue #2a
+
+The existing Bots directory has a visible/hidden filter and explicit hide/unhide controls. Hiding a noncurrent agent changes only the persisted presentation flag; no deletion, permission, memory, approval, routine, notification or ownership changes. The current agent remains identified in the header and cannot be hidden while selected. A hidden agent can be selected through the hidden directory; switch away before changing its visibility. Search is scoped to the selected visibility filter. Existing agents default visible; additive nullable-free column with Boolean constraint, persisted in the revision-fenced workspace snapshot.
+
+Tests: disposable SQLite restart and hide/unhide, stale expected-state denial, current-agent denial, surviving original conversation, existing native bot creation/switch regression. No production migration. Hidden does not mean paused, revoked or a security boundary. Older binaries may reset visibility; do not mix deployment versions. Independent visual/mobile acceptance remains open. See SSD evidence/lead-agent-visibility/.

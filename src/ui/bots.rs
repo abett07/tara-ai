@@ -115,6 +115,10 @@ pub fn directory(s: &State, k: &Kit) -> El {
             .w_full()
             .h(44.0),
     );
+    body=body.child(Button::new(if s.show_hidden_bots {"Show visible agents"} else {"Show hidden agents"})
+        .variant(ButtonVariant::Outline).on_press(|s:&mut State|s.show_hidden_bots=!s.show_hidden_bots)
+        .build(k).key("bot-hidden-filter"))
+        .child(p("Hiding only removes an agent from the default directory. Histories, routines and existing permissions are unchanged. Switch agents before hiding the current one.",k));
     let query = s.bot_search.text.trim().to_lowercase();
     if query.is_empty() {
         body = body.child(
@@ -137,8 +141,9 @@ pub fn directory(s: &State, k: &Kit) -> El {
         );
     }
     for bot in s.bots.iter().filter(|b| {
-        b.profile.name.to_lowercase().contains(&query)
-            || b.instructions.to_lowercase().contains(&query)
+        b.hidden == s.show_hidden_bots
+            && (b.profile.name.to_lowercase().contains(&query)
+                || b.instructions.to_lowercase().contains(&query))
     }) {
         let id = bot.id;
         let last = s
@@ -181,6 +186,16 @@ pub fn directory(s: &State, k: &Kit) -> El {
                     icon(k.glyph.caret_right, 16.0).color(k.c.text_muted)
                 }),
         );
+        if id != s.active_bot_id() {
+            let hidden = bot.hidden;
+            body = body.child(
+                Button::new(if hidden { "Unhide agent" } else { "Hide agent" })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| s.set_bot_hidden(id, hidden))
+                    .build(k)
+                    .key(format!("bot-visibility-{id}")),
+            );
+        }
     }
     frame("bot-directory", body, k)
 }
