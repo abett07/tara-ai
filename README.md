@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `9145375` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `77fb788` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–104 and #110–120 integrated; #105–109 reserved for Codex; independent acceptance pending |
+| Implementation queue | #1–104 and #110–121 integrated; #105–109 reserved for Codex; independent acceptance pending |
 | Rust full regression | **981 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#120) | **37 passed** |
+| Latest focused regression (#121) | **51 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev177.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev180.md).
 
 ## Implemented capabilities and boundaries
 
@@ -95,12 +95,13 @@ Selected agent instructions and authorized context are data for the configured p
 | #118 | Reviewed planning historical provenance | `3338a0f` | 981/981 |
 | #119 | Grounded evidence brief review integrity | `e05f891` | 981/981 |
 | #120 | Grounded evidence brief historical provenance | `9145375` | 981/981 |
+| #121 | Reviewed budget report integrity | `77fb788` | 981/981 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-The [build-first queue](docs/Build-first%20Queue%20rev177.md) records lead assignment #120, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Grounded evidence briefs now verify retained original document digests, ordered source receipt metadata, stored source approvals/results and exact selected excerpts. Native labels distinguish edited content, unavailable original history and changed source evidence. No new retrieval, external claim verification, authority or erasure guarantee. Independent acceptance remains pending.
+The [build-first queue](docs/Build-first%20Queue%20rev180.md) records lead assignment #121, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Reviewed budget reports now require exact native confirmation and atomically save the document, history and receipt. Retained original and source history are verified through deterministic historical recomputation. No bank access, external verification, financial recommendations or erasure guarantee. Independent acceptance remains pending.
 
 ## Evidence and release gates
 
