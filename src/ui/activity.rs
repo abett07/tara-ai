@@ -12,6 +12,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let close = icon_action(kit.glyph.close, "Close details")
         .on_press(move |s: &mut State| {
             s.local_routines.clear_replacement();
+            s.schedule_lifecycle = Default::default();
             if handheld {
                 s.mobile_pane = MobilePane::Chat;
             } else {
@@ -87,6 +88,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         s.open_computer()
                     } else {
                         s.schedule_inspection = None;
+                        s.schedule_lifecycle = Default::default();
                         s.activity_tab = i
                     }
                 })
@@ -489,30 +491,25 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .key(format!("schedule-{id}-edit-discard")),
                         );
                 }
-                let pause = schedule.status == "pending";
-                card = card.child(
-                    Button::new(if pause {
-                        "Pause schedule"
-                    } else {
-                        "Resume schedule"
-                    })
-                    .variant(ButtonVariant::Outline)
-                    .press_on_return(true)
-                    .on_press(move |s: &mut State| s.pause_schedule(id, pause))
-                    .build(kit)
-                    .key(format!("schedule-{id}-pause"))
-                    .h(44.),
-                );
-
-                card = card.child(
-                    Button::new("Cancel schedule")
-                        .variant(ButtonVariant::Outline)
-                        .press_on_return(true)
-                        .on_press(move |s: &mut State| s.cancel_schedule(id))
-                        .build(kit)
-                        .key(format!("schedule-{id}-cancel"))
-                        .h(44.),
-                );
+            }
+            if schedule.chat == state.current().id && !state.current().archived {
+                let snap = schedule.clone();
+                card = card
+                    .child(
+                        Button::new("Inspect schedule lifecycle history")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.inspect_schedule_lifecycle(&snap))
+                            .build(kit)
+                            .key(format!("schedule-lifecycle-history-{id}")),
+                    )
+                    .child(crate::schedule::lifecycle_card(
+                        kit,
+                        schedule,
+                        &state.schedule_lifecycle,
+                        State::review_schedule_lifecycle,
+                        State::confirm_schedule_lifecycle,
+                        State::discard_schedule_lifecycle,
+                    ));
             }
             if let Some((_, label)) = state
                 .calendar_labels

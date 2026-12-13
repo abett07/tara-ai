@@ -179,7 +179,9 @@ impl Store {
         let table_history_ready:bool=self.0.query_row("SELECT count(*)=5 FROM sqlite_master WHERE type='trigger' AND name IN ('table_versions_immutable','table_versions_no_delete','table_restores_immutable','table_restores_no_delete','table_history_delete')",[],|r|r.get(0))? && self.0.prepare("SELECT table_id,bot_id,revision,snapshot,digest FROM local_table_versions LIMIT 0").is_ok() && self.0.prepare("SELECT table_id,bot_id,chat_id,revision,source_revision,source_digest,nonce FROM local_table_restores LIMIT 0").is_ok();
         let personal_history_ready:bool=self.0.query_row("SELECT count(*)=3 FROM sqlite_master WHERE type='trigger' AND name IN ('personal_versions_immutable','personal_versions_delete_guard','personal_delete_history')",[],|r|r.get(0))? && self.0.prepare("SELECT archived FROM personal_context LIMIT 0").is_ok() && self.0.query_row("SELECT version=1 FROM personal_history_schema",[],|r|r.get::<_,bool>(0)).unwrap_or(false) && self.0.prepare("SELECT * FROM personal_context_versions LIMIT 0").is_ok() && self.0.prepare("SELECT nonce,record_id,binding,issued,expires FROM personal_restore_reviews LIMIT 0").is_ok();
         let discussion_lifecycle_ready = crate::group_discussion::lifecycle_ready(&self.0)?;
+        let schedule_lifecycle_ready = crate::schedule::lifecycle_ready(&self.0)?;
         if version == 11
+            && schedule_lifecycle_ready
             && discussion_lifecycle_ready
             && personal_history_ready
             && table_history_ready

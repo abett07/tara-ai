@@ -755,3 +755,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact prior/new group audience and scope, immutable digest-linked receipts and review nonce/replay fences; current-only legacy baseline, terminal revocation remains available after history exhaustion or corruption; lead lifecycle card, exact confirmation nonce and readiness157.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #77 — feat: reviewed scheduled proposal lifecycle and durable receipts
+
+Exact schedule/rule and linked run/approval evidence, nonce-bound reviewed pause/resume/cancel with receipt history; future-only resume, overdue one-shot rejected, existing proposals and approvals preserved. Lead Activity integration and schema readiness; initial Rune API and Activity-scope compile errors corrected before gates.
+
+Independent acceptance remains pending. Release HOLD.

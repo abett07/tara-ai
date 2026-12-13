@@ -441,6 +441,7 @@ pub struct State {
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     pub schedule_inspection: Option<crate::schedule::Inspection>,
+    pub schedule_lifecycle: crate::schedule::LifecycleUi,
     pub local_routines: crate::local_routine::Panel,
     pub fixture_events: crate::synthetic_event_ingress::Panel,
     pub schedule_edit: Option<crate::schedule::Schedule>,
@@ -763,6 +764,7 @@ impl Default for State {
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             schedule_inspection: None,
+            schedule_lifecycle: Default::default(),
             local_routines: Default::default(),
             fixture_events: Default::default(),
             schedule_edit: None,
@@ -1667,6 +1669,7 @@ impl State {
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
+        self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6472,6 +6475,7 @@ impl State {
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
+        self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6563,6 +6567,7 @@ impl State {
         self.dashboard_refresh_history = None;
         self.job_visibility_review = None;
         self.schedule_inspection = None;
+        self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6750,6 +6755,7 @@ impl State {
     }
     pub fn open_owned_chat(&mut self, owner: i64, id: i64) {
         self.schedule_inspection = None;
+        self.schedule_lifecycle = Default::default();
         if self.active_bot_id() != owner {
             return;
         }
@@ -6771,6 +6777,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.schedule_lifecycle = Default::default();
         self.personal_history = None;
         self.personal_restore_review = None;
         self.table_history.clear();
@@ -6815,6 +6822,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.schedule_lifecycle = Default::default();
         self.personal_history = None;
         self.personal_restore_review = None;
         self.table_history.clear();
@@ -7496,6 +7504,7 @@ impl State {
                     .is_some_and(|v| !self.schedules.contains(&v.schedule))
                 {
                     self.schedule_inspection = None;
+                    self.schedule_lifecycle = Default::default();
                 }
                 self.unreadable_schedules = schedules.unreadable;
             }
@@ -7805,10 +7814,12 @@ impl State {
         self.run_error = None;
     }
     pub fn discard_schedule_edit(&mut self) {
+        self.schedule_lifecycle = Default::default();
         self.schedule_edit = None;
         self.schedule_edit_text.replace_text("");
     }
     pub fn save_schedule_edit(&mut self) {
+        self.schedule_lifecycle = Default::default();
         let Some(expected) = self.schedule_edit.clone() else {
             return;
         };
@@ -7833,6 +7844,93 @@ impl State {
                 .into()
         });
         self.refresh_runs();
+    }
+    fn schedule_lifecycle_allowed(&self, s: &crate::schedule::Schedule) -> bool {
+        self.live_allowed()
+            && (self.section.is_none() || self.section == Some(Section::Search))
+            && (self.show_activity || self.mobile_pane == MobilePane::Activity)
+            && self.activity_tab == 1
+            && self.active_bot_id() == s.bot
+            && self.current().id == s.chat
+            && !self.current().archived
+            && self.schedules.contains(s)
+    }
+    pub fn inspect_schedule_lifecycle(&mut self, s: &crate::schedule::Schedule) {
+        if !self.schedule_lifecycle_allowed(s) {
+            return;
+        }
+        self.schedule_lifecycle = Default::default();
+        self.schedule_lifecycle.history = self.store.as_ref().and_then(|st| {
+            crate::schedule::lifecycle_history(st.connection(), s.bot, s.chat, s).ok()
+        });
+        if self.schedule_lifecycle.history.is_none() {
+            self.schedule_lifecycle.notice = Some("Schedule lifecycle history unavailable.".into());
+        }
+    }
+    pub fn review_schedule_lifecycle(
+        &mut self,
+        s: &crate::schedule::Schedule,
+        action: crate::schedule::LifecycleAction,
+    ) {
+        if !self.schedule_lifecycle_allowed(s) {
+            return;
+        }
+        self.schedule_lifecycle = Default::default();
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let r = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::schedule::prepare_lifecycle(
+                tx,
+                s.bot,
+                s.chat,
+                s,
+                action,
+                crate::runs::unix_now(),
+            )
+        });
+        self.schedule_lifecycle.review = r.ok();
+        if self.schedule_lifecycle.review.is_none() {
+            self.schedule_lifecycle.notice = Some(
+                "Exact schedule review unavailable; check current scope, due time and status."
+                    .into(),
+            );
+        }
+    }
+    pub fn confirm_schedule_lifecycle(&mut self, r: &crate::schedule::LifecycleReview) {
+        if self.schedule_lifecycle.review.as_ref() != Some(r)
+            || !self.schedule_lifecycle_allowed(&r.evidence.schedule)
+        {
+            return;
+        }
+        let r = self.schedule_lifecycle.review.take().unwrap();
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let s = &r.evidence.schedule;
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::schedule::confirm_lifecycle(tx, s.bot, s.chat, &r, crate::runs::unix_now())
+        });
+        self.refresh_runs();
+        self.schedule_lifecycle = Default::default();
+        if result.is_ok() {
+            if let Some(current) = self.schedules.iter().find(|v| v.id == s.id).cloned() {
+                self.inspect_schedule_lifecycle(&current);
+            }
+        }
+        self.schedule_lifecycle.notice = Some(
+            if result.is_ok() {
+                "Reviewed schedule change recorded; no dispatch authorized."
+            } else {
+                "Exact schedule evidence changed or review expired; review again."
+            }
+            .into(),
+        );
+    }
+    pub fn discard_schedule_lifecycle(&mut self) {
+        self.schedule_lifecycle = Default::default();
     }
     pub fn cancel_schedule(&mut self, id: i64) {
         let bot = self.active_bot_id();

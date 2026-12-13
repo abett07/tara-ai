@@ -47,7 +47,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),
         reason TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );")?;
-    crate::zoned_calendar::migrate(tx)
+    crate::zoned_calendar::migrate(tx)?;
+    migrate_lifecycle(tx)
 }
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
@@ -454,6 +455,688 @@ pub fn edit(
     }
     Ok(())
 }
+// C101-D integration contract (lead owns State/UI/store files):
+// * Add `schedule_lifecycle: LifecycleUi` to State (Default); clear on selection,
+//   chat/agent/tab/navigation changes, archive and workspace reload.
+// * Store readiness must call lifecycle_ready; schedule::migrate installs this
+//   additive component in the existing migration transaction (no version bump).
+// * Store wrappers begin IMMEDIATE, call prepare_lifecycle/confirm_lifecycle,
+//   commit, then reload schedules/history. Never publish a receipt before commit.
+// * Activity mounts lifecycle_card, routes Review -> prepare, Confirm -> confirm,
+//   Discard -> clear; recheck live_allowed, active bot/chat, Activity tab and archive
+//   in handlers. Remove direct pause_schedule/cancel_schedule UI handlers there.
+//   Retain old service paths for orphan/worker safety; they are NOT review APIs.
+// * On denial, show stale/expired/scope/unknown evidence as unavailable. Overdue
+//   one-shots require a separately reviewed replacement (not provided here; the
+//   existing edit API also rejects overdue rows). Never fall back to direct resume.
+// * These APIs only change future proposal eligibility, never dispatch or approve.
+const LIFECYCLE_HISTORY: usize = 32;
+
+pub fn migrate_lifecycle(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schedule_lifecycle_state(
+        schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),
+        revision INTEGER NOT NULL DEFAULT 0 CHECK(revision>=0),
+        total INTEGER NOT NULL DEFAULT 0 CHECK(total>=0),
+        legacy_unknown INTEGER NOT NULL CHECK(legacy_unknown IN (0,1))
+    );
+    INSERT OR IGNORE INTO schedule_lifecycle_state(schedule_id,legacy_unknown)
+        SELECT id,1 FROM scheduled_proposals;
+    CREATE TABLE IF NOT EXISTS schedule_lifecycle_reviews(
+        schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),
+        nonce TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL,
+        digest BLOB NOT NULL CHECK(length(digest)=32),
+        action TEXT NOT NULL CHECK(action IN ('pause','resume','cancel')),
+        reviewed INTEGER NOT NULL, expires INTEGER NOT NULL,
+        next_due INTEGER NOT NULL, next_label TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS schedule_lifecycle_receipts(
+        schedule_id INTEGER NOT NULL REFERENCES scheduled_proposals(id),
+        ordinal INTEGER NOT NULL, nonce TEXT NOT NULL,
+        action TEXT NOT NULL CHECK(action IN ('pause','resume','cancel')),
+        reviewed INTEGER NOT NULL, confirmed INTEGER NOT NULL,
+        before_status TEXT NOT NULL, after_status TEXT NOT NULL,
+        before_due INTEGER NOT NULL, after_due INTEGER NOT NULL,
+        digest BLOB NOT NULL CHECK(length(digest)=32),
+        PRIMARY KEY(schedule_id,ordinal)
+    );
+    CREATE TRIGGER IF NOT EXISTS schedule_lifecycle_insert AFTER INSERT ON scheduled_proposals
+    BEGIN INSERT INTO schedule_lifecycle_state(schedule_id,legacy_unknown) VALUES(NEW.id,0); END;
+    CREATE TRIGGER IF NOT EXISTS schedule_lifecycle_revision AFTER UPDATE ON scheduled_proposals
+    BEGIN UPDATE schedule_lifecycle_state SET revision=revision+1 WHERE schedule_id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS schedule_lifecycle_receipts_no_update
+    BEFORE UPDATE ON schedule_lifecycle_receipts
+    BEGIN SELECT RAISE(ABORT,'schedule lifecycle receipts are immutable'); END;",
+    )
+}
+/// Include this column/trigger probe in current-schema Store component readiness.
+pub fn lifecycle_ready(c: &Connection) -> rusqlite::Result<bool> {
+    for sql in [
+        "SELECT schedule_id,revision,total,legacy_unknown FROM schedule_lifecycle_state LIMIT 0",
+        "SELECT schedule_id,nonce,revision,digest,action,reviewed,expires,next_due,next_label FROM schedule_lifecycle_reviews LIMIT 0",
+        "SELECT schedule_id,ordinal,nonce,action,reviewed,confirmed,before_status,after_status,before_due,after_due,digest FROM schedule_lifecycle_receipts LIMIT 0",
+    ] {
+        if c.prepare(sql).is_err() {
+            return Ok(false);
+        }
+    }
+    c.query_row("SELECT count(*)=3 FROM sqlite_master WHERE type='trigger' AND name IN ('schedule_lifecycle_insert','schedule_lifecycle_revision','schedule_lifecycle_receipts_no_update')", [], |r| r.get(0))
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+impl LifecycleAction {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Cancel => "cancel",
+        }
+    }
+    fn parse(s: &str) -> rusqlite::Result<Self> {
+        match s {
+            "pause" => Ok(Self::Pause),
+            "resume" => Ok(Self::Resume),
+            "cancel" => Ok(Self::Cancel),
+            _ => Err(invalid()),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LifecycleEvidence {
+    pub schedule: Schedule,
+    /// Exact stored rule bytes, including malformed legacy rule evidence.
+    pub rule: Option<String>,
+    pub total_occurrences: usize,
+    pub recent: Vec<String>,
+    pub current_run: String,
+    pub lineage: &'static str,
+    revision: i64,
+    digest: Vec<u8>,
+    resume_safe: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LifecycleReview {
+    pub evidence: LifecycleEvidence,
+    pub action: LifecycleAction,
+    pub reviewed: u64,
+    pub expires: u64,
+    pub next_due: u64,
+    pub next_label: String,
+    nonce: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LifecycleReceipt {
+    pub ordinal: i64,
+    pub action: LifecycleAction,
+    pub reviewed: u64,
+    pub confirmed: u64,
+    pub before_status: String,
+    pub after_status: String,
+    pub before_due: u64,
+    pub after_due: u64,
+    pub nonce: String,
+    pub evidence_digest: Vec<u8>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LifecycleHistory {
+    pub schedule_id: i64,
+    pub total: i64,
+    pub legacy_unknown: bool,
+    pub receipts: Vec<LifecycleReceipt>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct LifecycleUi {
+    pub review: Option<LifecycleReview>,
+    pub history: Option<LifecycleHistory>,
+    pub notice: Option<String>,
+}
+/// Hash exact SQLite values with type and length framing. All historical links,
+/// complete run rows, approvals and reconciliations are bound, not only counts or
+/// the newest 32. Memory stays bounded even for long-lived schedules.
+fn hash_evidence_rows(
+    c: &Connection,
+    hash: &mut ring::digest::Context,
+    sql: &str,
+    id: i64,
+) -> rusqlite::Result<()> {
+    use rusqlite::types::ValueRef;
+    hash.update(&(sql.len() as u64).to_le_bytes());
+    hash.update(sql.as_bytes());
+    let mut q = c.prepare(sql)?;
+    let columns = q.column_count();
+    let mut rows = q.query([id])?;
+    while let Some(row) = rows.next()? {
+        hash.update(b"row");
+        for i in 0..columns {
+            match row.get_ref(i)? {
+                ValueRef::Null => hash.update(b"n"),
+                ValueRef::Integer(n) => {
+                    hash.update(b"i");
+                    hash.update(&n.to_le_bytes());
+                }
+                ValueRef::Real(n) => {
+                    hash.update(b"r");
+                    hash.update(&n.to_bits().to_le_bytes());
+                }
+                ValueRef::Text(b) | ValueRef::Blob(b) => {
+                    hash.update(if matches!(row.get_ref(i)?, ValueRef::Text(_)) {
+                        b"t"
+                    } else {
+                        b"b"
+                    });
+                    hash.update(&(b.len() as u64).to_le_bytes());
+                    hash.update(b);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn lifecycle_evidence(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+) -> rusqlite::Result<LifecycleEvidence> {
+    use rusqlite::OptionalExtension;
+    if expected.bot != bot
+        || expected.chat != chat
+        || !runs::owner_exists(c, bot, chat)?
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    let current = c.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=scheduled_proposals.id)", [expected.id], row)?;
+    if current != *expected {
+        return Err(invalid());
+    }
+    let revision = c.query_row(
+        "SELECT revision FROM schedule_lifecycle_state WHERE schedule_id=?",
+        [current.id],
+        |r| r.get(0),
+    )?;
+    let rule = c
+        .query_row(
+            "SELECT rule FROM zoned_schedule_rules WHERE schedule_id=?",
+            [current.id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    let total_occurrences = c.query_row(
+        "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+        [current.id],
+        |r| r.get(0),
+    )?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    for sql in [
+        "SELECT * FROM scheduled_proposals WHERE id=?",
+        "SELECT * FROM schedule_lifecycle_state WHERE schedule_id=?",
+        "SELECT * FROM zoned_schedule_rules WHERE schedule_id=?",
+        "SELECT * FROM scheduled_occurrences WHERE schedule_id=? ORDER BY due,run_id",
+        "SELECT * FROM agent_runs WHERE id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) ORDER BY id",
+        "SELECT * FROM agent_run_approvals WHERE run_id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) ORDER BY run_id",
+        "SELECT * FROM backend_worker_reconciliations WHERE run_id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) ORDER BY run_id",
+    ] {
+        hash_evidence_rows(c, &mut hash, sql, current.id)?;
+    }
+    // Missing/mis-scoped legacy links are unknown, never invented. Safety stops
+    // remain possible; resume requires complete trustworthy occurrence lineage.
+    let bad: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_occurrences o LEFT JOIN agent_runs r ON r.id=o.run_id WHERE o.schedule_id=?1 AND (o.due<=0 OR o.due>253402300799 OR r.id IS NULL OR r.bot_id!=?2 OR r.chat_id!=?3 OR r.operation NOT IN ('draft_note','draft_checklist','reason') OR r.status NOT IN ('awaiting','approved','running','denied','revoked','completed','cancelled','failed','unknown') OR (r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id AND x.owner=?2))))", params![current.id,bot,chat], |r|r.get(0))?;
+    let foreign: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs r WHERE r.id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) AND (r.bot_id!=?2 OR r.chat_id!=?3))", params![current.id,bot,chat], |r|r.get(0))?;
+    if foreign {
+        return Err(invalid());
+    }
+    let latest: Option<i64> = c.query_row(
+        "SELECT max(run_id) FROM scheduled_occurrences WHERE schedule_id=?",
+        [current.id],
+        |r| r.get(0),
+    )?;
+    let mut resume_safe = !bad && latest == current.run;
+    let current_run = if let Some(id) = current.run {
+        match runs::find(c, id) {
+            Ok(Some(r)) if r.bot == bot && r.chat == chat => {
+                if r.status == runs::Status::OutcomeUnknown {
+                    let resolved = c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=? AND owner=?)", params![id,bot], |r| r.get::<_,bool>(0))?;
+                    resume_safe &= resolved;
+                }
+                format!(
+                    "Run #{id} · agent #{} · chat #{} · {} · {} · exact payload: {} · {}",
+                    r.bot,
+                    r.chat,
+                    r.operation.label(),
+                    r.status.label(),
+                    r.payload,
+                    if runs::approval_matches(c, &r)? {
+                        "exact stored approval"
+                    } else {
+                        "no matching approval; no authority inferred"
+                    }
+                )
+            }
+            Ok(_)
+            | Err(
+                rusqlite::Error::InvalidQuery
+                | rusqlite::Error::InvalidColumnType(..)
+                | rusqlite::Error::FromSqlConversionFailure(..)
+                | rusqlite::Error::IntegralValueOutOfRange(..),
+            ) => {
+                resume_safe = false;
+                format!("Run #{id}: legacy evidence unknown/unavailable")
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        "No latest run recorded; no delivery inferred".into()
+    };
+    let mut q = c.prepare("SELECT o.due,o.run_id,r.status FROM scheduled_occurrences o LEFT JOIN agent_runs r ON r.id=o.run_id WHERE o.schedule_id=? ORDER BY o.run_id DESC LIMIT 32")?;
+    let recent = q
+        .query_map([current.id], |r| {
+            Ok(format!(
+                "Due UTC {} · run #{} · stored status {}",
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Option<String>>(2)?
+                    .unwrap_or_else(|| "unknown/missing".into())
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(LifecycleEvidence {
+        schedule: current,
+        rule,
+        total_occurrences,
+        recent,
+        current_run,
+        lineage: if resume_safe {
+            "Stored occurrence lineage available; no delivery inferred"
+        } else {
+            "Occurrence lineage incomplete, foreign, or unresolved unknown; resume unavailable"
+        },
+        revision,
+        digest: hash.finish().as_ref().to_vec(),
+        resume_safe,
+    })
+}
+fn lifecycle_target(
+    c: &Connection,
+    e: &LifecycleEvidence,
+    action: LifecycleAction,
+    now: u64,
+) -> rusqlite::Result<(u64, String)> {
+    let s = &e.schedule;
+    if now == 0 || now > MAX_TIMESTAMP {
+        return Err(invalid());
+    }
+    match action {
+        LifecycleAction::Pause if s.status == "pending" => Ok((
+            s.due,
+            "Pause future proposals; existing runs and approvals remain unchanged".into(),
+        )),
+        LifecycleAction::Cancel if matches!(s.status.as_str(), "pending" | "paused") => Ok((
+            s.due,
+            "Cancel future proposals; existing runs and approvals remain unchanged".into(),
+        )),
+        LifecycleAction::Resume if s.status == "paused" && e.resume_safe => {
+            let (due, label) = if let Some(rule) = crate::zoned_calendar::rule(c, s.id)? {
+                if s.interval.is_some() {
+                    return Err(invalid());
+                }
+                let old = rule.next_after(s.due as i64 - 1).map_err(|_| invalid())?;
+                if old.due as u64 != s.due
+                    || crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &old).is_err()
+                {
+                    return Err(invalid());
+                }
+                let next = rule.next_after(now as i64).map_err(|_| invalid())?;
+                crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &next)
+                    .map_err(|_| invalid())?;
+                (
+                    u64::try_from(next.due).map_err(|_| invalid())?,
+                    format!(
+                        "{} · UTC epoch {} · offset {} minutes",
+                        next.label, next.due, next.offset
+                    ),
+                )
+            } else if let Some(interval) = s.interval {
+                let due = now.checked_add(interval).ok_or_else(invalid)?;
+                (
+                    due,
+                    format!("Fresh interval {interval} seconds from review · UTC epoch {due}"),
+                )
+            } else {
+                // No implicit immediate overdue proposal. Lead must offer an
+                // independently reviewed replacement; existing edit also rejects overdue rows.
+                (
+                    s.due,
+                    format!(
+                        "Keep existing one-shot due UTC epoch {}; overdue one-shots require replacement",
+                        s.due
+                    ),
+                )
+            };
+            let used: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM scheduled_occurrences WHERE schedule_id=? AND due=?)",
+                params![s.id, due],
+                |r| r.get(0),
+            )?;
+            if due <= now || due > MAX_TIMESTAMP || used {
+                return Err(invalid());
+            }
+            Ok((due, label))
+        }
+        _ => Err(invalid()),
+    }
+}
+/// Caller owns an IMMEDIATE transaction. A second review replaces the first
+/// nonce; neither nonce nor a persisted review is execution/tool authorization.
+pub fn prepare_lifecycle(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+    action: LifecycleAction,
+    now: u64,
+) -> rusqlite::Result<LifecycleReview> {
+    let evidence = lifecycle_evidence(tx, bot, chat, expected)?;
+    let (next_due, next_label) = lifecycle_target(tx, &evidence, action, now)?;
+    let expires = now
+        .checked_add(300)
+        .filter(|v| *v <= MAX_TIMESTAMP)
+        .ok_or_else(invalid)?;
+    let nonce = crate::native_session_auth::nonce().map_err(|_| invalid())?;
+    tx.execute("INSERT INTO schedule_lifecycle_reviews(schedule_id,nonce,revision,digest,action,reviewed,expires,next_due,next_label) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(schedule_id) DO UPDATE SET nonce=excluded.nonce,revision=excluded.revision,digest=excluded.digest,action=excluded.action,reviewed=excluded.reviewed,expires=excluded.expires,next_due=excluded.next_due,next_label=excluded.next_label",params![expected.id,nonce,evidence.revision,evidence.digest,action.key(),now,expires,next_due,next_label])?;
+    Ok(LifecycleReview {
+        evidence,
+        action,
+        reviewed: now,
+        expires,
+        next_due,
+        next_label,
+        nonce,
+    })
+}
+/// Rehydrate only a still-exact, unexpired pending review after restart. Use a
+/// consistent read transaction; confirmation always revalidates under the writer.
+pub fn load_lifecycle_review(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+    now: u64,
+) -> rusqlite::Result<LifecycleReview> {
+    let evidence = lifecycle_evidence(c, bot, chat, expected)?;
+    let review = c.query_row("SELECT nonce,revision,digest,action,reviewed,expires,next_due,next_label FROM schedule_lifecycle_reviews WHERE schedule_id=?",[expected.id], |r| {
+        let revision: i64=r.get(1)?;
+        let digest: Vec<u8>=r.get(2)?;
+        if revision!=evidence.revision || digest!=evidence.digest { return Err(invalid()); }
+        Ok(LifecycleReview { evidence:evidence.clone(), nonce:r.get(0)?, action:LifecycleAction::parse(&r.get::<_,String>(3)?)?, reviewed:r.get(4)?, expires:r.get(5)?, next_due:r.get(6)?, next_label:r.get(7)? })
+    })?;
+    if now < review.reviewed
+        || now >= review.expires
+        || review.expires != review.reviewed.checked_add(300).ok_or_else(invalid)?
+    {
+        return Err(invalid());
+    }
+    // Interval target is intentionally fixed at review time, never shifted by a
+    // confirm click. Named-zone targets are re-resolved to catch timezone drift.
+    let target = lifecycle_target(c, &review.evidence, review.action, review.reviewed)?;
+    if target != (review.next_due, review.next_label.clone())
+        || (review.action == LifecycleAction::Resume && review.next_due <= now)
+    {
+        return Err(invalid());
+    }
+    Ok(review)
+}
+/// Savepoint protects callers that catch an error and still commit their outer
+/// transaction: receipt failure rolls back schedule, revision, pruning and nonce.
+pub fn confirm_lifecycle(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    review: &LifecycleReview,
+    now: u64,
+) -> rusqlite::Result<LifecycleReceipt> {
+    tx.execute_batch("SAVEPOINT schedule_lifecycle_confirm")?;
+    let result = (|| {
+        let stored = load_lifecycle_review(tx, bot, chat, &review.evidence.schedule, now)?;
+        if stored != *review {
+            return Err(invalid());
+        }
+        let s = &review.evidence.schedule;
+        let after = match review.action {
+            LifecycleAction::Pause => "paused",
+            LifecycleAction::Resume => "pending",
+            LifecycleAction::Cancel => "cancelled",
+        };
+        if tx.execute(
+            "DELETE FROM schedule_lifecycle_reviews WHERE schedule_id=? AND nonce=?",
+            params![s.id, review.nonce],
+        )? != 1
+        {
+            return Err(invalid());
+        }
+        if tx.execute(
+            "UPDATE scheduled_proposals SET status=?,due=? WHERE id=?",
+            params![after, review.next_due, s.id],
+        )? != 1
+        {
+            return Err(invalid());
+        }
+        tx.execute(
+            "UPDATE schedule_lifecycle_state SET total=total+1 WHERE schedule_id=?",
+            [s.id],
+        )?;
+        let ordinal = tx.query_row(
+            "SELECT total FROM schedule_lifecycle_state WHERE schedule_id=?",
+            [s.id],
+            |r| r.get(0),
+        )?;
+        let receipt = LifecycleReceipt {
+            ordinal,
+            action: review.action,
+            reviewed: review.reviewed,
+            confirmed: now,
+            before_status: s.status.clone(),
+            after_status: after.into(),
+            before_due: s.due,
+            after_due: review.next_due,
+            nonce: review.nonce.clone(),
+            evidence_digest: review.evidence.digest.clone(),
+        };
+        tx.execute("INSERT INTO schedule_lifecycle_receipts(schedule_id,ordinal,nonce,action,reviewed,confirmed,before_status,after_status,before_due,after_due,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![s.id,ordinal,receipt.nonce,receipt.action.key(),receipt.reviewed,now,receipt.before_status,receipt.after_status,receipt.before_due,receipt.after_due,receipt.evidence_digest])?;
+        tx.execute(
+            "DELETE FROM schedule_lifecycle_receipts WHERE schedule_id=? AND ordinal<=?",
+            params![s.id, ordinal - LIFECYCLE_HISTORY as i64],
+        )?;
+        Ok(receipt)
+    })();
+    match result {
+        Ok(v) => {
+            tx.execute_batch("RELEASE schedule_lifecycle_confirm")?;
+            Ok(v)
+        }
+        Err(e) => {
+            tx.execute_batch(
+                "ROLLBACK TO schedule_lifecycle_confirm; RELEASE schedule_lifecycle_confirm",
+            )?;
+            Err(e)
+        }
+    }
+}
+pub fn lifecycle_history(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+) -> rusqlite::Result<LifecycleHistory> {
+    lifecycle_evidence(c, bot, chat, expected)?;
+    let (total, legacy_unknown) = c.query_row(
+        "SELECT total,legacy_unknown FROM schedule_lifecycle_state WHERE schedule_id=?",
+        [expected.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut q=c.prepare("SELECT ordinal,action,reviewed,confirmed,before_status,after_status,before_due,after_due,nonce,digest FROM schedule_lifecycle_receipts WHERE schedule_id=? ORDER BY ordinal DESC LIMIT 32")?;
+    let receipts = q
+        .query_map([expected.id], |r| {
+            Ok(LifecycleReceipt {
+                ordinal: r.get(0)?,
+                action: LifecycleAction::parse(&r.get::<_, String>(1)?)?,
+                reviewed: r.get(2)?,
+                confirmed: r.get(3)?,
+                before_status: r.get(4)?,
+                after_status: r.get(5)?,
+                before_due: r.get(6)?,
+                after_due: r.get(7)?,
+                nonce: r.get(8)?,
+                evidence_digest: r.get(9)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(LifecycleHistory {
+        schedule_id: expected.id,
+        total,
+        legacy_unknown,
+        receipts,
+    })
+}
+/// Native contextual card. Lead supplies State handlers; rendering never mutates
+/// storage. Confirm carries the exact displayed review, not just schedule ID.
+pub fn lifecycle_card<S: 'static>(
+    kit: &rune_kit::Kit,
+    schedule: &Schedule,
+    ui: &LifecycleUi,
+    prepare: fn(&mut S, &Schedule, LifecycleAction),
+    confirm: fn(&mut S, &LifecycleReview),
+    discard: fn(&mut S),
+) -> rune::El {
+    use rune::{col, text};
+    use rune_kit::{Button, ButtonVariant};
+    let mut card = col()
+        .w_full()
+        .gap(6.)
+        .padding(12.)
+        .radius(12.)
+        .fill(kit.c.layer_01)
+        .child(
+            text("Scheduled proposal lifecycle · no dispatch")
+                .font(kit.ty.ui_medium)
+                .color(kit.c.text_base)
+                .wrap_anywhere(),
+        );
+    for action in [
+        LifecycleAction::Pause,
+        LifecycleAction::Resume,
+        LifecycleAction::Cancel,
+    ] {
+        if (action == LifecycleAction::Pause && schedule.status == "pending")
+            || (action == LifecycleAction::Resume && schedule.status == "paused")
+            || (action == LifecycleAction::Cancel
+                && matches!(schedule.status.as_str(), "pending" | "paused"))
+        {
+            let s = schedule.clone();
+            card = card.child(
+                Button::new(format!("Review {}", action.key()))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |state: &mut S| prepare(state, &s, action))
+                    .build(kit)
+                    .key(format!(
+                        "schedule-lifecycle-{}-{}",
+                        schedule.id,
+                        action.key()
+                    ))
+                    .h(44.)
+                    .press_on_return(),
+            );
+        }
+    }
+    if let Some(r) = ui
+        .review
+        .as_ref()
+        .filter(|r| r.evidence.schedule == *schedule)
+    {
+        let s = &r.evidence.schedule;
+        card=card.child(text(format!("{} schedule #{} · agent #{} · chat #{}\nStatus {} · due UTC {} · interval {:?}\nOperation {}\nExact payload: {}\nExact named rule: {}\n{}\n{} recorded occurrence links; newest {} below\n{}\nReview UTC {} to {} (five minutes). Existing runs, approvals and quarantine remain; no backfill or unknown-outcome replay.",r.action.key(),s.id,s.bot,s.chat,s.status,s.due,s.interval,s.operation.label(),s.payload,r.evidence.rule.as_deref().unwrap_or("none"),r.evidence.current_run,r.evidence.total_occurrences,r.evidence.recent.len(),r.next_label,r.reviewed,r.expires)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
+        card = card.child(
+            text(format!(
+                "Exact full evidence SHA-256: {}",
+                r.evidence
+                    .digest
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ))
+            .font(kit.ty.small)
+            .wrap_anywhere(),
+        );
+        card = card.child(text(r.evidence.lineage).font(kit.ty.small).wrap_anywhere());
+        for line in &r.evidence.recent {
+            card = card.child(text(line).font(kit.ty.small).wrap_anywhere());
+        }
+        let review = r.clone();
+        card = card
+            .child(
+                Button::new(format!("Confirm {} of this exact schedule", r.action.key()))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |state: &mut S| confirm(state, &review))
+                    .build(kit)
+                    .key(format!("schedule-lifecycle-confirm-{}", s.id))
+                    .h(44.)
+                    .press_on_return(),
+            )
+            .child(
+                Button::new("Discard lifecycle review")
+                    .on_press(discard)
+                    .build(kit)
+                    .key(format!("schedule-lifecycle-discard-{}", s.id))
+                    .h(44.)
+                    .press_on_return(),
+            );
+    }
+    if let Some(h) = ui.history.as_ref().filter(|h| h.schedule_id == schedule.id) {
+        card = card.child(
+            text(format!(
+                "{} reviewed transitions recorded · {} shown · legacy history {}",
+                h.total,
+                h.receipts.len(),
+                if h.legacy_unknown {
+                    "unknown"
+                } else {
+                    "no earlier legacy evidence"
+                }
+            ))
+            .font(kit.ty.small)
+            .wrap_anywhere(),
+        );
+        for r in &h.receipts {
+            card = card.child(
+                text(format!(
+                    "#{} · {} · confirmed UTC {} · {} → {} · due {} → {}",
+                    r.ordinal,
+                    r.action.key(),
+                    r.confirmed,
+                    r.before_status,
+                    r.after_status,
+                    r.before_due,
+                    r.after_due
+                ))
+                .font(kit.ty.small)
+                .wrap_anywhere(),
+            );
+        }
+    }
+    if let Some(n) = &ui.notice {
+        card = card.child(text(n).font(kit.ty.small).wrap_anywhere());
+    }
+    card
+}
+
 fn validate_mutation(tx: &Transaction<'_>, bot: i64, id: i64) -> rusqlite::Result<()> {
     let s=tx.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=?)",params![id,bot,id],row)?;
     if !matches!(s.status.as_str(), "pending" | "paused") {
@@ -647,6 +1330,499 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
 mod tests {
     use super::*;
     use crate::{app::State, storage::Store};
+
+    // These tests are authored for lead integration; C101-D does not run cargo.
+    fn lifecycle_fixture(recurring: bool) -> (std::path::PathBuf, Connection, i64) {
+        let path = std::env::temp_dir().join(format!(
+            "tara-lifecycle-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        drop(state);
+        let mut c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        migrate_lifecycle(&tx).unwrap();
+        create(
+            &tx,
+            0,
+            chat,
+            if recurring {
+                "60 note: lifecycle"
+            } else {
+                "5 note: one shot"
+            },
+            1000,
+            recurring,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert!(lifecycle_ready(&c).unwrap());
+        (path, c, chat)
+    }
+    fn selected(c: &Connection) -> Schedule {
+        list(c).unwrap().valid.remove(0)
+    }
+    fn review(c: &mut Connection, chat: i64, action: LifecycleAction, now: u64) -> LifecycleReview {
+        let s = selected(c);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let r = prepare_lifecycle(&tx, 0, chat, &s, action, now).unwrap();
+        tx.commit().unwrap();
+        r
+    }
+    fn confirm(
+        c: &mut Connection,
+        chat: i64,
+        r: &LifecycleReview,
+        now: u64,
+    ) -> rusqlite::Result<LifecycleReceipt> {
+        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = confirm_lifecycle(&tx, 0, chat, r, now);
+        // Deliberately commit even on errors to test the internal savepoint.
+        tx.commit()?;
+        result
+    }
+    fn remove_fixture(path: std::path::PathBuf, c: Connection) {
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn lifecycle_interval_exact_future_resume_nonce_receipt_and_restart() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        assert!(
+            !lifecycle_history(&c, 0, chat, &selected(&c))
+                .unwrap()
+                .legacy_unknown
+        );
+        let pause_review = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        assert_eq!(selected(&c).status, "pending");
+        let receipt = confirm(&mut c, chat, &pause_review, 1002).unwrap();
+        assert_eq!(
+            (
+                receipt.before_status.as_str(),
+                receipt.after_status.as_str()
+            ),
+            ("pending", "paused")
+        );
+        assert!(confirm(&mut c, chat, &pause_review, 1003).is_err());
+        assert!(!tick(&mut c, 2000).unwrap());
+        let resume = review(&mut c, chat, LifecycleAction::Resume, 2000);
+        assert_eq!(resume.next_due, 2060);
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        let tx = c.transaction().unwrap();
+        assert_eq!(
+            load_lifecycle_review(&tx, 0, chat, &selected(&tx), 2001).unwrap(),
+            resume
+        );
+        tx.commit().unwrap();
+        let r = confirm(&mut c, chat, &resume, 2001).unwrap();
+        assert_eq!(r.after_due, 2060); // Fixed reviewed time; no silent shift.
+        assert!(!tick(&mut c, 2059).unwrap());
+        assert!(tick(&mut c, 2060).unwrap());
+        let current = selected(&c);
+        assert!(current.run.is_some());
+        let cancel = review(&mut c, chat, LifecycleAction::Cancel, 2061);
+        confirm(&mut c, chat, &cancel, 2062).unwrap();
+        assert_eq!(selected(&c).run, current.run);
+        assert!(!tick(&mut c, 10000).unwrap());
+        let h = lifecycle_history(&c, 0, chat, &selected(&c)).unwrap();
+        assert_eq!(h.total, 3);
+        assert_eq!(h.receipts[0].after_status, "cancelled");
+        assert_eq!(h.receipts[0].evidence_digest, cancel.evidence.digest);
+        assert_eq!(h.receipts[2], receipt);
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_one_shot_preserves_future_due_and_rejects_overdue_replacement() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        confirm(&mut c, chat, &p, 1001).unwrap();
+        let r = review(&mut c, chat, LifecycleAction::Resume, 1002);
+        assert_eq!(r.next_due, 1005);
+        assert!(r.next_label.contains("Keep existing one-shot"));
+        assert!(confirm(&mut c, chat, &r, 1005).is_err());
+        let s = selected(&c);
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Resume, 1005).is_err());
+        tx.commit().unwrap();
+        assert_eq!(selected(&c).status, "paused");
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM agent_runs", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        let stop = review(&mut c, chat, LifecycleAction::Cancel, 1006);
+        confirm(&mut c, chat, &stop, 1006).unwrap();
+        remove_fixture(path, c);
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        confirm(&mut c, chat, &p, 1001).unwrap();
+        let r = review(&mut c, chat, LifecycleAction::Resume, 1002);
+        confirm(&mut c, chat, &r, 1003).unwrap();
+        assert_eq!(selected(&c).due, 1005);
+        assert!(tick(&mut c, 1005).unwrap());
+        assert_eq!(selected(&c).status, "proposed");
+        assert!(confirm(&mut c, chat, &r, 1004).is_err());
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_named_zone_exact_dst_next_and_rule_byte_fence() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        let rule = crate::zoned_calendar::Rule::parse(
+            "2027-03-07 02:30\nweekly forever",
+            "America/Chicago;earlier;skip",
+        )
+        .unwrap()
+        .unwrap();
+        let first = rule.next_after(0).unwrap();
+        c.execute(
+            "UPDATE scheduled_proposals SET interval_secs=NULL,due=?",
+            [first.due],
+        )
+        .unwrap();
+        let id = selected(&c).id;
+        let raw = serde_json::to_string(&rule).unwrap();
+        c.execute(
+            "INSERT INTO zoned_schedule_rules VALUES(?,?)",
+            params![id, raw],
+        )
+        .unwrap();
+        let p = review(&mut c, chat, LifecycleAction::Pause, first.due as u64 - 1);
+        confirm(&mut c, chat, &p, first.due as u64 - 1).unwrap();
+        let now = first.due as u64 + 1;
+        let r = review(&mut c, chat, LifecycleAction::Resume, now);
+        let next = rule.next_after(now as i64).unwrap();
+        assert_eq!(r.next_due, next.due as u64);
+        assert!(r.next_label.contains(&next.label));
+        // March 14 is a DST gap; weekly recurrence skips it.
+        assert!(r.next_label.contains("2027-03-21"));
+        c.execute(
+            "UPDATE zoned_schedule_rules SET rule=?",
+            [format!(" {raw}")],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &r, now + 1).is_err());
+        let r = review(&mut c, chat, LifecycleAction::Resume, now + 2);
+        confirm(&mut c, chat, &r, now + 3).unwrap();
+        assert_eq!(selected(&c).due, next.due as u64);
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_unknown_and_legacy_evidence_allow_safety_stop_only() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        tick(&mut c, 1060).unwrap();
+        let id = selected(&c).run.unwrap();
+        c.execute("UPDATE agent_runs SET status='unknown' WHERE id=?", [id])
+            .unwrap();
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1061);
+        assert!(p.evidence.current_run.contains("unknown"));
+        confirm(&mut c, chat, &p, 1062).unwrap();
+        let s = selected(&c);
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Resume, 1063).is_err());
+        tx.commit().unwrap();
+        // Legacy latest-run pointer without an occurrence link is retained.
+        c.execute("DELETE FROM scheduled_occurrences", []).unwrap();
+        let stop = review(&mut c, chat, LifecycleAction::Cancel, 1064);
+        confirm(&mut c, chat, &stop, 1065).unwrap();
+        assert_eq!(
+            runs::find(&c, id).unwrap().unwrap().status,
+            runs::Status::OutcomeUnknown
+        );
+        assert_eq!(selected(&c).run, Some(id));
+        assert!(!tick(&mut c, 9999).unwrap());
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_preserves_approved_run_and_worker_claim_fences() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        tick(&mut c, 1060).unwrap();
+        let id = selected(&c).run.unwrap();
+        let run = runs::find(&c, id).unwrap().unwrap();
+        runs::decide(&mut c, 0, &run, runs::Decision::Approve).unwrap();
+        let approved = runs::find(&c, id).unwrap().unwrap();
+        assert!(runs::approval_matches(&c, &approved).unwrap());
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1061);
+        confirm(&mut c, chat, &p, 1062).unwrap();
+        let r = review(&mut c, chat, LifecycleAction::Resume, 2000);
+        confirm(&mut c, chat, &r, 2001).unwrap();
+        tick(&mut c, r.next_due).unwrap();
+        assert_eq!(selected(&c).run, Some(id));
+        assert_eq!(runs::find(&c, id).unwrap().unwrap(), approved);
+        assert!(runs::approval_matches(&c, &approved).unwrap());
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM scheduled_occurrences", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        let stop = review(&mut c, chat, LifecycleAction::Cancel, 2061);
+        confirm(&mut c, chat, &stop, 2061).unwrap();
+        assert_eq!(runs::find(&c, id).unwrap().unwrap(), approved);
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_transition_matrix_and_forged_review_denial() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        for (status, allowed) in [
+            (
+                "pending",
+                vec![LifecycleAction::Pause, LifecycleAction::Cancel],
+            ),
+            (
+                "paused",
+                vec![LifecycleAction::Resume, LifecycleAction::Cancel],
+            ),
+            ("cancelled", vec![]),
+            ("failed", vec![]),
+        ] {
+            c.execute("UPDATE scheduled_proposals SET status=?", [status])
+                .unwrap();
+            let s = selected(&c);
+            let tx = c.transaction().unwrap();
+            for action in [
+                LifecycleAction::Pause,
+                LifecycleAction::Resume,
+                LifecycleAction::Cancel,
+            ] {
+                assert_eq!(
+                    prepare_lifecycle(&tx, 0, chat, &s, action, 1001).is_ok(),
+                    allowed.contains(&action),
+                    "{status} {action:?}"
+                );
+            }
+            tx.commit().unwrap();
+        }
+        c.execute("UPDATE scheduled_proposals SET status='pending'", [])
+            .unwrap();
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        let mut forged = p.clone();
+        forged.action = LifecycleAction::Cancel;
+        assert!(confirm(&mut c, chat, &forged, 1002).is_err());
+        forged = p.clone();
+        forged.nonce.push('x');
+        assert!(confirm(&mut c, chat, &forged, 1002).is_err());
+        forged = p.clone();
+        forged.next_due += 1;
+        assert!(confirm(&mut c, chat, &forged, 1002).is_err());
+        confirm(&mut c, chat, &p, 1002).unwrap();
+        let s = selected(&c);
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Cancel, 0).is_err());
+        assert!(
+            prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Cancel, MAX_TIMESTAMP).is_err()
+        );
+        tx.commit().unwrap();
+        // Unsupported named rules cannot grant resume, but still permit a stop.
+        c.execute(
+            "INSERT INTO zoned_schedule_rules VALUES(?,'malformed legacy rule')",
+            [s.id],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Resume, 1003).is_err());
+        tx.commit().unwrap();
+        let stop = review(&mut c, chat, LifecycleAction::Cancel, 1004);
+        confirm(&mut c, chat, &stop, 1004).unwrap();
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_binds_all_occurrences_approvals_and_current_runs() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        for _ in 0..34 {
+            let s = selected(&c);
+            tick(&mut c, s.due).unwrap();
+            let r = runs::find(&c, selected(&c).run.unwrap()).unwrap().unwrap();
+            runs::decide(&mut c, 0, &r, runs::Decision::Deny).unwrap();
+        }
+        let now = selected(&c).due - 1;
+        let p = review(&mut c, chat, LifecycleAction::Pause, now);
+        assert_eq!(p.evidence.recent.len(), 32);
+        assert_eq!(p.evidence.total_occurrences, 34);
+        // Equal-count swap outside the displayed window must invalidate review.
+        c.execute("UPDATE scheduled_occurrences SET due=due+1 WHERE run_id=(SELECT min(run_id) FROM scheduled_occurrences)",[]).unwrap();
+        assert!(confirm(&mut c, chat, &p, now).is_err());
+        let p = review(&mut c, chat, LifecycleAction::Pause, now);
+        let id = selected(&c).run.unwrap();
+        c.execute(
+            "INSERT INTO agent_run_approvals(run_id,snapshot_digest) VALUES(?,zeroblob(32))",
+            [id],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &p, now).is_err());
+        let p = review(&mut c, chat, LifecycleAction::Pause, now);
+        c.execute("UPDATE agent_runs SET status='cancelled' WHERE id=?", [id])
+            .unwrap();
+        assert!(confirm(&mut c, chat, &p, now).is_err());
+        let p = review(&mut c, chat, LifecycleAction::Pause, now);
+        confirm(&mut c, chat, &p, now).unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM scheduled_occurrences", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            34
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM agent_run_approvals", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_exact_scope_archive_quarantine_stale_nonce_and_expiry() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        let s = selected(&c);
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 1, chat, &s, LifecycleAction::Pause, 1002).is_err());
+        assert!(prepare_lifecycle(&tx, 0, chat + 1, &s, LifecycleAction::Pause, 1002).is_err());
+        assert!(confirm_lifecycle(&tx, 1, chat, &p, 1002).is_err());
+        assert!(confirm_lifecycle(&tx, 0, chat + 1, &p, 1002).is_err());
+        tx.commit().unwrap();
+        assert!(confirm(&mut c, chat, &p, 1000).is_err());
+        assert!(confirm(&mut c, chat, &p, 1301).is_err());
+        let replacement = review(&mut c, chat, LifecycleAction::Pause, 1002);
+        assert!(confirm(&mut c, chat, &p, 1003).is_err());
+        c.execute(
+            "INSERT INTO archived_conversations(chat_id) VALUES(?)",
+            [chat],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &replacement, 1003).is_err());
+        c.execute("DELETE FROM archived_conversations", []).unwrap();
+        c.execute(
+            "INSERT INTO schedule_quarantine(schedule_id,reason) VALUES(?,'fixture')",
+            [s.id],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &replacement, 1003).is_err());
+        c.execute("DELETE FROM schedule_quarantine", []).unwrap();
+        // ABA direct lifecycle changes still increment the durable revision.
+        c.execute("UPDATE scheduled_proposals SET status='paused'", [])
+            .unwrap();
+        c.execute("UPDATE scheduled_proposals SET status='pending'", [])
+            .unwrap();
+        assert!(confirm(&mut c, chat, &replacement, 1003).is_err());
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1004);
+        c.execute(
+            "UPDATE scheduled_proposals SET payload='changed exact payload'",
+            [],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &p, 1005).is_err());
+        assert_eq!(selected(&c).status, "pending");
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_receipt_failure_rolls_back_even_if_outer_transaction_commits() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        let p = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        c.execute_batch("CREATE TRIGGER fixture_receipt_fail BEFORE INSERT ON schedule_lifecycle_receipts BEGIN SELECT RAISE(ABORT,'fixture receipt unavailable'); END;").unwrap();
+        assert!(confirm(&mut c, chat, &p, 1002).is_err());
+        assert_eq!(selected(&c), p.evidence.schedule);
+        assert_eq!(
+            load_lifecycle_review(&c, 0, chat, &selected(&c), 1002).unwrap(),
+            p
+        );
+        assert_eq!(
+            lifecycle_history(&c, 0, chat, &selected(&c)).unwrap().total,
+            0
+        );
+        c.execute_batch("DROP TRIGGER fixture_receipt_fail")
+            .unwrap();
+        let receipt = confirm(&mut c, chat, &p, 1003).unwrap();
+        assert_eq!(receipt.ordinal, 1);
+        let r = review(&mut c, chat, LifecycleAction::Resume, 1004);
+        let tx = c.transaction().unwrap();
+        confirm_lifecycle(&tx, 0, chat, &r, 1005).unwrap();
+        tx.rollback().unwrap();
+        assert_eq!(selected(&c).status, "paused");
+        assert_eq!(
+            lifecycle_history(&c, 0, chat, &selected(&c)).unwrap().total,
+            1
+        );
+        assert_eq!(
+            load_lifecycle_review(&c, 0, chat, &selected(&c), 1005).unwrap(),
+            r
+        );
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn lifecycle_bounded_history_capacity_stop_and_legacy_migration() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        let original = selected(&c);
+        let first = review(&mut c, chat, LifecycleAction::Pause, 1001);
+        confirm(&mut c, chat, &first, 1001).unwrap();
+        for n in 0..35 {
+            let now = 1002 + n * 2;
+            let r = review(&mut c, chat, LifecycleAction::Resume, now);
+            confirm(&mut c, chat, &r, now).unwrap();
+            let p = review(&mut c, chat, LifecycleAction::Pause, now + 1);
+            confirm(&mut c, chat, &p, now + 1).unwrap();
+        }
+        let h = lifecycle_history(&c, 0, chat, &selected(&c)).unwrap();
+        assert_eq!(h.total, 71);
+        assert_eq!(h.receipts.len(), 32);
+        assert_eq!(h.receipts.last().unwrap().ordinal, 40);
+        assert!(confirm(&mut c, chat, &first, 1073).is_err());
+        // Active schedule quota and a full history cannot prevent safety stop.
+        let tx = c.transaction().unwrap();
+        for _ in 0..99 {
+            create(&tx, 0, chat, "60 note: capacity", 1080, true).unwrap();
+        }
+        assert!(create(&tx, 0, chat, "60 note: full", 1080, true).is_err());
+        let s=tx.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=?",[original.id],row).unwrap();
+        let stop = prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Cancel, 1080).unwrap();
+        confirm_lifecycle(&tx, 0, chat, &stop, 1080).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM schedule_lifecycle_receipts WHERE schedule_id=?",
+                [original.id],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+            32
+        );
+        // An upgraded pre-component schedule explicitly retains legacy unknown.
+        let tx = c.transaction().unwrap();
+        tx.execute_batch("DROP TRIGGER schedule_lifecycle_insert")
+            .unwrap();
+        // Simulate a retained row created before this component existed.
+        tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,operation,payload,status) VALUES(0,?,2000,'draft_note','legacy','cancelled')",[chat]).unwrap();
+        let legacy_id = tx.last_insert_rowid();
+        migrate_lifecycle(&tx).unwrap();
+        migrate_lifecycle(&tx).unwrap();
+        tx.commit().unwrap();
+        assert!(
+            c.query_row(
+                "SELECT legacy_unknown FROM schedule_lifecycle_state WHERE schedule_id=?",
+                [legacy_id],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT total FROM schedule_lifecycle_state WHERE schedule_id=?",
+                [original.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            72
+        );
+        remove_fixture(path, c);
+    }
 
     fn edit_fixture() -> Connection {
         let mut c = Connection::open_in_memory().unwrap();

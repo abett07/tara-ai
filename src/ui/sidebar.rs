@@ -392,6 +392,7 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let activity = icon_action(&widgets::NOTE, "Activity")
         .on_press(move |s: &mut State| {
             s.local_routines.clear_replacement();
+            s.schedule_lifecycle = Default::default();
             s.section = None;
             if mobile {
                 s.mobile_pane = if s.mobile_pane == MobilePane::Activity {
