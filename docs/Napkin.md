@@ -127,3 +127,6 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Existing foreground proposal progression consent does not grant unattended worker progression. Require a distinct expiring policy; unknown outcomes never qualify for retry. Synthesis requires exact shared excerpts and isolated context.
 
 - A completed provider event may expose usage; capture only bounded model/count fields. Missing counts are unknown, not estimates. A rubric tie is not evidence of improvement; no activation.
+
+- Named AppArmor profile can be unconfined; verify actual process label and enforcement. Offline compilation is not attach/runtime proof. Do not fall back to unconfined or shared browser.
+- A synthetic fixed-origin read mediator is not general HTTPS egress enforcement. Keep fixture IP exceptions isolated, pin per connection, deny all redirects until reviewed, and distinguish credential exclusion from actual authenticated session isolation.

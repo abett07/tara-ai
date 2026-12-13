@@ -337,3 +337,7 @@ Finite local note/checklist outputs, separate expiring supervised proposal progr
 ## SkillLens live acceptance
 
 Six isolated live arms completed on gpt-6.2-sol; provider tokens measured. Provisional 30/30 vs 30/30, assisted +28% total tokens and +21.8% summed latency. Activation gate not met; no activation. 626/626 Rust, 24/24 Node, build PASS. Independent review pending. See [[SkillLens Live Acceptance]].
+
+## P0 isolated boundary prototype
+
+Separate synthetic read mediator, exact per-connection fixture pin, no redirect/credential/write/CONNECT forwarding, two disposable internal-network session topologies, actual HTTP/TCP denial checks and storage/credential-exclusion tests. Existing Node 24/24 and pin unit tests pass. Candidate enforcing AppArmor profile compiles offline; attach rejected, actual browser confinement/credential takeover still blocked. No public browsing or production integration. See [[Isolated Browser Boundary]]. Release HOLD.
