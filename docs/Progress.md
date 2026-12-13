@@ -867,3 +867,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact selected owned document excerpts, supplied draft and unresolved questions; reviewed source-bound inert save. No customer verification, sending, CRM, refund, promises or external effects; original requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #98 — reviewed local order and return observations
+
+Exact owned structured observation blocks, as-of date, supplied chronology and status, refund amounts explicitly unknown when absent; inert reviewed report save. No merchant verification, carrier tracking, eligibility determination, return initiation, payments or refunds. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

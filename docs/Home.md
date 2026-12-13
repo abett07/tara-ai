@@ -355,3 +355,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev137]] — next local lead batch
 - [[Reviewed Local Customer Response]] — supplied-source response preparation
+
+- [[Reviewed Local Order Return Observations]] — supplied-source order and return evidence

@@ -23,6 +23,7 @@ pub enum Kind {
     Campaign,
     Sales,
     CustomerResponse,
+    OrderReturn,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -35,6 +36,7 @@ impl Kind {
         Self::Campaign,
         Self::Sales,
         Self::CustomerResponse,
+        Self::OrderReturn,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -47,6 +49,7 @@ impl Kind {
             Self::Campaign => "Local campaign performance",
             Self::Sales => "Local sales performance",
             Self::CustomerResponse => "Local customer response preparation",
+            Self::OrderReturn => "Local order and return observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -60,10 +63,14 @@ impl Kind {
             Self::Campaign => "campaign",
             Self::Sales => "sales",
             Self::CustomerResponse => "customer_response",
+            Self::OrderReturn => "order_return",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::OrderReturn => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks) [{source_id,block_id,excerpt}]. Each block: order_alias, merchant_alias, observed (YYYY-MM-DD), currency, status (ordered/shipped/delivered/return_requested/returned/cancelled/unknown), expected_delivery, return_deadline (dates or null), refund_requested_minor, refund_received_minor (nonnegative integer or null). No real tracking IDs, credentials, merchant lookup, eligibility, return initiation, or payment."
+            }
             Self::CustomerResponse => {
                 "JSON: case_ref (nonsecret alias), issue {source_id,block_id,excerpt}, evidence (0–12 exact selected excerpts with same fields), response_draft (explicitly supplied, not verified), open_questions (0–12 strings). Select only owned document excerpts; no names/contact details required, no external lookup, auto-response, send, refund or promise execution."
             }
@@ -95,6 +102,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::OrderReturn => {
+                r#"{"as_of":"2027-02-10","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"order_alias\":\"Example order\",\"merchant_alias\":\"Example merchant\",\"observed\":\"2027-02-01\",\"currency\":\"USD\",\"status\":\"delivered\",\"expected_delivery\":\"2027-02-01\",\"return_deadline\":\"2027-03-01\",\"refund_requested_minor\":null,\"refund_received_minor\":null}"}]}"#
+            }
             Self::CustomerResponse => {
                 r#"{"case_ref":"Example case","issue":{"source_id":1,"block_id":1,"excerpt":"Example issue excerpt"},"evidence":[],"response_draft":"Thank you for the note. We will review the supplied information before deciding next steps.","open_questions":["What additional evidence is needed?"]}"#
             }
@@ -1185,6 +1195,145 @@ fn customer_response(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrderObservation {
+    order_alias: String,
+    merchant_alias: String,
+    observed: String,
+    currency: String,
+    status: String,
+    expected_delivery: Option<String>,
+    return_deadline: Option<String>,
+    refund_requested_minor: Option<i64>,
+    refund_received_minor: Option<i64>,
+}
+fn order_return(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: OrderInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut seen = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows: BTreeMap<String, Vec<(OrderObservation, Link, i64)>> = BTreeMap::new();
+    for source in input.sources {
+        if !seen.insert((source.source_id, source.block_id)) || !valid(&source.excerpt, 2000, true)
+        {
+            return Err(invalid());
+        }
+        let doc = docs
+            .iter()
+            .find(|d| d.id == source.source_id)
+            .ok_or_else(invalid)?;
+        let Content::Document(d) = &doc.content else {
+            return Err(invalid());
+        };
+        if !d
+            .blocks
+            .iter()
+            .any(|b| b.id == source.block_id && b.text == source.excerpt)
+        {
+            return Err(invalid());
+        }
+        let r: OrderObservation = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&r.order_alias, 100, false)
+            || !valid(&r.merchant_alias, 100, false)
+            || !date(&r.observed)
+            || r.observed > input.as_of
+            || !currency(&r.currency)
+            || !matches!(
+                r.status.as_str(),
+                "ordered"
+                    | "shipped"
+                    | "delivered"
+                    | "return_requested"
+                    | "returned"
+                    | "cancelled"
+                    | "unknown"
+            )
+            || r.expected_delivery.as_deref().is_some_and(|d| !date(d))
+            || r.return_deadline.as_deref().is_some_and(|d| !date(d))
+            || [r.refund_requested_minor, r.refund_received_minor]
+                .iter()
+                .flatten()
+                .any(|n| *n < 0)
+        {
+            return Err(invalid());
+        }
+        let group = rows.entry(r.order_alias.clone()).or_default();
+        if group.iter().any(|(old, _, _)| {
+            old.merchant_alias != r.merchant_alias
+                || old.currency != r.currency
+                || old.observed == r.observed
+        }) {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        group.push((r, l, source.block_id));
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL ORDER AND RETURN OBSERVATIONS — as of {} (user-supplied date). Complete selected source blocks only, not verified order or carrier records. Latest means latest supplied observation. No live tracking, return eligibility, claim, merchant contact, refund initiation or payment. Amounts are supplied currency minor units; unknown is not zero.",
+            input.as_of
+        ),
+    );
+    for (alias, mut group) in rows {
+        group.sort_by(|(a, _, _), (b, _, _)| a.observed.cmp(&b.observed));
+        for (r, l, block) in &group {
+            paragraph(
+                blocks,
+                format!(
+                    "{} · {} · {} · {} · {} · block #{}\nSupplied status: {} · expected delivery: {} · supplied return deadline: {} · refund requested: {} · refund received: {}",
+                    alias,
+                    r.merchant_alias,
+                    r.currency,
+                    r.observed,
+                    reference(l),
+                    block,
+                    r.status,
+                    r.expected_delivery.as_deref().unwrap_or("Unknown"),
+                    r.return_deadline.as_deref().unwrap_or("Unknown"),
+                    display(r.refund_requested_minor.map(i128::from)),
+                    display(r.refund_received_minor.map(i128::from))
+                ),
+            );
+        }
+        let (r, _, _) = group.last().ok_or_else(invalid)?;
+        let compare = |d: Option<&str>| match d {
+            None => "Unknown",
+            Some(v) if v < input.as_of.as_str() => "Past supplied date",
+            Some(v) if v == input.as_of.as_str() => "On supplied date",
+            Some(_) => "Future supplied date",
+        };
+        paragraph(
+            blocks,
+            format!(
+                "Latest supplied observation for {}: {} on {}. Expected-delivery date comparison: {}. Return-date comparison: {}. These date comparisons do not establish current delivery, eligibility, resolution or any refund.",
+                alias,
+                r.status,
+                r.observed,
+                compare(r.expected_delivery.as_deref()),
+                compare(r.return_deadline.as_deref())
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1206,6 +1355,7 @@ pub fn preview(
         Kind::Campaign => campaign(raw, &mut blocks)?,
         Kind::Sales => sales(&docs, raw, &mut blocks)?,
         Kind::CustomerResponse => customer_response(&docs, raw, &mut blocks)?,
+        Kind::OrderReturn => order_return(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1529,6 +1679,102 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn order_return_exact_sources_chronology_unknown_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-order-return-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let template: serde_json::Value =
+            serde_json::from_str(Kind::OrderReturn.example()).unwrap();
+        let first = template["sources"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut latest: serde_json::Value = serde_json::from_str(&first).unwrap();
+        latest["observed"] = "2027-02-05".into();
+        latest["status"] = "return_requested".into();
+        latest["refund_requested_minor"] = 1200.into();
+        let latest = latest.to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic order observations".into(),
+            blocks: vec![
+                DocumentBlock {
+                    id: 1,
+                    kind: BlockKind::Paragraph,
+                    text: first.clone(),
+                },
+                DocumentBlock {
+                    id: 2,
+                    kind: BlockKind::Paragraph,
+                    text: latest.clone(),
+                },
+            ],
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let raw=serde_json::json!({"as_of":"2027-02-10","sources":[{"source_id":doc.id,"block_id":2,"excerpt":latest},{"source_id":doc.id,"block_id":1,"excerpt":first}]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::OrderReturn, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("return_requested on 2027-02-05")
+                && out.contains("Past supplied date")
+                && out.contains("Future supplied date")
+                && out.contains("refund received: Unknown")
+        );
+        assert!(
+            out.find("Supplied status: delivered").unwrap()
+                < out.find("Supplied status: return_requested").unwrap()
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::OrderReturn,
+                "Review",
+                &raw.replace("2027-02-10", "2027-02-03")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::OrderReturn,
+                "Review",
+                &raw.replace("1200", "1201")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::OrderReturn, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::OrderReturn);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "order_return");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }
