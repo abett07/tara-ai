@@ -15,6 +15,7 @@ pub enum Input {
     Select { task: String },
     Plan { task: String },
     Synthesize,
+    SynthesizeBatch { batch: i64 },
     ExtractSkill { source: i64 },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +91,10 @@ fn prompt(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusqlite:
                 serde_json::json!({"task":task,"candidates":candidates(tx,bot)?}),
             )
         }
+        Input::SynthesizeBatch { batch } => (
+            "Synthesize only the complete batch's explicitly shared excerpts. Cite task, handoff and recipient run IDs. Identify conflicts and uncertainty; completion is not proof of quality. No other agent data or actions.",
+            crate::team_batches::synthesis_data(tx, bot, chat, *batch)?,
+        ),
         Input::Synthesize => {
             let results = team_registry::shares(tx, bot)?;
             // Explicit bounded subset; no private, unshared recipient data.
@@ -151,7 +156,11 @@ pub fn request(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusq
         return Err(invalid());
     }
     let text = prompt(tx, bot, chat, input)?;
-    let r = runs::insert_proposal(tx, bot, chat, Operation::Reason, &text, None)?;
+    let r = if matches!(input, Input::SynthesizeBatch { .. }) {
+        runs::insert_isolated_reason(tx, bot, chat, &text)?
+    } else {
+        runs::insert_proposal(tx, bot, chat, Operation::Reason, &text, None)?
+    };
     tx.execute(
         "INSERT INTO team_assist_requests VALUES(?,?)",
         params![r.id, serde_json::to_string(input).map_err(|_| invalid())?],
@@ -175,6 +184,25 @@ fn bound(tx: &Transaction<'_>, r: &Run) -> rusqlite::Result<Input> {
         return Err(invalid());
     }
     Ok(input)
+}
+pub(crate) fn isolated_batch(c: &Connection, r: &Run) -> rusqlite::Result<bool> {
+    if !r.payload.starts_with(PREFIX) {
+        return Ok(false);
+    }
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT input FROM team_assist_requests WHERE run_id=?",
+            [r.id],
+            |v| v.get(0),
+        )
+        .optional()?;
+    match raw {
+        Some(v) => Ok(matches!(
+            serde_json::from_str::<Input>(&v).map_err(|_| invalid())?,
+            Input::SynthesizeBatch { .. }
+        )),
+        None => Ok(false),
+    }
 }
 pub fn can_dispatch(tx: &Transaction<'_>, r: &Run) -> rusqlite::Result<bool> {
     if !r.payload.starts_with(PREFIX) {

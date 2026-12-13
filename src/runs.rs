@@ -166,7 +166,7 @@ impl Operation {
             self.execute(payload).is_some()
         }
     }
-    fn execute(self, payload: &str) -> Option<String> {
+    pub(crate) fn execute(self, payload: &str) -> Option<String> {
         if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD {
             return None;
         }
@@ -312,7 +312,7 @@ pub(crate) fn insert_isolated_reason(
     find(tx, id)?.ok_or(rusqlite::Error::InvalidQuery)
 }
 fn context_for_run(tx: &Transaction<'_>, r: &Run) -> rusqlite::Result<ReasonContext> {
-    if crate::memory_skill::linked(tx, r.id)? {
+    if crate::memory_skill::linked(tx, r.id)? || crate::team_ai::isolated_batch(tx, r)? {
         isolated_skill_context(tx)
     } else {
         reason_context(tx, r.bot, &r.payload)
@@ -899,7 +899,11 @@ pub fn finish_reason_observed(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let pending = find(&tx, id)?;
     let source_lost = match pending.as_ref() {
-        Some(r) => !crate::memory_skill::can_dispatch(&tx, r)?,
+        Some(r) => {
+            !crate::memory_skill::can_dispatch(&tx, r)?
+                || (crate::team_ai::isolated_batch(&tx, r)?
+                    && !crate::team_ai::can_dispatch(&tx, r)?)
+        }
         None => false,
     };
     let reserved = pending

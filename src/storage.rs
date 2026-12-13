@@ -156,7 +156,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=81 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies','zoned_schedule_rules','recurring_local_briefings','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=85 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_resume_versions','job_application_drafts','job_field_reviews','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_batches','coordinator_batch_runs','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_structured_artifacts','local_table_formulas','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','agent_project_dependencies','zoned_schedule_rules','recurring_local_briefings','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs','coordinator_worker_policies','coordinator_failed_attempts','local_output_routines','local_output_occurrences')) OR (type='trigger' AND name='agent_run_approvals_immutable')",[],|r|r.get(0))?;
         let backend_ready:bool=self.0.query_row("SELECT count(*)=16 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions','controlled_benchmark_activations','connector_auth_schema_v1','local_ats_schema_v2','connector_authorizations')",[],|r|r.get(0))?;
         let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label')",[],|r|r.get(0))?;
         let connector_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
@@ -271,6 +271,7 @@ impl Store {
         }
         crate::plans::reconcile(&tx)?;
         crate::schedule::migrate(&tx)?;
+        crate::local_routine::migrate(&tx)?;
         crate::suggestions::migrate(&tx)?;
         crate::records::migrate(&tx)?;
         crate::job_store::migrate(&tx)?;
@@ -1292,6 +1293,19 @@ impl Store {
                     changed |= crate::dashboard_refresh::tick(&tx, bot, now)?;
                 }
             }
+            tx.commit()?;
+        }
+        let batch_due: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM coordinator_worker_policies) OR EXISTS(SELECT 1 FROM local_output_routines WHERE status='active')",
+            [],
+            |r| r.get(0),
+        )?;
+        if batch_due {
+            let tx = self
+                .0
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            changed |= crate::team_batches::tick_worker(&tx, now)?;
+            changed |= crate::local_routine::tick(&tx, now as u64)?;
             tx.commit()?;
         }
         changed |= self.tick_schedule()?;
@@ -2716,7 +2730,7 @@ mod intelligence_tests {
         state.checkpoint();
         drop(state);
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE memory_skill_runs;DROP TABLE memory_skill_sources;DROP TABLE project_status_grants;DROP TABLE benchmark_execution_observations;DROP TABLE deadline_monitor_policies;DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE zoned_schedule_rules;ALTER TABLE calendar_occurrence_metadata DROP COLUMN named_label;ALTER TABLE local_scheduled_briefings DROP COLUMN named_label;").unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE local_output_occurrences;DROP TABLE local_output_routines;DROP TABLE coordinator_failed_attempts;DROP TABLE coordinator_worker_policies;DROP TABLE memory_skill_runs;DROP TABLE memory_skill_sources;DROP TABLE project_status_grants;DROP TABLE benchmark_execution_observations;DROP TABLE deadline_monitor_policies;DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE zoned_schedule_rules;ALTER TABLE calendar_occurrence_metadata DROP COLUMN named_label;ALTER TABLE local_scheduled_briefings DROP COLUMN named_label;").unwrap();
         drop(db);
         let s = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(

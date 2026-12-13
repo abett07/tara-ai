@@ -378,6 +378,7 @@ pub struct State {
     pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
+    pub local_routines: crate::local_routine::Panel,
     pub schedule_edit: Option<crate::schedule::Schedule>,
     pub calendar_dates: TextEdit,
     pub calendar_offset: TextEdit,
@@ -641,6 +642,7 @@ impl Default for State {
             dispatch_pause: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
+            local_routines: Default::default(),
             schedule_edit: None,
             calendar_dates: TextEdit::default(),
             calendar_offset: TextEdit::default(),
@@ -4381,6 +4383,60 @@ impl State {
         }else{"Batch changed; reopen and try again."}.into());
         self.refresh_registry();
     }
+    pub fn set_team_worker(&mut self, b: &crate::team_batches::Batch, enabled: bool) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() || b.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::team_batches::set_worker(
+                    tx,
+                    b.bot,
+                    b,
+                    enabled,
+                    crate::runs::unix_now() as i64,
+                )
+            })
+            .is_ok();
+        self.personal_error=Some(if ok{if enabled{"Supervised proposal progression enabled for 24 hours. Separate approvals remain required."}else{"Supervised progression disabled."}}else{"Batch or pause changed; review again."}.into());
+        self.refresh_registry();
+    }
+    pub fn retry_team_failed(
+        &mut self,
+        b: &crate::team_batches::Batch,
+        a: &crate::team_batches::FailedAttempt,
+    ) {
+        if !self.live_allowed() || b.bot != self.active_bot_id() || b.chat != self.current().id {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::team_batches::retry_failed(tx, b.bot, b, a))
+            .is_ok();
+        self.personal_error = Some(
+            if ok {
+                "New handoff proposal created; both approvals required. Auto progression paused."
+            } else {
+                "Retry unavailable or changed; no replay."
+            }
+            .into(),
+        );
+        self.refresh_runs();
+        self.refresh_registry();
+    }
     pub fn queue_team_batch(&mut self, b: &crate::team_batches::Batch) {
         if !self.live_allowed() || b.bot != self.active_bot_id() || b.chat != self.current().id {
             return;
@@ -5898,6 +5954,7 @@ impl State {
     }
 
     fn refresh_runs(&mut self) {
+        self.refresh_local_routines();
         self.refresh_scheduler_presence();
         self.worker_quarantines = self
             .store
@@ -6232,6 +6289,7 @@ impl State {
                 .is_none_or(|s| s.dispatch_pause().map_or(true, |p| p.paused))
     }
     fn stop_local_streams(&mut self) {
+        self.local_routines.preview = None;
         self.stop_gmail_local();
         self.calendar_read.preview = None;
         self.calendar_read.connector.stop();
@@ -6306,6 +6364,9 @@ impl State {
         }
         self.schedule_poll_at = Some(Instant::now() + Duration::from_secs(2));
         let worker_changed = self.refresh_scheduler_presence();
+        let old_local = self.local_routines.rows.clone();
+        self.refresh_local_routines();
+        let local_changed = old_local != self.local_routines.rows;
         let before = self.dispatch_pause;
         self.dispatch_pause = self.store.as_ref().and_then(|s| s.dispatch_pause().ok());
         if before != self.dispatch_pause {
@@ -6339,7 +6400,7 @@ impl State {
             // Refresh only if a batch changed (e.g. automatically paused).
             let old = self.team_batches.clone();
             self.refresh_registry();
-            return worker_changed || old != self.team_batches;
+            return worker_changed || local_changed || old != self.team_batches;
         }
         let ready = schedules.valid.iter().any(|s| {
             s.bot == self.active_bot_id()

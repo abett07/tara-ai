@@ -1220,6 +1220,40 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     k,
                 ));
             }
+            let worker = b.clone();
+            let enable = b.worker_until.is_none();
+            body=body.child(p("Supervised mode replaces foreground auto mode: exact batch, 24-hour expiry; proposal creation only. Pause/revision changes or terminal errors stop progression.",k))
+                .child(Button::new(if enable{"Enable supervised progression (24h)"}else{"Disable supervised progression"}).variant(ButtonVariant::Outline).disabled(b.chat!=state.current().id||!state.live_allowed()).on_press(move|s:&mut State|s.set_team_worker(&worker,enable)).build(k).key(format!("team-worker-{}",b.id)));
+            for a in &b.retryable {
+                let snap = b.clone();
+                let attempt = a.clone();
+                body = body.child(
+                    Button::new(format!(
+                        "Propose fresh retry for failed task {} (run #{})",
+                        a.task, a.child
+                    ))
+                    .variant(ButtonVariant::Outline)
+                    .disabled(b.chat != state.current().id || !state.live_allowed())
+                    .on_press(move |s: &mut State| s.retry_team_failed(&snap, &attempt))
+                    .build(k)
+                    .key(format!("team-retry-{}-{}", b.id, a.task)),
+                );
+            }
+            if b.ready.completed_count == b.tasks.len() {
+                let id = b.id;
+                body = body.child(
+                    Button::new("Propose synthesis of this batch's shared excerpts")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(b.chat != state.current().id || !state.live_allowed())
+                        .on_press(move |s: &mut State| {
+                            s.request_team_assist(crate::team_ai::Input::SynthesizeBatch {
+                                batch: id,
+                            })
+                        })
+                        .build(k)
+                        .key(format!("team-synthesis-{id}")),
+                );
+            }
             let auto_snapshot = b.clone();
             let enabled = !b.auto_queue;
             body=body.child(Button::new(if b.auto_queue{"Pause automatic proposal progression"}else{"Enable automatic proposal progression"}).variant(ButtonVariant::Outline)

@@ -123,3 +123,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Calendar and Gmail tokens have separate exact scopes and local grants; no cross-use or live connection claim without verified consent/read.
 
 - Memory-derived skills need durable source revision and exact selection binding through approval, dispatch and completion; block manual promotion bypass and unsupported recursive extraction. Historical retention is not erasure.
+
+- Existing foreground proposal progression consent does not grant unattended worker progression. Require a distinct expiring policy; unknown outcomes never qualify for retry. Synthesis requires exact shared excerpts and isolated context.

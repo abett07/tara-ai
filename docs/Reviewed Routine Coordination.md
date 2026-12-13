@@ -1,0 +1,13 @@
+# Reviewed local routines and supervised coordination
+
+Base da5f655; isolated feat/routine-coordination worktree. No production install or migration.
+
+- Separate finite local-output policy: exact owner/chat, deterministic note or checklist only, preview exact output and timing, five-minute or first-due expiry on review, max 10 slots/7 days, max 16 retained policies per owner and 64 active globally. Worker coalesces missed slots, commits output and occurrence identity in the same transaction, stops on pause revision change or invalid ownership, expires rather than backfills. No provider, tool or agent-run approval; outputs stay in local history, latest displayed in Activity. No external action or automatically authored instruction.
+- Separate opt-in supervised dependency progression (24h): exact immutable batch digest and pause revision, replaces foreground auto mode, max 64 enabled batches. Existing handoff and recipient approvals remain mandatory. Stop on terminal failures/unknowns, completed batch, expiry or changed policy. Existing foreground auto mode not silently widened. Worker may create up to four eligible handoff proposals in a batch, not execute them.
+- Known terminal failed recipient Reason may be explicitly retried through a fresh source handoff and recipient approval, max two retries per task. Prior parent/child retained in attempt history. Unknown, denied, cancelled outcomes never qualify; no automatic retry. Other task dependencies and capacity checked. Retry disables automatic modes.
+- Batch synthesis requires every current recipient completed, each exact explicitly shared excerpt, current ownership and original approvals; bounded full selection or reject, no truncation. Isolated Reason context excludes Soul/memory/personal context. Exact bound request revalidated at approval, dispatch, heartbeat and completion; lost authority yields unknown. Model output remains unverified; no real provider call.
+- New native controls in Goals/Activity. No general autonomous multi-agent execution or external tool authorization.
+
+## Evidence
+
+SSD evidence/lead-routine-coordination: focused.log 7/7, final-check.log clean, final-full.log 625/625 (6 opt-in skipped), node-tests.log 24/24. Synthetic tests cover worker progression, known failure retry, restart/dependencies, no unshared remainder, isolated synthesis, local-output coalescing, duplicate and pause fencing, migration. Initial compile error from transaction signature corrected before passing checks. No fresh executable build, real systemd acceptance or native screenshot QA in this slice; system disk 6.2 GB free/98% used at last check. No live provider evaluation. Independent review and integration/deployment pending. Release HOLD.

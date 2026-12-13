@@ -693,3 +693,5 @@ mod calendar_connector;
 mod desktop_deadline_alert;
 
 mod memory_skill;
+
+mod local_routine;

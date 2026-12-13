@@ -145,3 +145,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[P1 Phase 1 Completion]] — official MCP transport, desktop alerts, Calendar connector, deployed P1 baseline and acceptance limits
 
 - [[Reviewed Memory Skill]] — reviewed source-bound conversion and controlled SkillLens activation/reuse.
+
+- [[Reviewed Routine Coordination]] — finite local outputs, supervised dependency progression, reviewed failure recovery and batch synthesis.

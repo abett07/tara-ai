@@ -521,9 +521,11 @@ pub(crate) fn pulse(c: &mut Connection, run: i64, claim: &str, now: u64) -> rusq
     if crate::dispatch_pause::get(&tx)?.paused {
         return Ok(false);
     }
-    if crate::runs::find(&tx, run)?
-        .is_some_and(|r| !crate::memory_skill::can_dispatch(&tx, &r).unwrap_or(false))
-    {
+    if crate::runs::find(&tx, run)?.is_some_and(|r| {
+        !crate::memory_skill::can_dispatch(&tx, &r).unwrap_or(false)
+            || (crate::team_ai::isolated_batch(&tx, &r).unwrap_or(true)
+                && !crate::team_ai::can_dispatch(&tx, &r).unwrap_or(false))
+    }) {
         return Ok(false);
     }
     let changed=tx.execute("UPDATE backend_worker_leases SET lease_until=min(?+30,hard_until),last_at=? WHERE run_id=? AND worker=? AND run_claim=? AND status='running' AND lease_until>? AND last_at<=? AND EXISTS(SELECT 1 FROM agent_runs r WHERE r.id=run_id AND r.status='running' AND r.claim=run_claim AND r.lease_until>?)",params![now,now,run,process_worker(),claim,now,now,now])?;
