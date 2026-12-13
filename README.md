@@ -6,13 +6,13 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `9ac0811` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `8d537cd` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–136 integrated; Batch C 5/5 integrated; independent acceptance pending |
-| Rust full regression | **1175 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#136) | **13 passed** |
+| Implementation queue | #1–138 integrated; Batch C 5/5; lead follow-ups integrated; Batch D quota-blocked 0/5; independent acceptance pending |
+| Rust full regression | **1177 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#138) | **39 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
@@ -116,6 +116,8 @@ Selected agent instructions and authorized context are data for the configured p
 | #134 | SR-236 independent review requirement and approval fence | `13d59a9` | 1159/1159 |
 | #135 | SR-029 bounded specialist dispatch and claim receipts | `72c6e50` | 1166/1166 |
 | #136 | SR-055 reviewed local skill inventory and invocation denial | `9ac0811` | 1175/1175 |
+| #137 | SR-207 exact private fitness binding recovery | `7ed048a` | 1176/1176 |
+| #138 | SR-215 reviewed one-shot local occasion reminder | `8d537cd` | 1177/1177 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
@@ -128,6 +130,8 @@ Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evide
 Batch B: [SR-142 living pages](docs/SR-142%20Living%20Page%20Evidence.md), [SR-144 personalized dashboards](docs/SR-144%20Dashboard%20Arrangement%20Evidence.md), [SR-122 local events](docs/SR-122%20Local%20Event%20Planning%20Evidence.md), [SR-238 custom deny rules](docs/SR-238%20Custom%20Safety%20Rule%20Evidence.md) and [SR-049 browser handoff](docs/SR-049%20Browser%20Handoff%20Evidence.md). B1/B2 local native lifecycles and independent export inspection; B3 local event receipts, no provider write; B4 bounded denial on registered durable tool operations only, no new grants or OS enforcement; B5 typed handoff contract and native denial only, no trusted worker or real handoff. Dot subsequently accepted B1/B2 as Completed; B3/B4/B5 remain Partial. No deployment. Physical native acceptance remains outstanding. Owner future provider/CLI and adaptable local inference plans remain parked.
 
 Batch C: [SR-153 inventory dashboard](docs/SR-153%20Inventory%20Dashboard%20Evidence.md), [SR-209 travel research](docs/SR-209%20Travel%20Research%20Evidence.md), [SR-236 independent review](docs/SR-236%20Independent%20Review%20Evidence.md), [SR-029 specialist dispatch](docs/SR-029%20Specialist%20Execution%20Evidence.md) and [SR-055 installed skills](docs/SR-055%20Installed%20Skill%20Evidence.md). C1 local native inventory lifecycle; C2 supplied/approved-page evidence only; C3 independent review requirement and fail-closed approval, no independent executor; C4 exact shared claim/finish/cancel receipts with synthetic outcomes, no overlapping live provider work; C5 explicitly reviewed local inventory inspection and invocation contract fixtures, no accepted local runner or durable invocation ledger. Actual live execution/installed-worker acceptance remains outstanding. No Batch C completion claim; independent acceptance pending.
+
+Lead follow-ups: [SR-207 fitness binding recovery](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md) retains exact observation values and only rebinds an unchanged verified source to the same private goal; changed/missing source and Space-bound recovery remain denied. [SR-215 occasion reminder](docs/Reviewed%20Local%20Gift%20Plan.md) saves a separately reviewed one-shot fixed-offset local Activity reminder from an original gift-plan snapshot; due worker tick creates an awaiting-approval note proposal only. No notification delivery, purchase or external effect claimed. Batch D (SR-031/069/137/152/167) was dispatched to five isolated Codex sessions; all hit the CLI usage limit, no deliveries imported, D3/D4 incomplete work preserved. These IDs are independently desk-evidenced Partial candidates, not verified membership in the newer P120 ledger. No classification change.
 
 ## Evidence and release gates
 
