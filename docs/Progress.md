@@ -1077,3 +1077,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 C1 SR-153 exact local source pin, typed inventory/metric review, stale suppression, native create/refresh/reopen/export and independent JSON inspection PASS. All five Codex deliveries audited; C2–C5 isolated. No live stock or merchant monitoring. Physical UI and Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #133 — native reviewed travel research request and source receipts
+
+C2 SR-209 native reviewed exact request, separate approval, supplied/approved-page source provenance, synthetic claim and completion only, save/reopen/export and independent JSON inspection PASS. Initial storage kind registration failure fixed, logs retained. Actual authorized research/quotes/availability unavailable; retain P. Counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

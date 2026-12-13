@@ -23,6 +23,8 @@ fn kind_ok(kind: &str) -> bool {
             | "learning"
             | "living_report"
             | "inventory_dashboard"
+            | "travel_research"
+            | "travel_request"
     )
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,12 +38,12 @@ pub struct Record {
     pub digest: String,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'inventory_dashboard')=0)",[],|r|r.get(0))?;
+    let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'travel_request')=0)",[],|r|r.get(0))?;
     if old {
         tx.execute_batch("DROP TRIGGER IF EXISTS local_domain_revision_immutable; DROP TRIGGER IF EXISTS local_domain_revision_no_delete; ALTER TABLE local_domain_revisions RENAME TO local_domain_revisions_legacy;")?;
     }
 
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal','itinerary','learning','living_report','inventory_dashboard')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal','itinerary','learning','living_report','inventory_dashboard','travel_research','travel_request')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS local_domain_revision_immutable BEFORE UPDATE ON local_domain_revisions BEGIN SELECT RAISE(ABORT,'immutable domain revision'); END;
     CREATE TRIGGER IF NOT EXISTS local_domain_revision_no_delete BEFORE DELETE ON local_domain_revisions WHEN EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=OLD.chat_id AND bots.id=OLD.bot_id) BEGIN SELECT RAISE(ABORT,'retained domain revision'); END;")?;
     if old {

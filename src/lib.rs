@@ -319,6 +319,7 @@ mod native_itinerary;
 mod native_learning_plan;
 mod native_living_report;
 mod native_recipe_plan;
+mod native_travel_research;
 mod prospect_plan;
 mod reviewed_budget;
 mod reviewed_cleaning;
@@ -326,6 +327,7 @@ mod reviewed_local_report;
 mod study_tracker_template;
 mod table_clean;
 mod travel_planner_template;
+mod travel_research;
 // Template builders share these existing bounds and status types; standalone analytics are not wired yet.
 #[allow(dead_code)]
 mod content_calendar;

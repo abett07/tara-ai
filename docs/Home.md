@@ -440,3 +440,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-049 Browser Handoff Evidence]] — typed handoff contract and native denial
 
 - [[SR-153 Inventory Dashboard Evidence]] — reviewed inventory and business metrics
+
+- [[SR-209 Travel Research Evidence]] — reviewed travel source research

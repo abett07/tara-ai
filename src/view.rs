@@ -2223,6 +2223,57 @@ mod tests {
             .unwrap();
     }
     #[test]
+    fn sr209_native_travel_research_review_receipt_reopen_export() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
+        use rune::accesskit::Action;
+        use crate::{workspace::Section,storage::Store,reviewed_file_export::GeneratedSource,travel_research as m,native_travel_research::SuppliedMaterial,document_block_model::{Document,DocumentBlock,BlockKind},structured_store::Content,runs::{self,Decision,Execution,Status}};
+        use std::os::unix::fs::DirBuilderExt;
+        let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.0);};
+        let dir=std::env::temp_dir().canonicalize().unwrap().join(format!("tara-sr209-{}",crate::native_session_auth::nonce().unwrap()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();let db=dir.join("fixture.sqlite");
+        let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let (bot,chat)=(state.active_bot_id(),state.current().id);
+        let scope=m::Scope{owner_id:bot,chat_id:chat};
+        let context=m::Context{destination:"Synthetic city".into(),origin:m::Fact::Unknown("Not supplied".into()),dates:m::Fact::Known(m::Dates{start:"2026-12-15".into(),end:"2026-12-16".into(),basis:"check-in/check-out".into()}),travelers:1,rooms:m::Fact::Known(1),requested_currency:m::Fact::Known("USD".into()),constraints:m::Fact::Unknown("Not supplied".into())};
+        let url="https://example.com/synthetic-travel";
+        let req=m::Request{scope:scope.clone(),category:m::Category::Lodging,context:context.clone(),target:m::Target::Inspect(url.into())};
+        let material=SuppliedMaterial{request:req.clone(),url:url.into(),title:"Supplied fixture only".into(),captured_at:runs::unix_now(),text:"Synthetic Hotel; price not supplied.".into()};
+        let doc=Content::Document(Document{title:"Synthetic travel source".into(),blocks:vec![DocumentBlock{id:1,kind:BlockKind::Paragraph,text:serde_json::to_string(&material).unwrap()}]});
+        state.store.as_mut().unwrap().save_structured(bot,chat,None,&doc).unwrap();state.open_section(Section::Spaces);
+        let source=state.structured_artifacts[0].clone();let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        activate(&mut r,"travel-research-new");activate(&mut r,&format!("travel-source-{}-1",source.id));
+        let mut draft:m::Draft=serde_json::from_str(&r.state.travel_research.input.text).unwrap();
+        let s=draft.sources[0].clone();let unknown=||m::Fact::Unknown("Not supplied".to_owned());
+        draft.observations.push(m::Observation{id:"supplied-hotel".into(),context:context.clone(),details:m::Details::Lodging{property:"Synthetic Hotel".into(),address:unknown(),room_type:unknown()},observed_at:m::Fact::Unknown("No observation timestamp supplied".into()),price:m::Fact::Unknown("No price supplied".into()),terms:m::Terms{taxes_and_fees:unknown(),cancellation_and_changes:unknown(),inclusions:unknown(),offer_scope:unknown()},citation:m::Citation{source_id:s.id.clone(),source_revision:s.revision,text_sha256:s.text_sha256.clone(),start:0,end:s.text.len(),excerpt:s.text.clone()},unresolved_questions:vec!["Availability unknown".into()]});
+        draft.validate(&scope,runs::unix_now()).unwrap();
+        r.state.travel_research.input.replace_text(&serde_json::to_string(&draft).unwrap());r.invalidate();r.frame(0.);
+        activate(&mut r,"travel-research-review");assert!(r.state.travel_research.notice.is_none(),"review notice: {:?}",r.state.travel_research.notice);activate(&mut r,"travel-research-save");
+        let first=r.state.travel_research.current[0].clone();assert_eq!(first.receipt.inspection().unknown_price_ids,vec!["supplied-hotel"]);
+        activate(&mut r,"travel-research-open-travel-1");
+        r.state.travel_research.request.replace_text(&serde_json::to_string(&req).unwrap());r.invalidate();r.frame(0.);
+        activate(&mut r,"travel-request-review");activate(&mut r,"travel-request-confirm");
+        let awaiting=r.state.runs.iter().find(|x|x.status==Status::AwaitingApproval).unwrap().clone();
+        assert_eq!(awaiting.payload,url);
+        // Explicitly synthetic run completion, never transport or actual provider execution.
+        r.state.store.as_mut().unwrap().decide_run(bot,&awaiting,Decision::Approve).unwrap();
+        let Execution::Tool{run,claim}=r.state.store.as_mut().unwrap().execute_run().unwrap()else{panic!("expected fixture claim")};
+        assert_eq!(run.id,awaiting.id);
+        let result=format!("Source: {url}\nUntrusted retrieved text (not rendered or executed):\nSynthetic fixture page. No actual quote.");
+        assert!(r.state.store.as_mut().unwrap().finish_run(run.id,&claim,&Ok(result),false).unwrap());
+        r.state.refresh_runs();r.state.open_section(Section::Spaces);r.invalidate();r.frame(0.);
+        activate(&mut r,"travel-research-open-travel-1");activate(&mut r,&format!("travel-page-{}",run.id));
+        activate(&mut r,"travel-research-review");assert!(r.state.travel_research.notice.is_none(),"review notice: {:?}",r.state.travel_research.notice);activate(&mut r,"travel-research-save");
+        let saved=r.state.travel_research.current[0].clone();assert_eq!(saved.record.revision,2);assert_eq!(saved.receipt.inspection().retrieved_page_source_ids,vec![format!("run-{}",run.id)]);
+        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Spaces);let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        assert_eq!(r.state.travel_research.current[0],saved);
+        let mut foreign=saved.clone();foreign.record.chat+=100;assert!(r.state.begin_generated_export(GeneratedSource::TravelResearch(foreign),"json").is_none());assert!(r.state.begin_generated_export(GeneratedSource::TravelResearch(first),"json").is_none());
+        let token=r.state.begin_generated_export(GeneratedSource::TravelResearch(saved.clone()),"json").unwrap();let dest=dir.join("native-sr209-fixture.json");r.state.review_generated_destination(&token,&dest);assert!(r.state.table_notice.is_none(),"{:?}",r.state.table_notice);
+        r.invalidate();r.frame(0.);activate(&mut r,"spaces-export-confirm");assert_eq!(std::fs::read(&dest).unwrap(),saved.bytes);
+        if let Some(e)=std::env::var_os("TARA_EXPORT_FIXTURE_DIR"){std::fs::copy(&dest,std::path::PathBuf::from(e).join(dest.file_name().unwrap())).unwrap();}
+        let Content::Document(mut changed)=doc else{panic!()};changed.blocks[0].text="Changed supplied material".into();r.state.store.as_mut().unwrap().save_structured(bot,chat,Some(&source),&Content::Document(changed)).unwrap();r.state.refresh_tables();assert!(r.state.travel_research.current.is_empty());assert!(r.state.begin_generated_export(GeneratedSource::TravelResearch(saved),"json").is_none());
+        drop(r);std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

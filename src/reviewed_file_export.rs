@@ -330,6 +330,7 @@ pub enum GeneratedSource {
     LivingReport(crate::native_living_report::Saved),
     Arrangement(crate::native_dashboard_arrangement::Saved),
     InventoryDashboard(crate::native_inventory_dashboard::Saved),
+    TravelResearch(crate::native_travel_research::Saved),
 }
 impl GeneratedSource {
     fn bot(&self) -> i64 {
@@ -345,6 +346,7 @@ impl GeneratedSource {
             Self::LivingReport(r) => r.record.bot,
             Self::Arrangement(r) => r.bot,
             Self::InventoryDashboard(r) => r.record.bot,
+            Self::TravelResearch(r) => r.record.bot,
         }
     }
     fn title(&self) -> &str {
@@ -360,6 +362,7 @@ impl GeneratedSource {
             Self::LivingReport(r) => &r.opened.inspection.page.draft.title,
             Self::Arrangement(_) => "Personalized dashboard",
             Self::InventoryDashboard(r) => &r.record.key,
+            Self::TravelResearch(r) => &r.receipt.draft.title,
         }
     }
     fn description(&self) -> String {
@@ -382,6 +385,9 @@ impl GeneratedSource {
                 format!("Local living page {} r{}", r.record.key, r.record.revision)
             }
             Self::Arrangement(r) => format!("Personalized dashboard layout r{}", r.layout.revision),
+            Self::TravelResearch(r) => {
+                format!("Travel research {} r{}", r.record.key, r.record.revision)
+            }
             Self::InventoryDashboard(r) => format!(
                 "Inventory dashboard {} r{}",
                 r.record.key, r.record.revision
@@ -422,6 +428,7 @@ impl GeneratedSource {
             Self::LivingReport(r) => Ok(crate::native_living_report::exact_saved(c, r)),
             Self::Arrangement(r) => Ok(crate::native_dashboard_arrangement::exact_saved(c, r)),
             Self::InventoryDashboard(r) => Ok(crate::native_inventory_dashboard::exact_saved(c, r)),
+            Self::TravelResearch(r) => Ok(crate::native_travel_research::exact_saved(c, r)),
         };
         if matches.unwrap_or(false) {
             Ok(())
@@ -453,6 +460,7 @@ impl GeneratedSource {
             (Self::LivingReport(r), "json") => Ok(r.bytes.clone()),
             (Self::Arrangement(r), "json") => Ok(r.bytes.clone()),
             (Self::InventoryDashboard(r), "json") => Ok(r.bytes.clone()),
+            (Self::TravelResearch(r), "json") => Ok(r.bytes.clone()),
             (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
             (Self::Table(t), "docx") => crate::office_export::table_report(t),
             (Self::Table(t), "pdf") => crate::local_pdf::table(t),
@@ -479,6 +487,7 @@ impl GeneratedSource {
                         Self::LivingReport(_) => "living-report",
                         Self::Arrangement(_) => "dashboard-arrangement",
                         Self::InventoryDashboard(_) => "inventory-dashboard",
+                        Self::TravelResearch(_) => "travel-research",
                     },
                     extension
                 )
@@ -554,6 +563,7 @@ impl State {
             && !matches!(source,GeneratedSource::LivingReport(r) if r.record.chat!=chat)
             && !matches!(source,GeneratedSource::Arrangement(r) if r.chat!=chat)
             && !matches!(source,GeneratedSource::InventoryDashboard(r) if r.record.chat!=chat)
+            && !matches!(source,GeneratedSource::TravelResearch(r) if r.record.chat!=chat)
             && !self.current().archived
             && self.space_filter == filter
             && filter < 2
@@ -795,7 +805,8 @@ mod tests {
             | GeneratedSource::LearningPlan(_)
             | GeneratedSource::LivingReport(_)
             | GeneratedSource::Arrangement(_)
-            | GeneratedSource::InventoryDashboard(_) => "json",
+            | GeneratedSource::InventoryDashboard(_)
+            | GeneratedSource::TravelResearch(_) => "json",
         };
         let token = s.begin_generated_export(source.clone(), format).unwrap();
         s.review_generated_destination(&token, path);
@@ -824,7 +835,8 @@ mod tests {
                 | GeneratedSource::LearningPlan(_)
                 | GeneratedSource::LivingReport(_)
                 | GeneratedSource::Arrangement(_)
-                | GeneratedSource::InventoryDashboard(_) => &["json"][..],
+                | GeneratedSource::InventoryDashboard(_)
+                | GeneratedSource::TravelResearch(_) => &["json"][..],
                 GeneratedSource::Fitness(_) => &["json", "csv"][..],
             };
             for format in formats {
@@ -852,6 +864,7 @@ mod tests {
                         GeneratedSource::LivingReport(r) => r.record.revision + 800,
                         GeneratedSource::Arrangement(r) => r.layout.revision + 900,
                         GeneratedSource::InventoryDashboard(r) => r.record.revision + 1000,
+                        GeneratedSource::TravelResearch(r) => r.record.revision + 1100,
                     },
                     format
                 ));
@@ -1170,7 +1183,8 @@ mod tests {
                 | GeneratedSource::LearningPlan(_)
                 | GeneratedSource::LivingReport(_)
                 | GeneratedSource::Arrangement(_)
-                | GeneratedSource::InventoryDashboard(_) => "json",
+                | GeneratedSource::InventoryDashboard(_)
+                | GeneratedSource::TravelResearch(_) => "json",
             };
             let token = s.begin_generated_export(source.clone(), format).unwrap();
             // Synthetic renderer result: no subprocess or installed PDF dependencies.
