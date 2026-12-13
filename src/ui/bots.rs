@@ -851,7 +851,7 @@ pub fn discussions(s: &State, k: &Kit) -> El {
         return frame("group-discussions", col().gap(12.)
             .child(header("Group discussions", k))
             .child(p("Discussion history unavailable: scope or stored evidence could not be validated.", k))
-            .child(Button::new("Refresh discussion history").on_press(State::refresh_discussions).build(k)), k);
+            .child(Button::new("Refresh discussion history").on_press(State::refresh_discussions).build(k)).child(crate::group_discussion::lifecycle_card(s,k)), k);
     }
 
     let name = |id| {
@@ -872,6 +872,7 @@ pub fn discussions(s: &State, k: &Kit) -> El {
         .child(p("Up to eight named agents share only explicitly reviewed messages with the audience at the time of sharing. Replies become separate proposals in the recipient chat; no private history is copied or reply automatically shared.",k))
         .child(p(d.notice.unwrap_or(""),k));
     if let Some(r) = &d.review {
+        let nonce = r.nonce().to_owned();
         let label = match &r.change {
             Change::Create(bot, chat) => {
                 format!("Create discussion with {} · chat #{}", name(*bot), chat)
@@ -917,7 +918,7 @@ pub fn discussions(s: &State, k: &Kit) -> El {
                 .child(
                     Button::new("Confirm reviewed change")
                         .variant(ButtonVariant::Submit)
-                        .on_press(State::confirm_discussion)
+                        .on_press(move |s: &mut State| s.confirm_discussion_nonce(&nonce))
                         .build(k)
                         .key("discussion-confirm"),
                 )
@@ -946,6 +947,7 @@ pub fn discussions(s: &State, k: &Kit) -> El {
     }
     if let Some(g) = &d.selected {
         body = body.child(title(&format!("Discussion #{}", g.id), k));
+        body = body.child(crate::group_discussion::lifecycle_card(s, k));
         for m in &d.messages {
             body = body.child(p(
                 &format!(

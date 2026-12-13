@@ -749,3 +749,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact immutable personal record history, private restored revision with grants and plan context invalidation, explicit archive and logical history deletion; lead Goals card, scoped callback and readiness153.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #74 — feat: reviewed group discussion lifecycle and audience evidence
+
+Exact prior/new group audience and scope, immutable digest-linked receipts and review nonce/replay fences; current-only legacy baseline, terminal revocation remains available after history exhaustion or corruption; lead lifecycle card, exact confirmation nonce and readiness157.
+
+Independent acceptance remains pending. Release HOLD.
