@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `7db2f0d` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `9d7b441` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–78 integrated; independent acceptance pending |
-| Rust full regression | **842 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#77) | **35 passed** |
+| Implementation queue | #1–84 integrated; independent acceptance pending |
+| Rust full regression | **888 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#84) | **24 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev102.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev111.md).
 
 ## Implemented capabilities and boundaries
 
@@ -28,13 +28,13 @@ The following are integrated capabilities with varying levels of local, syntheti
 | Area | Current implementation |
 |---|---|
 | Native workspace | Agent-owned chats, search, linked side chats, archives, replies, themes, avatars, responsive navigation, Goals, Activity, Library and Spaces. Demo data is explicit and separate from saved workspaces. |
-| Agent catalog and builder | Offline specialist catalog, editable identities and Soul, hidden agents, reviewed local and AI-assisted drafts, durable versioned template library, portable templates and reviewed sharing with provenance. |
-| Team coordination | Explicit recipient handoffs, group discussion and membership with immutable audience lifecycle receipts, reviewed result sharing, ordered plans, supervised dependency batches, bounded retries, synthesis and permanent batch stop. Independent recipient work is not recalled. |
-| Memory and personal context | Scoped private memory, reviewed suggestions, explicit sharing and expiry, grant inventory, revision history and reviewed restoration, private goals/preferences with immutable revision history and reviewed restoration, and project-status grants. No automatic sharing or resurrection of suppressed memory. |
-| Jobs | Saved public source records and discovery, candidate/resume preparation and reviewed resume selection history/restoration, local match evidence, candidate revision restoration, reviewed shortlists, visibility changes, local application tracking and synthetic ATS review/receipt workflows. No automatic employer submission or real authenticated browser acceptance. |
+| Agent catalog and builder | Offline specialist catalog, editable identities and Soul, hidden agents, reviewed local and AI-assisted drafts, durable versioned template library and reviewed historical restoration, portable templates and reviewed sharing with provenance. |
+| Team coordination | Explicit recipient handoffs, group discussion and membership with immutable audience lifecycle receipts, reviewed result sharing, ordered plans with reviewed permanent stop receipts, supervised dependency batches, bounded retries, synthesis and permanent batch stop. Independent recipient work is not recalled. |
+| Memory and personal context | Scoped private memory, reviewed suggestions, explicit sharing and expiry, grant inventory, revision history and reviewed restoration, private goals/preferences with immutable revision history and reviewed restoration, and project revision restoration and scoped status grants. No automatic sharing or resurrection of suppressed memory. |
+| Jobs | Saved public source records and discovery, candidate/resume preparation and reviewed resume selection history/restoration, local match evidence, candidate revision restoration, reviewed shortlists, reviewed visibility history, local application tracking and synthetic ATS review/receipt workflows. No automatic employer submission or real authenticated browser acceptance. |
 | Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing, briefing and dashboard refresh lifecycle. Scheduling does not confer approval for external actions. |
 | Connectors | Trusted loopback MCP with exact endpoint/tool restrictions; Gmail metadata and Calendar read-only lifecycle/history with bounded receipt checks; synthetic Drive/Sheets projection. No general write permission, automatic cloud sync or broad live connector parity. |
-| Artifacts and dashboards | Local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, layout and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
+| Artifacts and dashboards | Reviewed local Library copy removal/dependency receipts, local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, layout, configuration restoration and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
 | Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries and campaign performance using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
 | Permissions and security | Default-deny registered operations, exact one-use approvals, workspace pause, selected-agent operation/resource restrictions, reviewed local preflight policy transitions and durable queue evidence. These are not an OS sandbox or independent security-agent attestation. |
 | Computer/browser | Synthetic fixture session leases/history and isolated HTTP/TLS mediator prototypes with deny tests. Real external browser/OS isolation, enforcing profile acceptance, public egress and credential custody remain blocked. |
@@ -58,12 +58,18 @@ Selected agent instructions and authorized context are data for the configured p
 | #76 | Private personal record history and reviewed restore | `16685e0` | 825/825 |
 | #74 | Reviewed group discussion lifecycle and audience history | `742e79f` | 832/832 |
 | #77 | Reviewed scheduled-proposal lifecycle and receipts | `7db2f0d` | 842/842 |
+| #79 | Reviewed local Library removal and dependency receipts | `c42eab2` | 845/845 |
+| #82 | Reviewed saved-job visibility history | `f434e4c` | 852/852 |
+| #80 | Reviewed project revision restoration | `831bb97` | 858/858 |
+| #81 | Reviewed permanent ordered-plan stop | `92a63df` | 867/867 |
+| #83 | Reviewed dashboard configuration restoration | `18b1b09` | 879/879 |
+| #84 | Reviewed historical agent-template restoration | `9d7b441` | 888/888 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-Five disjoint Codex assignments in the [build-first queue](docs/Build-first%20Queue%20rev102.md) passed lead integration, locked offline all-target checks, focused invariants and sequential full regressions. The queue note is the historical assignment record; the table above reflects actual integrations. Legacy history is current-only when earlier evidence is unavailable. History bounds, retention, and physical-erasure limitations remain; restore operations create new local revisions, never resurrect previous grants or authorize external actions.
+The lead slice and five disjoint Codex assignments in the [build-first queue](docs/Build-first%20Queue%20rev111.md) passed lead integration, locked offline all-target checks, focused invariants and sequential full regressions. The queue note is the historical assignment record; the table reflects actual integrations. Legacy history is current-only when earlier evidence is unavailable. History bounds, retention, and physical-erasure limitations remain; restores create new local revisions without reviving previous grants, and reviewed stops/removals do not recall already-dispatched effects.
 
 ## Evidence and release gates
 
