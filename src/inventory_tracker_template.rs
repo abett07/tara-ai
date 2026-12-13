@@ -4,6 +4,11 @@
 use crate::artifact_table::{ArtifactTable, MAX_ROWS};
 use std::collections::BTreeSet;
 
+/// Reviewed current-source projections for the existing shared dashboard.
+/// Kept under this registered module so integration needs no second registration.
+#[path = "inventory_business_dashboard.rs"]
+pub mod dashboard;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InventoryItem<'a> {
     pub sku: &'a str,

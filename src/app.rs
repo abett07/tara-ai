@@ -412,6 +412,7 @@ pub struct State {
     pub learning_plan: crate::native_learning_plan::Panel,
     pub living_report: crate::native_living_report::Panel,
     pub arrangement: crate::native_dashboard_arrangement::Panel,
+    pub inventory_dashboard: crate::native_inventory_dashboard::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
@@ -800,6 +801,7 @@ impl Default for State {
             learning_plan: Default::default(),
             living_report: Default::default(),
             arrangement: Default::default(),
+            inventory_dashboard: Default::default(),
             structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
@@ -1798,6 +1800,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_calculator_review();
@@ -2320,6 +2323,7 @@ impl State {
         }
         self.refresh_interactive_reports();
         self.refresh_arrangement();
+        self.refresh_inventory_dashboard();
     }
     pub fn clear_pitch_brief(&mut self) {
         self.pitch_scope = None;
@@ -3117,6 +3121,7 @@ impl State {
     }
     pub fn clear_layout_history(&mut self) {
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.layout_history = None;
@@ -3462,6 +3467,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_calculator_review();
@@ -7835,6 +7841,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_calculator_review();
@@ -7959,6 +7966,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_calculator_review();
@@ -8213,6 +8221,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_calculator_review();
@@ -8289,6 +8298,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.inventory_dashboard.clear();
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.clear_share_retirement();

@@ -1071,3 +1071,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 B5 SR-049 exact typed handoff review, native prepare/deny/reopen, no dispatch. Initial draft-preservation fixture corrected, retained failure. No trusted worker, durable controller ledger or actual enforcing isolation; retain P. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #132 — native inventory and business-metric dashboard revisions
+
+C1 SR-153 exact local source pin, typed inventory/metric review, stale suppression, native create/refresh/reopen/export and independent JSON inspection PASS. All five Codex deliveries audited; C2–C5 isolated. No live stock or merchant monitoring. Physical UI and Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

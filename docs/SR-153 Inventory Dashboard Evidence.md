@@ -1,0 +1,5 @@
+# SR-153 — Inventory and business-metric dashboards
+
+Bounded local supplied table projections, exact source and reviewed metric definitions, explicit units, dates, unknowns, integer/fraction arithmetic, immutable revision storage and reviewed export. No live inventory, restocking, merchant monitoring or invented observations. Lead native Spaces adapter suppresses stale values and requires explicit repinning and review before refresh. Independent acceptance pending.
+
+Lead gate: focused 23/23, full 1139/1139 (7 opt-in skipped), locked offline all-target check, formatting and diff checks PASS. Disposable native headless lifecycle selects source, reviews exact columns and date/currency metric, distinguishes zero and missing, saves, denies stale export after source edit, explicitly repins and saves, reopens, rejects foreign/stale export and confirms reviewed JSON. Independent parser verifies source revision 2, zero stock, unknown stock, supplied threshold and exact 500 USD minor units (100+400). Initial compile display mismatch for optional location fixed, failed log retained. Physical native acceptance and Muse verdict pending.

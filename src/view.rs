@@ -2006,6 +2006,223 @@ mod tests {
         }).unwrap().join().unwrap();
     }
     #[test]
+    fn sr153_native_inventory_metrics_refresh_reopen_export() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                use crate::{
+                    artifact_table::ArtifactTable, inventory_tracker_template::dashboard as m,
+                    reviewed_file_export::GeneratedSource, storage::Store, workspace::Section,
+                };
+                use rune::accesskit::Action;
+                use std::os::unix::fs::DirBuilderExt;
+                let activate = |r: &mut Runtime<State>, key: &str| {
+                    assert!(
+                        r.accessibility_action(key, Action::Click, None),
+                        "native action {key}"
+                    );
+                    r.frame(0.0);
+                };
+                let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                    "tara-sr153-{}",
+                    crate::native_session_auth::nonce().unwrap()
+                ));
+                std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+                let db = dir.join("fixture.sqlite");
+                let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+                let (bot, chat) = (state.active_bot_id(), state.current().id);
+                let data = ArtifactTable {
+                    columns: [
+                        "SKU",
+                        "Title",
+                        "Quantity",
+                        "Threshold",
+                        "Unit",
+                        "Location",
+                        "Observed",
+                        "Revenue",
+                        "Currency",
+                    ]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                    rows: vec![
+                        [
+                            "A",
+                            "Rice",
+                            "0",
+                            "2",
+                            "bag",
+                            "Shelf",
+                            "2026-12-13",
+                            "100",
+                            "USD",
+                        ]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                        [
+                            "B",
+                            "Tea",
+                            "",
+                            "3",
+                            "box",
+                            "Shelf",
+                            "2026-12-13",
+                            "250",
+                            "USD",
+                        ]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect(),
+                    ],
+                };
+                state
+                    .store
+                    .as_mut()
+                    .unwrap()
+                    .save_table(bot, chat, None, "Synthetic inventory", &data, None)
+                    .unwrap();
+                state.open_section(Section::Spaces);
+                let table = state.tables[0].clone();
+                let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                r.frame(0.);
+                activate(&mut r, &format!("inventory-dashboard-new-{}", table.id));
+                let mut spec: m::Spec =
+                    serde_json::from_str(&r.state.inventory_dashboard.input.text).unwrap();
+                spec.inventory = Some(m::Inventory {
+                    sku: "SKU".into(),
+                    title: "Title".into(),
+                    quantity: "Quantity".into(),
+                    threshold: Some("Threshold".into()),
+                    unit: Some("Unit".into()),
+                    location: Some("Location".into()),
+                    observed: Some("Observed".into()),
+                    as_of: "2026-12-13".into(),
+                });
+                spec.metrics = vec![m::Metric {
+                    name: "Supplied revenue".into(),
+                    date_column: "Observed".into(),
+                    start: "2026-12-13".into(),
+                    end: "2026-12-13".into(),
+                    calculation: m::Calculation::Sum(m::Measure {
+                        column: "Revenue".into(),
+                        unit_column: "Currency".into(),
+                        unit: m::Unit::CurrencyMinor {
+                            code: "USD".into(),
+                            minor_digits: 2,
+                        },
+                    }),
+                }];
+                r.state
+                    .inventory_dashboard
+                    .input
+                    .replace_text(&serde_json::to_string(&spec).unwrap());
+                r.invalidate();
+                r.frame(0.);
+                activate(&mut r, "inventory-dashboard-review");
+                activate(&mut r, "inventory-dashboard-save");
+                assert_eq!(
+                    r.state.inventory_dashboard.current.len(),
+                    1,
+                    "{:?}",
+                    r.state.inventory_dashboard.notice
+                );
+                let first = r.state.inventory_dashboard.current[0].clone();
+                assert_eq!(first.projection.inventory[0].quantity, Some(0));
+                assert_eq!(
+                    first.projection.inventory[0].below_supplied_threshold,
+                    Some(true)
+                );
+                assert_eq!(first.projection.inventory[1].quantity, None);
+                assert_eq!(first.projection.metrics[0].value, m::Value::Integer(350));
+                let mut changed = data;
+                changed.rows[1][7] = "400".into();
+                r.state
+                    .store
+                    .as_mut()
+                    .unwrap()
+                    .save_table(
+                        bot,
+                        chat,
+                        Some(&table),
+                        "Synthetic inventory",
+                        &changed,
+                        None,
+                    )
+                    .unwrap();
+                r.state.refresh_tables();
+                r.invalidate();
+                r.frame(0.);
+                assert!(r.state.inventory_dashboard.current.is_empty());
+                assert!(
+                    r.state
+                        .begin_generated_export(
+                            GeneratedSource::InventoryDashboard(first.clone()),
+                            "json"
+                        )
+                        .is_none()
+                );
+                let key = format!("stock-{}", table.id);
+                activate(&mut r, &format!("inventory-dashboard-open-{key}"));
+                activate(&mut r, "inventory-dashboard-repin");
+                activate(&mut r, "inventory-dashboard-review");
+                activate(&mut r, "inventory-dashboard-save");
+                let saved = r.state.inventory_dashboard.current[0].clone();
+                assert_eq!(saved.record.revision, 2);
+                assert_eq!(saved.projection.spec.source.revision, 2);
+                assert_eq!(saved.projection.metrics[0].value, m::Value::Integer(500));
+                drop(r);
+                let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+                state.open_section(Section::Spaces);
+                let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                r.frame(0.);
+                assert_eq!(r.state.inventory_dashboard.current[0], saved);
+                let mut foreign = saved.clone();
+                foreign.record.chat += 100;
+                assert!(
+                    r.state
+                        .begin_generated_export(
+                            GeneratedSource::InventoryDashboard(foreign),
+                            "json"
+                        )
+                        .is_none()
+                );
+                assert!(
+                    r.state
+                        .begin_generated_export(GeneratedSource::InventoryDashboard(first), "json")
+                        .is_none()
+                );
+                let token = r
+                    .state
+                    .begin_generated_export(
+                        GeneratedSource::InventoryDashboard(saved.clone()),
+                        "json",
+                    )
+                    .unwrap();
+                let dest = dir.join("native-sr153.json");
+                r.state.review_generated_destination(&token, &dest);
+                assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+                r.invalidate();
+                r.frame(0.);
+                activate(&mut r, "spaces-export-confirm");
+                assert_eq!(std::fs::read(&dest).unwrap(), saved.bytes);
+                if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+                    std::fs::copy(
+                        &dest,
+                        std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+                    )
+                    .unwrap();
+                }
+                assert!(r.state.runs.is_empty());
+                drop(r);
+                std::fs::remove_dir_all(dir).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

@@ -438,3 +438,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [SR-238 Custom Safety Rule Evidence](SR-238%20Custom%20Safety%20Rule%20Evidence.md)
 
 - [[SR-049 Browser Handoff Evidence]] — typed handoff contract and native denial
+
+- [[SR-153 Inventory Dashboard Evidence]] — reviewed inventory and business metrics
