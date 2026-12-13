@@ -161,7 +161,13 @@ impl Store {
         let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label')",[],|r|r.get(0))?;
         let connector_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
         let google_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='connector_authorizations' AND instr(sql,'calendar')>0)",[],|r|r.get(0))?;
+        let threads_ready: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name='parent_chat')",
+            [],
+            |r| r.get(0),
+        )?;
         if version == 11
+            && threads_ready
             && components
             && backend_ready
             && calendar_ready
@@ -294,6 +300,14 @@ impl Store {
         crate::ats_backend::migrate(&tx)?;
         crate::local_ats::migrate(&tx)?;
         crate::connector_backend::migrate(&tx)?;
+        let threads_ready: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name='parent_chat')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !threads_ready {
+            tx.execute_batch("ALTER TABLE chats ADD COLUMN parent_chat INTEGER;")?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -1610,7 +1624,7 @@ impl Store {
         self.1 = Some(revision);
         let mut query = self
             .0
-            .prepare("SELECT id, title, draft, named, reply_to, bot_id, EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id) FROM chats ORDER BY id")?;
+            .prepare("SELECT id, title, draft, named, reply_to, bot_id, EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id), parent_chat FROM chats ORDER BY id")?;
         let mut messages = self.0.prepare(
             "SELECT role, body, reacted, reply_to FROM messages WHERE chat_id=? ORDER BY position",
         )?;
@@ -1623,11 +1637,12 @@ impl Store {
                 row.get::<_, Option<i64>>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, bool>(6)?,
+                row.get::<_, Option<i64>>(7)?,
             ))
         })?;
         let mut chats = Vec::new();
         for row in rows {
-            let (id, title, draft, named, reply_to, bot_id, archived) = row?;
+            let (id, title, draft, named, reply_to, bot_id, archived, parent_chat) = row?;
             let history = messages
                 .query_map([id], |row| {
                     let role = if row.get::<_, String>(0)? == "user" {
@@ -1647,11 +1662,23 @@ impl Store {
             chat.named = named;
             chat.bot_id = bot_id;
             chat.archived = archived;
+            chat.parent_chat = parent_chat;
             chat.reply_to = reply_to
                 .and_then(|v| usize::try_from(v).ok())
                 .filter(|i| *i < chat.messages.len());
             chat.draft.replace_text(draft);
             chats.push(chat);
+        }
+        // Corrupt or legacy links are quarantined as standalone chats; keep
+        // their transcript accessible. Strictly older parents prevent cycles.
+        let owners: std::collections::HashMap<_, _> =
+            chats.iter().map(|c| (c.id, c.bot_id)).collect();
+        for chat in &mut chats {
+            if chat.parent_chat.is_some_and(|parent| {
+                parent >= chat.id || owners.get(&parent) != Some(&chat.bot_id)
+            }) {
+                chat.parent_chat = None;
+            }
         }
         let mut workspace = self
             .0
@@ -1743,11 +1770,20 @@ impl Store {
             return Err(SaveError::Conflict);
         }
         let next_revision = revision.map_or(0, |revision| revision + 1);
+        let owners: std::collections::HashMap<_, _> =
+            chats.iter().map(|c| (c.id, c.bot_id)).collect();
+        if chats.iter().any(|chat| {
+            chat.parent_chat.is_some_and(|parent| {
+                parent >= chat.id || owners.get(&parent) != Some(&chat.bot_id)
+            })
+        }) {
+            return Err(SaveError::Other);
+        }
         tx.execute("DELETE FROM archived_conversations", [])?;
         tx.execute("DELETE FROM chats", [])?;
         {
             let mut chat = tx.prepare(
-                "INSERT INTO chats(id,title,draft,named,reply_to,bot_id) VALUES (?,?,?,?,?,?)",
+                "INSERT INTO chats(id,title,draft,named,reply_to,bot_id,parent_chat) VALUES (?,?,?,?,?,?,?)",
             )?;
             let mut message = tx.prepare(
                 "INSERT INTO messages(chat_id,position,role,body,reacted,reply_to) VALUES (?,?,?,?,?,?)",
@@ -1765,7 +1801,8 @@ impl Store {
                     item.draft.text,
                     item.named,
                     item.reply_to.map(|v| v as i64),
-                    item.bot_id
+                    item.bot_id,
+                    item.parent_chat
                 ])?;
                 for (position, entry) in item.messages.iter().enumerate() {
                     let role = match entry.role {

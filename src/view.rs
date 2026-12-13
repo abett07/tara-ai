@@ -198,6 +198,21 @@ mod tests {
     }
 
     #[test]
+    fn linked_threads_native_navigation() {
+        let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        let parent = r.state.current().id;
+        click(&mut r, "new-linked-side-chat");
+        let child = r.state.current().id;
+        assert_ne!(child, parent);
+        assert_eq!(r.state.current().parent_chat, Some(parent));
+        assert!(r.state.current().messages.is_empty());
+        click(&mut r, "thread-parent");
+        assert_eq!(r.state.current().id, parent);
+        click(&mut r, &format!("thread-child-{child}"));
+        assert_eq!(r.state.current().id, child);
+    }
+    #[test]
     fn chat_routes_keyboard_and_button_submissions_to_the_selected_conversation() {
         let env = Env {
             system_dark: false,

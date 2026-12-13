@@ -26,6 +26,8 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if state.is_demo() && (chat.title == "Main chat" || chat.title == "Garden club") {
             continue;
         }
+        let owner = chat.bot_id;
+        let chat_id = chat.id;
         history = history.child(
             row()
                 .w_full()
@@ -35,7 +37,11 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .child(
                     Button::new(&chat.title)
                         .label_with({
-                            let title = chat.title.clone();
+                            let title = if chat.parent_chat.is_some() {
+                                format!("↳ {}", chat.title)
+                            } else {
+                                chat.title.clone()
+                            };
                             move |_, ink| {
                                 text(&title)
                                     .font(rune::TextStyle::new(13.0, 400.0))
@@ -44,7 +50,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             }
                         })
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.open_conversation(index))
+                        .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
                         .build(kit)
                         .key(format!("conversation-{index}"))
                         .grow(1.0)
@@ -65,7 +71,10 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .child(
                     icon_action(&widgets::MORE, "Conversation menu")
                         .on_press(move |s: &mut State| {
-                            s.open_conversation(index);
+                            s.open_owned_chat(owner, chat_id);
+                            if s.current().id != chat_id || s.active_bot_id() != owner {
+                                return;
+                            }
                             if handheld {
                                 s.mobile_pane = MobilePane::History;
                             }
@@ -248,12 +257,24 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     } else {
         panel
     };
+    let owner = state.active_bot_id();
+    let parent = state.current().id;
     let panel = panel
         .child(
             row()
                 .w_full()
                 .center_y()
                 .child(heading("Side chats").grow(1.0))
+                .child(
+                    Button::new("Link")
+                        .help("Start linked side chat")
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(state.busy() || state.section.is_some())
+                        .on_press(move |s: &mut State| s.start_side_chat(owner, parent))
+                        .build(kit)
+                        .key("new-linked-side-chat")
+                        .h(28.0),
+                )
                 .child(
                     icon_action(&widgets::PLUS, "New conversation")
                         .on_press(State::new_conversation)

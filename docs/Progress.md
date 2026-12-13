@@ -375,3 +375,7 @@ Versioned bounded strict JSON import/export, exact reviewed inert capability and
 ## P2 AI agent draft
 
 Explicit objective → separate reviewed Reason proposal → exact validated result → editable Agent Builder → confirmation. Isolated context; no automatic permission or schedule activation. See [[AI Agent Draft]].
+
+## P2 linked side chats
+
+Native linked child creation and return navigation, same-owner stable IDs, SQLite persistence and safe parent deletion detachment. No implicit transcript copying or cross-agent authority. See [[Linked Side Chats]].

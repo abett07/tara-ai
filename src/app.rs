@@ -90,6 +90,7 @@ pub struct Conversation {
     pub reply_to: Option<usize>,
     pub bot_id: i64,
     pub archived: bool,
+    pub parent_chat: Option<i64>,
 }
 
 impl Conversation {
@@ -103,6 +104,7 @@ impl Conversation {
             reply_to: None,
             bot_id: 0,
             archived: false,
+            parent_chat: None,
         }
     }
 }
@@ -5393,6 +5395,47 @@ impl State {
         }
     }
 
+    /// Only a local navigation relationship. Never copies transcript, drafts,
+    /// approvals or source context into the new conversation.
+    pub fn start_side_chat(&mut self, owner: i64, parent: i64) {
+        if self.dialog != Dialog::None
+            || self.section.is_some()
+            || self.current().id != parent
+            || self.active_bot_id() != owner
+            || self.current().archived
+            || self.busy()
+            || self.next_id <= parent
+            || !self.bots.iter().any(|b| b.id == owner)
+        {
+            return;
+        }
+        self.new_conversation();
+        self.conversations[self.active].parent_chat = Some(parent);
+        self.conversations[self.active].title = "Side chat".into();
+        self.history_menu = false;
+        self.mark_dirty();
+    }
+    pub fn open_owned_chat(&mut self, owner: i64, id: i64) {
+        if self.active_bot_id() != owner {
+            return;
+        }
+        if let Some(index) = self
+            .conversations
+            .iter()
+            .position(|c| c.bot_id == owner && c.id == id && !c.archived)
+        {
+            self.open_conversation(index);
+        }
+    }
+    pub fn open_thread_parent(&mut self, owner: i64, child: i64, parent: i64) {
+        if self.current().id != child
+            || self.active_bot_id() != owner
+            || self.current().parent_chat != Some(parent)
+        {
+            return;
+        }
+        self.open_owned_chat(owner, parent);
+    }
     pub fn new_conversation(&mut self) {
         self.section = None;
         self.push_chat(UNTITLED, Vec::new());
@@ -5798,6 +5841,12 @@ impl State {
         let bot = self.active_bot_id();
         self.sync_bot_profile();
         self.conversations.retain(|chat| chat.id != id);
+        // Keep surviving side chats, but never retain a dangling parent link.
+        for chat in &mut self.conversations {
+            if chat.parent_chat == Some(id) {
+                chat.parent_chat = None;
+            }
+        }
         if let Some(index) = self
             .conversations
             .iter()
@@ -7152,6 +7201,88 @@ mod provider_context_tests {
         assert!(s.storage_error.is_some());
     }
 
+    #[test]
+    fn linked_threads_persist_without_parent_context_and_detach_on_delete() {
+        let path =
+            std::env::temp_dir().join(format!("tara-linked-thread-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let parent = s.current().id;
+        s.send("Private parent fixture");
+        s.conversations[s.active].draft.replace_text("Parent draft");
+        s.start_side_chat(owner, parent);
+        let child = s.current().id;
+        assert_ne!(child, parent);
+        assert_eq!(s.current().parent_chat, Some(parent));
+        assert!(s.current().messages.is_empty() && s.current().draft.text.is_empty());
+        assert!(s.provider_context().unwrap().0.is_empty());
+        s.start_side_chat(owner, parent);
+        assert_eq!(s.current().id, child);
+        s.open_thread_parent(owner, child, parent);
+        assert_eq!(s.current().id, parent);
+        assert_eq!(s.current().draft.text, "Parent draft");
+        s.open_owned_chat(owner, child);
+        s.send("Independent child fixture");
+        s.checkpoint();
+        assert!(s.storage_error.is_none());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, child);
+        assert_eq!(s.current().parent_chat, Some(parent));
+        assert!(
+            s.current()
+                .messages
+                .iter()
+                .all(|m| !m.body.contains("Private parent fixture"))
+        );
+        s.open_thread_parent(owner, child, parent);
+        s.request_delete();
+        s.confirm_delete();
+        assert_eq!(s.current().id, child);
+        assert_eq!(s.current().parent_chat, None);
+        s.checkpoint();
+        assert!(s.storage_error.is_none());
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, child);
+        assert_eq!(s.current().parent_chat, None);
+        assert!(
+            s.current()
+                .messages
+                .iter()
+                .any(|m| m.body == "Independent child fixture")
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn linked_threads_reject_cross_owner_and_quarantine_bad_links() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-linked-thread-invalid-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let parent = s.current().id;
+        let owner = s.active_bot_id();
+        s.start_side_chat(owner + 1, parent);
+        assert_eq!(s.current().id, parent);
+        s.start_side_chat(owner, parent);
+        let child = s.current().id;
+        s.open_thread_parent(owner + 1, child, parent);
+        assert_eq!(s.current().id, child);
+        s.checkpoint();
+        let db = s.store.as_ref().unwrap().connection();
+        db.execute("UPDATE chats SET parent_chat=id WHERE id=?", [child])
+            .unwrap();
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().id, child);
+        assert_eq!(s.current().parent_chat, None);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn provider_context_is_owned_by_selected_bot_and_chat() {
         let mut s = State::default();

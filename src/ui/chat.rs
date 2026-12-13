@@ -194,6 +194,45 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         );
     }
 
+    let owner = current.bot_id;
+    let child = current.id;
+    let mut links = col().key("thread-links").w_full().gap(4.);
+    if let Some(parent) = current.parent_chat {
+        if let Some(source) = state
+            .conversations
+            .iter()
+            .find(|c| c.id == parent && c.bot_id == owner)
+        {
+            links = links.child(
+                Button::new(if source.archived {
+                    "Parent chat archived".into()
+                } else {
+                    format!("Return to {}", source.title)
+                })
+                .variant(ButtonVariant::Ghost)
+                .disabled(source.archived)
+                .on_press(move |s: &mut State| s.open_thread_parent(owner, child, parent))
+                .build(kit)
+                .key("thread-parent"),
+            );
+        }
+    }
+    for c in state
+        .conversations
+        .iter()
+        .filter(|c| c.parent_chat == Some(child) && c.bot_id == owner && !c.archived)
+        .rev()
+        .take(5)
+    {
+        let id = c.id;
+        links = links.child(
+            Button::new(format!("Side chat · {}", c.title))
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
+                .build(kit)
+                .key(format!("thread-child-{id}")),
+        );
+    }
     col()
         .key("chat")
         .role("main")
@@ -202,8 +241,15 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .min_h(0.0)
         .h_full()
         .fill(kit.c.page)
+        .child(links)
         .child(content)
-        .child(col().w_full().items_center().child(feedback))
+        .child(
+            col()
+                .key("chat-feedback")
+                .w_full()
+                .items_center()
+                .child(feedback),
+        )
         .child(
             col().w_full().items_center().child(
                 chat_column(layout)

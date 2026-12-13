@@ -159,3 +159,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Portable Agent Templates]] — versioned JSON exchange and inert capability/schedule proposal review.
 
 - [[AI Agent Draft]] — isolated reviewed Reason proposal and editable strict-schema output.
+
+- [[Linked Side Chats]] — persistent same-agent navigation links without implicit context sharing.

@@ -394,3 +394,5 @@ SR-010/011/021/023/031/234 gain partial Agent Builder evidence: native structure
 SR-031/055/062/069/072/234/235 gain partial template exchange and reviewed inert proposal evidence; no automatic grants, deployment, full template revision history or requirement reclassification. See [[Portable Agent Templates]].
 
 SR-031/055/072/234/235 gain partial reviewed AI agent-template generation pathway; synthetic completion only, no live generation acceptance or automatic grants. See [[AI Agent Draft]].
+
+SR-019/021 gain partial local linked conversation navigation evidence; no claim of group-chat, email-thread or Meta Threads connector parity. See [[Linked Side Chats]].
