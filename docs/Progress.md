@@ -783,3 +783,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact current plan/grant and linked run/approval/event evidence, scoped nonce and immutable stop receipt; pending/approved steps cancelled/revoked, terminal/running/unknown and unrelated work preserved. Native Goals confirmation and readiness. Corrected invalid goal-expiry test fixture and full-suite legacy migration trigger loss; lock test added to focused gate.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #83 — feat: reviewed dashboard configuration revision restoration
+
+Immutable widget configuration snapshots and source identities, current-only legacy baseline, exact scoped nonce restore as new revision, stop previous refresh authorization without changing layout or prior receipts; native Spaces history and schema readiness.
+
+Independent acceptance remains pending. Release HOLD.

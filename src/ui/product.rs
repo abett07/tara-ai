@@ -3629,6 +3629,52 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key(format!("dashboard-edit-{}", w.id)),
                     );
                 }
+                let bot = w.bot;
+                let chat = state.current().id;
+                let snap = w.clone();
+                let id = w.id;
+                card = card.child(
+                    Button::new("Inspect dashboard configuration history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.inspect_dashboard_config_history(bot, chat, &snap)
+                        })
+                        .build(k)
+                        .key(format!("dashboard-config-history-{id}")),
+                );
+                if let Some((b, c, current, rows)) = &state.dashboard_config_history {
+                    if *b == bot && *c == chat && current == w && !state.current().archived {
+                        for v in rows {
+                            card=card.child(p(&format!("r{} · source #{} r{} · SHA-256 {} · legacy baseline {} · restored from {:?}",v.widget.revision,v.widget.source,v.widget.source_revision,v.digest,v.legacy_baseline,v.restored_from),k)).child(text(format!("{:?}",v.widget.config)).font(k.ty.small).wrap_anywhere());
+                            if v.widget.revision < w.revision {
+                                let current = w.clone();
+                                let v = v.clone();
+                                let rev = v.widget.revision;
+                                card = card.child(
+                                    Button::new(format!("Review restoration of r{rev}"))
+                                        .on_press(move |s: &mut State| {
+                                            s.review_dashboard_config_restore(
+                                                bot, chat, &current, &v,
+                                            )
+                                        })
+                                        .build(k)
+                                        .key(format!("dashboard-config-restore-{id}-{rev}")),
+                                );
+                            }
+                        }
+                        if let Some((b, c, r, nonce)) = &state.dashboard_config_restore {
+                            if *b == bot && *c == chat && r.current() == w {
+                                let nonce = nonce.clone();
+                                card=card.child(p(&format!("Restore exact r{} as a NEW revision. Source #{} r{} must remain exact and compatible; old refresh authorization disabled. Five-minute review, no dispatch.",r.selected().widget.revision,r.selected().widget.source,r.selected().widget.source_revision),k)).child(Button::new("Confirm configuration restoration").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_dashboard_config_restore(&nonce)).build(k).key(format!("dashboard-config-confirm-{id}")));
+                            }
+                        }
+                        card = card.child(
+                            Button::new("Close configuration history")
+                                .on_press(State::clear_dashboard_config_history)
+                                .build(k),
+                        );
+                    }
+                }
                 let up = w.clone();
                 let down = w.clone();
                 card = card

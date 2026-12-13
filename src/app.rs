@@ -377,6 +377,13 @@ pub struct State {
     pub document_body: TextEdit,
     pub document_remove: Option<crate::document_store::Document>,
     pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
+    pub dashboard_config_history: Option<(
+        i64,
+        i64,
+        crate::dashboard_store::Widget,
+        Vec<crate::dashboard_store::Version>,
+    )>,
+    pub dashboard_config_restore: Option<(i64, i64, crate::dashboard_store::RestoreReview, String)>,
     pub dashboard_events: Vec<crate::dashboard_history::Event>,
     pub dashboard_refresh_policies: Vec<crate::dashboard_refresh::Policy>,
     pub dashboard_refresh_review: Option<crate::dashboard_refresh::Review>,
@@ -713,6 +720,8 @@ impl Default for State {
             document_body: TextEdit::default(),
             document_remove: None,
             dashboard_widgets: Vec::new(),
+            dashboard_config_history: None,
+            dashboard_config_restore: None,
             dashboard_events: Vec::new(),
             dashboard_refresh_policies: Vec::new(),
             dashboard_refresh_review: None,
@@ -1676,6 +1685,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
@@ -1948,7 +1958,123 @@ impl State {
             .into(),
         );
     }
+    pub fn clear_dashboard_config_history(&mut self) {
+        self.dashboard_config_history = None;
+        self.dashboard_config_restore = None;
+    }
+    fn dashboard_config_allowed(
+        &self,
+        bot: i64,
+        chat: i64,
+        w: &crate::dashboard_store::Widget,
+    ) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Spaces)
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && !self.current().archived
+            && w.bot == bot
+            && self.dashboard_widgets.contains(w)
+            && self.dashboard_edit.is_none()
+            && self.dashboard_rect_edit.is_none()
+    }
+    pub fn inspect_dashboard_config_history(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        w: &crate::dashboard_store::Widget,
+    ) {
+        if !self.dashboard_config_allowed(bot, chat, w) {
+            return;
+        }
+        self.clear_dashboard_config_history();
+        match self
+            .store
+            .as_ref()
+            .map(|st| crate::dashboard_store::history(st.connection(), bot, chat, w))
+        {
+            Some(Ok(rows)) => self.dashboard_config_history = Some((bot, chat, w.clone(), rows)),
+            _ => self.table_notice = Some("Dashboard configuration history unavailable.".into()),
+        }
+    }
+    pub fn review_dashboard_config_restore(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        w: &crate::dashboard_store::Widget,
+        v: &crate::dashboard_store::Version,
+    ) {
+        if !self.dashboard_config_allowed(bot, chat, w)
+            || !self
+                .dashboard_config_history
+                .as_ref()
+                .is_some_and(|(b, c, current, rows)| {
+                    *b == bot && *c == chat && current == w && rows.contains(v)
+                })
+        {
+            return;
+        }
+        self.dashboard_config_restore = None;
+        let Ok(nonce) = crate::native_session_auth::nonce() else {
+            return;
+        };
+        let result = crate::dashboard_store::preview_restore(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+            w,
+            v.widget.revision,
+            &v.digest,
+            &nonce,
+        );
+        if let Ok(r) = result {
+            self.dashboard_config_restore = Some((bot, chat, r, nonce));
+        } else {
+            self.table_notice = Some(
+                "Exact dashboard restoration review rejected: source or configuration changed."
+                    .into(),
+            );
+        }
+    }
+    pub fn confirm_dashboard_config_restore(&mut self, nonce: &str) {
+        if !self
+            .dashboard_config_restore
+            .as_ref()
+            .is_some_and(|(_, _, r, t)| t == nonce && r.matches_nonce(nonce))
+        {
+            return;
+        }
+        let (bot, chat, r, _) = self.dashboard_config_restore.take().unwrap();
+        if !self.dashboard_config_allowed(bot, chat, r.current()) {
+            return;
+        }
+        let id = r.current().id;
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::dashboard_store::restore(tx, bot, chat, &r, nonce));
+        self.refresh_tables();
+        if result.is_ok() {
+            if let Some(w) = self.dashboard_widgets.iter().find(|w| w.id == id).cloned() {
+                self.inspect_dashboard_config_history(bot, chat, &w);
+            }
+        }
+        self.table_notice = Some(
+            if result.is_ok() {
+                "Configuration restored as new revision; prior refresh authorization disabled."
+            } else {
+                "Exact configuration/source changed or review expired."
+            }
+            .into(),
+        );
+    }
     pub fn refresh_tables(&mut self) {
+        self.clear_dashboard_config_history();
         self.table_history.clear();
         self.structured_copy.receipts.clear();
         self.tables.clear();
@@ -2390,6 +2516,7 @@ impl State {
         source: &crate::table_store::Table,
         old: Option<&crate::dashboard_store::Widget>,
     ) {
+        self.clear_dashboard_config_history();
         self.file_export = Default::default();
         use crate::dashboard_store::{Kind, Size};
         if !self.live_allowed()
@@ -6772,6 +6899,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
@@ -6870,6 +6998,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
@@ -7098,6 +7227,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
@@ -7148,6 +7278,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
@@ -7237,6 +7368,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
         self.project_restore = None;
