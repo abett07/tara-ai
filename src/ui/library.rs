@@ -122,6 +122,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                             s.file_export = Default::default();
                             s.library_selected = None;
                             s.library_remove_confirm = None;
+                            s.library_removal_history = None;
                             s.library_read_policy_review = None;
                             s.file_export = Default::default();
                         })
@@ -180,6 +181,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                         Some(id)
                     };
                     s.library_remove_confirm = None;
+                    s.library_removal_history = None;
                 })
                 .build(k)
                 .key(format!("library-item-{id}"))
@@ -324,21 +326,78 @@ pub fn page(s: &State, k: &Kit) -> El {
             } else {
                 card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
             }
-            if s.library_remove_confirm == Some(id) {
-                card=card.child(detail("Remove this local library copy and its retained original, if any? Existing draft and inference history remain; this is not secure erasure.",k))
-                    .child(row().gap(8.).child(Button::new("Remove").on_press(move|s:&mut State|s.remove_library(id)).build(k).key(format!("library-confirm-{id}")))
-                    .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.library_remove_confirm=None).build(k).key("library-cancel-remove")));
+            if let Some(r) = s.library_remove_confirm.as_ref().filter(|r| {
+                r.impact.id == id
+                    && r.impact.bot == bot
+                    && r.impact.chat == s.current().id
+                    && !s.current().archived
+            }) {
+                let i = &r.impact;
+                card=card.child(detail(&format!("Review exact local copy #{}: {} · {} · {} bytes · SHA-256 {}. Original: {:?} ({} bytes, SHA-256 {:?}). {} retained resume selections and {} directly pinned drafts; those records remain but bytes may become unavailable. {} queued Library reads cancelled/revoked. No recall of earlier messages, exports or provider data; not secure erasure. Review expires in five minutes.",id,r.name,i.kind,i.size,i.content_digest,r.original_name,i.original_size.unwrap_or(0),i.original_digest,i.resume_versions,i.pinned_drafts,i.queued.len()),k));
+                for q in &i.queued {
+                    card = card.child(detail(
+                        &format!(
+                            "Run #{} · chat #{} · {} · evidence SHA-256 {}",
+                            q.id, q.chat, q.status, q.digest
+                        ),
+                        k,
+                    ));
+                }
+                let nonce = r.nonce.clone();
+                card = card
+                    .child(
+                        Button::new("Confirm reviewed removal")
+                            .disabled(r.expired())
+                            .variant(ButtonVariant::Submit)
+                            .on_press(move |s: &mut State| s.confirm_library_removal(id, &nonce))
+                            .build(k)
+                            .key(format!("library-confirm-{id}")),
+                    )
+                    .child(
+                        Button::new("Cancel")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.library_remove_confirm = None)
+                            .build(k)
+                            .key("library-cancel-remove"),
+                    );
             } else {
+                let chat = s.current().id;
                 card = card.child(
                     Button::new("Remove copy")
                         .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.library_remove_confirm = Some(id))
+                        .disabled(!s.live_allowed() || s.current().archived)
+                        .on_press(move |s: &mut State| s.review_library_removal(bot, chat, id))
                         .build(k)
                         .key(format!("library-remove-{id}")),
                 );
             }
         }
         body = body.child(card);
+    }
+    body = body.child(
+        Button::new("Inspect local copy removal receipts")
+            .variant(ButtonVariant::Outline)
+            .disabled(!s.live_allowed() || s.current().archived)
+            .on_press(State::inspect_library_removal_history)
+            .build(k)
+            .key("library-removal-history"),
+    );
+    if let Some((bot, chat, rows)) = &s.library_removal_history {
+        if *bot == s.active_bot_id() && *chat == s.current().id && !s.current().archived {
+            body = body.child(detail(
+                "Newest 32 local removal receipts; no retained original names or file bytes.",
+                k,
+            ));
+            for r in rows {
+                let i = &r.impact;
+                body=body.child(detail(&format!("Removed copy #{} · {} · {} bytes · {} resume references · {} pinned drafts · {} queued reads · UTC {} · receipt SHA-256 {}",i.id,i.kind,i.size,i.resume_versions,i.pinned_drafts,i.queued.len(),r.at,r.digest),k));
+            }
+            body = body.child(
+                Button::new("Close removal history")
+                    .on_press(|s: &mut State| s.library_removal_history = None)
+                    .build(k),
+            );
+        }
     }
     if count == 0 {
         body = body.child(

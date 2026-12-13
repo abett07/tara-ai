@@ -816,7 +816,7 @@ pub fn toggle(
 
 // Scope is one imported text identity and the registered ReadLibrary operation.
 // Display, explicit user attachment and other reviewed workflows are separate.
-fn library_identity(raw: &str) -> Option<i64> {
+pub(crate) fn library_identity(raw: &str) -> Option<i64> {
     if let Ok(id) = raw.parse::<i64>() {
         return (id > 0).then_some(id);
     }

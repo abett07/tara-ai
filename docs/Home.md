@@ -333,3 +333,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Reviewed Preflight Policy History]] — #73.
 - [[Build-first Queue rev102]] — owner resume and parallel assignments.
+
+- [[Build-first Queue rev111]] — next owner-authorized build-first batch
+- [[Reviewed Library Copy Removal]] — exact local removal and metadata receipts

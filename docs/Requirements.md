@@ -552,3 +552,5 @@ SR-062–064/069/079/087/241 gain partial reviewed finite routine hold/resume ev
 SR-091/134/138/142/143 gain partial reviewed structured revision history and restoration evidence. No requirement-count change.
 
 SR-234–238/241/087 gain partial exact local preflight transition history evidence. No requirement-count or authority change.
+
+SR-087/091/234/242 and JB04–06/33: reviewed exact local Library copy removal with direct dependency evidence, pending read cancellation/revocation and metadata-only receipt. Partial implementation; independent native/security and broader data-rights acceptance remain open. See [[Reviewed Library Copy Removal]].

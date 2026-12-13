@@ -761,3 +761,7 @@ Independent acceptance remains pending. Release HOLD.
 Exact schedule/rule and linked run/approval evidence, nonce-bound reviewed pause/resume/cancel with receipt history; future-only resume, overdue one-shot rejected, existing proposals and approvals preserved. Lead Activity integration and schema readiness; initial Rune API and Activity-scope compile errors corrected before gates.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #79 — reviewed Library copy removal
+
+Exact review, local dependency and queued-read evidence, transactional cancellation/revocation and immutable metadata receipt. Full offline Rust 845/845, 7 opt-in skipped; focused gate and check/fmt PASS. Independent release acceptance pending.

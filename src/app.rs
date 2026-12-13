@@ -180,7 +180,8 @@ pub struct State {
     pub library_rename_text: TextEdit,
     pub library_selected: Option<i64>,
     pub file_export: crate::reviewed_file_export::Panel,
-    pub library_remove_confirm: Option<i64>,
+    pub library_remove_confirm: Option<crate::library::RemovalReview>,
+    pub library_removal_history: Option<(i64, i64, Vec<crate::library::RemovalReceipt>)>,
     pub library_read_policy_review: Option<(i64, crate::connector_policy::LibraryPolicy, Instant)>,
     pub gmail: crate::gmail_native::Panel,
     pub connector_query: TextEdit,
@@ -524,6 +525,7 @@ impl Default for State {
             library_selected: None,
             file_export: Default::default(),
             library_remove_confirm: None,
+            library_removal_history: None,
             library_read_policy_review: None,
             gmail: Default::default(),
             connector_query: TextEdit::default(),
@@ -1657,6 +1659,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
@@ -3399,6 +3403,8 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.candidate_history = Default::default();
         self.job_match_inspection = None;
         self.job_evidence = None;
@@ -4003,6 +4009,8 @@ impl State {
         }
     }
     pub fn begin_library_rename(&mut self, bot: i64, id: i64, old: &str) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         if !self.live_allowed()
             || self.active_bot_id() != bot
             || self.section != Some(Section::Library)
@@ -4046,21 +4054,79 @@ impl State {
             );
         }
     }
-    pub fn remove_library(&mut self, id: i64) {
-        if self.library_remove_confirm != Some(id) || self.section != Some(Section::Library) {
+    fn library_removal_allowed(&self, bot: i64, chat: i64, id: i64) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Library)
+            && !self.current().archived
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && self.library_selected == Some(id)
+            && self
+                .library_entries
+                .iter()
+                .any(|e| e.bot == bot && e.id == id)
+            && self.library_rename.is_none()
+    }
+    pub fn review_library_removal(&mut self, bot: i64, chat: i64, id: i64) {
+        if !self.library_removal_allowed(bot, chat, id) {
             return;
         }
-        let bot = self.active_bot_id();
+        self.library_remove_confirm = None;
+        self.library_remove_confirm = self
+            .store
+            .as_ref()
+            .and_then(|st| crate::library::preview_removal(st.connection(), bot, chat, id).ok());
+        if self.library_remove_confirm.is_none() {
+            self.library_error = Some("Exact removal preview unavailable; refresh Library.".into());
+        }
+    }
+    pub fn confirm_library_removal(&mut self, id: i64, nonce: &str) {
+        if !self
+            .library_remove_confirm
+            .as_ref()
+            .is_some_and(|r| r.impact.id == id && r.nonce == nonce)
+        {
+            return;
+        }
+        let r = self.library_remove_confirm.take().unwrap();
+        let bot = r.impact.bot;
+        let chat = r.impact.chat;
+        if !self.library_removal_allowed(bot, chat, id) || r.expired() {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
         let result = self
             .store
             .as_mut()
-            .ok_or(())
-            .and_then(|s| s.remove_library(bot, id).map_err(|_| ()));
-        self.library_remove_confirm = None;
+            .unwrap()
+            .intelligence_write(|tx| crate::library::confirm_removal(tx, bot, chat, &r, nonce));
         self.library_selected = None;
         self.refresh_library();
+        self.refresh_runs();
         if result.is_err() {
-            self.library_error = Some("Could not remove this file.".into());
+            self.library_error=Some("Removal rejected: file, original, scope, queue, dependencies or receipt changed. Review again.".into());
+        } else {
+            self.inspect_library_removal_history();
+        }
+    }
+    pub fn inspect_library_removal_history(&mut self) {
+        self.library_removal_history = None;
+        if !self.live_allowed() || self.section != Some(Section::Library) || self.current().archived
+        {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        match self
+            .store
+            .as_ref()
+            .map(|st| crate::library::removal_history(st.connection(), bot, chat))
+        {
+            Some(Ok(v)) => self.library_removal_history = Some((bot, chat, v)),
+            _ => self.library_error = Some("Removal receipt history unavailable.".into()),
         }
     }
     pub fn review_library_read_policy(&mut self, id: i64) {
@@ -6463,6 +6529,8 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
@@ -6555,6 +6623,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
@@ -6777,6 +6847,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.schedule_lifecycle = Default::default();
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6822,6 +6894,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.schedule_lifecycle = Default::default();
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6905,6 +6979,8 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.library_remove_confirm = None;
+        self.library_removal_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
