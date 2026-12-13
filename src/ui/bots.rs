@@ -523,7 +523,7 @@ pub fn computer_card(k: &Kit) -> El {
                 .child(icon(&widgets::SHAPES, 25.0).color(k.c.icon_muted)),
         )
 }
-pub fn computer(s: &State, k: &Kit) -> El {
+pub fn computer(s: &State, k: &Kit, width: f32) -> El {
     let preview = if let Some((bot, run, pixels)) = &s.computer_preview {
         if *bot == s.active_bot_id() {
             col()
@@ -553,7 +553,21 @@ pub fn computer(s: &State, k: &Kit) -> El {
         .filter(|v| v.bot == s.active_bot_id())
     {
         use crate::desktop_session_status::SessionStatus as S;
-        live = live.child(p(&format!("Session status: {:?}", v.state), k));
+        // Put status next to the controls, rather than above the large
+        // moving preview where it can scroll offscreen on a phone.
+        let status = p(
+            &format!(
+                "Session status: {:?}{}",
+                v.state,
+                if v.waiting {
+                    " — control request pending"
+                } else {
+                    ""
+                }
+            ),
+            k,
+        )
+        .key("live-custody-status");
         if let Some((seq, pixels)) = &v.frame {
             live = live
                 .child(
@@ -564,6 +578,7 @@ pub fn computer(s: &State, k: &Kit) -> El {
                 .child(p(&format!("Live fixture frame #{seq}"), k));
         }
         live = live
+            .child(status)
             .child(
                 Button::new("Take human control")
                     .variant(ButtonVariant::Outline)
@@ -572,7 +587,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                         s.computer_control(crate::desktop_live::Control::Takeover)
                     })
                     .build(k)
-                    .key("live-takeover"),
+                    .key("live-takeover")
+                    .h(44.)
+                    .min_h(44.),
             )
             .child(
                 Button::new("Click inert test button")
@@ -582,7 +599,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                         s.computer_control(crate::desktop_live::Control::Click)
                     })
                     .build(k)
-                    .key("live-click"),
+                    .key("live-click")
+                    .h(44.)
+                    .min_h(44.),
             )
             .child(
                 Button::new("Return to read-only viewer")
@@ -592,10 +611,12 @@ pub fn computer(s: &State, k: &Kit) -> El {
                         s.computer_control(crate::desktop_live::Control::Release)
                     })
                     .build(k)
-                    .key("live-release"),
+                    .key("live-release")
+                    .h(44.)
+                    .min_h(44.),
             )
             .child(
-                row()
+                (if width < 660. { col() } else { row() })
                     .w_full()
                     .gap(8.)
                     .child(
@@ -606,7 +627,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                                 s.computer_control(crate::desktop_live::Control::Observe)
                             })
                             .build(k)
-                            .key("live-observe"),
+                            .key("live-observe")
+                            .h(44.)
+                            .min_h(44.),
                     )
                     .child(
                         Button::new("Open synthetic article")
@@ -618,7 +641,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                                 ))
                             })
                             .build(k)
-                            .key("live-navigate-article"),
+                            .key("live-navigate-article")
+                            .h(44.)
+                            .min_h(44.),
                     )
                     .child(
                         Button::new("Return to start")
@@ -630,7 +655,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                                 ))
                             })
                             .build(k)
-                            .key("live-navigate-start"),
+                            .key("live-navigate-start")
+                            .h(44.)
+                            .min_h(44.),
                     ),
             )
             .child(
@@ -638,7 +665,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                     .variant(ButtonVariant::Outline)
                     .on_press(State::stop_computer_live)
                     .build(k)
-                    .key("live-close"),
+                    .key("live-close")
+                    .h(44.)
+                    .min_h(44.),
             );
         if let Some(o) = &v.observation {
             live = live.child(
@@ -677,7 +706,9 @@ pub fn computer(s: &State, k: &Kit) -> El {
                 .disabled(!s.live_allowed())
                 .on_press(State::start_computer_live)
                 .build(k)
-                .key("live-start"),
+                .key("live-start")
+                .h(44.)
+                .min_h(44.),
         );
     }
     frame("bot-computer",col().gap(16.0).child(header("Bot’s computer",k))

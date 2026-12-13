@@ -1375,12 +1375,12 @@ impl State {
             }
         }
         self.avatar_window_visible = tx.window_visible();
-        changed
+        let changed = changed
             | self.poll_intelligence()
             | self.poll_auth()
             | self.checkpoint()
             | self.poll_run_stream()
-            | self.poll_computer_live()
+            | self.poll_computer_live(tx)
             | self.poll_profile_fixture()
             | self.poll_local_ats()
             | self.poll_gmail()
@@ -1390,7 +1390,17 @@ impl State {
             | self.poll_briefings()
             | self.poll_dashboard_refresh()
             | self.poll_runs()
-            | self.poll_avatar()
+            | self.poll_avatar();
+        // Event callbacks are hints, not the only path to drain durable
+        // terminal/control events. Coalesced Rune timer while work is active;
+        // canceled at idle so avatar/OS motion budgets stay independent.
+        const ASYNC_DRAIN: rune::WakeKey = rune::WakeKey::new(0x544152410001);
+        if self.pending.is_some() || !self.pending_runs.is_empty() || self.computer_live.is_some() {
+            tx.wake_after_key(ASYNC_DRAIN, Duration::from_millis(100));
+        } else {
+            tx.cancel_wake(ASYNC_DRAIN);
+        }
+        changed
     }
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
@@ -1859,7 +1869,7 @@ impl State {
             self.computer_notice = Some("Control request unavailable.".into());
         }
     }
-    fn poll_computer_live(&mut self) -> bool {
+    fn poll_computer_live(&mut self, tx: &mut Tx) -> bool {
         let bot = self.active_bot_id();
         if self.computer_live.as_ref().is_some_and(|v| {
             v.bot != bot || self.dialog != Dialog::BotComputer || !self.live_allowed()
@@ -1868,7 +1878,15 @@ impl State {
             return true;
         }
         if let Some(v) = &mut self.computer_live {
+            let was_releasing =
+                v.waiting && v.state == crate::desktop_session_status::SessionStatus::HumanControl;
             let (changed, err) = v.poll();
+            if was_releasing
+                && !v.waiting
+                && v.state == crate::desktop_session_status::SessionStatus::ReadOnly
+            {
+                tx.focus_when_shown("live-takeover", true);
+            }
             if let Some(e) = err {
                 self.computer_notice = Some(e.into());
             }

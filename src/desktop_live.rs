@@ -173,13 +173,15 @@ impl Viewer {
             .ok_or("Configure a dedicated native viewer credential first.")?;
         let key = crate::native_session_auth::load(std::path::Path::new(&path))
             .map_err(|_| "Private native viewer credential is unavailable.")?;
-        let (event_tx, events) = mpsc::sync_channel(4);
+        // One outstanding reviewed control at a time, plus start/close.
+        // Unlike replaceable frames, custody acknowledgments cannot be dropped.
+        let (event_tx, events) = mpsc::channel();
         let (frame_tx, frames) = mpsc::sync_channel(1);
         let (commands, cmd_rx) = mpsc::sync_channel(1);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         std::thread::Builder::new().name("tara-fixture-viewer".into()).spawn(move||{
-            let publish=|e|{let _=event_tx.try_send(e);if let Some(w)=&wake{w();}};
+            let publish=|e|{if event_tx.send(e).is_ok(){if let Some(w)=&wake{w();}}};
             let result=(||->Result<(),()>{
                 let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|())?;
                 rt.block_on(async{

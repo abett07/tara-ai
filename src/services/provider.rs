@@ -272,22 +272,35 @@ fn spawn(
     let dispatch = Arc::new(AtomicU8::new(0));
     let worker_dispatch = dispatch.clone();
     thread::Builder::new().name("stillroom-provider".into()).spawn(move || {
+        let trace = cfg!(debug_assertions)
+            && endpoint.host_str() == Some("127.0.0.1")
+            && std::env::var_os("STILLROOM_QA_EVENT_TRACE").as_deref()==Some(std::ffi::OsStr::new("1"));
         let publish = |event| {
-            let _ = events.send(event);
-            if let Some(wake) = &wake {
-                wake();
-            }
-        };
-        let result = tokio::runtime::Builder::new_current_thread().enable_all().build()
-            .map_err(|_| "Could not start the AI worker.".to_owned())
-            .and_then(|runtime| runtime.block_on(async {
-                tokio::select! {
-                    biased;
-                    _ = canceled => Err("Response stopped.".into()),
-                    result = stream_response(endpoint, &key, &body, timeout, &worker_dispatch, |part| publish(Event::Delta(part))) => result,
+            if trace {
+                match &event {
+                    Event::Delta(t) => eprintln!("qa-provider: delta bytes={}", t.len()),
+                    Event::Done(r) => eprintln!("qa-provider: terminal ok={}",r.is_ok()),
                 }
-            }));
-        publish(Event::Done(result));
+            }
+            let _ = events.send(event);
+            if let Some(wake) = &wake { wake(); }
+        };
+        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(runtime) => {
+                let result=runtime.block_on(async {
+                    tokio::select! {
+                        biased;
+                        _ = canceled => Err("Response stopped.".into()),
+                        result = stream_response(endpoint, &key, &body, timeout, &worker_dispatch, |part| publish(Event::Delta(part))) => result,
+                    }
+                });
+                // Terminal delivery must not depend on reactor shutdown or a
+                // provider's connection cleanup. A single explicit result.
+                publish(Event::Done(result));
+                runtime.shutdown_timeout(Duration::from_secs(1));
+            }
+            Err(_) => publish(Event::Done(Err("Could not start the AI worker.".into()))),
+        }
     }).map_err(|_| "Could not start the AI worker.".to_owned())?;
     Ok(Stream {
         events: receiver,
@@ -715,6 +728,41 @@ mod tests {
             stream.events.recv_timeout(Duration::from_secs(1)).unwrap(),
             Event::Done(Ok(()))
         ));
+        worker.join().unwrap();
+    }
+    #[test]
+    fn strata_http10_fragmented_terminal_reaches_receiver() {
+        let (url, worker) = fake(|mut socket| {
+            socket.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n").unwrap();
+            for bytes in [
+                &b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"1\"},\"finish_reason\":null}]}\n\n"[..],
+                &b"data: {\"choices\":[{\"delta\":{\"content\":\"9\"},\"finish_reason\":null}]}\n\n"[..],
+                &b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"[..],
+            ] {
+                socket.write_all(bytes).unwrap();
+                socket.flush().unwrap();
+                thread::sleep(Duration::from_millis(35));
+            }
+        });
+        let stream = spawn(
+            url,
+            "Test-token".into(),
+            json!({"stream":true}),
+            None,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        let mut text = String::new();
+        loop {
+            match stream.events.recv_timeout(Duration::from_secs(2)).unwrap() {
+                Event::Delta(part) => text.push_str(&part),
+                Event::Done(r) => {
+                    r.unwrap();
+                    break;
+                }
+            }
+        }
+        assert_eq!(text, "19");
         worker.join().unwrap();
     }
     #[test]

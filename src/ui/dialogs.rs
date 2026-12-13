@@ -28,7 +28,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         }
         Dialog::GroupDiscussions => return super::bots::discussions(state, kit),
         Dialog::BotDetails => return super::bots::details(state, kit),
-        Dialog::BotComputer => return super::bots::computer(state, kit),
+        Dialog::BotComputer => return super::bots::computer(state, kit, width),
         Dialog::BotRoutine => return super::bots::routine(state, kit),
         Dialog::AvatarStudio => return avatar_studio(state, kit, width),
         Dialog::CallPreview => return call_preview(state, kit),
