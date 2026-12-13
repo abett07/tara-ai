@@ -1039,6 +1039,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap_anywhere(),
                 );
             }
+            if run.status == crate::runs::Status::AwaitingApproval
+                && run.operation.is_tool()
+                && state
+                    .preflight_policy
+                    .is_some_and(|p| p.bot == run.bot && p.required)
+            {
+                let snap = run.clone();
+                card=card.child(text("Required local preflight: exact registered payload shape, current owner/chat, restrictions and pause state. Does not verify external destination or substitute for approval. Valid for five minutes; run again if expired.").font(kit.ty.small).wrap_anywhere())
+                    .child(Button::new("Run local security preflight").disabled(run.chat!=state.current().id||!state.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.check_tool_preflight(&snap)).build(kit).key(format!("run-{}-preflight",run.id)));
+            }
             let actions = match run.status {
                 crate::runs::Status::AwaitingApproval => vec![
                     ("Approve", crate::runs::Decision::Approve),

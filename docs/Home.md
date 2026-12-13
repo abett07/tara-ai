@@ -190,3 +190,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Dashboard Filters and Layout Controls]] — exact local filters and validated layout preview controls.
 
 - [[Grounded Evidence Briefs]] — reviewed historical public-text excerpts into existing structured documents.
+
+- [[Build-first Queue rev31]] — next five local implementation increments and retained gates.
+- [[Local Security Preflight]] — optional exact tool preflight restriction.

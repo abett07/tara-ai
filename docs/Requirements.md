@@ -422,3 +422,5 @@ SR-073–077/119/124 gain partial exact credential/refresh and revocation review
 SR-140–144/153 gain partial local dashboard filter and move/resize control evidence; no drag/drop or broader source parity. No status-count change.
 
 SR-126–139/154–168 gain a first bounded local evidence-brief increment; no full domain or research parity, no status-count change. See [[Grounded Evidence Briefs]].
+
+SR-234/235/238 gain additional local deterministic tool preflight evidence; SR-236/237 independent auto-review/security-agent functionality remains open. No status-count change.

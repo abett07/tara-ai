@@ -182,6 +182,8 @@ pub struct State {
     pub connector_policy: Option<crate::connector_policy::Policy>,
     pub connector_policy_review: Option<crate::connector_policy::Policy>,
     pub connector_policy_notice: Option<String>,
+    pub preflight_policy: Option<crate::security_preflight::Policy>,
+    pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
     pub operation_policies: Vec<crate::connector_policy::OperationPolicy>,
     pub operation_policy_review: Option<(i64, crate::connector_policy::OperationPolicy, Instant)>,
 
@@ -481,6 +483,8 @@ impl Default for State {
             connector_policy: None,
             connector_policy_review: None,
             connector_policy_notice: None,
+            preflight_policy: None,
+            preflight_policy_review: None,
             operation_policies: Vec::new(),
             operation_policy_review: None,
 
@@ -3726,6 +3730,9 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        self.preflight_policy = self.store.as_ref().and_then(|s| {
+            crate::security_preflight::policy(s.connection(), self.active_bot_id()).ok()
+        });
         self.operation_policies = self
             .store
             .as_ref()
@@ -3827,6 +3834,7 @@ impl State {
         );
         self.connector_policy_review = None;
         self.operation_policy_review = None;
+        self.preflight_policy_review = None;
         self.refresh_connector_policy();
         self.refresh_runs();
     }
@@ -3834,6 +3842,7 @@ impl State {
         self.refresh_connector_policy();
         self.connector_policy_review = None;
         self.operation_policy_review = None;
+        self.preflight_policy_review = None;
         self.connector_policy_notice = None;
         self.dialog = Dialog::None;
         self.connector_query.replace_text("");
@@ -5513,6 +5522,7 @@ impl State {
             self.refresh_connector_policy();
             self.connector_policy_review = None;
             self.operation_policy_review = None;
+            self.preflight_policy_review = None;
         }
         if section == Section::Spaces {
             self.table_edit = None;
@@ -5579,6 +5589,7 @@ impl State {
         self.connector_policy = None;
         self.connector_policy_review = None;
         self.operation_policy_review = None;
+        self.preflight_policy_review = None;
         self.connector_policy_notice = None;
         self.deadline_inbox.clear();
         self.deadline_notice = None;
@@ -6299,6 +6310,9 @@ impl State {
     }
 
     pub(crate) fn refresh_runs(&mut self) {
+        self.preflight_policy = self.store.as_ref().and_then(|s| {
+            crate::security_preflight::policy(s.connection(), self.active_bot_id()).ok()
+        });
         self.refresh_fixture_events();
         self.refresh_local_routines();
         self.refresh_scheduler_presence();

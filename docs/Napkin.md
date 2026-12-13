@@ -136,3 +136,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Additional restriction eligibility must be checked at proposal, approval and claim; restoring eligibility cannot restore a revoked approval. Older worker versions cannot enforce a new policy table: never mix versions on deployment.
 
 - Event-triggered proposals must be atomically linked to the exact event, owner and scope. Recheck grant/revision/pause/expiry at approval and execution; no automatic external dispatch or replay after stop. Matching app and worker versions mandatory.
+
+- A local deterministic preflight receipt is a restriction, not a security certification or approval. Bind it to exact canonical run identity, policy and pause revisions; changing policy cancels old queued tool decisions in both directions.

@@ -706,4 +706,5 @@ mod grounded_report;
 mod group_discussion;
 mod local_event_trigger;
 mod scoped_proactive;
+mod security_preflight;
 mod synthetic_event_ingress;

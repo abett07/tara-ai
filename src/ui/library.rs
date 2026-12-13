@@ -1161,6 +1161,32 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             body = body.child(detail("Local policy unavailable; reopen Connectors.", k));
         }
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
+        if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
+            body = body
+                .child(detail(
+                    if policy.required {
+                        "Local tool preflight required"
+                    } else {
+                        "Local tool preflight optional policy off"
+                    },
+                    k,
+                ))
+                .child(
+                    Button::new("Review preflight policy change")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(State::review_preflight_policy)
+                        .build(k)
+                        .key("preflight-policy-review"),
+                );
+            if s.preflight_policy_review
+                .as_ref()
+                .is_some_and(|(chat, p, _)| *chat == s.current().id && *p == policy)
+            {
+                body=body.child(detail("Change the selected agent's extra local preflight requirement. Both enabling and disabling cancel pending registered tool proposals and revoke queued approvals; no new capability is granted.",k))
+                    .child(Button::new("Apply reviewed preflight policy").variant(ButtonVariant::Submit).on_press(State::confirm_preflight_policy).build(k).key("preflight-policy-save"))
+                    .child(Button::new("Discard policy review").on_press(|s:&mut State|s.preflight_policy_review=None).build(k));
+            }
+        }
         for policy in &s.operation_policies {
             let expected = *policy;
             body = body

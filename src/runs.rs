@@ -473,6 +473,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 /// Independent component migration, avoiding a core schema version collision.
 pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     crate::connector_policy::migrate(tx)?;
+    crate::security_preflight::migrate(tx)?;
     crate::dispatch_pause::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
         run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),
@@ -484,7 +485,7 @@ pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     INSERT INTO agent_run_events(run_id,event) SELECT id,'cancelled' FROM agent_runs WHERE status='approved' AND NOT EXISTS(SELECT 1 FROM agent_run_approvals WHERE run_id=id);
     UPDATE agent_runs SET status='cancelled',error='Legacy approval has no immutable receipt. Review a new proposal.' WHERE status='approved' AND NOT EXISTS(SELECT 1 FROM agent_run_approvals WHERE run_id=id);")
 }
-fn approval_digest(run: &Run) -> ring::digest::Digest {
+pub(crate) fn approval_digest(run: &Run) -> ring::digest::Digest {
     // Canonical content and ownership, excluding mutable execution state.
     let snapshot = json!({"id":run.id,"bot":run.bot,"chat":run.chat,"operation":run.operation.key(),"target":run.operation.target(),"payload":run.payload,"context":run.context.as_ref().map(ReasonContext::encode)});
     ring::digest::digest(&ring::digest::SHA256, snapshot.to_string().as_bytes())
@@ -676,6 +677,8 @@ pub fn decide(
         || (matches!(decision, Decision::Approve)
             && !crate::memory_skill::can_dispatch(&tx, &current)?)
         || (matches!(decision, Decision::Approve)
+            && !crate::security_preflight::permits(&tx, &current, unix_now())?)
+        || (matches!(decision, Decision::Approve)
             && !crate::connector_policy::permits(&tx, current.bot, current.operation)?)
     {
         return Err(rusqlite::Error::InvalidQuery);
@@ -811,7 +814,9 @@ pub fn execute_with_capacity(
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
-    } else if !crate::connector_policy::permits(&tx, run.bot, run.operation)? {
+    } else if !crate::security_preflight::permits(&tx, &run, at)?
+        || !crate::connector_policy::permits(&tx, run.bot, run.operation)?
+    {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Operation access restricted; review a fresh proposal after restoration.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;

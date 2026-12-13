@@ -439,3 +439,11 @@ Existing Spaces cards save exact named-column row equality, shared compact/full 
 ## Queue #10 — grounded evidence briefs
 
 Native Spaces creates exact reviewed single-source research/market/competitor evidence notes from owned completed public-text retrievals. Durable creation provenance, original versus edited revision distinction, no source verification or new retrieval. See [[Grounded Evidence Briefs]].
+
+## Build-first queue rev31 reconciliation
+
+Next five in delivery order: extra local tool preflight; expanded reviewed team membership; synthetic job transfer linkage; scoped memory data controls; reviewed local file operations. All source IDs retained, no status-count change. See [[Build-first Queue rev31]].
+
+## Queue #11 — local security preflight
+
+Optional exact selected-agent preflight restriction for registered tool proposals, separate approval, current payload/scope/pause revalidation, expiring receipt and cancellation/revocation on policy change. See [[Local Security Preflight]].
