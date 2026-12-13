@@ -284,8 +284,14 @@ pub fn evaluate(
             last_price.currency == latest.price.currency && latest.price.minor < last_price.minor;
         if !improving {
             if let Some(last_at) = state.last_alert_at {
-                let retry_after = last_at.saturating_add(watch.cooldown_secs);
-                if now < retry_after {
+                // Compare actual elapsed time in widened arithmetic:
+                // retry_after saturates at i64::MAX, so `now < retry_after`
+                // would wrongly release a non-improving price at the max
+                // clock after only a second of a longer cooldown. The
+                // saturated retry_after is display only.
+                let elapsed = now as i128 - last_at as i128;
+                if elapsed < watch.cooldown_secs as i128 {
+                    let retry_after = last_at.saturating_add(watch.cooldown_secs);
                     return Decision::SuppressedCooldown {
                         price: latest.price,
                         retry_after,
@@ -648,6 +654,45 @@ mod tests {
                 retry_after: i64::MAX,
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn dot_cooldown_elapsed_widened_at_max_clock() {
+        // SR192-DOT-COOLDOWN-MAX: retry_after saturates to i64::MAX, but
+        // suppression must compare actual elapsed time, not now < retry.
+        let state = AlertState {
+            last_alert_at: Some(i64::MAX - 1),
+            last_alert_price: Some(usd(7_000)),
+        };
+        assert_eq!(
+            evaluate(&watch(), &[obs(7_500, i64::MAX)], &state, i64::MAX),
+            Decision::SuppressedCooldown {
+                price: usd(7_500),
+                retry_after: i64::MAX,
+            }
+        );
+        // A truly lower price still bypasses cooldown at the max clock.
+        assert!(matches!(
+            evaluate(&watch(), &[obs(6_900, i64::MAX)], &state, i64::MAX),
+            Decision::Alert { .. }
+        ));
+        // Exact cooldown boundary releases, even at the max clock.
+        let boundary = AlertState {
+            last_alert_at: Some(i64::MAX - 3_600),
+            last_alert_price: Some(usd(7_000)),
+        };
+        assert!(matches!(
+            evaluate(&watch(), &[obs(7_500, i64::MAX)], &boundary, i64::MAX),
+            Decision::Alert { .. }
+        ));
+        let inside = AlertState {
+            last_alert_at: Some(i64::MAX - 3_599),
+            last_alert_price: Some(usd(7_000)),
+        };
+        assert!(matches!(
+            evaluate(&watch(), &[obs(7_500, i64::MAX)], &inside, i64::MAX),
+            Decision::SuppressedCooldown { .. }
         ));
     }
 }
