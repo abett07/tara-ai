@@ -5,6 +5,8 @@ mod app;
 mod ats_backend;
 mod avatar3d;
 #[allow(dead_code)]
+mod avatar_frame_budget;
+#[allow(dead_code)]
 mod backend_worker;
 #[allow(dead_code)]
 mod benchmark_store;
