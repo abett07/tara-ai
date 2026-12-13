@@ -315,6 +315,18 @@ pub fn history(
     current: &Table,
 ) -> rusqlite::Result<Vec<Version>> {
     scope(c, bot, chat, current)?;
+    owned_history(c, bot, current)
+}
+// Internal read-only verification for owner-scoped receipt inventories. Unlike
+// restore review, this does not depend on the original chat still being active.
+pub(crate) fn owned_history(
+    c: &Connection,
+    bot: i64,
+    current: &Table,
+) -> rusqlite::Result<Vec<Version>> {
+    if current.bot != bot || snapshot(c, current.id)?.table()? != *current {
+        return Err(invalid());
+    }
     let mut q = c.prepare("SELECT bot_id,revision,snapshot,digest FROM local_table_versions WHERE table_id=? ORDER BY revision DESC LIMIT 33")?;
     let mut rows = q.query([current.id])?;
     let mut out = Vec::new();

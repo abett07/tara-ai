@@ -957,3 +957,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Fresh single-use native confirmation tokens bind exact content and prospect plan reviews; stale controls cannot consume replacement reviews. Table and receipt savepoints roll back on receipt failure even if caller commits. Existing regressions expanded; full count unchanged. No outreach, publication, scheduling, assignment or classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #118 — reviewed planning historical provenance
+
+Owner-scoped retained original table and linked document revision verification; current, historical and unavailable legacy evidence separated. Detect receipt owner and digest corruption; no new restore or external authority. Expanded existing regression assertions; source counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

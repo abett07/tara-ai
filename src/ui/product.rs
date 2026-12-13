@@ -4148,7 +4148,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                 .iter()
                 .find(|r| r.table == table.id)
             {
-                body=body.child(p(&format!("Local prospect plan · {} · {} / {} document revisions current. No contact or publication evidence.",if v.original{"Original reviewed plan"}else{"Edited since review"},v.current,v.links),k));
+                body=body.child(p(&format!("Local prospect plan · {} · original snapshot {} · {} / {} document revisions current · {} / {} retained exact source snapshots. No contact or publication evidence.",if v.original{"Original reviewed plan"}else{"Edited since review"},if v.retained_original{"matches receipt"}else{"unavailable (not verified)"},v.current,v.links,v.retained_links,v.links),k));
             }
             let edit = table.clone();
             if let Some(r) = state
@@ -4157,7 +4157,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                 .iter()
                 .find(|r| r.table == table.id)
             {
-                body=body.child(p(&format!("Content planning table #{} · {} · {} / {} linked document revisions current. Not a publication or assignment record.",table.id,if r.original{"Original reviewed plan"}else{"Edited since review; links are historical"},r.current,r.links),k));
+                body=body.child(p(&format!("Content planning table #{} · {} · original snapshot {} · {} / {} linked document revisions current · {} / {} retained exact source snapshots. Not a publication or assignment record.",table.id,if r.original{"Original reviewed plan"}else{"Edited since review"},if r.retained_original{"matches receipt"}else{"unavailable (not verified)"},r.current,r.links,r.retained_links,r.links),k));
             }
             for format in ["xlsx", "docx", "pdf"] {
                 let snap = table.clone();

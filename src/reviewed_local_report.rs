@@ -3198,14 +3198,14 @@ pub struct Receipt {
     pub retained_original: bool,
     pub retained_links: usize,
 }
-fn digest_valid(s: &str) -> bool {
+pub(crate) fn digest_valid(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 // Historical metadata digests use canonical typed JSON; retained storage snapshots
 // also have a separate digest over the exact stored bytes. Check both independently.
-fn retained_document(
+pub(crate) fn retained_document(
     c: &Connection,
     bot: i64,
     docs: &[Record],

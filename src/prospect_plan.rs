@@ -8,7 +8,7 @@ use crate::{
     workspace::Section,
 };
 use rune::TextEdit;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -225,17 +225,25 @@ pub struct Receipt {
     pub original: bool,
     pub links: usize,
     pub current: usize,
+    pub retained_original: bool,
+    pub retained_links: usize,
 }
 pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<Vec<Receipt>> {
+    use crate::reviewed_local_report::{digest_valid, retained_document};
+    if table_store::list(c, bot)? != tables {
+        return Err(invalid());
+    }
     let docs = structured_store::list(c, bot)?;
-    let mut q=c.prepare("SELECT table_id,table_digest,links,link_count FROM local_prospect_plan_receipts WHERE bot_id=? ORDER BY table_id LIMIT 33")?;
+    let mut q=c.prepare("SELECT r.table_id,r.bot_id,r.chat_id,r.table_digest,r.links,r.link_count FROM local_prospect_plan_receipts r LEFT JOIN local_table_artifacts t ON t.id=r.table_id WHERE r.bot_id=?1 OR t.bot_id=?1 ORDER BY r.table_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, usize>(3)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, usize>(5)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -243,33 +251,42 @@ pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<
         return Err(invalid());
     }
     let mut out = vec![];
-    for (id, hash, raw, n) in rows {
+    for (id, owner, chat, hash, raw, n) in rows {
         let t = tables
             .iter()
             .find(|t| t.id == id && t.bot == bot)
             .ok_or_else(invalid)?;
-        if raw.len() > 16384 || !(1..=40).contains(&n) {
+        let chat_owner: Option<i64> = c
+            .query_row("SELECT bot_id FROM chats WHERE id=?", [chat], |r| r.get(0))
+            .optional()?;
+        if id <= 0
+            || owner != bot
+            || chat <= 0
+            || chat_owner.is_some_and(|o| o != bot)
+            || !digest_valid(&hash)
+            || raw.len() > 16384
+            || !(1..=40).contains(&n)
+        {
             return Err(invalid());
         }
         let links: Vec<Link> = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let mut seen = BTreeSet::new();
         if links.len() != n
             || links.iter().any(|l| {
-                l.id <= 0
-                    || l.revision <= 0
-                    || l.digest.len() != 64
-                    || !l
-                        .digest
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    || !seen.insert(l.id)
+                l.id <= 0 || !seen.insert(l.id) || l.revision <= 0 || !digest_valid(&l.digest)
             })
         {
             return Err(invalid());
         }
-        let original = t.revision == 1 && t.formulas.is_none() && digest(&t.title, &t.data) == hash;
-        if original {
-            let referenced = t
+        let history = table_store::owned_history(c, bot, t)?;
+        let retained_original = if let Some(v) = history.iter().find(|v| v.revision == 1) {
+            let original_table = &v.table;
+            if original_table.formulas.is_some()
+                || digest(&original_table.title, &original_table.data) != hash
+            {
+                return Err(invalid());
+            }
+            let referenced = original_table
                 .data
                 .rows
                 .iter()
@@ -283,23 +300,36 @@ pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<
             {
                 return Err(invalid());
             }
+            true
+        } else {
+            false
+        };
+        let original = retained_original && t.revision == 1;
+        let mut current = 0;
+        let mut retained_links = 0;
+        for l in &links {
+            if retained_document(c, bot, &docs, l.id, l.revision, &l.digest)? {
+                retained_links += 1;
+                if docs
+                    .iter()
+                    .any(|d| d.id == l.id && d.revision == l.revision)
+                {
+                    current += 1;
+                }
+            }
         }
-        let current = links
-            .iter()
-            .filter(|l| {
-                docs.iter()
-                    .any(|d| matches!(d.content, Content::Document(_)) && link(d) == **l)
-            })
-            .count();
         out.push(Receipt {
             table: id,
             original,
             links: n,
             current,
+            retained_original,
+            retained_links,
         });
     }
     Ok(out)
 }
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
@@ -535,7 +565,9 @@ mod tests {
                 table: t.id,
                 original: true,
                 links: 2,
-                current: 2
+                current: 2,
+                retained_original: true,
+                retained_links: 2
             }
         );
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
@@ -574,6 +606,49 @@ mod tests {
             .unwrap();
         s.refresh_tables();
         assert!(!s.prospect_plan.receipts[0].original);
+        assert!(s.prospect_plan.receipts[0].retained_original);
+        assert_eq!(s.prospect_plan.receipts[0].retained_links, 2);
+        let st = s.store.as_ref().unwrap();
+        let con = st.connection();
+        let tables = table_store::list(con, bot).unwrap();
+        // Owner and digest corruption are rejected even after the plan was edited.
+        let id = tables[0].id;
+        let stored: String = con
+            .query_row(
+                "SELECT table_digest FROM local_prospect_plan_receipts WHERE table_id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        con.execute(
+            "UPDATE local_prospect_plan_receipts SET table_digest=? WHERE table_id=?",
+            params!["a".repeat(64), id],
+        )
+        .unwrap();
+        assert!(receipts(con, bot, &tables).is_err());
+        con.execute(
+            "UPDATE local_prospect_plan_receipts SET table_digest=?,bot_id=? WHERE table_id=?",
+            params![stored, bot + 1, id],
+        )
+        .unwrap();
+        assert!(receipts(con, bot, &tables).is_err());
+        con.execute(
+            "UPDATE local_prospect_plan_receipts SET bot_id=? WHERE table_id=?",
+            params![bot, id],
+        )
+        .unwrap();
+        // Legacy current-only baseline: original snapshot cannot be verified.
+        con.execute_batch("DROP TRIGGER table_versions_no_delete")
+            .unwrap();
+        con.execute(
+            "DELETE FROM local_table_versions WHERE table_id=? AND revision=1",
+            [id],
+        )
+        .unwrap();
+        let legacy = receipts(con, bot, &tables).unwrap().remove(0);
+        assert!(!legacy.original && !legacy.retained_original);
+        assert_eq!(legacy.retained_links, 2);
+
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

@@ -10,7 +10,7 @@ use crate::{
     workspace::Section,
 };
 use rune::TextEdit;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -206,30 +206,48 @@ pub struct Receipt {
     pub original: bool,
     pub links: usize,
     pub current: usize,
+    pub retained_original: bool,
+    pub retained_links: usize,
 }
 pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<Vec<Receipt>> {
-    let mut q=c.prepare("SELECT table_id,table_digest,link_count,links FROM local_content_plan_receipts WHERE bot_id=? ORDER BY table_id LIMIT 33")?;
+    use crate::reviewed_local_report::{digest_valid, retained_document};
+    if table_store::list(c, bot)? != tables {
+        return Err(invalid());
+    }
+    let docs = structured_store::list(c, bot)?;
+    let mut q=c.prepare("SELECT r.table_id,r.bot_id,r.chat_id,r.table_digest,r.links,r.link_count FROM local_content_plan_receipts r LEFT JOIN local_table_artifacts t ON t.id=r.table_id WHERE r.bot_id=?1 OR t.bot_id=?1 ORDER BY r.table_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, usize>(2)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, usize>(5)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.len() > 32 {
         return Err(invalid());
     }
-    let docs = structured_store::list(c, bot)?;
-    let mut out = Vec::new();
-    for (id, digest, count, raw) in rows {
+    let mut out = vec![];
+    for (id, owner, chat, digest, raw, count) in rows {
         let t = tables
             .iter()
             .find(|t| t.id == id && t.bot == bot)
             .ok_or_else(invalid)?;
-        if raw.len() > 16384 || count > 50 {
+        let chat_owner: Option<i64> = c
+            .query_row("SELECT bot_id FROM chats WHERE id=?", [chat], |r| r.get(0))
+            .optional()?;
+        if id <= 0
+            || owner != bot
+            || chat <= 0
+            || chat_owner.is_some_and(|o| o != bot)
+            || !digest_valid(&digest)
+            || raw.len() > 16384
+            || count > 50
+        {
             return Err(invalid());
         }
         let links: Vec<Link> = serde_json::from_str(&raw).map_err(|_| invalid())?;
@@ -240,29 +258,26 @@ pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<
                     || !seen.insert(l.row)
                     || l.artifact <= 0
                     || l.revision <= 0
-                    || l.digest.len() != 64
-                    || !l
-                        .digest
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    || !digest_valid(&l.digest)
             })
         {
             return Err(invalid());
         }
-        let original =
-            t.revision == 1 && t.formulas.is_none() && table_digest(&t.title, &t.data) == digest;
-        if original
-            && links.iter().any(|l| {
-                t.data.rows.get(l.row - 1).is_none_or(|row| {
+        let history = table_store::owned_history(c, bot, t)?;
+        let retained_original = if let Some(v) = history.iter().find(|v| v.revision == 1) {
+            let original_table = &v.table;
+            if original_table.formulas.is_some()
+                || table_digest(&original_table.title, &original_table.data) != digest
+            {
+                return Err(invalid());
+            }
+            if links.iter().any(|l| {
+                original_table.data.rows.get(l.row - 1).is_none_or(|row| {
                     row.get(5) != Some(&format!("Document #{} r{}", l.artifact, l.revision))
                         || row.get(6) != Some(&l.digest)
                 })
-            })
-        {
-            return Err(invalid());
-        }
-        if original
-            && t.data
+            }) || original_table
+                .data
                 .rows
                 .iter()
                 .filter(|row| {
@@ -271,29 +286,39 @@ pub fn receipts(c: &Connection, bot: i64, tables: &[Table]) -> rusqlite::Result<
                 })
                 .count()
                 != count
-        {
-            return Err(invalid());
+            {
+                return Err(invalid());
+            }
+            true
+        } else {
+            false
+        };
+        let original = retained_original && t.revision == 1;
+        let mut current = 0;
+        let mut retained_links = 0;
+        for l in &links {
+            if retained_document(c, bot, &docs, l.artifact, l.revision, &l.digest)? {
+                retained_links += 1;
+                if docs
+                    .iter()
+                    .any(|d| d.id == l.artifact && d.revision == l.revision)
+                {
+                    current += 1;
+                }
+            }
         }
-        let current = links
-            .iter()
-            .filter(|l| {
-                docs.iter().any(|d| {
-                    d.id == l.artifact
-                        && d.revision == l.revision
-                        && matches!(d.content, Content::Document(_))
-                        && crate::library::digest(d.content.encode().as_bytes()) == l.digest
-                })
-            })
-            .count();
         out.push(Receipt {
             table: id,
             original,
             links: count,
             current,
+            retained_original,
+            retained_links,
         });
     }
     Ok(out)
 }
+
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
@@ -557,7 +582,9 @@ mod tests {
                 table: table.id,
                 original: true,
                 links: 1,
-                current: 1
+                current: 1,
+                retained_original: true,
+                retained_links: 1
             }
         );
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
@@ -598,6 +625,49 @@ mod tests {
             .unwrap();
         s.refresh_tables();
         assert!(!s.content_plan.receipts[0].original);
+        assert!(s.content_plan.receipts[0].retained_original);
+        assert_eq!(s.content_plan.receipts[0].retained_links, 1);
+        let st = s.store.as_ref().unwrap();
+        let con = st.connection();
+        let tables = table_store::list(con, bot).unwrap();
+        // Owner and digest corruption are rejected even after the plan was edited.
+        let id = tables[0].id;
+        let stored: String = con
+            .query_row(
+                "SELECT table_digest FROM local_content_plan_receipts WHERE table_id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        con.execute(
+            "UPDATE local_content_plan_receipts SET table_digest=? WHERE table_id=?",
+            params!["a".repeat(64), id],
+        )
+        .unwrap();
+        assert!(receipts(con, bot, &tables).is_err());
+        con.execute(
+            "UPDATE local_content_plan_receipts SET table_digest=?,bot_id=? WHERE table_id=?",
+            params![stored, bot + 1, id],
+        )
+        .unwrap();
+        assert!(receipts(con, bot, &tables).is_err());
+        con.execute(
+            "UPDATE local_content_plan_receipts SET bot_id=? WHERE table_id=?",
+            params![bot, id],
+        )
+        .unwrap();
+        // Legacy current-only baseline: original snapshot cannot be verified.
+        con.execute_batch("DROP TRIGGER table_versions_no_delete")
+            .unwrap();
+        con.execute(
+            "DELETE FROM local_table_versions WHERE table_id=? AND revision=1",
+            [id],
+        )
+        .unwrap();
+        let legacy = receipts(con, bot, &tables).unwrap().remove(0);
+        assert!(!legacy.original && !legacy.retained_original);
+        assert_eq!(legacy.retained_links, 1);
+
         assert_eq!(s.content_plan.receipts[0].current, 0);
         drop(s);
         std::fs::remove_file(path).unwrap();
