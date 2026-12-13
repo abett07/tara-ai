@@ -134,3 +134,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Socket inactivity timeout is not a wall deadline; bound the entire request/handshake/body and test a synthetic drip stream. Verify SNI/hostname, explicit trust and exact certificate pin separately from numeric destination pin. A process-local revocation latch is not a durable transactional credential authority.
 
 - Additional restriction eligibility must be checked at proposal, approval and claim; restoring eligibility cannot restore a revoked approval. Older worker versions cannot enforce a new policy table: never mix versions on deployment.
+
+- Event-triggered proposals must be atomically linked to the exact event, owner and scope. Recheck grant/revision/pause/expiry at approval and execution; no automatic external dispatch or replay after stop. Matching app and worker versions mandatory.

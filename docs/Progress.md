@@ -415,3 +415,11 @@ Exact reviewed local logical deletion of unreferenced profile history, agent res
 ## Queue #5 — scoped memory/proactive suggestions
 
 Exact recipient grant inventory/revocation in memory management and deterministic local suggestions for currently shared unplanned goal revisions. Separate review creates only an awaiting-approval checklist plan. See [[Scoped Proactive Suggestions]]. SkillLens remains inactive.
+
+## Build-first queue rev26 reconciliation
+
+Next five: local event trigger; reviewed external event ingestion; connector lifecycle; dashboard filtering/layout; grounded research and domain workflows. 262/262 primary routing and JB01–34 retained; C22/P125/M108/D7 unchanged. Enforcing browser boundary remains gated. See [[Build-first Queue rev26]].
+
+## Queue #6 — local milestone event triggers
+
+Exact reviewed one-shot shared-goal milestone completion creates only a separately approved checklist proposal, atomically with the local event. Scope/pause/revision/expiry and stop fences; no external listener or automatic execution. See [[Local Milestone Event Triggers]].

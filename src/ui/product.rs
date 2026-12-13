@@ -542,6 +542,45 @@ pub fn goals(state: &State, k: &Kit) -> El {
         body=body.child(sub("Personal goals and preferences",k))
             .child(p("Private by default. Share an exact revision with the selected agent; editing or completing revokes sharing.",k))
             .child(Button::new("Add preference").on_press(State::begin_preference).build(k).key("preference-add"));
+        if !state.milestone_triggers.is_empty() {
+            body=body.child(sub("Local milestone trigger history",k)).child(p("Stop retained policies here. Expired, changed or revoked source scope blocks new proposals and execution.",k));
+        }
+        for trigger in state
+            .milestone_triggers
+            .iter()
+            .filter(|t| t.bot == state.active_bot_id())
+        {
+            let snap = trigger.clone();
+            body = body.child(p(
+                &format!(
+                    "Milestone trigger #{} · goal #{} · item #{} r{} · {} · expires UTC epoch {}{}",
+                    trigger.id,
+                    trigger.goal,
+                    trigger.item,
+                    trigger.item_revision,
+                    if trigger.status == "armed" && crate::runs::unix_now() >= trigger.expires {
+                        "expired (not eligible)"
+                    } else {
+                        &trigger.status
+                    },
+                    trigger.expires,
+                    trigger
+                        .run
+                        .map(|r| format!(" · proposal #{r}"))
+                        .unwrap_or_default()
+                ),
+                k,
+            ));
+            if trigger.status != "stopped" {
+                body = body.child(
+                    Button::new("Stop milestone trigger")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.stop_milestone_trigger(&snap))
+                        .build(k)
+                        .key(format!("milestone-trigger-stop-{}", trigger.id)),
+                );
+            }
+        }
         for record in &state.personal {
             let active = state.active_bot_id();
             let shared = record.shared.contains(&active);
@@ -657,6 +696,29 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     ));
                 }
                 for item in state.tracking.iter().filter(|i| i.goal == id) {
+                    if shared && !record.done && !item.done && item.kind == ItemKind::Milestone {
+                        if let Some(r) = state.milestone_trigger_review.as_ref().filter(|r| {
+                            r.item == *item
+                                && r.trigger.bot == active
+                                && r.trigger.chat == state.current().id
+                        }) {
+                            card=card.child(p(&format!("One-shot trigger for milestone #{} r{}: {}. When marked complete, prepare one checklist: {}. Expires in seven days (UTC epoch {}). No milestone text sent; separate approval required.",item.id,item.revision,item.body,crate::local_event_trigger::CHECKLIST,r.trigger.expires),k))
+                            .child(Button::new("Arm exact reviewed trigger").variant(ButtonVariant::Submit).on_press(State::confirm_milestone_trigger).build(k).key("milestone-trigger-confirm"))
+                            .child(Button::new("Discard trigger review").on_press(|s:&mut State|s.milestone_trigger_review=None).build(k));
+                        } else {
+                            let snap = item.clone();
+                            card = card.child(
+                                Button::new(format!(
+                                    "Review completion trigger for milestone #{}",
+                                    item.id
+                                ))
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.review_milestone_trigger(&snap))
+                                .build(k)
+                                .key(format!("milestone-trigger-review-{}", item.id)),
+                            );
+                        }
+                    }
                     let toggle = item.clone();
                     let remove = item.clone();
                     card = card

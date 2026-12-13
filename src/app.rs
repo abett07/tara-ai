@@ -219,6 +219,8 @@ pub struct State {
     pub feed_generation: u32,
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
+    pub milestone_triggers: Vec<crate::local_event_trigger::Trigger>,
+    pub milestone_trigger_review: Option<crate::local_event_trigger::Review>,
     pub scoped_suggestions: Vec<crate::scoped_proactive::Suggestion>,
     pub scoped_suggestion_review: Option<(crate::scoped_proactive::Suggestion, std::time::Instant)>,
     pub tracking: Vec<crate::goal_tracking::Item>,
@@ -514,6 +516,8 @@ impl Default for State {
             feed_generation: 0,
             goal_category: String::new(),
             personal: Vec::new(),
+            milestone_triggers: Vec::new(),
+            milestone_trigger_review: None,
             scoped_suggestions: Vec::new(),
             scoped_suggestion_review: None,
             tracking: Vec::new(),
@@ -4196,6 +4200,7 @@ impl State {
         self.refresh_projects();
     }
     pub fn refresh_personal(&mut self) {
+        self.refresh_milestone_triggers();
         self.refresh_projects();
         self.scoped_suggestions = self
             .store
@@ -4284,6 +4289,7 @@ impl State {
             .is_ok()
         {
             self.refresh_personal();
+            self.refresh_runs();
         } else {
             self.personal_error = Some("Tracking item changed; reopen Goals.".into());
         }
@@ -5414,6 +5420,7 @@ impl State {
 
     pub fn open_section(&mut self, section: Section) {
         self.scoped_suggestion_review = None;
+        self.milestone_trigger_review = None;
         self.clear_memory_skill();
         self.memory_skill_reuse = None;
         self.memory_skill_task.replace_text("");
@@ -5641,6 +5648,7 @@ impl State {
     pub fn open_conversation(&mut self, index: usize) {
         self.scoped_suggestions.clear();
         self.scoped_suggestion_review = None;
+        self.milestone_trigger_review = None;
         self.job_edit = None;
         self.job_field_edit = None;
         self.job_data = crate::job_store::Snapshot::default();

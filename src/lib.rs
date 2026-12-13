@@ -703,4 +703,5 @@ mod agent_builder;
 mod agent_template_draft;
 mod agent_template_library;
 mod group_discussion;
+mod local_event_trigger;
 mod scoped_proactive;

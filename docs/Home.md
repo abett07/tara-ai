@@ -179,3 +179,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Job Data Rights]] — explicit bounded local preparation-data deletion.
 
 - [[Scoped Proactive Suggestions]] — current memory grants and deterministic reviewed goal suggestions.
+
+- [[Build-first Queue rev26]] — next five spec-order scheduling, connector and artifact slices.
+- [[Local Milestone Event Triggers]] — reviewed local one-shot completion trigger.

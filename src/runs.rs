@@ -466,6 +466,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     DROP TABLE old_tool_plan_steps; DROP TABLE old_tool_approvals; DROP TABLE old_tool_events; DROP TABLE old_tool_runs;
     PRAGMA user_version=11;")?;
     crate::backend_worker::migrate(tx)?;
+    crate::local_event_trigger::migrate(tx)?;
     Ok(())
 }
 /// Independent component migration, avoiding a core schema version collision.
@@ -663,6 +664,8 @@ pub fn decide(
     if &current != snapshot
         || current.bot != active_bot
         || (matches!(decision, Decision::Approve) && !owner_exists(&tx, current.bot, current.chat)?)
+        || (matches!(decision, Decision::Approve)
+            && !crate::local_event_trigger::can_dispatch(&tx, &current, unix_now())?)
         || (matches!(decision, Decision::Approve) && !crate::plans::can_dispatch(&tx, current.id)?)
         || (matches!(decision, Decision::Approve)
             && !crate::coordinator::can_dispatch(&tx, &current)?)
@@ -795,6 +798,7 @@ pub fn execute_with_capacity(
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if !owner_exists(&tx, run.bot, run.chat)?
+        || !crate::local_event_trigger::can_dispatch(&tx, &run, at)?
         || !crate::plans::can_dispatch(&tx, id)?
         || !crate::coordinator::can_dispatch(&tx, &run)?
         || !crate::team_ai::can_dispatch(&tx, &run)?
@@ -1696,7 +1700,21 @@ mod intelligence_tests {
         crate::plans::migrate(&t).unwrap();
         t.commit().unwrap();
         let run = propose(&mut c, 0, 10, Operation::DraftNote, "preserve fixture").unwrap();
-        decide(&mut c, 0, &run, Decision::Approve).unwrap();
+        // Historical schema fixture: persist a pre-trigger approval as the old
+        // runtime did, before upgrading to the current dispatch contract.
+        let t = c.transaction().unwrap();
+        t.execute(
+            "INSERT INTO agent_run_approvals(run_id,snapshot_digest) VALUES(?,?)",
+            params![run.id, approval_digest(&run).as_ref()],
+        )
+        .unwrap();
+        t.execute(
+            "UPDATE agent_runs SET status='approved' WHERE id=?",
+            [run.id],
+        )
+        .unwrap();
+        event(&t, run.id, "approved").unwrap();
+        t.commit().unwrap();
         let before: Vec<u8> = c
             .query_row(
                 "SELECT snapshot_digest FROM agent_run_approvals WHERE run_id=?",

@@ -412,3 +412,5 @@ SR-214 gains local preparation recovery evidence only. No source status reclassi
 SR-214/242 gain partial exact reviewed job-data deletion evidence; no status-count change.
 
 SR-006–009/015–019/024–025/243 gain partial grant-inspection and scoped local suggestion evidence; no autonomous notification or live model acceptance. No requirement status-count change.
+
+SR-065/069/081 gain partial local reviewed milestone completion trigger evidence. SR-066–068 remain external event ingestion work; no live webhook listener. See [[Build-first Queue rev26]] and [[Local Milestone Event Triggers]]. No requirement reclassification.
