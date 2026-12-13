@@ -499,3 +499,7 @@ Owner-scoped grant inventory with explicit historical evidence labels; exact rev
 ## Queue #22 — synthetic Drive/Sheets import
 
 Existing Connectors and Spaces support strict bounded synthetic document/table fixture import with exact separate review, durable source and projection digests, duplicate denial and edited-content disclosure. No Google API adapter or authorization. See [[Synthetic Drive and Sheets Import]].
+
+## Queue #23 — reviewed table cleaning
+
+Existing table editor previews and saves a separate whitespace-trimmed, empty-row-cleaned copy with exact draft/source revision and durable creation receipt. Formula-bearing sources refused. See [[Reviewed Table Cleaning]].

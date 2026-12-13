@@ -294,7 +294,9 @@ mod fitness_tracker_template;
 mod habit_tracker_template;
 mod inventory_tracker_template;
 mod meal_planner_template;
+mod reviewed_cleaning;
 mod study_tracker_template;
+mod table_clean;
 mod travel_planner_template;
 // Template builders share these existing bounds and status types; standalone analytics are not wired yet.
 #[allow(dead_code)]

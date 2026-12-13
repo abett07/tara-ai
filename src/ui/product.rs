@@ -3588,6 +3588,19 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
         if let Some(notice) = &state.table_notice {
             body = body.child(p(notice, k));
         }
+        body = body.child(
+            Button::new("Review cleaning into a new copy")
+                .variant(ButtonVariant::Outline)
+                .on_press(State::review_table_cleaning)
+                .build(k)
+                .key("table-clean-review"),
+        );
+        if let Some((r, _)) = &state.cleaning_review {
+            body=body.child(p(&format!("Exact draft: {} changed headers/cells, {} empty rows removed. Original table and draft stay unchanged. Formula-bearing sources refused.",r.changed,r.removed),k))
+                .child(p(&format!("Before: {}\nAfter: {}",r.raw,crate::table_store::encode(&r.output)),k))
+                .child(Button::new("Save reviewed cleaned copy").variant(ButtonVariant::Submit).on_press(State::save_cleaned_copy).build(k).key("table-clean-save"))
+                .child(Button::new("Discard cleaning review").on_press(|s:&mut State|s.cleaning_review=None).build(k));
+        }
         match parsed {
             Ok(t) => {
                 body=body.child(sub(&format!("Spreadsheet · {} rows × {} columns",t.rows.len(),t.columns.len()),k))

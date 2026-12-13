@@ -360,6 +360,7 @@ pub struct State {
     pub dashboard_filter_column: Option<String>,
     pub dashboard_filter_value: TextEdit,
     pub table_title: TextEdit,
+    pub cleaning_review: Option<(crate::reviewed_cleaning::Review, Instant)>,
     pub table_offset: usize,
     pub table_column_offset: usize,
     pub table_grid: bool,
@@ -648,6 +649,7 @@ impl Default for State {
             dashboard_filter_column: None,
             dashboard_filter_value: TextEdit::default(),
             table_title: TextEdit::default(),
+            cleaning_review: None,
             table_offset: 0,
             table_column_offset: 0,
             table_grid: true,
@@ -1567,6 +1569,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
+        self.cleaning_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -2564,6 +2567,7 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.cleaning_review = None;
         self.formula_preview = None;
         self.formula_auto = false;
         self.formula_applied = table.and_then(|t| t.formulas.clone());
@@ -5590,6 +5594,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
+        self.cleaning_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5644,6 +5649,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
+        self.cleaning_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5827,6 +5833,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
+        self.cleaning_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.section = None;
@@ -5840,6 +5847,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
+        self.cleaning_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;

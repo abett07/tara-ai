@@ -446,3 +446,5 @@ SR-143/154/155/165/167/168 gain partial reviewed local content planning and revi
 SR-020/073–077/119/124/164/234–235/239/241 gain partial owned connector inventory and local per-grant read restriction evidence. No present connectivity proof, provider revocation or additional adapter. No status-count change.
 
 SR-075–077/127/136/217–218 gain local synthetic projection/import evidence only; real Drive/Docs/Sheets integration remains open. No status-count change.
+
+SR-136/139/143 gain partial conservative reviewed local cleaning evidence. No inferred values or formula transformations; no status-count change.
