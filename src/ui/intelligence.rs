@@ -1,8 +1,5 @@
 //! Soul, memory and request trace on existing Identity/Bot routes.
-use crate::{
-    app::{Dialog, State},
-    widgets::icon_action,
-};
+use crate::{app::State, widgets::icon_action};
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextArea, TextInput};
 fn frame(title: &str, body: El, k: &Kit) -> El {
@@ -191,11 +188,24 @@ pub fn memories(s: &State, k: &Kit) -> El {
                     .key(format!("memory-{id}-edit")),
             )
             .child(
-                button("Forget")
-                    .on_press(move |s: &mut State| s.forget_memory(id, rev))
+                button("Review withdrawal")
+                    .on_press(move |s: &mut State| s.review_memory_withdrawal(id, rev))
                     .build(k)
                     .key(format!("memory-{id}-forget")),
             );
+        if let Some((bot, chat, r, _)) =
+            s.intelligence
+                .withdrawal_review
+                .as_ref()
+                .filter(|(b, c, r, _)| {
+                    *b == s.active_bot_id() && *c == s.current().id && r.memory == *m
+                })
+        {
+            let _ = (bot, chat);
+            actions=actions.child(text(format!("Withdraw exact memory #{} r{}? {} version records, {} grants, {} derived skills, {} dependent runs ({} awaiting/approved). Clear stored memory bodies, revoke grants and cancel/revoke dependent queued runs. Historical run payloads, source chats, backups and already-dispatched effects remain. No physical erasure.",m.id,m.revision,r.revisions,r.grants.len(),r.skills.len(),r.runs.len(),r.runs.iter().filter(|(_,s)|matches!(s.as_str(),"awaiting"|"approved")).count())).font(k.ty.small).wrap_anywhere())
+                .child(button("Confirm reviewed withdrawal").on_press(State::confirm_memory_withdrawal).build(k).key("memory-withdraw-confirm"))
+                .child(button("Keep memory").on_press(|s:&mut State|s.intelligence.withdrawal_review=None).build(k));
+        }
         if !s.intelligence.personal
             && m.owner == crate::context_access::Owner::Agent(s.active_bot_id())
             && m.status == "accepted"
@@ -362,6 +372,44 @@ Five-minute review. Local save only; controlled live benchmark required before r
     frame("Memory", body, k)
 }
 pub fn trace(s: &State, k: &Kit) -> El {
-    frame("Context trace",col().w_full().gap(12.0).child(text("Current request context and revision/provenance trace. Memory is data, never permission. Previously sent provider data cannot be recalled.").font(k.ty.ui).color(k.c.text_muted).wrap())
-    .child(text(&s.intelligence.trace).key("context-trace-text").font(k.ty.ui).color(k.c.text_base).w_full().wrap()).child(button("Back to identity").on_press(|s:&mut State|s.dialog=Dialog::None).build(k)),k)
+    let mut body=col().w_full().gap(12.).child(text("Current request context and exact revision/provenance. Previously sent data cannot be recalled.").font(k.ty.ui).wrap()).child(text(&s.intelligence.trace).key("context-trace-text").font(k.ty.ui).w_full().wrap()).child(error(s,k));
+    for r in s
+        .intelligence
+        .preparations
+        .iter()
+        .filter(|r| r.bot == s.active_bot_id() && r.chat == s.current().id)
+    {
+        let snap = r.clone();
+        body = body
+            .child(
+                text(format!(
+                    "Preparation #{} · {} UTC\n{}",
+                    r.id, r.created, r.trace
+                ))
+                .font(k.ty.small)
+                .wrap_anywhere(),
+            )
+            .child(
+                button("Review removal of metadata")
+                    .on_press(move |s: &mut State| s.review_preparation_removal(&snap))
+                    .build(k)
+                    .key(format!("preparation-remove-{}", r.id)),
+            );
+        if s.intelligence
+            .preparation_review
+            .as_ref()
+            .is_some_and(|(v, _)| v == r)
+        {
+            body=body.child(text("Remove this exact local preparation metadata only. Source memories, messages, actual run and approval history remain.").font(k.ty.small).wrap()).child(button("Confirm metadata removal").on_press(State::confirm_preparation_removal).build(k).key("preparation-remove-confirm")).child(button("Keep metadata").on_press(|s:&mut State|s.intelligence.preparation_review=None).build(k));
+        }
+    }
+    frame(
+        "Context trace",
+        body.child(
+            button("Back to identity")
+                .on_press(State::close_dialog)
+                .build(k),
+        ),
+        k,
+    )
 }

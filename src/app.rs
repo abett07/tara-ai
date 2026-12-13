@@ -1554,6 +1554,10 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.intelligence.withdrawal_review = None;
+        self.intelligence.preparation_review = None;
+        self.intelligence.preparations.clear();
+        self.intelligence.trace.clear();
         self.grounded_report = Default::default();
         if let Some(index) = self
             .conversations
@@ -5737,6 +5741,10 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.intelligence.withdrawal_review = None;
+        self.intelligence.preparation_review = None;
+        self.intelligence.preparations.clear();
+        self.intelligence.trace.clear();
         self.grounded_report = Default::default();
         self.scoped_suggestions.clear();
         self.scoped_suggestion_review = None;
@@ -6029,6 +6037,10 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.intelligence.withdrawal_review = None;
+        self.intelligence.preparation_review = None;
+        self.intelligence.preparations.clear();
+        self.intelligence.trace.clear();
         self.clear_memory_skill();
         if self.dialog == Dialog::GroupDiscussions {
             self.discussions = Default::default();
@@ -7361,13 +7373,9 @@ impl State {
         if !context.data.is_empty() {
             scoped_history.insert(0, Message::new(Role::User, &context.data));
         }
-        self.intelligence.last_trace = format!(
-            "{}\n{}\n{}\n{}",
-            context.instructions,
-            context.data,
-            context.personal_data,
-            serde_json::to_string_pretty(&context.trace).unwrap_or_default()
-        );
+        self.intelligence.last_trace_scope = Some((self.active_bot_id(), id));
+        self.intelligence.last_trace =
+            serde_json::to_string_pretty(&context.trace).unwrap_or_default();
 
         let offline = ProviderConfig::default();
         let provider = if self.live_allowed() {

@@ -455,3 +455,7 @@ Up to eight named local agents, owner-reviewed membership change, exact audience
 ## Queue #13 — exact fixture application linkage
 
 Optional reviewed current draft linkage in synthetic ATS manifests and history, exact field/source/resume fences, linked-draft recovery restrictions and conservative unlinked history. No employer submission status. See [[Linked ATS Fixture Exercises]].
+
+## Queue #14 — scoped memory data controls
+
+Exact reviewed memory withdrawal with dependency recheck, queued-run cancellation/revocation and suppression tombstones; current-chat preparation metadata inspection and reviewed removal. No physical erasure or recall of historical provider data. See [[Reviewed Memory Data Controls]].

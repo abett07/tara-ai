@@ -1119,6 +1119,8 @@ mod intelligence_native_tests {
         type_text(&mut r, "memory-search", "mint");
         assert_eq!(r.state.intelligence.memories.len(), 1);
         click(&mut r, &format!("memory-{id}-forget"));
+        assert_eq!(r.state.intelligence.memories.len(), 1);
+        click(&mut r, "memory-withdraw-confirm");
         assert!(r.state.intelligence.memories.is_empty());
         click(&mut r, "intelligence-back");
         click(&mut r, "identity-context");

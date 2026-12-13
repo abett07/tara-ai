@@ -31,6 +31,10 @@ pub struct IntelligenceUi {
     pub error: Option<String>,
     pub trace: String,
     pub last_trace: String,
+    pub last_trace_scope: Option<(i64, i64)>,
+    pub withdrawal_review: Option<(i64, i64, intelligence::Withdrawal, std::time::Instant)>,
+    pub preparations: Vec<intelligence::Preparation>,
+    pub preparation_review: Option<(intelligence::Preparation, std::time::Instant)>,
     extraction: Option<Extraction>,
 }
 struct Extraction {
@@ -151,6 +155,7 @@ impl State {
     }
     pub fn clear_memory_draft(&mut self) {
         self.intelligence.memory_grant_review = None;
+        self.intelligence.withdrawal_review = None;
         self.intelligence.topic.replace_text("");
         self.intelligence.body.replace_text("");
         self.intelligence.selected = None;
@@ -313,18 +318,68 @@ impl State {
         });
         self.memory_result(result);
     }
-    pub fn forget_memory(&mut self, id: i64, revision: i64) {
-        if !self.intelligence_ready() {
+    pub fn review_memory_withdrawal(&mut self, id: i64, revision: i64) {
+        self.intelligence.withdrawal_review = None;
+        if self.dialog != Dialog::Memories || self.store.is_none() || self.current().archived {
             return;
         }
-        let owner = self.memory_owner();
-        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
-            if intelligence::get(tx, id)?.owner != owner {
-                return Err(rusqlite::Error::InvalidQuery);
+        let Some(m) = self
+            .intelligence
+            .memories
+            .iter()
+            .find(|m| m.id == id && m.revision == revision)
+        else {
+            return;
+        };
+        match intelligence::withdrawal(
+            self.store.as_ref().unwrap().connection(),
+            self.memory_owner(),
+            m,
+        ) {
+            Ok(r) => {
+                self.intelligence.withdrawal_review = Some((
+                    self.active_bot_id(),
+                    self.current().id,
+                    r,
+                    std::time::Instant::now() + std::time::Duration::from_secs(300),
+                ))
             }
-            intelligence::forget(tx, id, revision)
-        });
+            Err(_) => {
+                self.intelligence.error =
+                    Some("Dependency inspection unavailable; no memory changed.".into())
+            }
+        }
+    }
+    pub fn confirm_memory_withdrawal(&mut self) {
+        let Some((bot, chat, r, until)) = self.intelligence.withdrawal_review.take() else {
+            return;
+        };
+        if self.dialog != Dialog::Memories
+            || self.store.is_none()
+            || self.current().archived
+            || bot != self.active_bot_id()
+            || chat != self.current().id
+            || r.memory.owner != self.memory_owner()
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::withdraw_reviewed(tx, r.memory.owner, &r));
+        if result.is_ok() {
+            self.intelligence.last_trace.clear();
+            self.intelligence.last_trace_scope = None;
+            self.intelligence.trace.clear();
+        }
         self.memory_result(result);
+        self.refresh_runs();
     }
     pub fn review_memory_grant_revoke(&mut self, expected: &intelligence::MemoryGrant) {
         self.intelligence.memory_grant_review = None;
@@ -465,25 +520,71 @@ impl State {
             .collect::<Vec<_>>();
         match self.assemble_intelligence(&history) {
             Ok(c) => {
+                let bot = self.active_bot_id();
+                let chat = self.current().id;
+                self.intelligence.preparation_review = None;
                 self.intelligence.trace = format!(
-                    "CURRENT PREVIEW\n{}\n\n{}\n\n{}\n\nLAST PREPARED REQUEST CONTEXT\n{}",
+                    "CURRENT PREVIEW\n{}\n\n{}\n\n{}\n\n{}\n\nLAST PREPARED REQUEST METADATA (this chat only)\n{}",
                     c.instructions,
                     c.data,
+                    c.personal_data,
                     serde_json::to_string_pretty(&c.trace).unwrap_or_default(),
-                    self.intelligence.last_trace
+                    if self.intelligence.last_trace_scope == Some((bot, chat)) {
+                        &self.intelligence.last_trace
+                    } else {
+                        ""
+                    }
                 );
-                if let Some(store) = &self.store {
-                    let persisted =
-                        intelligence::preparation_history(store.connection(), self.active_bot_id())
-                            .unwrap_or_default();
-                    self.intelligence.trace.push_str(&format!(
-                        "\n\nRECENT PERSISTED PREPARATION METADATA\n{persisted}"
-                    ));
-                }
+                self.intelligence.preparations = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| {
+                        intelligence::preparations(store.connection(), bot, chat).ok()
+                    })
+                    .unwrap_or_default();
                 self.dialog = Dialog::ContextTrace;
             }
             Err(e) => self.intelligence.error = Some(e),
         }
+    }
+    pub fn review_preparation_removal(&mut self, r: &intelligence::Preparation) {
+        self.intelligence.preparation_review = None;
+        if self.dialog == Dialog::ContextTrace
+            && self.store.is_some()
+            && r.bot == self.active_bot_id()
+            && r.chat == self.current().id
+            && self.intelligence.preparations.contains(r)
+        {
+            self.intelligence.preparation_review = Some((
+                r.clone(),
+                std::time::Instant::now() + std::time::Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn confirm_preparation_removal(&mut self) {
+        let Some((r, until)) = self.intelligence.preparation_review.take() else {
+            return;
+        };
+        if self.dialog != Dialog::ContextTrace
+            || self.store.is_none()
+            || r.bot != self.active_bot_id()
+            || r.chat != self.current().id
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::remove_preparation(tx, r.bot, r.chat, &r))
+            .is_ok();
+        self.preview_context();
+        self.intelligence.error=Some(if ok{"Selected local preparation metadata removed; run receipts and source data retained."}else{"Preparation changed or unavailable; review again."}.into());
     }
     pub fn extract_memory_suggestions(&mut self) {
         if self.intelligence.extraction.is_some() {
@@ -852,7 +953,8 @@ mod review_regressions {
         assert_eq!(s.intelligence.body.text, "unsaved body");
         assert_eq!(s.intelligence.topic.text, "unsaved topic");
         let m = s.intelligence.memories[0].clone();
-        s.forget_memory(m.id, m.revision);
+        s.review_memory_withdrawal(m.id, m.revision);
+        s.confirm_memory_withdrawal();
         s.intelligence.extraction = Some(Extraction {
             owner: Owner::Agent(0),
             stream: crate::services::provider::fixture_stream(vec![

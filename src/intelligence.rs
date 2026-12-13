@@ -504,8 +504,8 @@ fn insert(
     let own = owner_key(owner);
     let digest = fingerprint(body);
     if tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM memory_suppressed_sources WHERE owner=? AND digest=?)",
-        params![own, source],
+        "SELECT EXISTS(SELECT 1 FROM memory_suppressed_sources WHERE owner=? AND digest IN (?,?))",
+        params![own, source, digest],
         |r| r.get::<_, bool>(0),
     )? {
         return Err(invalid());
@@ -584,6 +584,9 @@ pub fn edit(
         return Err(invalid());
     }
     let digest = fingerprint(body);
+    if source_suppressed(tx, m.owner, body)? {
+        return Err(invalid());
+    }
     let other: Option<i64> = tx
         .query_row(
             "SELECT id FROM memory_fingerprints WHERE owner=? AND digest=?",
@@ -633,6 +636,7 @@ fn suppress_sources(tx: &Transaction<'_>, m: &Memory) -> rusqlite::Result<()> {
 fn forget_as(tx: &Transaction<'_>, m: &Memory, status: &str) -> rusqlite::Result<()> {
     context_access::invalidate(tx, Kind::Memory, m.id)?;
     suppress_sources(tx, m)?;
+    tx.execute("INSERT OR IGNORE INTO memory_suppressed_sources(owner,digest) SELECT owner,digest FROM memory_fingerprints WHERE id=? AND owner=?",params![m.id,owner_key(m.owner)])?;
     if !m.source_digest.is_empty() {
         tx.execute(
             "INSERT OR IGNORE INTO memory_suppressed_sources(owner,digest) VALUES(?,?)",
@@ -650,6 +654,72 @@ fn forget_as(tx: &Transaction<'_>, m: &Memory, status: &str) -> rusqlite::Result
 pub fn forget(tx: &Transaction<'_>, id: i64, revision: i64) -> rusqlite::Result<()> {
     let m = expected(tx, id, revision)?;
     forget_as(tx, &m, "deleted")
+}
+/// Trusted local review: metadata only, never a provider context source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withdrawal {
+    pub memory: Memory,
+    pub grants: Vec<MemoryGrant>,
+    pub revisions: i64,
+    pub skills: Vec<(i64, i64)>,
+    pub runs: Vec<(i64, String)>,
+}
+pub fn withdrawal(c: &Connection, owner: Owner, m: &Memory) -> rusqlite::Result<Withdrawal> {
+    if m.owner != owner || expected(c, m.id, m.revision)? != *m {
+        return Err(invalid());
+    }
+    let grants = memory_grants(c, owner)?
+        .into_iter()
+        .filter(|g| g.memory == m.id)
+        .collect();
+    let revisions = c.query_row(
+        "SELECT count(*) FROM memory_versions WHERE id=?",
+        [m.id],
+        |r| r.get(0),
+    )?;
+    let mut q=c.prepare("SELECT procedure_id,memory_revision FROM memory_skill_sources WHERE memory_id=? ORDER BY procedure_id LIMIT 1001")?;
+    let skills = q
+        .query_map([m.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Canonical Reason memory_data has a nested JSON string. Malformed
+    // context blocks this dependency review rather than being guessed absent.
+    let mut q=c.prepare("SELECT id,status FROM agent_runs r WHERE (operation='reason' AND EXISTS(SELECT 1 FROM json_each(CASE WHEN coalesce(json_extract(r.context,'$.memory_data'),'')='' THEN '{}' ELSE json_extract(r.context,'$.memory_data') END,'$.MEMORY_DATA') v WHERE json_extract(v.value,'$.id')=?1)) OR id IN(SELECT sr.run_id FROM memory_skill_runs sr JOIN memory_skill_sources s ON sr.procedure_id=s.procedure_id WHERE s.memory_id=?1) ORDER BY id LIMIT 1001")?;
+    let runs = q
+        .query_map([m.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if skills.len() > 1000 || runs.len() > 1000 {
+        return Err(invalid());
+    }
+    Ok(Withdrawal {
+        memory: m.clone(),
+        grants,
+        revisions,
+        skills,
+        runs,
+    })
+}
+pub fn withdraw_reviewed(
+    tx: &Transaction<'_>,
+    owner: Owner,
+    r: &Withdrawal,
+) -> rusqlite::Result<()> {
+    if withdrawal(tx, owner, &r.memory)? != *r {
+        return Err(invalid());
+    }
+    forget(tx, r.memory.id, r.memory.revision)?;
+    // Cancel only not-yet-dispatched dependent proposals; preserve immutable
+    // approvals, historical payloads and already-dispatched outcome evidence.
+    for (id, status) in &r.runs {
+        let next = match status.as_str() {
+            "awaiting" => crate::runs::Status::Cancelled,
+            "approved" => crate::runs::Status::Revoked,
+            _ => continue,
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Memory withdrawn; fresh proposal required.' WHERE id=? AND status=?",params![next.key(),id,status])?!=1{return Err(invalid());}
+        crate::runs::event(tx, *id, next.key())?;
+        crate::plans::terminal(tx, *id, next)?;
+    }
+    Ok(())
 }
 pub fn set_share(
     tx: &Transaction<'_>,
@@ -795,6 +865,7 @@ pub fn record_preparation(
     )?;
     Ok(())
 }
+#[cfg(test)]
 pub fn preparation_history(c: &Connection, bot: i64) -> rusqlite::Result<String> {
     if !bot_exists(c, bot)? {
         return Err(invalid());
@@ -802,6 +873,60 @@ pub fn preparation_history(c: &Connection, bot: i64) -> rusqlite::Result<String>
     let mut q=c.prepare("SELECT id,chat,trace,created FROM context_preparations WHERE bot=? ORDER BY id DESC LIMIT 8")?;
     let rows=q.query_map([bot],|r|Ok(json!({"preparation_id":r.get::<_,i64>(0)?,"chat":r.get::<_,i64>(1)?,"trace":r.get::<_,String>(2)?,"created":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!(rows).to_string())
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preparation {
+    pub id: i64,
+    pub bot: i64,
+    pub chat: i64,
+    pub trace: String,
+    pub created: String,
+}
+pub fn preparations(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<Vec<Preparation>> {
+    if !bot_exists(c, bot)?
+        || !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=?)",
+            params![chat, bot],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    let mut q=c.prepare("SELECT id,trace,created FROM context_preparations WHERE bot=? AND chat=? ORDER BY id DESC LIMIT 8")?;
+    let rows = q
+        .query_map(params![bot, chat], |r| {
+            Ok(Preparation {
+                id: r.get(0)?,
+                bot,
+                chat,
+                trace: r.get(1)?,
+                created: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for row in &rows {
+        if row.trace.len() > 16384
+            || !serde_json::from_str::<Value>(&row.trace)
+                .map_err(|_| invalid())?
+                .is_array()
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(rows)
+}
+/// Preparation metadata is independent of durable run/approval records.
+pub fn remove_preparation(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    r: &Preparation,
+) -> rusqlite::Result<()> {
+    if r.bot != bot || r.chat != chat || !preparations(tx, bot, chat)?.contains(r) {
+        return Err(invalid());
+    }
+    if tx.execute("DELETE FROM context_preparations WHERE id=? AND bot=? AND chat=? AND trace=? AND created=?",params![r.id,bot,chat,r.trace,r.created])?!=1{return Err(invalid());}
+    Ok(())
 }
 pub fn assemble(c: &Connection, bot: i64, query: &str, budget: usize) -> rusqlite::Result<Context> {
     let s = soul(c, bot)?;
@@ -1193,5 +1318,167 @@ mod tests {
         assert!(responses.to_string().contains("Garden basil fact"));
         assert!(responses.to_string().contains("Specialist only"));
         assert!(!responses.to_string().contains("Primary only"));
+    }
+}
+
+#[cfg(test)]
+mod reviewed_data_control_tests {
+    use super::*;
+    use crate::{
+        app::State,
+        runs::{self, Decision, Execution, Operation, Status},
+        storage::Store,
+    };
+    #[test]
+    fn reviewed_withdrawal_exact_dependency_and_source_denial() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-withdraw-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let store = s.store.as_mut().unwrap();
+        let owner = Owner::Agent(bot);
+        let id = store
+            .intelligence_write(|tx| {
+                create(tx, owner, "garden", "Synthetic garden record", Some(chat))
+            })
+            .unwrap();
+        let m = get(store.connection(), id).unwrap();
+        let original = withdrawal(store.connection(), owner, &m).unwrap();
+        let run = store
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, bot, chat, Operation::Reason, "garden planning", None)
+            })
+            .unwrap();
+        assert!(
+            run.context
+                .as_ref()
+                .unwrap()
+                .memory_data
+                .contains("Synthetic garden record")
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| withdraw_reviewed(tx, owner, &original))
+                .is_err()
+        );
+        store.decide_run(bot, &run, Decision::Approve).unwrap();
+        let r = withdrawal(store.connection(), owner, &m).unwrap();
+        assert_eq!(r.runs, vec![(run.id, "approved".into())]);
+        assert!(withdrawal(store.connection(), Owner::User, &m).is_err());
+        store
+            .intelligence_write(|tx| withdraw_reviewed(tx, owner, &r))
+            .unwrap();
+        assert_eq!(store.runs().unwrap()[0].status, Status::Revoked);
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        assert!(
+            retrieve(store.connection(), bot, "garden", 2048)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(source_suppressed(store.connection(), owner, "Synthetic garden record").unwrap());
+        assert!(
+            store
+                .intelligence_write(|tx| suggest(
+                    tx,
+                    owner,
+                    "other",
+                    "A paraphrase",
+                    chat,
+                    "Synthetic garden record",
+                    50
+                ))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| create(
+                    tx,
+                    owner,
+                    "other",
+                    "Synthetic garden record",
+                    Some(chat)
+                ))
+                .is_err()
+        );
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let c = s.store.as_ref().unwrap().connection();
+        assert_eq!(get(c, id).unwrap().status, "deleted");
+        assert!(get(c, id).unwrap().body.is_empty());
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM memory_versions WHERE id=? AND body!=''",
+                [id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn scoped_preparation_removal_keeps_source_and_other_chat() {
+        let mut s = State::from_store(Store::memory().unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        s.new_conversation();
+        let second = s.current().id;
+        s.checkpoint();
+        let store = s.store.as_mut().unwrap();
+        let id = store
+            .intelligence_write(|tx| {
+                create(
+                    tx,
+                    Owner::Agent(bot),
+                    "garden",
+                    "Synthetic garden metadata",
+                    Some(chat),
+                )
+            })
+            .unwrap();
+        let ctx = assemble_combined(store.connection(), bot, "garden", 2048).unwrap();
+        store
+            .intelligence_write(|tx| record_preparation(tx, bot, chat, "garden", &ctx))
+            .unwrap();
+        store
+            .intelligence_write(|tx| record_preparation(tx, bot, second, "garden", &ctx))
+            .unwrap();
+        let a = preparations(store.connection(), bot, chat)
+            .unwrap()
+            .remove(0);
+        assert_eq!(
+            preparations(store.connection(), bot, second).unwrap().len(),
+            1
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| remove_preparation(tx, bot, second, &a))
+                .is_err()
+        );
+        let mut changed = a.clone();
+        changed.trace = "[]".into();
+        assert!(
+            store
+                .intelligence_write(|tx| remove_preparation(tx, bot, chat, &changed))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| remove_preparation(tx, bot, chat, &a))
+            .unwrap();
+        assert!(
+            preparations(store.connection(), bot, chat)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            preparations(store.connection(), bot, second).unwrap().len(),
+            1
+        );
+        assert_eq!(get(store.connection(), id).unwrap().status, "accepted");
     }
 }
