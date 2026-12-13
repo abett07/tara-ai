@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T.A.R.A. Avatar WebGPU Prototype (Lane C)</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0d0f14; color: #e8ecf4;
+         margin: 0; display: grid; place-items: center; min-height: 100vh; }
+  main { display: grid; gap: 12px; justify-items: center; padding: 16px; }
+  canvas { width: 256px; height: 256px; border-radius: 16px; background: #14171f; }
+  .poses { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  button { min-height: 44px; min-width: 44px; padding: 0 16px; border-radius: 10px;
+           border: 1px solid #39415a; background: #1b2030; color: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: #2c4a7c; }
+  #status { max-width: 420px; text-align: center; color: #aab4c8; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="avatar" width="256" height="256" role="img"
+          aria-label="Avatar preview (prototype)"></canvas>
+  <div class="poses" role="group" aria-label="Pose">
+    <button data-pose="idle" aria-pressed="true">Idle</button>
+    <button data-pose="talking" aria-pressed="false">Talking</button>
+    <button data-pose="happy" aria-pressed="false">Happy</button>
+    <button data-pose="thinking" aria-pressed="false">Thinking</button>
+  </div>
+  <p id="status">Detecting WebGPU…</p>
+</main>
+<script type="module">
+  import { startAvatar } from './avatar-webgpu.js';
+  const status = document.getElementById('status');
+  const avatar = await startAvatar(document.getElementById('avatar'), {
+    onStatus: (text) => { status.textContent = text; },
+  });
+  for (const btn of document.querySelectorAll('[data-pose]')) {
+    btn.addEventListener('click', () => {
+      for (const b of document.querySelectorAll('[data-pose]')) {
+        b.setAttribute('aria-pressed', String(b === btn));
+      }
+      avatar.setPose(btn.dataset.pose);
+    });
+  }
+</script>
+</body>
+</html>
