@@ -463,3 +463,11 @@ Exact reviewed memory withdrawal with dependency recheck, queued-run cancellatio
 ## Queue #15 — reviewed local file export
 
 Library text/original exports bind exact source bytes, selected agent/chat, one-use picker/review and owned no-symlink destination directory identity. Separate confirm, exclusive private new file. No broad filesystem access or recursive operations. See [[Reviewed Local File Export]].
+
+## Build-first queue rev36 reconciliation
+
+Next five: recurring briefing lifecycle; connector credential recovery; Calendar conflict review; multi-source grounded research; local content planning. All prior requirement IDs and JB overlap retained, no reclassification. See [[Build-first Queue rev36]].
+
+## Queue #16 — reviewed recurring briefing lifecycle
+
+Exact revision-bound pause/resume with future-only resumed dates, bounded metadata receipts and latest-only content, legacy migration without invented history. See [[Recurring Briefing Receipts]].

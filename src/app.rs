@@ -412,6 +412,7 @@ pub struct State {
     pub calendar_preview: Option<crate::calendar_plan::Preview>,
     pub calendar_labels: Vec<(i64, String)>,
     pub scheduled_briefings: Vec<crate::calendar_plan::Briefing>,
+    pub briefing_policy_review: Option<crate::calendar_plan::PolicyReview>,
     pub recurring_briefings: Vec<crate::calendar_plan::RecurringBriefing>,
     briefing_poll_at: Option<Instant>,
     pub calendar_read: crate::calendar_read_plan::Panel,
@@ -697,6 +698,7 @@ impl Default for State {
             calendar_labels: Vec::new(),
             scheduled_briefings: Vec::new(),
             recurring_briefings: Vec::new(),
+            briefing_policy_review: None,
             briefing_poll_at: None,
             calendar_notice: None,
             calendar_read: Default::default(),
@@ -1556,6 +1558,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;
         self.intelligence.preparation_review = None;
@@ -5489,6 +5492,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.grounded_report = Default::default();
         self.scoped_suggestion_review = None;
@@ -5537,6 +5541,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.grounded_report = Default::default();
         self.calendar_read = Default::default();
@@ -5722,6 +5727,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;
         self.intelligence.preparation_review = None;
@@ -6518,6 +6524,67 @@ impl State {
                 true
             }
         }
+    }
+    pub fn review_briefing_policy(&mut self, b: &crate::calendar_plan::RecurringBriefing) {
+        self.briefing_policy_review = None;
+        if !self.live_allowed()
+            || self.current().archived
+            || b.bot != self.active_bot_id()
+            || b.chat != self.current().id
+        {
+            return;
+        }
+        self.briefing_policy_review = crate::calendar_plan::review_policy(
+            self.store.as_ref().unwrap().connection(),
+            b.bot,
+            b.chat,
+            b,
+            crate::runs::unix_now() as i64,
+        )
+        .ok();
+        if self.briefing_policy_review.is_none() {
+            self.calendar_notice =
+                Some("Briefing changed, paused globally or unavailable; review again.".into());
+        }
+    }
+    pub fn apply_briefing_policy(&mut self) {
+        let Some(r) = self.briefing_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.current().archived
+            || r.briefing.bot != self.active_bot_id()
+            || r.briefing.chat != self.current().id
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::calendar_plan::apply_policy(
+                    tx,
+                    r.briefing.bot,
+                    r.briefing.chat,
+                    &r,
+                    crate::runs::unix_now() as i64,
+                )
+            })
+            .is_ok();
+        self.calendar_notice = Some(
+            if ok {
+                "Reviewed briefing policy updated; missed paused dates not replayed."
+            } else {
+                "Briefing changed or review expired; no change."
+            }
+            .into(),
+        );
+        self.refresh_calendar();
     }
     pub fn cancel_recurring_briefing(&mut self, b: &crate::calendar_plan::RecurringBriefing) {
         if !self.live_allowed() || b.bot != self.active_bot_id() {

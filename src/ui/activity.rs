@@ -292,7 +292,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
             if let Some(p) = &state.calendar_preview {
                 if let Some(rule) = &p.rule {
-                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. {} Coalesces missed occurrences.",rule.days,rule.zone,if p.briefing{"Latest-only local briefing replaces the previous snapshot; cancel in Inbox."}else{"Fresh task approval each time; pause/cancel in Approvals."})).font(kit.ty.small).wrap_anywhere());
+                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. {} Coalesces missed occurrences.",rule.days,rule.zone,if p.briefing{"Latest-only local briefing replaces the previous snapshot; pause/resume or cancel in Inbox."}else{"Fresh task approval each time; pause/cancel in Approvals."})).font(kit.ty.small).wrap_anywhere());
                 }
                 for (i, d) in p.due.iter().enumerate() {
                     entries = entries.child(
@@ -1179,7 +1179,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }
-        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while the app is open or the supervised proposal worker is running, unless dispatch is paused. Recurring policies retain only their latest snapshot.").font(kit.ty.small).wrap_anywhere());
+        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while the app is open or the supervised proposal worker is running, unless dispatch is paused. Recurring policies retain only their latest snapshot and up to twelve new delivery receipts (metadata only).").font(kit.ty.small).wrap_anywhere());
         if let Some(note) = &state.calendar_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }
@@ -1246,14 +1246,54 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 )
                 .child(
                     text(format!(
-                        "Next reviewed date: {} · latest-only",
-                        b.named_label
+                        "{} · latest-only content",
+                        if b.status == "active" {
+                            format!("Next reviewed date: {}", b.named_label)
+                        } else {
+                            "No active next date".into()
+                        }
                     ))
                     .font(kit.ty.small)
                     .wrap_anywhere(),
                 );
             if let Some(body) = &b.body {
                 card = card.child(text(body).font(kit.ty.small).wrap_anywhere());
+            }
+            if b.deliveries > 0 {
+                card=card.child(text(format!("{} recent receipt(s) retained; {} older deliveries without retained receipts. Receipt is local generation, not notification display.",b.receipts.len(),b.deliveries.saturating_sub(b.receipts.len() as i64))).font(kit.ty.small).wrap_anywhere());
+                for r in &b.receipts {
+                    card = card.child(
+                        text(format!(
+                            "#{} · due UTC {} · generated UTC {} · SHA-256 {}",
+                            r.ordinal, r.due, r.generated, r.digest
+                        ))
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    );
+                }
+            }
+            if b.status != "cancelled" && b.chat == state.current().id {
+                let snap = b.clone();
+                card = card.child(
+                    Button::new(if b.status == "active" {
+                        "Review pause"
+                    } else {
+                        "Review resume"
+                    })
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.review_briefing_policy(&snap))
+                    .build(kit)
+                    .key(format!("briefing-policy-{}", b.id)),
+                );
+                if let Some(r) = state
+                    .briefing_policy_review
+                    .as_ref()
+                    .filter(|r| r.briefing == *b)
+                {
+                    card=card.child(text(match &r.resume{Some(o)=>format!("Resume exact policy r{} at {}. Skip missed dates; no external action.",b.revision,o.label),None=>format!("Pause exact policy r{}; retain latest content and receipts.",b.revision)}).font(kit.ty.small).wrap_anywhere())
+                        .child(Button::new("Confirm briefing policy change").variant(ButtonVariant::Submit).on_press(State::apply_briefing_policy).build(kit).key("briefing-policy-confirm"))
+                        .child(Button::new("Discard policy review").on_press(|s:&mut State|s.briefing_policy_review=None).build(kit));
+                }
             }
             if b.status != "cancelled" {
                 let snap = b.clone();

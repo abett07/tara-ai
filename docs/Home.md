@@ -201,3 +201,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Memory Data Controls]] — exact withdrawal dependencies and scoped preparation metadata removal.
 
 - [[Reviewed Local File Export]] — exact source/destination review and exclusive local copy.
+
+- [[Build-first Queue rev36]] — next five scheduling, connector and artifact increments.
+- [[Recurring Briefing Receipts]] — reviewed pause/resume and bounded metadata receipts.
