@@ -1,0 +1,7 @@
+# AI Agent Draft — P2
+
+Agent Builder accepts an explicit nonsecret objective (1000 bytes max) and prepares a durable Reason proposal using the existing team-assistance approval pipeline. Only the objective, fixed schema instructions, and known operation IDs are sent after approval. Isolated Reason context excludes bot identity, memories, personal data and resume. The selected provider remains subject to existing authorization and dispatch gates. No automatic inference.
+
+Completed output must match the durable approved run, exact bound request, active agent/chat and nonarchived source. Strict portable template schema v1 validation rejects unknown fields, invalid capabilities, secrets and bounds violations. Valid output opens editable Agent Builder fields; nothing is created until separate exact preview/confirmation. Capability/schedule proposals remain inert. Generated draft can be exported explicitly. This is not a new model subscription, automatic tool grant, schedule deployment or durable template revision library. Reusing a completed result can open a new editable draft, but creation is always a separate explicit review.
+
+Evidence: SSD evidence/lead-agent-ai/. Offline tests use synthetic approved-run claim and completion, not live inference. Covers no approval/no dispatch, isolated context, exact result binding, cross-agent/chat denial, invalid output and archived request rejection, and inert creation. Existing full regression recorded separately. Physical native/provider end-to-end acceptance and independent review pending.

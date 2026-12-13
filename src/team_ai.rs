@@ -13,6 +13,7 @@ fn invalid() -> rusqlite::Error {
 #[serde(deny_unknown_fields)]
 pub enum Input {
     Select { task: String },
+    AgentTemplate { task: String },
     Plan { task: String },
     Synthesize,
     SynthesizeBatch { batch: i64 },
@@ -65,6 +66,25 @@ fn candidates(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<Vec<Candidate>
 }
 fn prompt(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusqlite::Result<String> {
     let (instructions, data) = match input {
+        Input::AgentTemplate { task } => {
+            if task.is_empty()
+                || task.trim() != task
+                || task.len() > 1000
+                || task.chars().any(|c| c.is_control())
+                || !crate::intelligence::safe_identity(task)
+                || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+                    [chat],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Err(invalid());
+            }
+            (
+                "Draft one agent template from the supplied objective only. Return exactly JSON: {schema_version:1,draft:{name:string,objective:string,instructions:string,proposed_tool_ids:array of strings,schedule_description:string or null}}. Name <=60 characters and 80 bytes, objective <=1024 bytes, instructions <=4096 bytes. Propose only listed operation IDs, unique, or empty. Optional schedule description <=256 bytes, never a deployed routine. No credentials, private facts, executable code or grants. User must review and confirm.",
+                serde_json::json!({"task":task,"operation_ids":crate::agent_builder::TOOL_IDS}),
+            )
+        }
         Input::Select { task } => {
             if task.is_empty()
                 || task.trim() != task
@@ -156,7 +176,10 @@ pub fn request(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusq
         return Err(invalid());
     }
     let text = prompt(tx, bot, chat, input)?;
-    let r = if matches!(input, Input::SynthesizeBatch { .. }) {
+    let r = if matches!(
+        input,
+        Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. }
+    ) {
         runs::insert_isolated_reason(tx, bot, chat, &text)?
     } else {
         runs::insert_proposal(tx, bot, chat, Operation::Reason, &text, None)?
@@ -199,7 +222,7 @@ pub(crate) fn isolated_batch(c: &Connection, r: &Run) -> rusqlite::Result<bool> 
     match raw {
         Some(v) => Ok(matches!(
             serde_json::from_str::<Input>(&v).map_err(|_| invalid())?,
-            Input::SynthesizeBatch { .. }
+            Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. }
         )),
         None => Ok(false),
     }
@@ -223,6 +246,18 @@ fn reviewed(tx: &Transaction<'_>, bot: i64, r: &Run) -> rusqlite::Result<Input> 
         return Err(invalid());
     }
     bound(tx, r)
+}
+pub fn agent_template_draft(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    r: &Run,
+) -> rusqlite::Result<crate::agent_builder::Draft> {
+    if r.chat != chat || !matches!(reviewed(tx, bot, r)?, Input::AgentTemplate { .. }) {
+        return Err(invalid());
+    }
+    crate::agent_builder::Draft::decode(r.result.as_deref().ok_or_else(invalid)?.as_bytes())
+        .map_err(|_| invalid())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

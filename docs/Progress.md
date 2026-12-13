@@ -371,3 +371,7 @@ Existing Bots directory adds reviewed native Agent Builder: bounded objective/na
 ## P2 portable agent templates
 
 Versioned bounded strict JSON import/export, exact reviewed inert capability and schedule proposals, stale picker and no-overwrite fences. Identity-only creation retained; no permission grant or routine activation. See [[Portable Agent Templates]].
+
+## P2 AI agent draft
+
+Explicit objective → separate reviewed Reason proposal → exact validated result → editable Agent Builder → confirmation. Isolated context; no automatic permission or schedule activation. See [[AI Agent Draft]].

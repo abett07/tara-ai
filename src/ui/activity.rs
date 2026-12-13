@@ -735,6 +735,17 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 if run.status == crate::runs::Status::Completed && run.chat == state.current().id {
                     let snapshot = run.clone();
                     match req.input {
+                        crate::team_ai::Input::AgentTemplate { .. } => {
+                            card = card.child(
+                                Button::new("Open AI agent draft")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.review_ai_agent_template(&snapshot)
+                                    })
+                                    .build(kit)
+                                    .key(format!("assist-agent-template-{}", run.id)),
+                            );
+                        }
                         crate::team_ai::Input::Select { .. } => {
                             card = card.child(
                                 Button::new("Prepare recommended handoff")

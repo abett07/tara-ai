@@ -157,3 +157,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Agent Builder]] — local structured identity draft, exact review and inert agent creation.
 
 - [[Portable Agent Templates]] — versioned JSON exchange and inert capability/schedule proposal review.
+
+- [[AI Agent Draft]] — isolated reviewed Reason proposal and editable strict-schema output.

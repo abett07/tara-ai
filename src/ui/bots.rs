@@ -596,6 +596,10 @@ pub fn builder(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key("agent-builder-import"),
             )
+            .child(title("AI-assisted draft (optional)",k))
+            .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).build(k).key("agent-builder-ai-objective"))
+            .child(p("Only this objective and fixed template instructions are sent after separate Reason approval. No private context. Existing unsaved builder fields are discarded if a proposal is created.",k))
+            .child(Button::new("Prepare AI draft proposal").disabled(!s.live_allowed()).on_press(State::request_agent_builder_ai).build(k).key("agent-builder-ai-request"))
             .child(title("Name", k))
             .child(
                 TextInput::new(&s.agent_builder.name)

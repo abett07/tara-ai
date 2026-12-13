@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 pub struct Panel {
     pub instance: u64,
+    pub ai_objective: TextEdit,
     pub name: TextEdit,
     pub objective: TextEdit,
     pub instructions: TextEdit,
@@ -22,6 +23,7 @@ impl Default for Panel {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             instance: NEXT.fetch_add(1, Ordering::Relaxed),
+            ai_objective: TextEdit::default(),
             name: TextEdit::default(),
             objective: TextEdit::default(),
             instructions: TextEdit::default(),
@@ -33,7 +35,7 @@ impl Default for Panel {
     }
 }
 
-const TOOL_IDS: &[&str] = &[
+pub(crate) const TOOL_IDS: &[&str] = &[
     "draft_note",
     "draft_checklist",
     "reason",
@@ -122,7 +124,7 @@ impl Draft {
         }
         Ok(())
     }
-    fn decode(data: &[u8]) -> Result<Self, &'static str> {
+    pub(crate) fn decode(data: &[u8]) -> Result<Self, &'static str> {
         if data.len() > MAX_FILE {
             return Err("Template exceeds 32 KiB.");
         }
@@ -158,6 +160,83 @@ impl State {
             return;
         }
         self.agent_builder = Panel::default();
+        self.dialog = Dialog::AgentBuilder;
+    }
+    pub fn request_agent_builder_ai(&mut self) {
+        if self.dialog != Dialog::AgentBuilder || !self.live_allowed() || self.current().archived {
+            return;
+        }
+        let task = self.agent_builder.ai_objective.text.trim().to_owned();
+        if task.is_empty()
+            || task.len() > 1000
+            || task.chars().any(char::is_control)
+            || !crate::intelligence::safe_identity(&task)
+        {
+            self.agent_builder.notice =
+                Some("Use a nonempty, nonsecret objective within 1000 bytes.");
+            return;
+        }
+        self.checkpoint();
+        if self.storage_error.is_some() || !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self.store.as_mut().unwrap().request_team_assist(
+            bot,
+            chat,
+            &crate::team_ai::Input::AgentTemplate { task },
+        );
+        if result.is_err() {
+            self.agent_builder.notice =
+                Some("Cannot prepare proposal; check saved workspace and limits.");
+            return;
+        }
+        self.agent_builder = Panel::default();
+        self.dialog = Dialog::None;
+        self.show_chat();
+        self.show_activity = true;
+        self.activity_tab = 1;
+        self.mobile_pane = crate::app::MobilePane::Activity;
+        self.refresh_runs();
+    }
+    pub fn review_ai_agent_template(&mut self, run: &crate::runs::Run) {
+        if !self.live_allowed()
+            || self.current().archived
+            || run.bot != self.active_bot_id()
+            || run.chat != self.current().id
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.storage_error.is_some() || !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_ref()
+            .unwrap()
+            .team_agent_template(run.bot, run.chat, run);
+        let Ok(draft) = result else {
+            self.run_error = Some(
+                "Invalid, stale or unavailable agent template output. Nothing created.".into(),
+            );
+            return;
+        };
+        self.agent_builder = Panel::default();
+        self.agent_builder.name.replace_text(draft.name);
+        self.agent_builder.objective.replace_text(draft.objective);
+        self.agent_builder
+            .instructions
+            .replace_text(draft.instructions);
+        self.agent_builder
+            .tools
+            .replace_text(draft.proposed_tool_ids.join(", "));
+        self.agent_builder
+            .schedule
+            .replace_text(draft.schedule_description.unwrap_or_default());
+        self.agent_builder.notice =
+            Some("AI draft only. Edit and review before creating an agent.");
         self.dialog = Dialog::AgentBuilder;
     }
     pub fn preview_agent_builder(&mut self) {
@@ -457,6 +536,136 @@ mod tests {
         s.confirm_agent_builder();
         assert_eq!(s.bots.len(), count);
         assert!(s.agent_builder.review.is_none());
+    }
+    #[test]
+    fn ai_builder_requires_approved_isolated_run_and_review() {
+        use crate::runs::{Decision, Execution, Status};
+        let path =
+            std::env::temp_dir().join(format!("tara-builder-ai-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let before = s.bots.len();
+        s.bots[0].instructions = "Synthetic private identity marker".into();
+        s.mark_dirty();
+        draft(&mut s);
+        s.agent_builder
+            .ai_objective
+            .replace_text("Build a synthetic researcher.");
+        s.request_agent_builder_ai();
+        assert!(s.dialog == Dialog::None);
+        let r = s
+            .runs
+            .iter()
+            .find(|r| r.payload.contains("Build a synthetic researcher."))
+            .unwrap()
+            .clone();
+        assert_eq!(r.status, Status::AwaitingApproval);
+        let ctx = r.context.as_ref().unwrap();
+        assert!(
+            ctx.memory_data.is_empty()
+                && ctx.memory_trace.is_empty()
+                && ctx.personal_data.is_empty()
+                && ctx.resume_data.is_none()
+        );
+        assert!(
+            !ctx.instructions
+                .contains("Synthetic private identity marker")
+        );
+        assert!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .team_agent_template(r.bot, r.chat, &r)
+                .is_err()
+        );
+        s.review_ai_agent_template(&r);
+        assert_eq!(s.bots.len(), before);
+        let store = s.store.as_mut().unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        store.decide_run(r.bot, &r, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!("missing approved run")
+        };
+        let raw = r#"{"schema_version":1,"draft":{"name":"Synthetic researcher","objective":"Compare supplied records","instructions":"Cite sources.","proposed_tool_ids":["draft_note"],"schedule_description":"Weekly review"}}"#;
+        store
+            .finish_run(run.id, &claim, &Ok(raw.into()), false)
+            .unwrap();
+        let complete = store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run.id)
+            .unwrap();
+        assert!(
+            store
+                .team_agent_template(1, complete.chat, &complete)
+                .is_err()
+        );
+        assert!(
+            store
+                .team_agent_template(complete.bot, complete.chat + 1, &complete)
+                .is_err()
+        );
+        let mut forged = complete.clone();
+        forged.result = Some(raw.replace("Cite sources.", "Changed"));
+        assert!(
+            store
+                .team_agent_template(complete.bot, complete.chat, &forged)
+                .is_err()
+        );
+        s.review_ai_agent_template(&complete);
+        assert!(s.dialog == Dialog::AgentBuilder);
+        assert_eq!(s.bots.len(), before);
+        assert_eq!(s.agent_builder.tools.text, "draft_note");
+        s.preview_agent_builder();
+        s.confirm_agent_builder();
+        assert_eq!(s.bots.len(), before + 1);
+        let new = s.bots.last().unwrap();
+        assert!(!new.instructions.contains("draft_note"));
+        assert!(new.routine.is_empty() && !new.notifications);
+        s.checkpoint();
+        assert!(s.storage_error.is_none());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn ai_builder_invalid_result_and_archived_request_rejected() {
+        use crate::runs::{Decision, Execution};
+        let path = std::env::temp_dir().join(format!(
+            "tara-builder-ai-invalid-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let store = s.store.as_mut().unwrap();
+        let input = crate::team_ai::Input::AgentTemplate {
+            task: "Synthetic task".into(),
+        };
+        let r = store.request_team_assist(bot, chat, &input).unwrap();
+        store.decide_run(bot, &r, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!("missing approved run")
+        };
+        store.finish_run(run.id,&claim,&Ok(r#"{"schema_version":1,"draft":{"name":"Invalid","objective":"Task","instructions":"Read","proposed_tool_ids":["*"],"schedule_description":null}}"#.into()),false).unwrap();
+        let complete = store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run.id)
+            .unwrap();
+        assert!(store.team_agent_template(bot, chat, &complete).is_err());
+        store
+            .connection()
+            .execute(
+                "INSERT INTO archived_conversations(chat_id) VALUES(?)",
+                [chat],
+            )
+            .unwrap();
+        assert!(store.request_team_assist(bot, chat, &input).is_err());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn changed_chat_cannot_consume_review() {

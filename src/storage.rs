@@ -577,6 +577,17 @@ impl Store {
         }
         self.intelligence_write(|tx| crate::team_ai::request(tx, bot, chat, input))
     }
+    pub fn team_agent_template(
+        &self,
+        bot: i64,
+        chat: i64,
+        r: &crate::runs::Run,
+    ) -> rusqlite::Result<crate::agent_builder::Draft> {
+        let tx = self.0.unchecked_transaction()?;
+        let draft = crate::team_ai::agent_template_draft(&tx, bot, chat, r)?;
+        tx.commit()?;
+        Ok(draft)
+    }
     pub fn team_selection(
         &self,
         bot: i64,

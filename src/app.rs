@@ -5965,7 +5965,7 @@ impl State {
             .map(|(_, message)| message.as_str())
     }
 
-    fn refresh_runs(&mut self) {
+    pub(crate) fn refresh_runs(&mut self) {
         self.refresh_local_routines();
         self.refresh_scheduler_presence();
         self.worker_quarantines = self
