@@ -299,6 +299,7 @@ mod inventory_tracker_template;
 mod meal_grocery;
 mod meal_planner_template;
 mod native_grocery_cart;
+mod native_recipe_plan;
 mod prospect_plan;
 mod reviewed_budget;
 mod reviewed_cleaning;

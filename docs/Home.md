@@ -412,3 +412,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-151 Calculator Closure Evidence]] — reusable calculator and exact review
 
 - [[SR-203 Grocery Cart Closure Evidence]] — local draft carts, external cart blocker
+
+- [[SR-204 Recipe Plan Closure Evidence]] — versioned recipes and weekly plans

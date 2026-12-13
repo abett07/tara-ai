@@ -999,3 +999,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 SR-203 native local grocery list/draft cart, exact source scope, append-only revisions, explicit review and reviewed JSON export; native headless lifecycle and independent parser pass. Initial migration-order failure fixed and retained. External merchant cart absent, keep P. Physical visual/OS picker and Muse verdict pending.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #108 — native recipe revisions and weekly meal planning
+
+SR-204 five Codex tests plus native headless creation/edit/save/reopen/inspection/reviewed export; immutable historical recipe references and exact serving rational scaling, unknowns and blanks. Independent JSON inspection passes; physical native QA/OS picker and Muse verdict pending. No classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

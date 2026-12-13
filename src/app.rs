@@ -405,6 +405,7 @@ pub struct State {
 
     pub grounded_report: crate::grounded_report::Panel,
     pub grocery: crate::native_grocery_cart::Panel,
+    pub recipe_plan: crate::native_recipe_plan::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
@@ -784,6 +785,7 @@ impl Default for State {
             document_restore_review: None,
             grounded_report: Default::default(),
             grocery: Default::default(),
+            recipe_plan: Default::default(),
             structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
@@ -1771,6 +1773,7 @@ impl State {
     }
     pub fn choose_bot(&mut self, id: i64) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -2176,6 +2179,7 @@ impl State {
     }
     pub fn refresh_tables(&mut self) {
         self.refresh_grocery();
+        self.refresh_recipe_plan();
         self.clear_layout_history();
         self.clear_document_history();
         self.clear_dashboard_config_history();
@@ -3417,6 +3421,7 @@ impl State {
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -7779,6 +7784,7 @@ impl State {
     }
     pub fn open_section(&mut self, section: Section) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7894,6 +7900,7 @@ impl State {
 
     pub fn show_chat(&mut self) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8139,6 +8146,7 @@ impl State {
     }
     pub fn new_conversation(&mut self) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8206,6 +8214,7 @@ impl State {
 
     pub fn open_conversation(&mut self, index: usize) {
         self.grocery.clear();
+        self.recipe_plan.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();

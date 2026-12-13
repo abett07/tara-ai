@@ -650,6 +650,165 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr204_native_recipe_plan_history_reopen_export() {
+        use crate::{reviewed_file_export::GeneratedSource, storage::Store, workspace::Section};
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr204-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        let draft = serde_json::json!({"title":"Synthetic rice recipe","ingredients":[{"name":"Rice","quantity":"1/2","unit":"cup"},{"name":"Water","quantity":null,"unit":"cup"}],"instructions":["Supplied instructions"],"servings":2});
+        activate(&mut r, "recipe-plan-new-recipe");
+        r.state.recipe_plan.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "recipe-plan-review");
+        activate(&mut r, "recipe-plan-save");
+        assert_eq!(
+            r.state.recipe_plan.rows.len(),
+            1,
+            "{:?}",
+            r.state.recipe_plan.notice
+        );
+        let recipe1 = r.state.recipe_plan.rows[0].clone();
+        let saved1: serde_json::Value = serde_json::from_str(&recipe1.export).unwrap();
+        let mut plan = serde_json::json!({"title":"Synthetic week","week_start":"2026-12-14","slots":[{"day":1,"meal":"Dinner","planned":{"recipe":saved1["reference"].clone(),"scale":{"servings":4}}},{"day":2,"meal":"Dinner","planned":null}]});
+        activate(&mut r, "recipe-plan-new-meal");
+        r.state.recipe_plan.input.replace_text(&plan.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "recipe-plan-review");
+        activate(&mut r, "recipe-plan-save");
+        assert_eq!(
+            r.state.recipe_plan.rows.len(),
+            2,
+            "{:?}",
+            r.state.recipe_plan.notice
+        );
+        let plan1 = r
+            .state
+            .recipe_plan
+            .rows
+            .iter()
+            .find(|x| x.record.kind == "meal")
+            .unwrap()
+            .clone();
+        activate(&mut r, "recipe-plan-open-recipe-1");
+        let mut revised = draft.clone();
+        revised["ingredients"][0]["quantity"] = serde_json::json!("3");
+        r.state.recipe_plan.input.replace_text(&revised.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "recipe-plan-review");
+        activate(&mut r, "recipe-plan-save");
+        assert_eq!(
+            r.state
+                .recipe_plan
+                .rows
+                .iter()
+                .find(|x| x.record.kind == "recipe")
+                .unwrap()
+                .record
+                .revision,
+            2
+        );
+        assert_eq!(
+            r.state
+                .recipe_plan
+                .rows
+                .iter()
+                .find(|x| x.record.kind == "meal")
+                .unwrap(),
+            &plan1
+        );
+        activate(&mut r, "recipe-plan-open-meal-1");
+        plan["slots"][0]["planned"]["scale"] = serde_json::json!({"servings":6});
+        r.state.recipe_plan.input.replace_text(&plan.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "recipe-plan-review");
+        activate(&mut r, "recipe-plan-save");
+        let saved = r
+            .state
+            .recipe_plan
+            .rows
+            .iter()
+            .find(|x| x.record.kind == "meal")
+            .unwrap()
+            .clone();
+        assert_eq!(saved.record.revision, 2);
+        let inspect: serde_json::Value = serde_json::from_str(&saved.inspection).unwrap();
+        assert_eq!(
+            inspect[0]["scaled"]["ingredients"][0]["scaled_quantity"],
+            serde_json::json!({"numerator":3,"denominator":2})
+        );
+        assert!(inspect[0]["scaled"]["ingredients"][1]["scaled_quantity"].is_null());
+        assert!(inspect[1]["recipe"].is_null());
+        let recipe2 = r
+            .state
+            .recipe_plan
+            .rows
+            .iter()
+            .find(|x| x.record.kind == "recipe")
+            .unwrap()
+            .clone();
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.state.recipe_plan.rows.contains(&saved));
+        assert!(r.state.recipe_plan.rows.contains(&recipe2));
+        let mut foreign = saved.clone();
+        foreign.record.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::RecipePlan(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::RecipePlan(plan1), "json")
+                .is_none()
+        );
+        for (row, name) in [
+            (saved, "native-sr204-plan.json"),
+            (recipe2, "native-sr204-recipe.json"),
+        ] {
+            let token = r
+                .state
+                .begin_generated_export(GeneratedSource::RecipePlan(row.clone()), "json")
+                .unwrap();
+            let dest = dir.join(name);
+            r.state.review_generated_destination(&token, &dest);
+            assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+            r.invalidate();
+            r.frame(0.);
+            activate(&mut r, "spaces-export-confirm");
+            assert_eq!(std::fs::read_to_string(&dest).unwrap(), row.export);
+            if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+                std::fs::copy(&dest, std::path::PathBuf::from(e).join(name)).unwrap();
+            }
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

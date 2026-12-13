@@ -2216,6 +2216,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             .on_press(move |s: &mut State| {
                 s.file_export = Default::default();
                 s.grocery.clear();
+                s.recipe_plan.clear();
                 s.space_filter = i;
             })
             .build(k)
@@ -3179,6 +3180,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         }
         if state.space_filter == 0 {
             body = body.child(crate::native_grocery_cart::card(state, k));
+            body = body.child(crate::native_recipe_plan::card(state, k));
             body=body.child(sub("Domain tracker templates",k)).child(p("Create an editable local draft from your supplied data. Empty templates contain headers only; no actual activity or money is invented.",k));
             for kind in crate::domain_tables::Template::ALL {
                 body = body.child(
