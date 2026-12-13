@@ -754,3 +754,11 @@ mod local_event_trigger;
 mod scoped_proactive;
 mod security_preflight;
 mod synthetic_event_ingress;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod price_watch_alert;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod restock_alert;
