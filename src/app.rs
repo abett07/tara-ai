@@ -153,6 +153,7 @@ pub struct State {
     pub job_shortlist: crate::job_shortlist::Panel,
     pub job_visibility: std::collections::HashMap<i64, crate::job_saved::Visibility>,
     pub job_visibility_review: Option<(crate::job_saved::Review, String, Instant)>,
+    pub job_visibility_history: Option<(i64, i64, crate::job_saved::History)>,
     pub show_unsaved_jobs: bool,
     pub matching_jobs_only: bool,
     pub job_match_inspection: Option<crate::job_match::Evidence>,
@@ -497,6 +498,7 @@ impl Default for State {
             job_shortlist: Default::default(),
             job_visibility: Default::default(),
             job_visibility_review: None,
+            job_visibility_history: None,
             show_unsaved_jobs: false,
             matching_jobs_only: false,
             job_match_inspection: None,
@@ -3390,6 +3392,7 @@ impl State {
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.job_removal = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
@@ -3409,6 +3412,7 @@ impl State {
         self.job_match_inspection = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.refresh_external_job_reviews();
         self.ats_reviews.clear();
         self.ats_preview = None;
@@ -3659,6 +3663,16 @@ impl State {
             Err(_)=>self.job_notice=Some("Match inspection unavailable: current saved observation, source evidence, candidate or visibility changed.".into()),
         }
     }
+    pub fn inspect_job_visibility_history(&mut self, bot: i64, chat: i64, id: i64) {
+        self.job_visibility_history = None;
+        if self.current().archived || self.current().id != chat || !self.job_write_ready(bot) {
+            return;
+        }
+        match crate::job_saved::history(self.store.as_ref().unwrap().connection(), bot, chat, id) {
+            Ok(h) => self.job_visibility_history = Some((bot, chat, h)),
+            Err(_) => self.job_notice = Some("Saved-list visibility history unavailable.".into()),
+        }
+    }
     pub fn review_job_visibility(
         &mut self,
         bot: i64,
@@ -3667,6 +3681,7 @@ impl State {
         hidden: bool,
     ) {
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         if self.current().archived || !self.job_write_ready(bot) {
             return;
         }
@@ -3679,10 +3694,9 @@ impl State {
             hidden,
         ) {
             Ok(r) => {
-                if let Ok(token) = crate::native_session_auth::nonce() {
-                    self.job_visibility_review =
-                        Some((r, token, Instant::now() + Duration::from_secs(300)));
-                }
+                let token = r.nonce().to_owned();
+                self.job_visibility_review =
+                    Some((r, token, Instant::now() + Duration::from_secs(300)));
             }
             Err(_) => {
                 self.job_notice =
@@ -3708,11 +3722,9 @@ impl State {
         {
             return;
         }
-        let result = self
-            .store
-            .as_mut()
-            .unwrap()
-            .intelligence_write(|tx| crate::job_saved::confirm(tx, r.record.bot, r.chat, &r));
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::job_saved::confirm_nonce(tx, r.record.bot, r.chat, &r, token)
+        });
         self.refresh_library();
         if result.is_ok() {
             self.job_shortlist
@@ -3917,6 +3929,7 @@ impl State {
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.refresh_library();
         self.job_notice=Some(if result.is_ok(){"Reviewed local records removed. Files, run history, backups and external copies are not erased."}else{"Deletion rejected: dependency or exact reviewed records changed."}.into());
     }
@@ -3924,6 +3937,7 @@ impl State {
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.job_removal = None;
         if !self.job_write_ready(bot) || self.current().archived {
             return;
@@ -3970,6 +3984,7 @@ impl State {
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.job_removal = None;
         if result.is_ok() {
             self.job_field_edit = None;
@@ -6549,6 +6564,7 @@ impl State {
         self.personal_restore_review = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.stop_gmail_local();
         self.connector_history_scope = None;
         self.connector_read_policy_review = None;
@@ -6636,6 +6652,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.schedule_inspection = None;
         self.schedule_lifecycle = Default::default();
         self.personal_grant_review = None;
@@ -6952,6 +6969,7 @@ impl State {
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
+        self.job_visibility_history = None;
         self.job_removal = None;
         self.library_entries.clear();
         self.library_selected = None;

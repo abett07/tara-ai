@@ -181,7 +181,9 @@ impl Store {
         let discussion_lifecycle_ready = crate::group_discussion::lifecycle_ready(&self.0)?;
         let schedule_lifecycle_ready = crate::schedule::lifecycle_ready(&self.0)?;
         let library_removal_ready:bool=self.0.query_row("SELECT count(*)=2 FROM sqlite_master WHERE type='trigger' AND name IN ('library_removals_no_update','library_removals_no_delete')",[],|r|r.get(0))? && self.0.prepare("SELECT nonce,bot_id,chat_id,library_id,payload,digest,recorded_at FROM local_library_removals LIMIT 0").is_ok();
+        let saved_job_history_ready = crate::job_saved::history_ready(&self.0)?;
         if version == 11
+            && saved_job_history_ready
             && library_removal_ready
             && schedule_lifecycle_ready
             && discussion_lifecycle_ready

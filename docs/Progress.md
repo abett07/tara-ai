@@ -765,3 +765,9 @@ Independent acceptance remains pending. Release HOLD.
 ## Queue #79 — reviewed Library copy removal
 
 Exact review, local dependency and queued-read evidence, transactional cancellation/revocation and immutable metadata receipt. Full offline Rust 845/845, 7 opt-in skipped; focused gate and check/fmt PASS. Independent release acceptance pending.
+
+## Queue #82 — feat: reviewed saved-job visibility history and receipts
+
+Exact current observation, visibility revision, scope and five-minute nonce; immutable receipts, current-only legacy baseline, retained source, shortlist, draft and ATS evidence; lead Library history and exact nonce callback. Initial test fixture API corrected; unused compatibility wrapper warning remains.
+
+Independent acceptance remains pending. Release HOLD.

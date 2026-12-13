@@ -119,6 +119,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                             s.job_shortlist.tracker_review = None;
                             s.job_shortlist.tracker_inventory.clear();
                             s.job_visibility_review = None;
+                            s.job_visibility_history = None;
                             s.file_export = Default::default();
                             s.library_selected = None;
                             s.library_remove_confirm = None;
@@ -469,6 +470,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut State| {
                     s.job_visibility_review = None;
+                    s.job_visibility_history = None;
                     s.matching_jobs_only = !s.matching_jobs_only;
                     s.record_offset = 0;
                 })
@@ -484,6 +486,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut State| {
                     s.job_visibility_review = None;
+                    s.job_visibility_history = None;
                     s.show_unsaved_jobs = !s.show_unsaved_jobs;
                     s.record_offset = 0;
                 })
@@ -641,6 +644,18 @@ pub fn page(s: &State, k: &Kit) -> El {
                             .child(Button::new("Confirm reviewed visibility change").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_job_visibility(&token)).build(k).key(format!("job-visibility-confirm-{}",r.id)))
                             .child(Button::new("Discard visibility review").on_press(|s:&mut State|s.job_visibility_review=None).build(k))
                     }else{col()})
+                    .child({
+                        let id=r.id;let chat=s.current().id;
+                        let mut card=col().gap(4.).child(Button::new("Inspect visibility history").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.inspect_job_visibility_history(bot,chat,id)).build(k).key(format!("job-visibility-history-{id}")));
+                        if let Some((b,c,h))=&s.job_visibility_history{
+                            if *b==bot && *c==chat && h.record==id && !s.current().archived {
+                                card=card.child(detail(crate::job_saved::VISIBILITY_ONLY,k)).child(detail(&format!("{} Baseline revision {} hidden {} · current revision {} hidden {}",h.baseline_label,h.baseline.revision,h.baseline.hidden,h.current.revision,h.current.hidden),k));
+                                for v in &h.receipts{card=card.child(detail(&format!("r{} · {} · chat #{} · observation #{} / run #{} · {} · SHA-256 {}",v.revision,v.label(),v.chat,v.observation,v.run,v.created_at,v.receipt_digest()),k));}
+                                card=card.child(Button::new("Close visibility history").on_press(|s:&mut State|s.job_visibility_history=None).build(k));
+                            }
+                        }
+                        card
+                    })
                     .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })
                         .disabled(visibility.hidden || exists || versions.is_none())
                         .variant(ButtonVariant::Outline)
