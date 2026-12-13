@@ -406,3 +406,5 @@ SR-033 gains developer-tested local directory hide/unhide evidence; no deletion 
 SR-031 gains durable agent-owned reviewed template library/revision history evidence; external sharing/permission setup still separate. See [[Durable Agent Template Library]]. No status-count change.
 
 SR-026–030/247–248 gain partial local two-agent discussion/shared-context evidence only; no multi-user/tenant or full group membership parity. See [[Reviewed Group Discussions]]. No status-count change.
+
+SR-214 gains local preparation recovery evidence only. No source status reclassification.

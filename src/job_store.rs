@@ -48,6 +48,13 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             fields TEXT NOT NULL CHECK(length(fields)<=262144),
             reviewed INTEGER NOT NULL CHECK(reviewed IN (0,1))
          );
+         CREATE TABLE IF NOT EXISTS job_preparation_revisions(
+            draft_id INTEGER NOT NULL REFERENCES job_application_drafts(id),
+            field_revision INTEGER NOT NULL,
+            old_candidate INTEGER NOT NULL, old_resume INTEGER NOT NULL, old_source INTEGER NOT NULL,
+            old_status TEXT NOT NULL, new_candidate INTEGER NOT NULL, new_resume INTEGER NOT NULL, new_source INTEGER NOT NULL,
+            PRIMARY KEY(draft_id,field_revision)
+         );
          CREATE TABLE IF NOT EXISTS job_candidate_extractions(
             candidate_version INTEGER PRIMARY KEY REFERENCES job_candidate_versions(id),
             run_id INTEGER NOT NULL REFERENCES agent_runs(id),
@@ -298,6 +305,108 @@ pub fn cancel(tx: &Transaction<'_>, bot: i64, snapshot: &Draft) -> rusqlite::Res
     Ok(())
 }
 
+/// Derived local preparation status, never evidence of external submission.
+pub fn preparation_label(d: &Draft, current: bool) -> &'static str {
+    if d.status == jobs::Status::Cancelled {
+        "Cancelled locally"
+    } else if !current {
+        "Inputs outdated — recovery required"
+    } else if d.field_review.fields.is_empty() {
+        "Queued — enter fields"
+    } else if d.field_review.reviewed {
+        "Local answers reviewed"
+    } else if d.field_review.missing() > 0 {
+        "Missing profile information"
+    } else {
+        "Awaiting local answer review"
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recovery {
+    pub previous: Draft,
+    pub source: records::Record,
+    pub candidate: Candidate,
+    pub resume: Resume,
+}
+pub fn recovery(c: &Connection, bot: i64, expected: &Draft) -> rusqlite::Result<Recovery> {
+    let d = current_draft(c, bot, expected.id)?;
+    if d != *expected
+        || !matches!(d.status, jobs::Status::Queued | jobs::Status::Cancelled)
+        || !crate::job_saved::visible(c, bot, d.record_id)?
+    {
+        return Err(invalid());
+    }
+    // Native fixture transfers lack a durable application-draft association.
+    // Do not assume unrelated intent or retry after uncertain/submitted transfer.
+    let blocked: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=? AND status!='cancelled')",
+        [bot],
+        |r| r.get(0),
+    )?;
+    if blocked {
+        return Err(invalid());
+    }
+    let candidate = candidate(c)?.ok_or_else(invalid)?;
+    let resume = resume_row(c, bot)?
+        .filter(|r| r.available)
+        .ok_or_else(invalid)?;
+    let sources = records::list(c, bot)?;
+    if d.status == jobs::Status::Queued
+        && pinned_inputs_match(&d, Some(&candidate), Some(&resume), &sources)
+    {
+        return Err(invalid());
+    }
+    let source = sources
+        .into_iter()
+        .find(|r| r.id == d.record_id && r.bot == bot)
+        .ok_or_else(invalid)?;
+    // A changed destination or title is a different intent; never substitute.
+    if source.url != d.destination || source.title != d.title || source.board != d.board {
+        return Err(invalid());
+    }
+    Ok(Recovery {
+        previous: d,
+        source,
+        candidate,
+        resume,
+    })
+}
+pub fn recover(tx: &Transaction<'_>, bot: i64, expected: &Recovery) -> rusqlite::Result<()> {
+    if recovery(tx, bot, &expected.previous)? != *expected {
+        return Err(invalid());
+    }
+    let d = &expected.previous;
+    let n = d.field_review.revision.checked_add(1).ok_or_else(invalid)?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM job_preparation_revisions WHERE draft_id=?",
+        [d.id],
+        |r| r.get(0),
+    )?;
+    if count >= 20 {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO job_preparation_revisions VALUES(?,?,?,?,?,?,?,?,?)",
+        params![
+            d.id,
+            n,
+            d.candidate_version,
+            d.resume_version,
+            d.source_run,
+            if d.status == jobs::Status::Cancelled {
+                "cancelled"
+            } else {
+                "queued"
+            },
+            expected.candidate.id,
+            expected.resume.id,
+            expected.source.run
+        ],
+    )?;
+    if tx.execute("UPDATE job_application_drafts SET status='queued',candidate_version=?,resume_version=?,source_run=? WHERE id=? AND bot_id=?",params![expected.candidate.id,expected.resume.id,expected.source.run,d.id,bot])?!=1{return Err(invalid());}
+    tx.execute("INSERT INTO job_field_reviews(draft_id,revision,fields,reviewed) VALUES(?,?,'[]',0) ON CONFLICT(draft_id) DO UPDATE SET revision=excluded.revision,fields='[]',reviewed=0",params![d.id,n])?;
+    Ok(())
+}
 // Manual form preparation is deliberately distinct from detected ATS fields or
 // submission approval. A local review cannot dispatch any external operation.
 const MAX_FIELDS: usize = 32;

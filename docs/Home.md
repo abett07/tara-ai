@@ -173,3 +173,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Durable Agent Template Library]] — reviewed local template revision history.
 
 - [[Reviewed Group Discussions]] — explicitly shared two-agent discussion and reviewed recipient reply proposals.
+
+- [[Local Job Recovery]] — local preparation lifecycle and reviewed reset.

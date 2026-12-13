@@ -643,6 +643,37 @@ fn job_panel(s: &State, k: &Kit) -> El {
             .child(detail(&format!("Draft #{} · {} · Board identifier: {}\nSource run #{} · Candidate #{} · Resume #{}\n{}",draft.id,
                 if draft.status==crate::jobs::Status::Queued {"Queued locally — not submitted"} else {"Cancelled locally"},
                 draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
+        let current = crate::job_store::pinned_inputs_match(
+            draft,
+            s.job_data.candidate.as_ref(),
+            s.job_data.resume.as_ref(),
+            &s.source_records,
+        );
+        card = card.child(detail(
+            crate::job_store::preparation_label(draft, current),
+            k,
+        ));
+        if !current || draft.status == crate::jobs::Status::Cancelled {
+            if let Some((chat, r, _)) = s
+                .job_recovery
+                .as_ref()
+                .filter(|(chat, r, _)| *chat == s.current().id && r.previous == *draft)
+            {
+                let _ = chat;
+                card=card.child(detail(&format!("Reset only local preparation for {}. Candidate #{} → #{}; resume #{} → #{}; source #{} → #{}. All prior answers and confirmations cleared; old revision metadata retained. No employer contacted.",draft.title,draft.candidate_version,r.candidate.id,draft.resume_version,r.resume.id,draft.source_run,r.source.run),k))
+                    .child(Button::new("Confirm local preparation reset").on_press(State::confirm_job_recovery).build(k).key(format!("job-recover-confirm-{}",draft.id)))
+                    .child(Button::new("Discard recovery review").on_press(|s:&mut State|s.job_recovery=None).build(k));
+            } else {
+                let snap = draft.clone();
+                card = card.child(
+                    Button::new("Review local preparation reset")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.review_job_recovery(bot, &snap))
+                        .build(k)
+                        .key(format!("job-recover-{}", draft.id)),
+                );
+            }
+        }
         if draft.status == crate::jobs::Status::Queued {
             card = card
                 .child(job_fields(s, k, draft))

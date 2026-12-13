@@ -164,6 +164,7 @@ pub struct State {
     pub local_ats_history: Vec<(i64, String, String)>,
     pub ats_preview: Option<crate::ats_backend::Manifest>,
     pub job_cancel_confirm: Option<i64>,
+    pub job_recovery: Option<(i64, crate::job_store::Recovery, std::time::Instant)>,
     pub saved_sources: Vec<i64>,
     pub record_offset: usize,
     pub library_media: bool,
@@ -453,6 +454,7 @@ impl Default for State {
             local_ats_history: Vec::new(),
             ats_preview: None,
             job_cancel_confirm: None,
+            job_recovery: None,
             saved_sources: Vec::new(),
             record_offset: 0,
             library_media: false,
@@ -2978,6 +2980,7 @@ impl State {
         self.job_field_edit = None;
         self.job_notice = None;
         self.job_cancel_confirm = None;
+        self.job_recovery = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
         self.show_unsaved_jobs = false;
@@ -3399,12 +3402,51 @@ impl State {
             self.job_notice=Some("Could not save: field invalid, draft changed, inputs outdated, or review incomplete. Check current details; no external action occurred.".into());
         }
     }
+    pub fn review_job_recovery(&mut self, bot: i64, draft: &crate::job_store::Draft) {
+        self.job_recovery = None;
+        if !self.job_write_ready(bot) || self.current().archived {
+            return;
+        }
+        match crate::job_store::recovery(self.store.as_ref().unwrap().connection(),bot,draft){
+            Ok(r)=>self.job_recovery=Some((self.current().id,r,std::time::Instant::now()+std::time::Duration::from_secs(300))),
+            Err(_)=>self.job_notice=Some("Recovery unavailable: current inputs, listing visibility or transfer history prevent safe local reset.".into()),
+        }
+    }
+    pub fn confirm_job_recovery(&mut self) {
+        let Some((chat, review, expires)) = self.job_recovery.take() else {
+            return;
+        };
+        let bot = review.previous.bot;
+        if self.current().id != chat
+            || self.current().archived
+            || std::time::Instant::now() >= expires
+            || !self.job_write_ready(bot)
+        {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::job_store::recover(tx, bot, &review));
+        self.job_field_edit = None;
+        self.refresh_library();
+        self.job_notice = Some(
+            if result.is_ok() {
+                "Local preparation reset. All answers require fresh review; no external attempt."
+            } else {
+                "Recovery rejected; inputs or transfer history changed."
+            }
+            .into(),
+        );
+    }
     pub fn cancel_job(&mut self, bot: i64, draft: &crate::job_store::Draft) {
         if self.job_cancel_confirm != Some(draft.id) || !self.job_write_ready(bot) {
             return;
         }
         let result = self.store.as_mut().unwrap().cancel_job(bot, draft);
         self.job_cancel_confirm = None;
+        self.job_recovery = None;
         if result.is_ok() {
             self.job_field_edit = None;
         }
@@ -5549,6 +5591,7 @@ impl State {
         self.job_data = crate::job_store::Snapshot::default();
         self.job_notice = None;
         self.job_cancel_confirm = None;
+        self.job_recovery = None;
         self.library_entries.clear();
         self.library_selected = None;
         self.library_remove_confirm = None;

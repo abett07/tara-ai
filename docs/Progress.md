@@ -403,3 +403,7 @@ Native Agent Builder stores bounded immutable reviewed local template revisions.
 ## Queue #3 — reviewed group discussion
 
 Two-agent scoped local discussion, exact excerpt review, separate recipient Reason proposal, no private transcript transfer or automatic reply sharing. Revocation fences queued replies. See [[Reviewed Group Discussions]].
+
+## Queue #4a — local job lifecycle/recovery
+
+Derived preparation status and reviewed stale/cancelled draft reset to exact current inputs; clear answers, preserve bounded metadata, no external attempt. See [[Local Job Recovery]].

@@ -86,3 +86,5 @@ JB11: local title and bounded supplied plain-text description overlap on latest 
 JB17 gains partial deterministic local profile suggestions for exact supported manual field labels, explicit copy of pinned facts, separate confirmation and local review. Not AI autofill or ATS interaction. See [[Domain Workflows and Native Grid]].
 
 JB16–20/JB22 gain native durable synthetic ATS manifest review from exact approved detection and original-byte proof, one-use local validation receipt (external_submission=false). No actual browser fill/upload or employer submission. See [[Computer Job and Intelligence Integration]].
+
+JB14/JB22/JB24 gain partial local reset and preparation-status evidence; no external retry or submission. See [[Local Job Recovery]].

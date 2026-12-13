@@ -798,6 +798,106 @@ mod tests {
     }
 
     #[test]
+    fn job_recovery_rebinds_exact_inputs_and_clears_prior_review() {
+        use crate::job_store::{self as j, FieldAction as A};
+        let (path, mut state) = fixture("job-recovery");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let source = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; j::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let v1 = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        store.prepare_job(0, &source, v1, resume.id).unwrap();
+        let draft = |s: &crate::storage::Store| s.job_snapshot(0).unwrap().drafts.remove(0);
+        let d = draft(store);
+        assert!(j::recovery(store.connection(), 0, &d).is_err());
+        store
+            .change_job_fields(
+                0,
+                &d,
+                A::Add {
+                    key: "Name".into(),
+                    required: true,
+                },
+            )
+            .unwrap();
+        let d = draft(store);
+        store
+            .change_job_fields(
+                0,
+                &d,
+                A::Answer {
+                    key: "Name".into(),
+                    answer: "Old answer".into(),
+                },
+            )
+            .unwrap();
+        let d = draft(store);
+        store
+            .change_job_fields(0, &d, A::Confirm { key: "Name".into() })
+            .unwrap();
+        let d = draft(store);
+        store.change_job_fields(0, &d, A::Review).unwrap();
+        let old = draft(store);
+        assert!(old.field_review.reviewed);
+        facts[0] = "Revised synthetic candidate".into();
+        store.save_candidate(Some(v1), facts.clone()).unwrap();
+        let reviewed = j::recovery(store.connection(), 0, &old).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| j::recover(tx, 1, &reviewed))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| j::recover(tx, 0, &reviewed))
+            .unwrap();
+        let now = draft(store);
+        assert!(now.field_review.fields.is_empty() && !now.field_review.reviewed);
+        assert!(now.field_review.revision > old.field_review.revision);
+        assert_ne!(now.candidate_version, old.candidate_version);
+        assert!(
+            store
+                .intelligence_write(|tx| j::recover(tx, 0, &reviewed))
+                .is_err()
+        );
+        store.cancel_job(0, &now).unwrap();
+        let cancelled = draft(store);
+        let r = j::recovery(store.connection(), 0, &cancelled).unwrap();
+        store
+            .intelligence_write(|tx| j::recover(tx, 0, &r))
+            .unwrap();
+        drop(state);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let s = state.store.as_ref().unwrap();
+        assert_eq!(draft(s).status, crate::jobs::Status::Queued);
+        assert_eq!(
+            s.connection()
+                .query_row("SELECT count(*) FROM job_preparation_revisions", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+            2
+        );
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(resume_path).unwrap();
+    }
+    #[test]
     fn profile_copy_is_exact_scoped_unconfirmed_and_never_overwrites() {
         use crate::job_store::{FieldAction as A, profile_fact};
         let (path, mut state) = fixture("profile-copy");
