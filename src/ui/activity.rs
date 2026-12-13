@@ -24,8 +24,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         })
         .build(kit)
         .key("hide-activity")
-        .size(32.0, 32.0)
-        .pin(None, Some(14.0), Some(12.0), None);
+        .size(44.0, 44.0)
+        .pin(None, Some(8.0), Some(8.0), None);
     let avatar_size = state.presentation.avatar_scale.profile();
     let identity = col()
         .w_full()
@@ -44,10 +44,10 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         })
                         .build(kit)
                         .key("edit-avatar")
-                        .size(34.0, 34.0)
-                        .radius(17.0)
+                        .size(44.0, 44.0)
+                        .radius(22.0)
                         .fill(kit.c.layer_02)
-                        .absolute(avatar_size - 34., avatar_size - 34.),
+                        .absolute(avatar_size - 44., avatar_size - 44.),
                 ),
         )
         .child(
@@ -67,9 +67,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let mut tabs = row()
         .key("activity-tabs")
         .w_full()
-        .h(36.0)
+        .h(52.0)
         .padding(4.0)
-        .radius(20.0)
+        .radius(26.0)
         .fill(kit.c.layer_01)
         .justify_between()
         .center_y();
@@ -82,6 +82,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     ] {
         tabs = tabs.child(
             icon_action(glyph, label)
+                .pressed(state.activity_tab == i)
                 .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                     s.local_routines.clear_replacement();
                     s.clear_dispatch_review();
@@ -106,8 +107,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .build(kit)
                 .key(format!("activity-tab-{i}"))
                 .grow(1.0)
-                .h(28.0)
-                .radius(16.0)
+                .h(44.0)
+                .radius(22.0)
                 .fill(if state.activity_tab == i {
                     kit.c.bg_base
                 } else {
@@ -137,7 +138,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .on_press(|s: &mut State| s.activity_collapsed = !s.activity_collapsed)
                         .build(kit)
                         .key("activity-collapse")
-                        .size(26.0, 26.0),
+                        .size(44.0, 44.0),
                 ),
         );
         if !state.activity_collapsed && !state.is_demo() {
