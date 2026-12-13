@@ -3655,6 +3655,32 @@ mod intelligence_native_tests {
         assert!(md.contains("## Role"), "{md}");
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
+    #[test]
+    fn memory_markdown_preview_toggles_exact_record() {
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        click(&mut r, "activity-tab-2");
+        click(&mut r, "identity-memory");
+        type_text(&mut r, "memory-topic", "garden");
+        type_text(&mut r, "memory-body", "I grow mint");
+        click(&mut r, "memory-save");
+        assert_eq!(r.state.intelligence.memories.len(), 1);
+        let id = r.state.intelligence.memories[0].id;
+        assert!(r.find(&format!("memory-{id}-preview-text")).is_none());
+        click(&mut r, &format!("memory-{id}-preview"));
+        assert!(r.find(&format!("memory-{id}-preview-text")).is_some());
+        assert!(r.find(&format!("memory-{id}-preview-title")).is_some());
+        assert!(r.find(&format!("memory-{id}-preview-meta")).is_some());
+        assert!(r.find(&format!("memory-{id}-preview-body")).is_some());
+        assert!(r.find(&format!("memory-{id}-export")).is_some());
+        let snapshot = r.state.intelligence.memory_preview.clone().unwrap();
+        assert_eq!(snapshot, r.state.intelligence.memories[0]);
+        assert!(snapshot.markdown().contains("I grow mint"));
+        click(&mut r, &format!("memory-{id}-preview"));
+        assert!(r.find(&format!("memory-{id}-preview-text")).is_none());
+        assert!(r.state.intelligence.memory_preview.is_none());
+    }
 }
 
 #[cfg(test)]

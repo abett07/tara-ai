@@ -17,6 +17,7 @@ pub struct IntelligenceUi {
     pub fields: Vec<TextEdit>,
     pub preview: bool,
     pub memories: Vec<Memory>,
+    pub memory_preview: Option<Memory>,
     pub memory_grants: Vec<intelligence::MemoryGrant>,
     pub grant_inventory_scope: Option<(i64, i64, Owner)>,
     pub memory_share_source: Option<Memory>,
@@ -160,6 +161,7 @@ impl State {
             Some((self.active_bot_id(), self.current().id, self.memory_owner()));
     }
     pub fn refresh_memories(&mut self) {
+        self.intelligence.memory_preview = None;
         self.intelligence.memory_history = None;
         self.intelligence.memory_grants.clear();
         if let Some(store) = &self.store {
@@ -176,7 +178,42 @@ impl State {
             }
         }
     }
+    /// Preview the exact listed record revision as a Markdown
+    /// document; toggling the same snapshot closes the preview.
+    /// Snapshots outside the current owner scope list are rejected.
+    pub fn toggle_memory_preview(&mut self, snapshot: &Memory) {
+        if self.intelligence.memory_preview.as_ref() == Some(snapshot) {
+            self.intelligence.memory_preview = None;
+        } else if snapshot.owner == self.memory_owner()
+            && self.intelligence.memories.contains(snapshot)
+        {
+            self.intelligence.memory_preview = Some(snapshot.clone());
+        }
+    }
+    /// Export the previewed exact revision as a new Markdown file.
+    /// Requires the live preview snapshot to still match the listed
+    /// record; existing files are never overwritten (export_new).
+    pub fn export_memory_markdown(&mut self, snapshot: &Memory, path: &std::path::Path) {
+        let valid = self.intelligence.memory_preview.as_ref() == Some(snapshot)
+            && snapshot.owner == self.memory_owner()
+            && self.intelligence.memories.contains(snapshot);
+        if !valid {
+            self.intelligence.error =
+                Some("Memory changed; preview the current record before export.".into());
+            return;
+        }
+        self.intelligence.error = Some(
+            match crate::tools::export_new(path, &snapshot.markdown()) {
+                Ok(()) => {
+                    "Memory Markdown exported as a new file. Existing files are never overwritten."
+                }
+                Err(_) => "Export failed; existing files are never overwritten.",
+            }
+            .into(),
+        );
+    }
     pub fn clear_memory_draft(&mut self) {
+        self.intelligence.memory_preview = None;
         self.intelligence.memory_history = None;
         self.intelligence.grant_inventory_scope = None;
         self.intelligence.memory_share_source = None;
@@ -1454,6 +1491,59 @@ mod review_regressions {
         assert!(grants[0].expires_at.is_some());
         drop(s);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn memory_markdown_export_requires_exact_preview_snapshot_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!(
+            "tara-memory-markdown-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let mut s = State::from_store(Store::memory().unwrap()).unwrap();
+        let id = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::create(tx, Owner::User, "garden", "Synthetic mint", None)
+            })
+            .unwrap();
+        s.intelligence.personal = true;
+        s.open_memories();
+        let snapshot = s.intelligence.memories[0].clone();
+        assert_eq!(snapshot.id, id);
+        // Export without an exact preview snapshot writes nothing.
+        let path = dir.join("memory.md");
+        s.export_memory_markdown(&snapshot, &path);
+        assert!(!path.exists());
+        s.toggle_memory_preview(&snapshot);
+        assert_eq!(s.intelligence.memory_preview.as_ref(), Some(&snapshot));
+        s.export_memory_markdown(&snapshot, &path);
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(body.starts_with("# garden\n"), "{body}");
+        assert!(body.contains("Synthetic mint"), "{body}");
+        // Existing file is never overwritten.
+        s.export_memory_markdown(&snapshot, &path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
+        // A stale snapshot (record edited after preview) writes nothing.
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::edit(tx, id, snapshot.revision, "garden", "Synthetic basil")
+            })
+            .unwrap();
+        s.refresh_memories();
+        let stale_path = dir.join("stale.md");
+        s.export_memory_markdown(&snapshot, &stale_path);
+        assert!(!stale_path.exists());
+        // Toggling the current record previews it; toggling again closes.
+        let current = s.intelligence.memories[0].clone();
+        s.toggle_memory_preview(&current);
+        assert_eq!(s.intelligence.memory_preview.as_ref(), Some(&current));
+        s.toggle_memory_preview(&current);
+        assert!(s.intelligence.memory_preview.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn temporary_context_enforces_same_serialized_soul_limit() {

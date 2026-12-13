@@ -327,6 +327,100 @@ pub fn memories(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key(format!("memory-{id}-forget")),
             );
+        {
+            let snap = m.clone();
+            let previewing = s.intelligence.memory_preview.as_ref() == Some(m);
+            actions = actions.child(
+                button("Preview Markdown")
+                    .pressed(previewing)
+                    .on_press(move |s: &mut State| s.toggle_memory_preview(&snap))
+                    .build(k)
+                    .key(format!("memory-{id}-preview"))
+                    .h(44.0),
+            );
+            if previewing {
+                let owner = match m.owner {
+                    crate::context_access::Owner::User => "Personal".to_string(),
+                    crate::context_access::Owner::Agent(agent) => format!("Agent #{agent}"),
+                };
+                let topic = m.topic.split_whitespace().collect::<Vec<_>>().join(" ");
+                let title = if topic.is_empty() {
+                    format!("Memory #{id}")
+                } else {
+                    topic
+                };
+                let snapshot = m.clone();
+                let document = col()
+                    .w_full()
+                    .gap(8.0)
+                    .padding(16.0)
+                    .radius(12.0)
+                    .fill(k.c.layer_01)
+                    .child(
+                        text(title)
+                            .font(k.ty.body_medium)
+                            .color(k.c.text_base)
+                            .w_full()
+                            .wrap_anywhere()
+                            .key(format!("memory-{id}-preview-title")),
+                    )
+                    .child(
+                        text(format!(
+                            "Memory #{id} · revision {rev} · {owner} · {} · {} · confidence {} · updated {}",
+                            m.status, m.origin, m.confidence, m.updated
+                        ))
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .w_full()
+                        .wrap_anywhere()
+                        .key(format!("memory-{id}-preview-meta")),
+                    )
+                    .child(
+                        text("Memory")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .w_full()
+                            .key(format!("memory-{id}-preview-heading")),
+                    )
+                    .child(
+                        text(if m.body.trim().is_empty() {
+                            "Not set."
+                        } else {
+                            m.body.trim()
+                        })
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .wrap_anywhere()
+                        .key(format!("memory-{id}-preview-body")),
+                    )
+                    .child(
+                        button("Export Markdown")
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                                let snapshot = snapshot.clone();
+                                tx.save_file(
+                                    rune::file_dialog::FileDialogOptions {
+                                        title: "Export memory Markdown".into(),
+                                        file_name: Some(format!(
+                                            "tara-memory-{}-r{}.md",
+                                            snapshot.id, snapshot.revision
+                                        )),
+                                        ..Default::default()
+                                    },
+                                    move |s: &mut State, result, _| {
+                                        if let Ok(Some(path)) = result {
+                                            s.export_memory_markdown(&snapshot, &path);
+                                        }
+                                    },
+                                );
+                            })
+                            .build(k)
+                            .key(format!("memory-{id}-export"))
+                            .h(44.0),
+                    );
+                actions = actions.child(document.key(format!("memory-{id}-preview-text")));
+            }
+        }
         if m.status == "accepted" {
             actions = actions.child(
                 button("Inspect version history")

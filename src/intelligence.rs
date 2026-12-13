@@ -99,6 +99,33 @@ pub struct Memory {
     pub updated: String,
 }
 impl Memory {
+    /// Reference-style Markdown document for the Memory preview/export
+    /// surface, bound to this exact record revision. Display/export
+    /// only: never includes POLICY, the MEMORY_DATA context envelope or
+    /// the source digest, and grants no permission or sharing.
+    pub fn markdown(&self) -> String {
+        let topic = self.topic.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = if topic.is_empty() {
+            format!("Memory #{}", self.id)
+        } else {
+            topic
+        };
+        let owner = match self.owner {
+            Owner::User => "Personal".to_string(),
+            Owner::Agent(id) => format!("Agent #{id}"),
+        };
+        let mut out = format!(
+            "# {title}\n\n- Memory: #{}\n- Revision: {}\n- Owner: {owner}\n- Status: {}\n- Origin: {}\n- Confidence: {}\n- Updated: {}\n\n## Memory\n\n",
+            self.id, self.revision, self.status, self.origin, self.confidence, self.updated
+        );
+        if self.body.trim().is_empty() {
+            out.push_str("_Not set._\n");
+        } else {
+            out.push_str(self.body.trim());
+            out.push('\n');
+        }
+        out
+    }
     pub fn resource(&self) -> Resource {
         Resource {
             kind: Kind::Memory,
@@ -1454,6 +1481,41 @@ mod tests {
             Soul::baseline(1, "  ", "").markdown().lines().next(),
             Some("# Soul")
         );
+    }
+    #[test]
+    fn memory_markdown_document_is_revision_bound_without_envelope() {
+        let m = Memory {
+            id: 7,
+            owner: Owner::Agent(3),
+            revision: 2,
+            topic: "garden\nnotes".into(),
+            body: "Synthetic mint".into(),
+            status: "accepted".into(),
+            origin: "user".into(),
+            source_chat: Some(9),
+            source_digest: "deadbeef".into(),
+            confidence: 90,
+            created: "2026-12-13".into(),
+            updated: "2026-12-13".into(),
+        };
+        let md = m.markdown();
+        assert!(md.starts_with("# garden notes\n"), "{md}");
+        assert!(md.contains("- Memory: #7\n"), "{md}");
+        assert!(md.contains("- Revision: 2\n"), "{md}");
+        assert!(md.contains("- Owner: Agent #3\n"), "{md}");
+        assert!(md.contains("- Status: accepted\n"), "{md}");
+        assert!(md.contains("## Memory\n\nSynthetic mint\n"), "{md}");
+        assert!(!md.contains("deadbeef"), "{md}");
+        assert!(!md.contains("MEMORY_DATA"), "{md}");
+        assert!(!md.contains(POLICY), "{md}");
+        let mut empty = m.clone();
+        empty.topic = "  ".into();
+        empty.body = " ".into();
+        empty.owner = Owner::User;
+        let md = empty.markdown();
+        assert!(md.starts_with("# Memory #7\n"), "{md}");
+        assert!(md.contains("- Owner: Personal\n"), "{md}");
+        assert!(md.contains("## Memory\n\n_Not set._\n"), "{md}");
     }
     #[test]
     fn memory_restore_exact_one_use_expiry_scope_and_no_grants() {
