@@ -352,3 +352,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Desktop Alert History]] — local policy and claim evidence
 
 - [[Reviewed Template Share Retirement]] — completed local copy provenance label
+
+- [[Build-first Queue rev137]] — next local lead batch
+- [[Reviewed Local Customer Response]] — supplied-source response preparation

@@ -22,6 +22,7 @@ pub enum Kind {
     Itinerary,
     Campaign,
     Sales,
+    CustomerResponse,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -33,6 +34,7 @@ impl Kind {
         Self::Itinerary,
         Self::Campaign,
         Self::Sales,
+        Self::CustomerResponse,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -44,6 +46,7 @@ impl Kind {
             Self::Itinerary => "Local itinerary draft",
             Self::Campaign => "Local campaign performance",
             Self::Sales => "Local sales performance",
+            Self::CustomerResponse => "Local customer response preparation",
         }
     }
     pub fn key(self) -> &'static str {
@@ -56,10 +59,14 @@ impl Kind {
             Self::Itinerary => "itinerary",
             Self::Campaign => "campaign",
             Self::Sales => "sales",
+            Self::CustomerResponse => "customer_response",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::CustomerResponse => {
+                "JSON: case_ref (nonsecret alias), issue {source_id,block_id,excerpt}, evidence (0–12 exact selected excerpts with same fields), response_draft (explicitly supplied, not verified), open_questions (0–12 strings). Select only owned document excerpts; no names/contact details required, no external lookup, auto-response, send, refund or promise execution."
+            }
             Self::Sales => {
                 "Select exact complete JSON observation blocks from owned structured documents. Input rows: source_id, block_id, excerpt (entire block). Each block: segment, currency, prior/current {start,end,gross_minor,refund_minor,cost_minor,orders}, inclusive dates and nonnegative integers or null. No cross-currency or cross-segment totals, live CRM, forecast, tax or payment. Missing inputs remain unknown."
             }
@@ -88,6 +95,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::CustomerResponse => {
+                r#"{"case_ref":"Example case","issue":{"source_id":1,"block_id":1,"excerpt":"Example issue excerpt"},"evidence":[],"response_draft":"Thank you for the note. We will review the supplied information before deciding next steps.","open_questions":["What additional evidence is needed?"]}"#
+            }
             Self::Sales => {
                 r#"[{"source_id":1,"block_id":1,"excerpt":"{\"segment\":\"Example\",\"currency\":\"USD\",\"prior\":{\"start\":\"2027-01-01\",\"end\":\"2027-01-31\",\"gross_minor\":10000,\"refund_minor\":1000,\"cost_minor\":4000,\"orders\":10},\"current\":{\"start\":\"2027-02-01\",\"end\":\"2027-02-28\",\"gross_minor\":12000,\"refund_minor\":500,\"cost_minor\":4500,\"orders\":12}}"}]"#
             }
@@ -1091,6 +1101,90 @@ Contribution change (minor units): {} · Order count change: {}",
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomerSource {
+    source_id: i64,
+    block_id: i64,
+    excerpt: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomerResponse {
+    case_ref: String,
+    issue: CustomerSource,
+    evidence: Vec<CustomerSource>,
+    response_draft: String,
+    open_questions: Vec<String>,
+}
+fn customer_response(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeSet;
+    let input: CustomerResponse = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !valid(&input.case_ref, 100, false)
+        || !valid(&input.response_draft, 4000, true)
+        || input.evidence.len() > 12
+        || input.open_questions.len() > 12
+    {
+        return Err(invalid());
+    }
+    let mut seen = BTreeSet::new();
+    let mut links = vec![];
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL CUSTOMER RESPONSE PREPARATION — case alias {}. Selected local evidence is user-supplied, not verified CRM or merchant data. The response is a supplied draft, not an approved message or factual finding. No contact discovery, sending, refund, commitment or external action.",
+            input.case_ref
+        ),
+    );
+    for (role, source) in std::iter::once(("Issue excerpt", input.issue)).chain(
+        input
+            .evidence
+            .into_iter()
+            .map(|s| ("Supporting excerpt", s)),
+    ) {
+        if !seen.insert((source.source_id, source.block_id, source.excerpt.clone())) {
+            return Err(invalid());
+        }
+        let l = exact_excerpt(docs, source.source_id, source.block_id, &source.excerpt)?;
+        paragraph(
+            blocks,
+            format!(
+                "{role} · {} · block #{}\n{}",
+                reference(&l),
+                source.block_id,
+                source.excerpt
+            ),
+        );
+        if !links.contains(&l) {
+            links.push(l);
+        }
+    }
+    paragraph(
+        blocks,
+        format!(
+            "Supplied response draft — NOT SENT; factual claims and commitments require separate review.\n{}",
+            input.response_draft
+        ),
+    );
+    let mut questions = BTreeSet::new();
+    for q in input.open_questions {
+        if !valid(&q, 512, false) || !questions.insert(q.clone()) {
+            return Err(invalid());
+        }
+        paragraph(blocks, format!("Unresolved review question: {q}"));
+    }
+    if questions.is_empty() {
+        paragraph(
+            blocks,
+            "No open questions supplied; this does not establish resolution.".into(),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1111,6 +1205,7 @@ pub fn preview(
         Kind::Itinerary => itinerary(raw, &mut blocks)?,
         Kind::Campaign => campaign(raw, &mut blocks)?,
         Kind::Sales => sales(&docs, raw, &mut blocks)?,
+        Kind::CustomerResponse => customer_response(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1344,6 +1439,99 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn customer_response_exact_source_no_unselected_context_and_stale_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-customer-response-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let source = Content::Document(Document {
+            title: "Synthetic service case".into(),
+            blocks: vec![
+                DocumentBlock {
+                    id: 1,
+                    kind: BlockKind::Paragraph,
+                    text: "Example issue excerpt. Unselected private context.".into(),
+                },
+                DocumentBlock {
+                    id: 2,
+                    kind: BlockKind::Paragraph,
+                    text: "Example supporting evidence.".into(),
+                },
+            ],
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let raw=serde_json::json!({"case_ref":"Example case","issue":{"source_id":doc.id,"block_id":1,"excerpt":"Example issue excerpt."},"evidence":[{"source_id":doc.id,"block_id":2,"excerpt":"Example supporting evidence."}],"response_draft":"Thank you for the note. We will review the issue.","open_questions":["Verify the supplied information"]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::CustomerResponse, "Case", &raw).unwrap();
+        let body = r.content.encode();
+        assert!(
+            body.contains("NOT SENT")
+                && body.contains("Example issue excerpt.")
+                && body.contains("Example supporting evidence.")
+                && body.contains("Unresolved review question")
+        );
+        assert!(!body.contains("Unselected private context"));
+        assert_eq!(r.links, vec![link(&doc)]);
+        for bad in [
+            raw.replace("Example issue excerpt.", "Invented issue"),
+            raw.replace("Example supporting evidence.", "Forged evidence"),
+            raw.replace("Verify the supplied information", ""),
+        ] {
+            assert!(preview(c, bot, chat, Kind::CustomerResponse, "Case", &bad).is_err());
+        }
+        assert!(preview(c, bot + 1, chat, Kind::CustomerResponse, "Case", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::CustomerResponse);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        let nonce = s.local_report.nonce.clone().unwrap();
+        let mut changed = doc.content.clone();
+        if let Content::Document(d) = &mut changed {
+            d.title = "Updated source".into();
+        }
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&doc), &changed)
+            .unwrap();
+        s.confirm_local_report(&nonce);
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .structured_artifacts(bot)
+                .unwrap()
+                .len(),
+            1
+        );
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 2);
+        assert_eq!(s.local_report.receipts[0].kind, "customer_response");
+        assert_eq!(s.local_report.receipts[0].current, 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     fn sales_fixture() -> (std::path::PathBuf, State, Record, String) {
         let path = std::env::temp_dir().join(format!(
             "tara-sales-{}.sqlite",

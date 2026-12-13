@@ -568,3 +568,5 @@ SR-016/079–082/087/206/242 gain partial local deadline inbox review/receipt an
 SR-079/086–088/234/241 gain partial reviewed local desktop alert policy and exact claim-context history evidence. No proof of display, remote notification, installed worker acceptance or status-count change. See [[Reviewed Desktop Alert History]].
 
 SR-023/030–031/087/242/247–248 gain partial reviewed source-side template copy provenance retirement evidence. No recipient copy recall, grant change, or status-count change. See [[Reviewed Template Share Retirement]].
+
+SR-180/187 gain partial local supplied-source customer-response preparation and reviewed save evidence. No external customer verification, sending, promises, refund or status-count change. See [[Reviewed Local Customer Response]].
