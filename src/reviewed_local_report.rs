@@ -30,6 +30,7 @@ pub enum Kind {
     MealPlan,
     FitnessObservations,
     GiftPlan,
+    AppointmentPlan,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -49,6 +50,7 @@ impl Kind {
         Self::MealPlan,
         Self::FitnessObservations,
         Self::GiftPlan,
+        Self::AppointmentPlan,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -68,6 +70,7 @@ impl Kind {
             Self::MealPlan => "Local meal and grocery plan",
             Self::FitnessObservations => "Local fitness activity observations",
             Self::GiftPlan => "Local gift and occasion plan",
+            Self::AppointmentPlan => "Local appointment preparation",
         }
     }
     pub fn key(self) -> &'static str {
@@ -88,10 +91,14 @@ impl Kind {
             Self::MealPlan => "meal_plan",
             Self::FitnessObservations => "fitness_observations",
             Self::GiftPlan => "gift_plan",
+            Self::AppointmentPlan => "appointment_plan",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::AppointmentPlan => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: appointment_alias, date (YYYY-MM-DD or null), clock_basis (string or null), start/end (both HH:MM or null), status (proposed/confirmed/cancelled/unknown), preparation (supplied note or null), questions (supplied text or null). Supplied status only; no booking, medical advice, reminders or sending."
+            }
             Self::GiftPlan => {
                 "JSON: as_of (YYYY-MM-DD), occasion_alias, occasion_date, budget_currency, budget_minor (nonnegative integer or null), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, description, currency, cost_minor (nonnegative integer or null), lead_days (0–365 or null), note (or null). Compare only same currency with supplied budget; calculate latest planning date from supplied lead days. No current price, availability, delivery promise, reminder scheduling or purchase."
             }
@@ -144,6 +151,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::AppointmentPlan => {
+                r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"appointment_alias\":\"Example visit\",\"date\":\"2027-03-02\",\"clock_basis\":\"Example local clock\",\"start\":\"09:00\",\"end\":\"09:30\",\"status\":\"proposed\",\"preparation\":null,\"questions\":\"Confirm arrival instructions\"}"}]}"#
+            }
             Self::GiftPlan => {
                 r#"{"as_of":"2027-03-01","occasion_alias":"Example occasion","occasion_date":"2027-03-15","budget_currency":"USD","budget_minor":5000,"sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example gift\",\"description\":\"Supplied gift idea\",\"currency\":\"USD\",\"cost_minor\":3000,\"lead_days\":7,\"note\":null}"}]}"#
             }
@@ -2224,6 +2234,161 @@ fn gift_plan(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppointmentInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppointmentObservation {
+    appointment_alias: String,
+    date: Option<String>,
+    clock_basis: Option<String>,
+    start: Option<String>,
+    end: Option<String>,
+    status: String,
+    preparation: Option<String>,
+    questions: Option<String>,
+}
+fn appointment_plan(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeSet;
+    let input: AppointmentInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: AppointmentObservation =
+            serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.appointment_alias, 100, false)
+            || !aliases.insert(t.appointment_alias.clone())
+            || t.date.as_deref().is_some_and(|d| !date(d))
+            || t.clock_basis
+                .as_ref()
+                .is_some_and(|s| !valid(s, 100, false))
+            || !matches!(
+                t.status.as_str(),
+                "proposed" | "confirmed" | "cancelled" | "unknown"
+            )
+            || [&t.preparation, &t.questions]
+                .into_iter()
+                .flatten()
+                .any(|s| !valid(s, 700, true))
+        {
+            return Err(invalid());
+        }
+        let time = match (&t.start, &t.end) {
+            (None, None) => None,
+            (Some(a), Some(b)) => {
+                if t.date.is_none() || t.clock_basis.is_none() {
+                    return Err(invalid());
+                }
+                let a = clock_minutes(a).ok_or_else(invalid)?;
+                let b = clock_minutes(b).ok_or_else(invalid)?;
+                if a >= b {
+                    return Err(invalid());
+                }
+                Some((a, b))
+            }
+            _ => return Err(invalid()),
+        };
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((t, time, l, source.block_id));
+    }
+    rows.sort_by(|(a, at, _, _), (b, bt, _, _)| {
+        a.date
+            .as_deref()
+            .unwrap_or("~")
+            .cmp(b.date.as_deref().unwrap_or("~"))
+            .then(at.cmp(bt))
+            .then(a.appointment_alias.cmp(&b.appointment_alias))
+    });
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL APPOINTMENT PREPARATION — as of {} (supplied date). All status, preparation and questions are supplied observations, not verified appointments or clinical instructions. No medical advice, provider contact, booking, calendar write or reminder scheduling.",
+            input.as_of
+        ),
+    );
+    let mut overlaps = vec![];
+    let mut incomplete = 0;
+    for (i, (t, time, l, block)) in rows.iter().enumerate() {
+        let date_status = match t.date.as_deref() {
+            None => "Unknown",
+            Some(d) if d < input.as_of.as_str() => "Past supplied date",
+            Some(d) if d == input.as_of.as_str() => "On supplied date",
+            Some(_) => "Future supplied date",
+        };
+        paragraph(
+            blocks,
+            format!(
+                "{} · supplied status {} · {} · {} · {}–{} · {} · {} · block #{}\nSupplied preparation: {}\nQuestions to verify: {}",
+                t.appointment_alias,
+                t.status,
+                t.date.as_deref().unwrap_or("Unknown"),
+                t.clock_basis.as_deref().unwrap_or("Unknown"),
+                t.start.as_deref().unwrap_or("Unknown"),
+                t.end.as_deref().unwrap_or("Unknown"),
+                date_status,
+                reference(l),
+                block,
+                t.preparation.as_deref().unwrap_or("Unknown"),
+                t.questions
+                    .as_deref()
+                    .unwrap_or("None supplied; not evidence of completeness")
+            ),
+        );
+        if t.status == "cancelled" {
+            continue;
+        }
+        if time.is_none() {
+            incomplete += 1;
+        }
+        for (other, other_time, _, _) in rows.iter().skip(i + 1) {
+            if other.status == "cancelled"
+                || t.date != other.date
+                || t.clock_basis != other.clock_basis
+            {
+                continue;
+            }
+            if let (Some((a, b)), Some((c, d))) = (time, other_time) {
+                if a < d && c < b {
+                    overlaps.push(format!(
+                        "{} / {}",
+                        t.appointment_alias, other.appointment_alias
+                    ));
+                }
+            }
+        }
+    }
+    paragraph(
+        blocks,
+        format!(
+            "{} same-date and same-clock-basis non-cancelled overlap candidates; {incomplete} non-cancelled entries lack complete timing. Different clock labels are not compared; no cross-zone conversion or clearance claim.",
+            overlaps.len()
+        ),
+    );
+    for chunk in overlaps.chunks(8) {
+        paragraph(blocks, format!("Overlap candidates: {}", chunk.join("; ")));
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2252,6 +2417,7 @@ pub fn preview(
         Kind::MealPlan => meal_plan(&docs, raw, &mut blocks)?,
         Kind::FitnessObservations => fitness_observations(&docs, raw, &mut blocks)?,
         Kind::GiftPlan => gift_plan(&docs, raw, &mut blocks)?,
+        Kind::AppointmentPlan => appointment_plan(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2655,6 +2821,78 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn appointment_plan_exact_scope_overlap_unknown_and_save() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-appointment-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"appointment_alias":"A","date":"2027-03-02","clock_basis":"Local","start":"09:00","end":"09:30","status":"proposed","preparation":null,"questions":"Confirm instructions"}).to_string();
+        let b=serde_json::json!({"appointment_alias":"B","date":"2027-03-02","clock_basis":"Local","start":"09:15","end":"10:00","status":"unknown","preparation":null,"questions":null}).to_string();
+        let c=serde_json::json!({"appointment_alias":"C","date":null,"clock_basis":null,"start":null,"end":null,"status":"unknown","preparation":null,"questions":null}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic appointments".into(),
+            blocks: [a.clone(), b.clone(), c.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw = serde_json::json!({"as_of":"2027-03-01","sources":[mk(1,&a),mk(2,&b),mk(3,&c)]})
+            .to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::AppointmentPlan, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("1 same-date and same-clock-basis")
+                && out.contains("1 non-cancelled entries lack")
+                && out.contains("A / B")
+                && out.contains("Confirm instructions")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::AppointmentPlan,
+                "Review",
+                &raw.replace("09:15", "09:16")
+            )
+            .is_err()
+        );
+        assert!(preview(con, bot + 1, chat, Kind::AppointmentPlan, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::AppointmentPlan);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "appointment_plan");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);

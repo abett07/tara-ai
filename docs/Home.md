@@ -372,3 +372,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Fitness Observations]] — supplied activity durations
 
 - [[Reviewed Local Gift Plan]] — supplied options and occasion planning dates
+
+- [[Build-first Queue rev153]] — lead scope separate from reserved Codex modules
+- [[Reviewed Local Appointment Preparation]] — supplied local appointment observations
