@@ -1,0 +1,7 @@
+# C66-A — synthetic fixed-origin mediator parser and deadlines
+
+Owner delegated to Codex gpt-6.1-sol medium (session 01a26da6-66b7-7260-9bd8-00cb1e9c24af) in isolated worktree based on b24d57c. Lead reviewed the four-file patch. The fixed fixture-only GET protocol now checks the exact raw HTTP/1.0 or 1.1 request line and path before any upstream fetch. No normalization, ambiguous target, malformed/duplicate header, obs-fold, sensitive credential or request framing header is accepted. Header count and total bytes bounded. Exactly one request per connection; no public proxy, cookies or forwarding of user-controlled headers.
+
+Plain HTTP now shares the existing Linux main-thread wall-clock deadline helper: 4 seconds whole frontend request, 1.5 seconds upstream including resolution and body. TLS still uses exact pin and pre/post fetch lease checks; no circular dependency. Existing fixed response validation preserved. Mock/in-memory adversarial parser, nested budget, response-bound and TLS revocation tests passed.
+
+No actual container/browser/socket acceptance of this new candidate, profile loading, credential access, real service interaction, host-wide security certification or deployment. Python tests use in-memory streams and mocked timing; actual OS signal behavior, external egress and independent runtime acceptance remain open. This is a synthetic implementation increment, not closure of SR-043/044/048–050/054/234–241. Requirements counts unchanged.

@@ -1,4 +1,8 @@
 """Synthetic-only, read-only HTTP gateway. No public mode, proxy or CONNECT."""
+import contextlib
+import re
+import signal
+import time
 import http.client
 import http.server
 import ipaddress
@@ -13,6 +17,26 @@ MAX_BYTES = 16384
 
 class Denied(Exception):
     pass
+
+@contextlib.contextmanager
+def deadline(seconds):
+    """Main-thread-only hard wall budget; nested scopes cannot extend outer."""
+    previous = signal.getsignal(signal.SIGALRM)
+    remaining, interval = signal.getitimer(signal.ITIMER_REAL)
+    start = time.monotonic()
+    if interval:
+        raise RuntimeError("periodic timer unsupported")
+    def expired(*_):
+        raise TimeoutError("synthetic wall deadline")
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, min(seconds, remaining) if remaining else seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        if remaining:
+            signal.setitimer(signal.ITIMER_REAL, max(.000001, remaining-(time.monotonic()-start)))
 
 def checked_pin(pin, answers):
     """Synthetic exception is EXACTLY the one provisioned private fixture IP.
@@ -35,46 +59,55 @@ def resolve(pin):
     return checked_pin(pin, answers)
 
 def fetch(path, pin, *, connection=None, paths=PATHS):
-    if path not in paths:
-        raise Denied()
-    # Revalidate every request. Connect to the validated numeric address,
-    # never re-resolve via HTTP client or follow a redirect.
-    address = resolve(pin)
-    conn = (connection or (lambda address: http.client.HTTPConnection(address, PORT, timeout=2)))(address)
-    try:
-        conn.connect()
-        if conn.sock.getpeername()[0] != address:
+    with deadline(1.5):
+        if path not in paths:
             raise Denied()
-        conn.request("GET", path, headers={"Host": HOST, "Connection": "close",
-                                           "Accept": "text/html"})
-        response = conn.getresponse()
-        if response.status != 200:
-            raise Denied()
-        headers = response.getheaders()
-        names = [k.lower() for k, _ in headers]
-        if any(n in names for n in ("set-cookie", "location", "transfer-encoding",
-                                     "content-encoding", "upgrade")):
-            raise Denied()
-        if names.count("content-length") != 1 or names.count("content-type") != 1:
-            raise Denied()
-        length = response.getheader("Content-Length")
-        if not length.isascii() or not length.isdecimal() or len(length)>5:
-            raise Denied()
-        size = int(length)
-        if not 0 < size <= MAX_BYTES or response.getheader("Content-Type") != "text/html":
-            raise Denied()
-        body = response.read(size + 1)
-        if len(body) != size:
-            raise Denied()
-        return body
-    finally:
-        conn.close()
+        # Revalidate every request. Connect to the validated numeric address,
+        # never re-resolve via HTTP client or follow a redirect.
+        address = resolve(pin)
+        conn = (connection or (lambda address: http.client.HTTPConnection(address, PORT, timeout=2)))(address)
+        try:
+            conn.connect()
+            if conn.sock.getpeername()[0] != address:
+                raise Denied()
+            conn.request("GET", path, headers={"Host": HOST, "Connection": "close",
+                                               "Accept": "text/html"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise Denied()
+            headers = response.getheaders()
+            names = [k.lower() for k, _ in headers]
+            if any(n in names for n in ("set-cookie", "location", "transfer-encoding",
+                                         "content-encoding", "upgrade")):
+                raise Denied()
+            if names.count("content-length") != 1 or names.count("content-type") != 1:
+                raise Denied()
+            length = response.getheader("Content-Length")
+            if not length.isascii() or not length.isdecimal() or len(length)>5:
+                raise Denied()
+            size = int(length)
+            if not 0 < size <= MAX_BYTES or response.getheader("Content-Type") != "text/html":
+                raise Denied()
+            body = response.read(size + 1)
+            if len(body) != size:
+                raise Denied()
+            return body
+        finally:
+            conn.close()
 
 class Server(http.server.HTTPServer):
     request_queue_size = 4
     paths = PATHS
     def fetch(self, path):
         return fetch(path, self.pin)
+    def process_request(self, request, client_address):
+        try:
+            with deadline(4):
+                self.finish_request(request, client_address)
+        except (TimeoutError, OSError):
+            pass
+        finally:
+            self.shutdown_request(request)
     def get_request(self):
         sock, addr = super().get_request()
         sock.settimeout(3)
@@ -89,6 +122,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.send_header("Connection", "close")
         self.end_headers()
+    def parse_request(self):
+        # The general HTTP parser normalizes targets/whitespace and tolerates
+        # malformed email-style headers. This fixed fixture protocol must not.
+        self.command = None
+        self.request_version = "HTTP/1.0"
+        self.requestline = ""
+        self.close_connection = True
+        match = re.fullmatch(rb"GET (/[^ \r\n]*) HTTP/(1\.[01])\r\n", self.raw_requestline)
+        if not match or match[1] not in {p.encode("ascii") for p in self.server.paths}:
+            self.reject()
+            return False
+        self.command = "GET"
+        self.path = match[1].decode("ascii")
+        self.request_version = "HTTP/" + match[2].decode("ascii")
+        self.headers = self.MessageClass()
+        total = 0
+        for _ in range(100):
+            line = self.rfile.readline(65537)
+            total += len(line)
+            if total > 65536:
+                break
+            if line == b"\r\n":
+                if self.headers.get_all("Host") != [GATEWAY]:
+                    break
+                return True
+            # No bare LF, EOF termination, obs-fold, bad names, whitespace
+            # before colon, controls or non-ASCII header values.
+            header = re.fullmatch(rb"([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\t\x20-\x7e]*)\r\n", line)
+            if not header:
+                break
+            name = header[1].decode("ascii")
+            value = header[2].decode("ascii").strip(" \t")
+            if (self.headers.get_all(name) is not None or name.lower() in {
+                    "content-length", "transfer-encoding", "upgrade", "authorization",
+                    "cookie", "proxy-authorization", "range", "expect", "te", "trailer",
+                    "proxy-connection"} or
+                    (name.lower() == "connection" and value.lower() not in {"close", "keep-alive"})):
+                break
+            self.headers[name] = value
+        self.reject()
+        return False
     def do_GET(self):
         if (self.path not in self.server.paths or self.headers.get_all("Host") != [GATEWAY]
                 or any(self.headers.get_all(k) for k in ("Content-Length", "Transfer-Encoding",

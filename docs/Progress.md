@@ -607,3 +607,7 @@ Separate recipient/revision/grant review and confirmation, durable replay fence 
 ## Queue #45 — scheduled-task occurrence inspection
 
 Exact selected schedule and bounded committed occurrence history, linked approval receipts and next due/hold snapshot. No missing receipt fabrication or automatic retry. See [[Scheduled Task Occurrence Inspection]].
+
+## C66-A — Codex synthetic mediator parser/deadlines
+
+Exact raw fixture GET grammar, strict bounded headers and shared plain/TLS deadlines; Codex 24/24 Python tests, lead 24/24 Python and 24/24 Node tests. See [[Synthetic Mediator Parser Hardening]]. No external enforcement claim.

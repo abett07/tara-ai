@@ -3,40 +3,18 @@
 No public mode. No user credentials. The local HTTP frontend is an isolated
 fixture display, not an authenticated production control plane.
 """
-import contextlib
 import hashlib
 import http.client
 import os
 import pathlib
 import re
-import signal
 import socket
 import ssl
 import stat
 import sys
 import time
 
-from mediator import Denied, Handler, Server, HOST, PORT, PATHS, checked_pin, fetch
-
-@contextlib.contextmanager
-def deadline(seconds):
-    """Main-thread-only hard wall budget; nested scopes cannot extend outer."""
-    previous = signal.getsignal(signal.SIGALRM)
-    remaining, interval = signal.getitimer(signal.ITIMER_REAL)
-    start = time.monotonic()
-    if interval:
-        raise RuntimeError("periodic timer unsupported")
-    def expired(*_):
-        raise TimeoutError("synthetic wall deadline")
-    signal.signal(signal.SIGALRM, expired)
-    signal.setitimer(signal.ITIMER_REAL, min(seconds, remaining) if remaining else seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
-        if remaining:
-            signal.setitimer(signal.ITIMER_REAL, max(.000001, remaining-(time.monotonic()-start)))
+from mediator import Denied, Handler, Server, HOST, PORT, PATHS, checked_pin, fetch, deadline
 
 class PinnedTLS(http.client.HTTPSConnection):
     def __init__(self, address, context, digest):
@@ -119,14 +97,6 @@ class TLSServer(Server):
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
         self.context.load_verify_locations(cafile=ca)  # no system CA fallback
         super().__init__(address, TLSHandler)
-    def process_request(self, request, client_address):
-        try:
-            with deadline(4):
-                self.finish_request(request, client_address)
-        except (TimeoutError, OSError):
-            pass
-        finally:
-            self.shutdown_request(request)
     def fetch(self, path):
         self.lease.check()
         with deadline(1.5):

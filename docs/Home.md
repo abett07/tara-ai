@@ -267,3 +267,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Personal Context Grants]] — exact goal/preference sharing and revocation.
 
 - [[Scheduled Task Occurrence Inspection]] — bounded stored proposal and approval evidence.
+
+- [[Synthetic Mediator Parser Hardening]] — C66-A Codex synthetic boundary increment.

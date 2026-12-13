@@ -492,3 +492,5 @@ SR-214/087 and JB14/18–24/33–34 gain partial local preparation evidence insp
 SR-007–008/017/024–025/234/243 gain partial local reviewed goal/preference grant evidence. No remote recall or status-count change.
 
 SR-061–064/069/079/087–088 gain partial scheduled-task occurrence inspection evidence; no push delivery or status-count change.
+
+SR-043/044/048–050/054/234–241 gain synthetic parser/deadline hardening evidence only; no full closure or status-count change.
