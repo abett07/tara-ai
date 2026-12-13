@@ -91,6 +91,74 @@ pub fn progress(panel: &Panel) -> String {
     format!("{done}/{COLUMNS} panels with information · not an execution or deployment status")
 }
 
+/// Typed local Orbit handoff. Staging does not send a message, create a
+/// run, approve a tool or deploy a routine. The existing composer and
+/// durable reviewed-run/schedule paths are the only execution authority.
+#[derive(Default)]
+pub struct ActionPanel {
+    pub scope: Option<(i64, i64)>,
+    pub text: rune::TextEdit,
+    pub notice: Option<&'static str>,
+}
+#[derive(Clone, Copy)]
+pub enum Action {
+    Message,
+    Clarification,
+    LocalNote,
+    ScheduledNote,
+}
+impl crate::app::State {
+    pub fn open_orbit_actions(&mut self) {
+        if self.dialog != crate::app::Dialog::BotDetails
+            || self.current().archived
+            || !self.live_allowed()
+        {
+            return;
+        }
+        self.orbit_action = ActionPanel {
+            scope: Some((self.active_bot_id(), self.current().id)),
+            ..Default::default()
+        };
+    }
+    pub fn stage_orbit_action(&mut self, owner: i64, chat: i64, kind: Action) {
+        let scope = (owner, chat);
+        if self.dialog != crate::app::Dialog::BotDetails
+            || self.orbit_action.scope != Some(scope)
+            || (self.active_bot_id(), self.current().id) != scope
+            || self.current().archived
+            || !self.live_allowed()
+            || self.dispatch_is_paused()
+            || self.busy()
+        {
+            return;
+        }
+        let raw = self.orbit_action.text.text.trim();
+        if raw.is_empty()
+            || raw.len() > 1000
+            || raw.starts_with('/')
+            || raw.chars().any(char::is_control)
+            || !crate::intelligence::safe_identity(raw)
+        {
+            self.orbit_action.notice = Some(
+                "Enter a nonsecret single-line task within 1000 bytes. Commands are not accepted.",
+            );
+            return;
+        }
+        if !self.current().draft.text.trim().is_empty() {
+            self.orbit_action.notice =
+                Some("Existing chat draft kept. Clear or send it before preparing another action.");
+            return;
+        }
+        let command = match kind {
+            Action::Message => raw.to_owned(),
+            Action::Clarification => format!("Clarification requested: {raw}"),
+            Action::LocalNote => format!("/note {raw}"),
+            Action::ScheduledNote => format!("/schedule 60 note: {raw}"),
+        };
+        self.orbit_action = Default::default();
+        self.prepare_tool(&command);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +174,62 @@ mod tests {
         p
     }
 
+    #[inline(never)]
+    fn reopen(path: &std::path::Path) -> Box<crate::app::State> {
+        Box::new(crate::app::State::from_store(crate::storage::Store::open(path).unwrap()).unwrap())
+    }
+    #[test]
+    fn orbit_local_note_uses_selected_chat_review_and_durable_execution() {
+        use crate::runs::{Decision, Execution, Operation, Status};
+        let path = std::env::temp_dir().join(format!(
+            "tara-orbit-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = reopen(&path);
+        s.start_bot();
+        s.bot_name.replace_text("Orbit QA");
+        s.create_bot();
+        s.checkpoint();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        assert_ne!(owner, 0);
+        s.bot_details();
+        s.open_orbit_actions();
+        s.orbit_action
+            .text
+            .replace_text("Selected agent synthetic note");
+        s.stage_orbit_action(0, chat, Action::LocalNote);
+        assert!(s.current().draft.text.is_empty());
+        s.stage_orbit_action(owner, chat, Action::LocalNote);
+        assert_eq!(
+            s.current().draft.text,
+            "/note Selected agent synthetic note"
+        );
+        assert!(s.runs.is_empty());
+        assert!(s.send_draft());
+        let r = s.runs[0].clone();
+        assert_eq!(
+            (r.bot, r.chat, r.operation, r.status),
+            (owner, chat, Operation::DraftNote, Status::AwaitingApproval)
+        );
+        let store = s.store.as_mut().unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        assert!(store.decide_run(0, &r, Decision::Approve).is_err());
+        store.decide_run(owner, &r, Decision::Approve).unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        drop(s);
+        let s = reopen(&path);
+        assert_eq!(s.runs.len(), 1);
+        assert_eq!(s.runs[0].status, Status::Completed);
+        assert_eq!(
+            s.runs[0].result.as_deref(),
+            Some("Selected agent synthetic note")
+        );
+        assert_eq!((s.runs[0].bot, s.runs[0].chat), (owner, chat));
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn columns_are_derived_and_bounded() {
         let p = panel(

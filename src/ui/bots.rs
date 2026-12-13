@@ -421,6 +421,72 @@ pub fn details(s: &State, k: &Kit) -> El {
                 k,
             ));
     }
+    let owner = s.active_bot_id();
+    let chat = s.current().id;
+    let mut orbit=col().w_full().gap(8.).padding(14.).radius(12.).fill(k.c.layer_01)
+        .child(title("Orbit · selected agent actions",k))
+        .child(p("Prepare a message, clarification, local note or one-time scheduled note for this conversation. Nothing runs until the exact chat draft is submitted and any required approval is granted.",k));
+    if s.orbit_action.scope == Some((owner, chat)) {
+        orbit = orbit.child(
+            TextInput::new(&s.orbit_action.text)
+                .label("Action text")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.orbit_action.text)
+                .build(k)
+                .key("orbit-action-text"),
+        );
+        for (key, label, kind) in [
+            (
+                "orbit-message",
+                "Prepare message",
+                crate::agent_orbit::Action::Message,
+            ),
+            (
+                "orbit-clarification",
+                "Prepare clarification",
+                crate::agent_orbit::Action::Clarification,
+            ),
+            (
+                "orbit-note",
+                "Prepare reviewed local note",
+                crate::agent_orbit::Action::LocalNote,
+            ),
+            (
+                "orbit-schedule",
+                "Prepare note in 60 seconds",
+                crate::agent_orbit::Action::ScheduledNote,
+            ),
+        ] {
+            orbit = orbit.child(
+                Button::new(label)
+                    .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
+                    .disabled(
+                        !s.live_allowed()
+                            || s.current().archived
+                            || s.dispatch_is_paused()
+                            || s.busy(),
+                    )
+                    .on_press(move |s: &mut State| s.stage_orbit_action(owner, chat, kind))
+                    .build(k)
+                    .key(key),
+            );
+        }
+        if let Some(notice) = s.orbit_action.notice {
+            orbit = orbit.child(p(notice, k));
+        }
+    } else {
+        orbit = orbit.child(
+            Button::new("Prepare Orbit action")
+                .variant(ButtonVariant::Outline)
+                .press_on_return(true)
+                .disabled(!s.live_allowed() || s.current().archived)
+                .on_press(State::open_orbit_actions)
+                .build(k)
+                .key("orbit-actions-open"),
+        );
+    }
+    body = body.child(orbit.key("orbit-actions"));
     frame("bot-details", body, k)
 }
 pub fn computer_card(k: &Kit) -> El {

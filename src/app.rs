@@ -239,6 +239,7 @@ pub struct State {
     pub catalog_division: Option<String>,
     pub catalog_page: usize,
     pub agent_builder: crate::agent_builder::Panel,
+    pub orbit_action: crate::agent_orbit::ActionPanel,
     pub bot_name: TextEdit,
     pub bot_instructions: TextEdit,
     pub bot_routine: TextEdit,
@@ -696,6 +697,7 @@ impl Default for State {
             catalog_division: None,
             catalog_page: 0,
             agent_builder: Default::default(),
+            orbit_action: Default::default(),
             bot_name: TextEdit::default(),
             bot_instructions: TextEdit::default(),
             bot_routine: TextEdit::default(),
@@ -1992,6 +1994,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.orbit_action = Default::default();
         self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
@@ -2108,6 +2111,7 @@ impl State {
         self.show_chat();
     }
     pub fn bot_details(&mut self) {
+        self.orbit_action = Default::default();
         self.bot_library = false;
         self.dialog = Dialog::BotDetails;
     }
@@ -8452,6 +8456,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.orbit_action = Default::default();
         self.grocery.clear();
         self.recipe_plan.clear();
         self.fitness_goal.clear();
@@ -8532,6 +8537,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.orbit_action = Default::default();
         self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
