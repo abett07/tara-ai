@@ -573,12 +573,65 @@ pub fn goals(state: &State, k: &Kit) -> El {
             ));
             if trigger.status != "stopped" {
                 body = body.child(
-                    Button::new("Stop milestone trigger")
+                    Button::new("Review permanent milestone trigger stop")
                         .variant(ButtonVariant::Outline)
-                        .on_press(move |s: &mut State| s.stop_milestone_trigger(&snap))
+                        .on_press(move |s: &mut State| s.review_milestone_stop(&snap))
                         .build(k)
                         .key(format!("milestone-trigger-stop-{}", trigger.id)),
                 );
+            }
+            if trigger.chat == state.current().id && !state.current().archived {
+                if let Some(r) = state
+                    .milestone_stop
+                    .review
+                    .as_ref()
+                    .filter(|r| r.evidence.trigger == *trigger)
+                {
+                    let nonce = r.nonce.clone();
+                    body=body.child(p("Exact five-minute permanent stop review. Pending owned proposal cancels or revokes; running, unknown and completed work retained. No recall or new dispatch.",k)).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(k.ty.small).wrap_anywhere()).child(Button::new("Confirm permanent milestone stop").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_milestone_stop(&nonce)).build(k).key(format!("milestone-stop-confirm-{}",trigger.id))).child(Button::new("Discard stop review").on_press(State::clear_milestone_stop).build(k));
+                }
+                if trigger.status == "stopped" {
+                    let snap = trigger.clone();
+                    body = body.child(
+                        Button::new("Inspect milestone stop receipt")
+                            .on_press(move |s: &mut State| s.inspect_milestone_stop(&snap))
+                            .build(k)
+                            .key(format!("milestone-stop-history-{}", trigger.id)),
+                    );
+                    if let Some((b, c, id, r, origin)) = &state.milestone_stop_history {
+                        if *b == trigger.bot && *c == trigger.chat && *id == trigger.id {
+                            if let Some(r) = r {
+                                body = body
+                                    .child(p(
+                                        &format!(
+                                            "Reviewed stop UTC {} · SHA-256 {}",
+                                            r.stopped_at, r.digest
+                                        ),
+                                        k,
+                                    ))
+                                    .child(
+                                        text(
+                                            serde_json::to_string_pretty(&r.evidence)
+                                                .unwrap_or_default(),
+                                        )
+                                        .font(k.ty.small)
+                                        .wrap_anywhere(),
+                                    );
+                            } else {
+                                body = body.child(p(
+                                    match origin.as_deref() {
+                                        Some("automatic") => {
+                                            "Automatic safety stop; no reviewed receipt."
+                                        }
+                                        None => "Legacy stop; provenance unknown.",
+                                        _ => "Reviewed stop receipt missing; evidence unavailable.",
+                                    },
+                                    k,
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
         for record in &state.personal {

@@ -255,6 +255,15 @@ pub struct State {
     pub personal_restore_review: Option<(crate::personal::RestoreReview, Instant)>,
     pub milestone_triggers: Vec<crate::local_event_trigger::Trigger>,
     pub milestone_trigger_review: Option<crate::local_event_trigger::Review>,
+    pub milestone_stop: crate::local_event_trigger::Panel,
+    pub milestone_stop_until: Option<Instant>,
+    pub milestone_stop_history: Option<(
+        i64,
+        i64,
+        i64,
+        Option<crate::local_event_trigger::StopReceipt>,
+        Option<String>,
+    )>,
     pub scoped_suggestions: Vec<crate::scoped_proactive::Suggestion>,
     pub scoped_suggestion_review: Option<(crate::scoped_proactive::Suggestion, std::time::Instant)>,
     pub tracking: Vec<crate::goal_tracking::Item>,
@@ -631,6 +640,9 @@ impl Default for State {
             personal_restore_review: None,
             milestone_triggers: Vec::new(),
             milestone_trigger_review: None,
+            milestone_stop: Default::default(),
+            milestone_stop_until: None,
+            milestone_stop_history: None,
             scoped_suggestions: Vec::new(),
             scoped_suggestion_review: None,
             tracking: Vec::new(),
@@ -1709,6 +1721,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -7146,6 +7159,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -7248,6 +7262,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -7480,6 +7495,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -7534,6 +7550,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -7627,6 +7644,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
@@ -8695,6 +8713,7 @@ impl State {
                 .is_none_or(|s| s.dispatch_pause().map_or(true, |p| p.paused))
     }
     fn stop_local_streams(&mut self) {
+        self.clear_milestone_stop();
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
@@ -8720,6 +8739,126 @@ impl State {
                     "Workspace paused; dispatched outcome may be unknown.".into()
                 ));
             }
+        }
+    }
+    pub fn clear_milestone_stop(&mut self) {
+        self.milestone_stop = Default::default();
+        self.milestone_stop_until = None;
+        self.milestone_stop_history = None;
+    }
+    fn milestone_stop_allowed(&self, t: &crate::local_event_trigger::Trigger) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Goals)
+            && !self.current().archived
+            && self.current().id == t.chat
+            && self.active_bot_id() == t.bot
+            && self.milestone_triggers.contains(t)
+    }
+    pub fn review_milestone_stop(&mut self, t: &crate::local_event_trigger::Trigger) {
+        self.clear_milestone_stop();
+        if !self.milestone_stop_allowed(t) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::local_event_trigger::preview_stop(
+                tx,
+                t.bot,
+                t.chat,
+                t,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.milestone_stop.review = result.ok();
+        self.milestone_stop_until = self
+            .milestone_stop
+            .review
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_secs(300));
+        if self.milestone_stop.review.is_none() {
+            self.personal_error = Some("Exact milestone stop evidence unavailable.".into());
+        }
+    }
+    pub fn confirm_milestone_stop(&mut self, nonce: &str) {
+        if !self
+            .milestone_stop
+            .review
+            .as_ref()
+            .is_some_and(|r| r.nonce == nonce)
+        {
+            return;
+        }
+        let r = self.milestone_stop.review.take().unwrap();
+        if !self
+            .milestone_stop_until
+            .take()
+            .is_some_and(|until| Instant::now() < until)
+            || !self.milestone_stop_allowed(&r.evidence.trigger)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let t = &r.evidence.trigger;
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::local_event_trigger::confirm_stop(
+                tx,
+                t.bot,
+                t.chat,
+                &r,
+                nonce,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.refresh_milestone_triggers();
+        self.refresh_runs();
+        if result.is_ok() {
+            if let Some(t) = self
+                .milestone_triggers
+                .iter()
+                .find(|v| v.id == t.id)
+                .cloned()
+            {
+                self.inspect_milestone_stop(&t);
+            }
+        }
+        self.personal_error = Some(
+            if result.is_ok() {
+                "Milestone trigger permanently stopped; prior effects are not recalled."
+            } else {
+                "Exact trigger evidence changed or expired."
+            }
+            .into(),
+        );
+    }
+    pub fn inspect_milestone_stop(&mut self, t: &crate::local_event_trigger::Trigger) {
+        self.milestone_stop_history = None;
+        if !self.milestone_stop_allowed(t) {
+            return;
+        }
+        match crate::local_event_trigger::stop_receipt(
+            self.store.as_ref().unwrap().connection(),
+            t.bot,
+            t.chat,
+            t.id,
+        ) {
+            Ok(r) => match crate::local_event_trigger::stop_origin(
+                self.store.as_ref().unwrap().connection(),
+                t.bot,
+                t.chat,
+                t.id,
+            ) {
+                Ok(origin) => self.milestone_stop_history = Some((t.bot, t.chat, t.id, r, origin)),
+                Err(_) => {
+                    self.personal_error = Some("Milestone stop provenance unavailable.".into())
+                }
+            },
+            Err(_) => self.personal_error = Some("Milestone stop receipt unavailable.".into()),
         }
     }
     pub fn clear_dispatch_review(&mut self) {

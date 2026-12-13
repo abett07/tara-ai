@@ -811,3 +811,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact immutable title/body/kind snapshots for document/report/outline, current-only legacy baseline, nonce-scoped restore as new revision, deletion cleans owned history, native Spaces review and readiness.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #86 — feat: reviewed permanent milestone trigger stop receipts
+
+Exact scoped nonce review, atomic stop and immutable metadata-only receipt; awaiting and approved owned work cancelled/revoked with run events, linked plan fence; running/unknown/completed work retained; automatic safety stop remains distinct. Native Goals review, provenance, and migration readiness.
+
+Independent acceptance remains pending. Release HOLD.

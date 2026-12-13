@@ -189,7 +189,9 @@ impl Store {
         let dispatch_history_ready = crate::dispatch_pause::history_ready(&self.0)?;
         let share_withdrawal_ready = crate::team_registry::withdrawal_ready(&self.0)?;
         let plain_document_history_ready = crate::document_store::history_ready(&self.0)?;
+        let milestone_stop_ready = crate::local_event_trigger::stop_schema_ready(&self.0)?;
         if version == 11
+            && milestone_stop_ready
             && plain_document_history_ready
             && share_withdrawal_ready
             && dispatch_history_ready
