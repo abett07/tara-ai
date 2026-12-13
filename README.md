@@ -6,29 +6,28 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the integrated development code checkpoint is `9bdb43d` on `integration/build-first`. This is not a release declaration.
+As of 2026-12-13 (CST), the integrated development code checkpoint is `8c25472` on `integration/build-first`. Release remains HOLD.
 
-| Item | Status |
+| Item | Verified status |
 |---|---|
-| Combined Rust library regression | **1342 passed**, 0 failed, 7 ignored; default test-thread stack |
-| Locked offline all-target check, formatting | PASS on integrated source checkpoint |
-| Native app build / Node tests | Fresh exact-source native archive SHA-256 `3ac8280d1d1167e0be709783449c819c11595749e1e2187d89953e44c35696ad`; Node 32/32 |
-| G1 selected-agent stop | Original six plus worker-ack rollback 7/7; earlier a9c4895 exact native stop/restart 3/3; b3 adds scoped cold history |
-| SR-221 | Bounded offline Notion-shaped fixture integrated, Rust 2/2 and Node 6/6; original handoff missing; no live Notion authority |
-| M1 / M2 | Earlier a9c4895 scoped native offline Retry 5/5 and focus 8/8 per width; conservative live Retry denial integrated in b3; full live/browser qualification open |
-| A1 | Earlier exact native retest 17/17; broader physical/OS/resource acceptance pending |
-| SR-190/192/193 | Exact bounded test-only repairs integrated; earlier independent 24/24, 26/26, 27/27; no live commerce behavior |
-| M3 / M4 | b3 source integrates one reviewed offline Composio read and named-cron edit; full live authority and scheduler qualification open |
-| G2 | Exact older a9c4895 pin: disposable systemd worker restart/heartbeat/no-replay 6/6; no production service touched |
-| Frontend | F1–F2 exact 15a7d17 cherry-pick (640bfae), F3–F6 scoped Activity/identity/Library polish. Native/reference-video full parity not accepted. |
-| G3 / I1 / I2 | G3 inert draft overview; I1/I2 reserved endpoint safety fences; SR-190 unique regression tests. Full Orbit/Strata/OmniRoute qualification open |
-| SR-100/101/179 | Original handoffs not located; no live Slack/Teams/CRM integration accepted |
+| Combined Rust library regression | **1344 passed**, 0 failed, 7 ignored, default test-thread stack |
+| Locked offline all-target check, formatting | PASS |
+| Node tests / native app build | 32/32 PASS; fresh archive SHA-256 `25e2d7d01e64cde0398110ddc415a3e13cccb098714e77b2f3dddde9dba2cc52` |
+| SR-100/101/179 original mailbox recovery | Slack 21/21 parts, Teams 21/21, CRM 22/22; 63 original files; Slack sender hashes 20/20, all local source hashes retained |
+| Recovered package mocked suites | 444 passed, 1 opt-in live test skipped; network/filesystem sandbox; no package installed or native tool authority registered |
+| M4 | Named-cron startup metadata and authoritative editor lookup repaired; focused 1/1; native: 5 PASS, 0 FAIL, 0 BLOCKED |
+| G3 | Typed selected-agent action staging uses existing chat/review/approval authority; focused Orbit 5/5; native: 6 PASS, 0 FAIL, 0 BLOCKED |
+| Frontend | F1–F2 exact changes retained; Muse2 unique F3–F4 source matches 99e41d5, F5–F6 scoped changes retained; visual harness: 10 PASS, 0 FAIL, 0 BLOCKED. Full video parity not established |
+| I1/I2 | Reserved endpoint fail-closed guards retained. No OmniRoute listener or verified upstream free inventory; Free Auto activation remains unavailable. No paid fallback enabled; negative admission retest 4/4 PASS |
+| M1/M2/M3/G1/G2/A1 | Current pin M1 5/5, M2 16/16, M3 offline fixture receipt/restart PASS, G1 3/3, G2 6/6, A1 17/17; no full-lane closure |
 | Production baseline | `3c1153c` unchanged; no deployment |
 | Release | **HOLD** |
 
-The b3b6961 source gate passed 1332 Rust tests with 64 MiB stack, but its native archive was byte-identical to a9c4895 and is quarantined (TARA-CI-ARTIFACT-01). No new native evidence is attributed to that archive. The subsequent 3657e5c candidate completed the default-stack suite without an overflow but failed two UI assertions (1340 passed/2 failed/7 ignored); 9bdb43d repairs both through restored Builder review position, keyed history and viewport scrolling.
+The user corrected the mailbox location to the local JSONL delivery file. Recovery kept all original file bytes, message order and per-file hashes. SR-100 is a read-only Slack adapter; SR-101 and SR-179 are prototype read-first Teams and CRM packages with separate approval implementations. They are preserved under `tools/recovered-connectors/` as inactive source intake, not wired into native durable shared approval/lease/receipt or live credential handling. Dot independently matched 63/63 committed source hashes and ran three selected mocked cases. No real Slack, Teams or HubSpot calls.
 
-On the fresh 9bdb43d binary, coordinator-run native fixtures confirmed M1 localhost SSE linked-chat isolation, Stop/late completion, HTTP failure and cold reopen (5/5 after settling the navigation transition); M3 reviewed offline Composio read and durable restart receipt; G1 scoped stop/cold-entry receipt (3/3); G2 transient supervisor kill/restart/heartbeat/no-replay (6/6, unit inactive afterward); M2 focus/navigation at 390 and 1440. M4 exact named-rule review and durable database save passed, but a cold-reopen UI assertion remained blocked. Frontend visual coverage is partial; no full reference parity or live external service acceptance is claimed. The first M1 immediate-transition assertion and M4 cold-reopen assertion are retained, not hidden.
+M4 cold reopen previously lost the named-cron metadata cache and incorrectly offered an interval editor. The startup metadata and direct scoped lookup repair is integrated. G3's typed local actions do not create an isolated desktop session or establish full Orbit execution: the explicit composer and existing review/approval paths remain authoritative. No real OmniRoute gateway was found on reserved port 20128; model eligibility and actual free-only routing cannot be inferred from a suffix.
+
+The current native artifact is bound to the fresh combined code gate; the old b3b6961 archive remains quarantined. Native rerun details (including failures and harness gaps) are retained in `evidence/owner-mailbox-recovery-rev437/`. Previous full-lane credits remain 0/10, Batch10 2/10, aggregate C29/P118/M102/D13. The register contains 262 unique IDs, but a complete prior per-ID classification is not available.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
