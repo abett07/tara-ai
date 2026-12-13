@@ -11,3 +11,7 @@ Base da5f655; isolated feat/routine-coordination worktree. No production install
 ## Evidence
 
 SSD evidence/lead-routine-coordination: focused.log 7/7, final-check.log clean, final-full.log 625/625 (6 opt-in skipped), node-tests.log 24/24. Synthetic tests cover worker progression, known failure retry, restart/dependencies, no unshared remainder, isolated synthesis, local-output coalescing, duplicate and pause fencing, migration. Initial compile error from transaction signature corrected before passing checks. No fresh executable build, real systemd acceptance or native screenshot QA in this slice; system disk 6.2 GB free/98% used at last check. No live provider evaluation. Independent review and integration/deployment pending. Release HOLD.
+
+## Superseding targeted native/supervisor evidence — STATE rev10–12
+
+Candidate 6107d48: actual native preview/deployment of two finite slots, transient AF_UNIX-restricted systemd worker first real-clock local receipt with GUI closed, restart dedup and SQLite quick/FK checks PASS. Separate synthetic team fixture: actual native batch creation/supervised enable, only root awaiting approval, dependency blocked, no dispatch, restart dedup. Transient units removed; production worker unchanged. Evidence SSD evidence/lead-routine-native/{run1.log,team1.log,run1/,team1/}. The original disk blocker cleared (90 GB system free). Not installed-unit acceptance; remaining native stop/pause/retry/synthesis paths, independent visual QA, 17–28ms debug warnings remain open. No live multi-agent execution.

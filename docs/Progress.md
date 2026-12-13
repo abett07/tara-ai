@@ -336,8 +336,26 @@ Finite local note/checklist outputs, separate expiring supervised proposal progr
 
 ## SkillLens live acceptance
 
-Six isolated live arms completed on gpt-6.2-sol; provider tokens measured. Provisional 30/30 vs 30/30, assisted +28% total tokens and +21.8% summed latency. Activation gate not met; no activation. 626/626 Rust, 24/24 Node, build PASS. Independent review pending. See [[SkillLens Live Acceptance]].
+Six isolated live arms completed on gpt-6.2-sol; provider tokens measured. Implementation rubric and Muse independent review agree 30/30 vs 30/30, assisted +28% total tokens and +21.8% summed latency. Activation gate not met; skill INACTIVE. 626/626 Rust, 24/24 Node, build PASS. Single pair per case/ceiling effect; harder cases deferred pending separate authorization. See [[SkillLens Live Acceptance]].
 
 ## P0 isolated boundary prototype
 
 Separate synthetic read mediator, exact per-connection fixture pin, no redirect/credential/write/CONNECT forwarding, two disposable internal-network session topologies, actual HTTP/TCP denial checks and storage/credential-exclusion tests. Existing Node 24/24 and pin unit tests pass. Candidate enforcing AppArmor profile compiles offline; attach rejected, actual browser confinement/credential takeover still blocked. No public browsing or production integration. See [[Isolated Browser Boundary]]. Release HOLD.
+
+## Current engineering checkpoint — STATE rev12 reconciliation / build-first integration
+
+OWN authorizes integration, not production deployment. The exact linear chain da5f655 → 5dcd124 → 6107d48 → 2117b39 was fast-forwarded from 3c1153c into the isolated SSD integration/build-first branch; no conflicts, no rewritten history. Existing deployed branch feat/p1-phase1-completion remains at 3c1153c. The active worker and its database are not changed by this integration. Release HOLD.
+
+| Workstream | Latest evidence | Remaining gate |
+|---|---|---|
+| Gmail | Owner-approved native adoption and restart persistence; live profile receipt1, metadata-only inbox receipt2, five headers, bounded read; evidence/live-owner-acceptance/gmail-native.log | Independent acceptance, broader connector operations and separately reviewed refresh/revoke; no body or send claim |
+| Calendar | Separate exact readonly scope, native consent/restart and live receipt3: 2026-12-13 to 2026-12-20 UTC exclusive, zero returned; evidence/live-owner-acceptance/calendar-read.log and recovery/retry logs | Nonempty projection, refresh/revoke and independent acceptance; no write claim |
+| Reviewed memory/SkillLens | Native synthetic conversion, isolated exact review and source fences; actual six approved live arms, Muse agrees 30/30 vs 30/30, 1774 vs 2271 tokens, +28%, zero gain | Keep inactive; harder cases later with OWN approval; normal UI token persistence and independent visual QA open |
+| Local routines and supervised coordination | Actual Rune native preview/deploy and transient AF_UNIX systemd worker first real-clock receipt, root proposal only, restart dedup and SQLite integrity; evidence/lead-routine-native/{run1.log,team1.log} | Installed-unit acceptance, broader standing effects, stop/pause/retry/synthesis native replay and visual/performance QA; 17–28 ms debug warnings |
+| External browser | Synthetic GET mediator and two isolated Docker session network pairs; wrong-pin/denial/restart/storage exclusion tests passed; enforcing profile compiles offline | AppArmor attach failed exit127; no enforcing browser run, public egress/TLS/DNS, actual vault/login/takeover or adversarial packet/IPv6/WebRTC/QUIC/worker tests. Default deny; no external navigation |
+
+Full locked offline integration regression: 626/626 Rust (7 opt-in skipped: 3 live provider and 4 explicitly enabled local browser/ATS/profile tests), Node 24/24, Python 3/3 groups, 13/13 actual HTTP and 6/6 direct TCP denials, wrong-pin/restart/credential exclusion/cleanup PASS. Format, all-target check, doc-test command (0 tests), build and offline AppArmor compile PASS. No new live calls or privileged profile load. Evidence SSD evidence/lead-integration/.
+
+Muse's 262-requirement reconciliation remains C22/P125/M108/D7 (2026-12-12, Muse VM your_files/tara-reconciliation-2026-12-12/). No individual status reclassification or checkbox edits without requirement-level evidence. The 34-point Job Buddy register remains distinct and overlapping.
+
+D: OWN directs completion of all features/requirements/master-spec first, then broad independent testing/code review and release stabilization. Continue compilation, per-slice invariant/negative tests, evidence and commits throughout build phase. Never defer a safety enforcement gate in order to enable real actions. Do not activate unvalidated capabilities, spend new subscriptions, push or deploy to production without review/authorization. Build on integration/build-first using isolated SSD worktrees. See [[Development Process]], [[Master Spec]] and [[Requirements]].

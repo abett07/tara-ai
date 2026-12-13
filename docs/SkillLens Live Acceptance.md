@@ -30,3 +30,7 @@ report.md, provisional-scores.json, outputs-synthetic.json, isolated.sqlite3
 node-tests.log (24/24), build.log. Parser regression verifies missing and
 inconsistent usage handling. No production install or migration.
 Next independent rubric review; normal-UI usage persistence remains open.
+
+## Superseding scoring decision — STATE rev11–12
+
+Muse completed independent scoring and agrees with the implementation rubric: 30/30 vs 30/30, no inflation. D: retain INACTIVE (0 percentage-point gain, +28% tokens). Ceiling effect; defer harder cases until separately approved. No new live inference or promotion. The prior unblinded implementation scoring remains historical; Muse's independent scoring is reported by Muse, not a new blinded trial.
