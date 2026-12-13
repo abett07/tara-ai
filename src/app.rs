@@ -415,6 +415,13 @@ pub struct State {
     pub dashboard_refresh_interval: TextEdit,
     dashboard_refresh_poll_at: Option<Instant>,
     pub dashboard_layout: Option<crate::dashboard_layout_store::Layout>,
+    pub layout_history: Option<(
+        i64,
+        crate::dashboard_layout_store::Layout,
+        Vec<crate::dashboard_layout_store::Version>,
+    )>,
+    pub layout_restore: Option<(i64, crate::dashboard_layout_store::RestoreReview, String)>,
+
     pub dashboard_rect_edit: Option<(
         crate::dashboard_layout_store::Layout,
         crate::dashboard_grid_layout::WidgetRect,
@@ -763,6 +770,8 @@ impl Default for State {
             dashboard_refresh_interval: TextEdit::default(),
             dashboard_refresh_poll_at: None,
             dashboard_layout: None,
+            layout_history: None,
+            layout_restore: None,
             dashboard_rect_edit: None,
             dashboard_rect_input: TextEdit::default(),
             dashboard_edit: None,
@@ -1721,6 +1730,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
@@ -2114,6 +2124,7 @@ impl State {
         );
     }
     pub fn refresh_tables(&mut self) {
+        self.clear_layout_history();
         self.clear_document_history();
         self.clear_dashboard_config_history();
         self.table_history.clear();
@@ -2952,7 +2963,106 @@ impl State {
             }
         }
     }
+    pub fn clear_layout_history(&mut self) {
+        self.layout_history = None;
+        self.layout_restore = None;
+    }
+    fn layout_history_allowed(&self, chat: i64, l: &crate::dashboard_layout_store::Layout) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Spaces)
+            && !self.current().archived
+            && self.current().id == chat
+            && l.bot == self.active_bot_id()
+            && self.dashboard_layout.as_ref() == Some(l)
+            && self.dashboard_rect_edit.is_none()
+            && self.dashboard_edit.is_none()
+    }
+    pub fn inspect_layout_history(&mut self, chat: i64, l: &crate::dashboard_layout_store::Layout) {
+        self.clear_layout_history();
+        if !self.layout_history_allowed(chat, l) {
+            return;
+        }
+        match crate::dashboard_layout_store::history(
+            self.store.as_ref().unwrap().connection(),
+            l.bot,
+            chat,
+            l,
+        ) {
+            Ok(rows) => self.layout_history = Some((chat, l.clone(), rows)),
+            Err(_) => self.table_notice = Some("Exact layout history unavailable.".into()),
+        }
+    }
+    pub fn review_layout_restore(
+        &mut self,
+        chat: i64,
+        l: &crate::dashboard_layout_store::Layout,
+        rev: i64,
+        digest: &str,
+    ) {
+        if !self.layout_history_allowed(chat, l)
+            || !self
+                .layout_history
+                .as_ref()
+                .is_some_and(|(c, current, rows)| {
+                    *c == chat
+                        && current == l
+                        && rows
+                            .iter()
+                            .any(|v| v.layout.revision == rev && v.digest == digest)
+                })
+        {
+            return;
+        }
+        self.layout_restore = None;
+        let Ok(nonce) = crate::native_session_auth::nonce() else {
+            return;
+        };
+        match crate::dashboard_layout_store::preview_restore(
+            self.store.as_ref().unwrap().connection(),
+            l.bot,
+            chat,
+            l,
+            rev,
+            digest,
+            &nonce,
+        ) {
+            Ok(r) => self.layout_restore = Some((chat, r, nonce)),
+            Err(_) => {
+                self.table_notice =
+                    Some("Historical geometry or widget identities no longer match.".into())
+            }
+        }
+    }
+    pub fn confirm_layout_restore(&mut self, nonce: &str) {
+        if !self
+            .layout_restore
+            .as_ref()
+            .is_some_and(|(_, r, t)| t == nonce && r.matches_nonce(nonce))
+        {
+            return;
+        }
+        let (chat, r, _) = self.layout_restore.take().unwrap();
+        if !self.layout_history_allowed(chat, r.current()) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = r.current().bot;
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::dashboard_layout_store::restore(tx, bot, chat, &r, nonce)
+        });
+        self.refresh_tables();
+        if result.is_ok() {
+            if let Some(l) = self.dashboard_layout.clone() {
+                self.inspect_layout_history(chat, &l);
+            }
+        }
+        self.table_notice=Some(if result.is_ok(){"Historical geometry restored as a new layout revision; no widget or refresh change."}else{"Exact layout/widget evidence changed or review expired."}.into());
+    }
     pub fn begin_dashboard_rect(&mut self, r: crate::dashboard_grid_layout::WidgetRect) {
+        self.clear_layout_history();
         let Some(layout) = self
             .dashboard_layout
             .as_ref()
@@ -7159,6 +7269,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
@@ -7262,6 +7373,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
@@ -7495,6 +7607,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
@@ -7550,6 +7663,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();
@@ -7644,6 +7758,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
         self.clear_share_withdrawal();

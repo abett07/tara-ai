@@ -1411,7 +1411,7 @@ mod tests {
     #[test]
     fn widget_source_revision_and_owner_are_explicit() {
         let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO bots VALUES(0),(1); INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1); INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
         let tx = c.transaction().unwrap();
         table_store::migrate(&tx).unwrap();
         migrate(&tx).unwrap();

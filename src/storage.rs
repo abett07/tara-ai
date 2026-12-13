@@ -190,7 +190,9 @@ impl Store {
         let share_withdrawal_ready = crate::team_registry::withdrawal_ready(&self.0)?;
         let plain_document_history_ready = crate::document_store::history_ready(&self.0)?;
         let milestone_stop_ready = crate::local_event_trigger::stop_schema_ready(&self.0)?;
+        let layout_history_ready = crate::dashboard_layout_store::ready(&self.0)?;
         if version == 11
+            && layout_history_ready
             && milestone_stop_ready
             && plain_document_history_ready
             && share_withdrawal_ready

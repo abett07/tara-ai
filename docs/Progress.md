@@ -817,3 +817,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact scoped nonce review, atomic stop and immutable metadata-only receipt; awaiting and approved owned work cancelled/revoked with run events, linked plan fence; running/unknown/completed work retained; automatic safety stop remains distinct. Native Goals review, provenance, and migration readiness.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #89 — feat: reviewed exact dashboard layout revision restoration
+
+Canonical edit/append/remove geometry snapshots, current-only baseline, scoped nonce-bound restoration as new revision for identical current widget/config/source identities; no data, refresh or dispatch changes. Native Spaces geometry review and migration readiness. Existing dashboard fixture corrected to include archive table; full gate rerun.
+
+Independent acceptance remains pending. Release HOLD.

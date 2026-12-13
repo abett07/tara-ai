@@ -3525,6 +3525,57 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     );
                 }
                 body = body.child(canvas.key("dashboard-layout-canvas"));
+                if let Some(layout) = &state.dashboard_layout {
+                    let chat = state.current().id;
+                    let snap = layout.clone();
+                    body = body.child(
+                        Button::new("Inspect layout revision history")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.inspect_layout_history(chat, &snap))
+                            .build(k)
+                            .key("dashboard-layout-history"),
+                    );
+                    if let Some((c, current, rows)) = &state.layout_history {
+                        if *c == chat && current == layout && !state.current().archived {
+                            if rows.is_empty() {
+                                body = body
+                                    .child(p("Derived default layout; no durable history yet.", k));
+                            }
+                            for v in rows {
+                                body=body.child(p(&format!("r{} · {} rectangles · SHA-256 {} · legacy baseline {} · restored from {:?}",v.layout.revision,v.layout.rects.len(),v.digest,v.legacy_baseline,v.restored_from),k));
+                                if v.layout.revision < layout.revision {
+                                    let current = layout.clone();
+                                    let rev = v.layout.revision;
+                                    let digest = v.digest.clone();
+                                    body = body.child(
+                                        Button::new(format!("Review layout restoration r{rev}"))
+                                            .on_press(move |s: &mut State| {
+                                                s.review_layout_restore(
+                                                    chat, &current, rev, &digest,
+                                                )
+                                            })
+                                            .build(k)
+                                            .key(format!("dashboard-layout-restore-{rev}")),
+                                    );
+                                }
+                            }
+                            if let Some((c, r, nonce)) = &state.layout_restore {
+                                if *c == chat && r.current() == layout {
+                                    let nonce = nonce.clone();
+                                    body=body.child(p(&format!("Restore exact geometry r{} as new revision. Identical current widget identities required. Five-minute review; no widget, source or refresh change.",r.selected().layout.revision),k)).child(text(format!("Current: {:?}
+Selected: {:?}
+Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities)).font(k.ty.small).wrap_anywhere()).child(Button::new("Confirm new layout revision").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_layout_restore(&nonce)).build(k).key("dashboard-layout-restore-confirm"));
+                                }
+                            }
+                            body = body.child(
+                                Button::new("Close layout history")
+                                    .on_press(State::clear_layout_history)
+                                    .build(k),
+                            );
+                        }
+                    }
+                }
+
                 if let Some((_, rect)) = &state.dashboard_rect_edit {
                     for (label, axis, delta) in [
                         ("Up", 0, -1),
