@@ -1695,9 +1695,10 @@ impl State {
         self.dashboard_layout = None;
         if let Some(store) = &self.store {
             if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
-                self.grounded_report.receipts =
-                    crate::grounded_report::receipts(store.connection(), self.active_bot_id(), &v)
-                        .unwrap_or_default();
+                match crate::grounded_report::receipts(store.connection(),self.active_bot_id(),&v){
+                    Ok(r)=>self.grounded_report.receipts=r,
+                    Err(_)=>self.table_notice=Some("Evidence brief provenance unavailable; do not treat reports as source-verified.".into()),
+                }
                 self.structured_artifacts = v;
             } else {
                 self.table_notice = Some("Unable to load structured artifacts.".into());

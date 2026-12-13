@@ -208,3 +208,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Connector Refresh Quarantine]] — durable native renewal attempt and conservative outcome fence.
 
 - [[Calendar Conflict Review]] — exact local advisory overlap analysis of an already reviewed page.
+
+- [[Multi-source Evidence Briefs]] — exact individually selected source excerpts and ordered provenance.

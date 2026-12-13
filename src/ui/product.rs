@@ -2002,7 +2002,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             use crate::structured_store::Content;
             body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, DOCX, Unicode PDF using installed fonts, editable ODP and slides-only PPTX. Speaker notes are included in ODP, not PDF/PPTX.",k));
             use crate::grounded_report::{self, Mode};
-            body=body.child(sub("Create a reviewed evidence brief",k)).child(p("Select a completed approved public-text retrieval from this chat. Only an exact selected excerpt is copied. User notes are unverified; no new retrieval or inference.",k));
+            body=body.child(sub("Create a reviewed evidence brief",k)).child(p("Select one to four distinct completed approved public-text retrievals from this chat. Only exact selected excerpts are copied. User notes are unverified; no new retrieval or inference.",k));
             for run in state
                 .runs
                 .iter()
@@ -2021,6 +2021,27 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k)
                         .key(format!("grounded-report-source-{}", run.id)),
                 );
+                if state
+                    .grounded_report
+                    .source
+                    .as_ref()
+                    .is_some_and(|v| v.id != run.id && v.payload != run.payload)
+                    && state.grounded_report.additional.len() < 3
+                    && !state
+                        .grounded_report
+                        .additional
+                        .iter()
+                        .any(|v| v.source.id == run.id || v.source.payload == run.payload)
+                {
+                    let snap = run.clone();
+                    body = body.child(
+                        Button::new(format!("Add comparison source #{}", run.id))
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.add_report_source(&snap))
+                            .build(k)
+                            .key(format!("grounded-report-add-{}", run.id)),
+                    );
+                }
             }
             if let Some(source) = state
                 .grounded_report
@@ -2041,6 +2062,41 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         ),
                         k,
                     ));
+                for v in &state.grounded_report.additional {
+                    let id = v.source.id;
+                    body = body
+                        .child(p(
+                            &format!(
+                                "Comparison source #{} · {} · preview: {}",
+                                id,
+                                v.source.payload,
+                                grounded_report::body(&v.source)
+                                    .unwrap_or("")
+                                    .chars()
+                                    .take(4000)
+                                    .collect::<String>()
+                            ),
+                            k,
+                        ))
+                        .child(
+                            TextInput::new(&v.excerpt)
+                                .label("Exact comparison excerpt (up to 2000 bytes)")
+                                .width(None)
+                                .height(100.)
+                                .on_edit(move |s: &mut State| s.grounded_report.comparison_edit(id))
+                                .build(k)
+                                .key(format!("grounded-report-extra-{id}")),
+                        )
+                        .child(
+                            Button::new("Remove comparison source")
+                                .on_press(move |s: &mut State| {
+                                    s.grounded_report.additional.retain(|v| v.source.id != id);
+                                    s.grounded_report.review = None;
+                                })
+                                .build(k)
+                                .key(format!("grounded-report-remove-{id}")),
+                        );
+                }
                 for mode in [Mode::Research, Mode::Market, Mode::Competitor] {
                     body = body.child(
                         Button::new(mode.label())
@@ -2079,9 +2135,23 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key("grounded-report-review"),
                     );
                 if let Some((r, _)) = &state.grounded_report.review {
-                    body=body.child(p(&format!("Reviewed {} · source #{} · completed {} UTC. Exact excerpt: {}. User-authored interpretation (unverified): {}",r.mode.label(),r.source.id,r.completed,r.excerpt,r.note),k))
-                        .child(Button::new("Save exact reviewed document").variant(ButtonVariant::Submit).on_press(State::save_grounded_report).build(k).key("grounded-report-save"))
-                        .child(Button::new("Discard report review").on_press(|s:&mut State|s.grounded_report.review=None).build(k));
+                    body=body.child(p(&format!("Reviewed {} · source #{} · completed {} UTC. Exact excerpt: {}. User-authored interpretation (unverified): {}",r.mode.label(),r.source.id,r.completed,r.excerpt,r.note),k));
+                    for v in &r.additional {
+                        body=body.child(p(&format!("Reviewed comparison source #{} · {} · completed {} UTC. Exact excerpt: {}",v.source.id,v.source.payload,v.completed,v.excerpt),k));
+                    }
+                    body = body
+                        .child(
+                            Button::new("Save exact reviewed document")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::save_grounded_report)
+                                .build(k)
+                                .key("grounded-report-save"),
+                        )
+                        .child(
+                            Button::new("Discard report review")
+                                .on_press(|s: &mut State| s.grounded_report.review = None)
+                                .build(k),
+                        );
                 }
             }
             for deck in [false, true] {
@@ -2376,12 +2446,17 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 {
                     body = body.child(p(
                         &format!(
-                            "Created from reviewed source run #{} · {}",
-                            receipt.source,
-                            if receipt.original {
-                                "original reviewed document"
+                            "Created from reviewed source run(s) {} · {}",
+                            receipt
+                                .sources
+                                .iter()
+                                .map(|id| format!("#{id}"))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            if receipt.original && receipt.sources_intact {
+                                "original reviewed document; stored source digests match"
                             } else {
-                                "edited since review; current content not source-verified"
+                                "edited or source unavailable/changed; current content not source-verified"
                             }
                         ),
                         k,

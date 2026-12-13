@@ -479,3 +479,7 @@ Native Gmail/Calendar renewal attempts persist atomically with reviewed read cla
 ## Queue #18 — Calendar conflict review
 
 Temporary exact completed-page analysis: absolute timed overlaps, civil-date overlaps, mixed pairs explicitly unassessed, partial-page disclosure and grant/receipt scope fencing. No event writes or new reads. See [[Calendar Conflict Review]].
+
+## Queue #19 — multi-source evidence briefs
+
+One to four distinct owned approved completed sources, exact separate excerpts, user-authored comparison, atomic ordered source provenance and original/content-digest labels. No live retrieval or factual certification. See [[Multi-source Evidence Briefs]].

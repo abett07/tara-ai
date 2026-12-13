@@ -1,4 +1,4 @@
-//! Local evidence brief from exact reviewed completed public-text retrieval.
+//! Local evidence brief from exact reviewed completed public-text retrievals.
 use crate::{
     app::State,
     document_block_model::{BlockKind, Document, DocumentBlock},
@@ -38,9 +38,25 @@ pub struct Review {
     pub mode: Mode,
     pub completed: String,
     pub content: Content,
+    pub additional: Vec<Selection>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub source: Run,
+    pub excerpt: String,
+    pub completed: String,
+}
+pub struct DraftSource {
+    pub source: Run,
+    pub excerpt: TextEdit,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_grounded_report_receipts(artifact_id INTEGER PRIMARY KEY REFERENCES local_structured_artifacts(id),bot_id INTEGER NOT NULL,source_run INTEGER NOT NULL REFERENCES agent_runs(id),source_digest TEXT NOT NULL CHECK(length(source_digest)=64),content_digest TEXT NOT NULL CHECK(length(content_digest)=64));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_grounded_report_receipts(artifact_id INTEGER PRIMARY KEY REFERENCES local_structured_artifacts(id),bot_id INTEGER NOT NULL,source_run INTEGER NOT NULL REFERENCES agent_runs(id),source_digest TEXT NOT NULL CHECK(length(source_digest)=64),content_digest TEXT NOT NULL CHECK(length(content_digest)=64)); CREATE TABLE IF NOT EXISTS local_grounded_report_sources(artifact_id INTEGER NOT NULL REFERENCES local_grounded_report_receipts(artifact_id),ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 2 AND 4),source_run INTEGER NOT NULL REFERENCES agent_runs(id),source_digest TEXT NOT NULL CHECK(length(source_digest)=64),PRIMARY KEY(artifact_id,ordinal),UNIQUE(artifact_id,source_run));")?;
+    let ready:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_grounded_report_receipts') WHERE name='source_count')",[],|r|r.get(0))?;
+    if !ready {
+        tx.execute_batch("ALTER TABLE local_grounded_report_receipts ADD COLUMN source_count INTEGER NOT NULL DEFAULT 1 CHECK(source_count BETWEEN 1 AND 4);")?;
+    }
+    Ok(())
 }
 fn valid_text(s: &str, max: usize, empty: bool) -> bool {
     (empty || !s.is_empty())
@@ -64,6 +80,7 @@ pub fn body(run: &Run) -> Option<&str> {
         run.payload
     ))
 }
+#[cfg(test)]
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -73,13 +90,52 @@ pub fn preview(
     excerpt: &str,
     note: &str,
 ) -> rusqlite::Result<Review> {
+    preview_many(c, bot, chat, source, mode, excerpt, note, &[])
+}
+fn select(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    source: &Run,
+    excerpt: &str,
+) -> rusqlite::Result<Selection> {
     if source.bot!=bot||source.chat!=chat||runs::find(c,source.id)?.as_ref()!=Some(source)||!runs::approval_matches(c,source)?
         ||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,bot],|r|r.get::<_,bool>(0))?
-        ||!valid_text(excerpt,2000,false)||!valid_text(note,2000,true)||!body(source).is_some_and(|b|b.contains(excerpt)){return Err(invalid());}
+        ||!valid_text(excerpt,2000,false)||!body(source).is_some_and(|b|b.contains(excerpt)){return Err(invalid());}
     let completed:String=c.query_row("SELECT recorded_at FROM agent_run_events WHERE run_id=? AND event='completed' ORDER BY seq DESC LIMIT 1",[source.id],|r|r.get(0))?;
     if !valid_text(&completed, 80, false) {
         return Err(invalid());
     }
+    Ok(Selection {
+        source: source.clone(),
+        excerpt: excerpt.into(),
+        completed,
+    })
+}
+pub fn preview_many(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    source: &Run,
+    mode: Mode,
+    excerpt: &str,
+    note: &str,
+    extra: &[(Run, String)],
+) -> rusqlite::Result<Review> {
+    if extra.len() > 3 || !valid_text(note, 2000, true) {
+        return Err(invalid());
+    }
+    let first = select(c, bot, chat, source, excerpt)?;
+    let mut ids = std::collections::BTreeSet::from([source.id]);
+    let mut urls = std::collections::BTreeSet::from([source.payload.as_str()]);
+    let mut additional = Vec::new();
+    for (run, excerpt) in extra {
+        if !ids.insert(run.id) || !urls.insert(&run.payload) {
+            return Err(invalid());
+        }
+        additional.push(select(c, bot, chat, run, excerpt)?);
+    }
+    let completed = first.completed.clone();
     let mut blocks = Vec::new();
     let mut push = |kind, text: String| {
         blocks.push(DocumentBlock {
@@ -89,20 +145,31 @@ pub fn preview(
         });
     };
     push(BlockKind::Heading, "Scope and limitations".into());
-    push(BlockKind::Paragraph,"One selected historical public-text retrieval. Quoted text is untrusted evidence, not a verified finding. No new retrieval, inference or claim verification was performed.".into());
-    push(BlockKind::Heading, "Selected source".into());
     push(
         BlockKind::Paragraph,
         format!(
-            "URL: {}\nReviewed retrieval run #{} · completion recorded {} UTC\nResult SHA-256: {}",
-            source.payload,
-            source.id,
-            completed,
-            crate::library::digest(source.result.as_ref().unwrap().as_bytes())
+            "{} selected historical public-text retrieval(s). Quoted text is untrusted evidence, not verified findings. Different URLs do not establish independent sources. No new retrieval, inference or claim verification was performed.",
+            1 + additional.len()
         ),
     );
-    push(BlockKind::Heading, "Exact selected excerpt".into());
-    push(BlockKind::Paragraph, excerpt.into());
+    for (index, item) in std::iter::once(&first).chain(additional.iter()).enumerate() {
+        push(BlockKind::Heading, format!("Selected source {}", index + 1));
+        push(
+            BlockKind::Paragraph,
+            format!(
+                "URL: {}\nReviewed retrieval run #{} · completion recorded {} UTC\nResult SHA-256: {}",
+                item.source.payload,
+                item.source.id,
+                item.completed,
+                crate::library::digest(item.source.result.as_ref().unwrap().as_bytes())
+            ),
+        );
+        push(
+            BlockKind::Heading,
+            format!("Exact selected excerpt {}", index + 1),
+        );
+        push(BlockKind::Paragraph, item.excerpt.clone());
+    }
     if !note.is_empty() {
         push(
             BlockKind::Heading,
@@ -111,7 +178,7 @@ pub fn preview(
         push(BlockKind::Paragraph, note.into());
     }
     let content = Content::Document(Document {
-        title: format!("{} · source #{}", mode.label(), source.id),
+        title: format!("{} · {} source(s)", mode.label(), 1 + additional.len()),
         blocks,
     });
     content.validate().map_err(|_| invalid())?;
@@ -124,73 +191,141 @@ pub fn preview(
         note: note.into(),
         completed,
         content,
+        additional,
     })
 }
 pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::Result<i64> {
-    if preview(tx, bot, chat, &r.source, r.mode, &r.excerpt, &r.note)? != *r {
+    let extra = r
+        .additional
+        .iter()
+        .map(|v| (v.source.clone(), v.excerpt.clone()))
+        .collect::<Vec<_>>();
+    if preview_many(
+        tx, bot, chat, &r.source, r.mode, &r.excerpt, &r.note, &extra,
+    )? != *r
+    {
         return Err(invalid());
     }
     structured_store::save(tx, bot, chat, None, &r.content)?;
     let id = tx.last_insert_rowid();
     tx.execute(
-        "INSERT INTO local_grounded_report_receipts VALUES(?,?,?,?,?)",
+        "INSERT INTO local_grounded_report_receipts(artifact_id,bot_id,source_run,source_digest,content_digest,source_count) VALUES(?,?,?,?,?,?)",
         params![
             id,
             bot,
             r.source.id,
             crate::library::digest(r.source.result.as_ref().unwrap().as_bytes()),
-            crate::library::digest(r.content.encode().as_bytes())
+            crate::library::digest(r.content.encode().as_bytes()),
+            r.additional.len()+1
         ],
     )?;
+    for (i, v) in r.additional.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO local_grounded_report_sources VALUES(?,?,?,?)",
+            params![
+                id,
+                i + 2,
+                v.source.id,
+                crate::library::digest(v.source.result.as_ref().unwrap().as_bytes())
+            ],
+        )?;
+    }
     Ok(id)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub artifact: i64,
-    pub source: i64,
+    pub sources: Vec<i64>,
     pub original: bool,
+    pub sources_intact: bool,
 }
 pub fn receipts(
     c: &Connection,
     bot: i64,
     records: &[structured_store::Record],
 ) -> rusqlite::Result<Vec<Receipt>> {
-    let mut q=c.prepare("SELECT artifact_id,source_run,content_digest FROM local_grounded_report_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
+    let mut q=c.prepare("SELECT artifact_id,source_run,content_digest,source_count,source_digest FROM local_grounded_report_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, usize>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.len() > 32 {
         return Err(invalid());
     }
-    Ok(rows
-        .into_iter()
-        .filter_map(|(artifact, source, digest)| {
-            records
-                .iter()
-                .find(|r| r.id == artifact && r.bot == bot)
-                .map(|r| Receipt {
-                    artifact,
-                    source,
-                    original: r.revision == 1
-                        && crate::library::digest(r.content.encode().as_bytes()) == digest,
+    let mut result = Vec::new();
+    for (artifact, source, digest, count, first_digest) in rows {
+        let Some(r) = records.iter().find(|r| r.id == artifact && r.bot == bot) else {
+            continue;
+        };
+        let mut q=c.prepare("SELECT ordinal,source_run,source_digest FROM local_grounded_report_sources WHERE artifact_id=? ORDER BY ordinal LIMIT 4")?;
+        let extra = q
+            .query_map([artifact], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !(1..=4).contains(&count) || extra.len() + 1 != count {
+            return Err(invalid());
+        }
+        let intact = |id: i64, digest: &str| -> bool {
+            runs::find(c, id).is_ok_and(|v| {
+                v.is_some_and(|run| {
+                    run.bot == bot
+                        && body(&run).is_some()
+                        && run
+                            .result
+                            .as_ref()
+                            .is_some_and(|t| crate::library::digest(t.as_bytes()) == digest)
                 })
-        })
-        .collect())
+            })
+        };
+        let mut sources_intact = intact(source, &first_digest);
+        let mut sources = vec![source];
+        for (i, (ordinal, id, source_digest)) in extra.into_iter().enumerate() {
+            if i >= 3 || ordinal != i as i64 + 2 || sources.contains(&id) {
+                return Err(invalid());
+            }
+            sources_intact &= intact(id, &source_digest);
+            sources.push(id);
+        }
+        result.push(Receipt {
+            artifact,
+            sources,
+            sources_intact,
+            original: r.revision == 1
+                && crate::library::digest(r.content.encode().as_bytes()) == digest,
+        });
+    }
+    Ok(result)
 }
 #[derive(Default)]
 pub struct Panel {
     pub source: Option<Run>,
+    pub additional: Vec<DraftSource>,
+    discarded_edit: TextEdit,
     pub mode: Mode,
     pub excerpt: TextEdit,
     pub note: TextEdit,
     pub review: Option<(Review, Instant)>,
     pub receipts: Vec<Receipt>,
+}
+impl Panel {
+    pub fn comparison_edit(&mut self, id: i64) -> &mut TextEdit {
+        match self.additional.iter_mut().find(|v| v.source.id == id) {
+            Some(v) => &mut v.excerpt,
+            None => &mut self.discarded_edit,
+        }
+    }
 }
 impl State {
     pub fn select_report_source(&mut self, source: &Run) {
@@ -205,8 +340,34 @@ impl State {
             return;
         }
         self.grounded_report.source = Some(source.clone());
+        self.grounded_report.additional.clear();
         self.grounded_report.excerpt.replace_text("");
         self.grounded_report.note.replace_text("");
+        self.grounded_report.review = None;
+    }
+    pub fn add_report_source(&mut self, source: &Run) {
+        let p = &self.grounded_report;
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.current().archived
+            || source.bot != self.active_bot_id()
+            || source.chat != self.current().id
+            || !self.runs.contains(source)
+            || body(source).is_none()
+            || p.additional.len() >= 3
+            || p.source
+                .as_ref()
+                .is_none_or(|v| v.id == source.id || v.payload == source.payload)
+            || p.additional
+                .iter()
+                .any(|v| v.source.id == source.id || v.source.payload == source.payload)
+        {
+            return;
+        }
+        self.grounded_report.additional.push(DraftSource {
+            source: source.clone(),
+            excerpt: TextEdit::default(),
+        });
         self.grounded_report.review = None;
     }
     pub fn review_grounded_report(&mut self) {
@@ -219,7 +380,12 @@ impl State {
         let Some(source) = &p.source else {
             return;
         };
-        let result = preview(
+        let extra = p
+            .additional
+            .iter()
+            .map(|v| (v.source.clone(), v.excerpt.text.trim().to_owned()))
+            .collect::<Vec<_>>();
+        let result = preview_many(
             self.store.as_ref().unwrap().connection(),
             self.active_bot_id(),
             self.current().id,
@@ -227,6 +393,7 @@ impl State {
             p.mode,
             p.excerpt.text.trim(),
             p.note.text.trim(),
+            &extra,
         );
         match result {
             Ok(r) => {
@@ -254,6 +421,13 @@ impl State {
             || self.grounded_report.mode != r.mode
             || self.grounded_report.excerpt.text.trim() != r.excerpt
             || self.grounded_report.note.text.trim() != r.note
+            || self.grounded_report.additional.len() != r.additional.len()
+            || self
+                .grounded_report
+                .additional
+                .iter()
+                .zip(&r.additional)
+                .any(|(a, b)| a.source != b.source || a.excerpt.text.trim() != b.excerpt)
         {
             return;
         }
@@ -278,6 +452,132 @@ impl State {
 mod tests {
     use super::*;
     use crate::{runs::Decision, storage::Store};
+    #[test]
+    fn multi_source_report_individually_reviewed_provenance_and_stale_denial() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-multi-source-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let mut sources = vec![];
+        for i in 1..=2 {
+            s.draft_for(chat)
+                .replace_text(&format!("/read-web https://example.com/source-{i}"));
+            assert!(s.send_draft());
+            let pending = s
+                .runs
+                .iter()
+                .find(|r| r.status == Status::AwaitingApproval)
+                .unwrap()
+                .clone();
+            s.decide_run(&pending, Decision::Approve);
+            let store = s.store.as_mut().unwrap();
+            let runs::Execution::Tool { run, claim } = store.execute_run().unwrap() else {
+                panic!("expected synthetic claim")
+            };
+            let output = format!(
+                "Source: {}\nUntrusted retrieved text (not rendered or executed):\nSynthetic observation {i}. Unselected remainder {i}.",
+                run.payload
+            );
+            store
+                .finish_run(run.id, &claim, &Ok(output), false)
+                .unwrap();
+            sources.push(runs::find(store.connection(), run.id).unwrap().unwrap());
+            s.refresh_runs();
+        }
+        let first = &sources[0];
+        let second = &sources[1];
+        let store = s.store.as_ref().unwrap();
+        assert!(
+            preview_many(
+                store.connection(),
+                bot,
+                chat,
+                first,
+                Mode::Research,
+                "Synthetic observation 1.",
+                "",
+                &[(first.clone(), "Synthetic observation 1.".into())]
+            )
+            .is_err()
+        );
+        assert!(
+            preview_many(
+                store.connection(),
+                bot,
+                chat,
+                first,
+                Mode::Research,
+                "Synthetic observation 1.",
+                "",
+                &[(second.clone(), "Invented claim".into())]
+            )
+            .is_err()
+        );
+        s.open_section(Section::Spaces);
+        s.select_report_source(first);
+        s.grounded_report
+            .excerpt
+            .replace_text("Synthetic observation 1.");
+        s.add_report_source(second);
+        s.add_report_source(second);
+        assert_eq!(s.grounded_report.additional.len(), 1);
+        s.grounded_report.additional[0]
+            .excerpt
+            .replace_text("Synthetic observation 2.");
+        s.grounded_report
+            .note
+            .replace_text("User comparison, not verified.");
+        s.review_grounded_report();
+        assert!(s.grounded_report.review.is_some());
+        s.grounded_report.additional[0]
+            .excerpt
+            .replace_text("Changed");
+        s.save_grounded_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.grounded_report.additional[0]
+            .excerpt
+            .replace_text("Synthetic observation 2.");
+        s.review_grounded_report();
+        s.save_grounded_report();
+        let artifact = s.structured_artifacts[0].clone();
+        let encoded = artifact.content.encode();
+        assert!(
+            encoded.contains("Synthetic observation 1.")
+                && encoded.contains("Synthetic observation 2.")
+                && !encoded.contains("Unselected remainder")
+        );
+        assert_eq!(
+            s.grounded_report.receipts[0].sources,
+            vec![first.id, second.id]
+        );
+        assert!(
+            s.grounded_report.receipts[0].original && s.grounded_report.receipts[0].sources_intact
+        );
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert_eq!(s.structured_artifacts[0], artifact);
+        assert_eq!(
+            s.grounded_report.receipts[0].sources,
+            vec![first.id, second.id]
+        );
+        let store = s.store.as_mut().unwrap();
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "DELETE FROM local_grounded_report_sources WHERE artifact_id=?",
+                    [artifact.id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(receipts(store.connection(), bot, &[artifact]).is_err());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn grounded_report_exact_excerpt_scope_review_and_reopen() {
         let path = std::env::temp_dir().join(format!(

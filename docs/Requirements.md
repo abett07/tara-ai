@@ -438,3 +438,5 @@ SR-062–064/078/079/087/088 gain partial local recurring briefing pause/resume 
 SR-073/076/077/119/124/241 gain partial native durable renewal attempt/quarantine evidence; standalone CLI and real provider lifecycle remain separate. No status-count change.
 
 SR-121/123/124 gain partial local Calendar overlap analysis; SR-122 event mutation remains gated. No status-count change.
+
+SR-126–130/134–135 gain partial multi-source evidence comparison and local document attribution. No claim verification or external fetching. No status-count change.
