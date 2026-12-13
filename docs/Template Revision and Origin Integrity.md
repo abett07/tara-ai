@@ -1,0 +1,9 @@
+# Template revision and origin integrity — queue #47
+
+The local agent template library now validates every declared head and contiguous immutable revision chain (32 templates, 256 total revisions per owner), canonical portable draft encoding and absence of identical adjacent revisions. Existing shared-copy records are verified against exact original source revision content and digest, recipient ownership and historical source/recipient chat ownership. Follow ancestor links in decreasing template ID order, at most 32 links, refusing inconsistent, cyclic, missing or excessively deep ancestry. Archive retains historical ownership; deleted source/recipient chat or missing template evidence blocks inspection rather than silently relabeling a copy.
+
+An intact initial copy is labeled original; later local revisions remain edited descendants of that original. Loading, saving or sharing saved revisions fails closed on inconsistent inventory; failed provenance clears the library UI rather than presenting it as verified. No schema migration, tool, context, credential, agent or schedule authority added. Scope is local consistency, not protection against coordinated database tampering; a fully deleted share receipt cannot be distinguished from a never-shared template without an independent ledger. No recovery or automatic data deletion.
+
+Synthetic tests exercise missing head, gap, noncanonical stored data, exact shared origin and edited copy, tampered digest, scope/replay and reopen. Dedicated deep-ancestry and deleted-chat cases and independent physical/native/security acceptance remain open. No live permissions or deployment.
+
+Initial full regression 716/717: demo-only unavailable notice shifted the native builder review control. Notice restricted to persistent workspaces; original failure retained, focused and full reruns PASS.

@@ -500,3 +500,5 @@ SR-214/087 and JB14/18–24/33–34 gain partial synthetic linked fixture proof 
 SR-052/234–235/238/240–241 gain partial registered desktop launcher restriction evidence. No host-wide access revocation or status-count change.
 
 SR-053/060/091/134–137/234 gain partial reviewed generated artifact/table export evidence. No generic filesystem access, real picker acceptance or status-count change.
+
+SR-023/030–031/247–248 gain partial template revision/origin consistency evidence. No authority transfer or status-count change.

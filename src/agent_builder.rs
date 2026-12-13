@@ -322,25 +322,33 @@ impl State {
         }
     }
     pub fn refresh_agent_template_library(&mut self) {
-        self.agent_builder.library = self
-            .store
-            .as_ref()
-            .and_then(|s| {
-                crate::agent_template_library::versions(s.connection(), self.active_bot_id()).ok()
-            })
-            .unwrap_or_default();
-        self.agent_builder.share_provenance = self
-            .store
-            .as_ref()
-            .and_then(|s| {
-                crate::agent_template_library::provenance(
-                    s.connection(),
-                    self.active_bot_id(),
-                    &self.agent_builder.library,
-                )
-                .ok()
-            })
-            .unwrap_or_default();
+        let result = self.store.as_ref().map(|s| {
+            let rows =
+                crate::agent_template_library::versions(s.connection(), self.active_bot_id())?;
+            let origins = crate::agent_template_library::provenance(
+                s.connection(),
+                self.active_bot_id(),
+                &rows,
+            )?;
+            Ok::<_, rusqlite::Error>((rows, origins))
+        });
+        match result {
+            Some(Ok((rows, origins))) => {
+                self.agent_builder.library = rows;
+                self.agent_builder.share_provenance = origins;
+            }
+            _ => {
+                self.agent_builder.library.clear();
+                self.agent_builder.share_provenance.clear();
+                self.agent_builder.share_source = None;
+                self.agent_builder.share_review = None;
+                if self.store.is_some() {
+                    self.agent_builder.notice = Some(
+                        "Saved template revision or origin evidence unavailable. Library loading and sharing blocked.",
+                    );
+                }
+            }
+        }
     }
     pub fn select_template_share(
         &mut self,
@@ -626,6 +634,98 @@ mod tests {
         assert_eq!(s.agent_builder.library, copies);
         assert!(s.agent_builder.share_provenance[0].original);
         assert_eq!(s.agent_builder.share_provenance[0].source, old.id);
+        let mut edited = copies[0].draft.clone();
+        edited.instructions = "Edited recipient instructions".into();
+        let store = s.store.as_mut().unwrap();
+        let v2 = store
+            .intelligence_write(|tx| {
+                crate::agent_template_library::save(
+                    tx,
+                    recipient,
+                    target,
+                    Some(&copies[0]),
+                    &edited,
+                )
+            })
+            .unwrap();
+        let rows = crate::agent_template_library::versions(store.connection(), recipient).unwrap();
+        assert_eq!(rows, [v2, copies[0].clone()]);
+        assert!(
+            crate::agent_template_library::provenance(store.connection(), recipient, &rows)
+                .unwrap()[0]
+                .original
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE local_agent_template_shares SET digest=? WHERE copy_id=?",
+                rusqlite::params!["0".repeat(64), copies[0].id],
+            )
+            .unwrap();
+        assert!(crate::agent_template_library::versions(store.connection(), recipient).is_err());
+        s.refresh_agent_template_library();
+        assert!(s.agent_builder.library.is_empty());
+        assert!(s.agent_builder.share_provenance.is_empty());
+        s.load_agent_template_revision(s.agent_builder.instance, &copies[0]);
+        assert!(s.agent_builder.library_base.is_none());
+
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn template_revision_integrity_rejects_missing_head_gap_and_noncanonical() {
+        use crate::agent_template_library as l;
+        let path = std::env::temp_dir().join(format!(
+            "tara-template-integrity-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        draft(&mut s);
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        let v1 = s.agent_builder.library[0].clone();
+        let mut revised = v1.draft.clone();
+        revised.instructions = "Synthetic second revision".into();
+        let store = s.store.as_mut().unwrap();
+        let v2 = store
+            .intelligence_write(|tx| l::save(tx, owner, chat, Some(&v1), &revised))
+            .unwrap();
+        assert_eq!(
+            l::versions(store.connection(), owner).unwrap(),
+            [v2.clone(), v1.clone()]
+        );
+        let c = store.connection();
+        c.execute(
+            "UPDATE local_agent_templates SET revision=3 WHERE id=?",
+            [v1.id],
+        )
+        .unwrap();
+        assert!(l::versions(c, owner).is_err());
+        c.execute(
+            "UPDATE local_agent_templates SET revision=2 WHERE id=?",
+            [v1.id],
+        )
+        .unwrap();
+        c.execute(
+            "DELETE FROM local_agent_template_versions WHERE template_id=? AND revision=1",
+            [v1.id],
+        )
+        .unwrap();
+        assert!(l::versions(c, owner).is_err());
+        c.execute(
+            "INSERT INTO local_agent_template_versions VALUES(?,1,?)",
+            rusqlite::params![v1.id, v1.draft.encode().unwrap() + " "],
+        )
+        .unwrap();
+        assert!(l::versions(c, owner).is_err());
+        c.execute(
+            "UPDATE local_agent_template_versions SET body=? WHERE template_id=? AND revision=1",
+            rusqlite::params![v1.draft.encode().unwrap(), v1.id],
+        )
+        .unwrap();
+        assert_eq!(l::versions(c, owner).unwrap(), [v2, v1]);
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

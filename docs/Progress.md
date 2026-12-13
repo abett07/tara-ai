@@ -627,3 +627,7 @@ Exact selected-agent fixed launcher restriction/restore, both-transition queued 
 ## C70-A / queue #50 — reviewed structured artifact and table exports
 
 Owner-directed Codex heavy feature: exact serialized snapshot and separate destination confirmation, existing descriptor-relative exclusive write fence and Library separation. Lead compile correction retained in evidence. See [[Reviewed Structured Artifact Exports]]. #47–49 remain pending.
+
+## Queue #47 — agent template revision and origin integrity
+
+Complete canonical revision chain and exact shared ancestor link validation; edited descendants retain origin and corrupted inventory blocks saved template operations. See [[Template Revision and Origin Integrity]].
