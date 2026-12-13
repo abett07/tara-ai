@@ -795,3 +795,7 @@ Independent acceptance remains pending. Release HOLD.
 Exact portable historical/current drafts, sharing ancestry and nonce-bound restore as new inert revision with immutable lineage; native Builder review and history, migration readiness. Preserves existing copies and grants; no bot creation or execution.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #85 — reviewed workspace dispatch resume
+
+Immediate pause, supplemental metadata receipt, scoped nonce-bound resume against eight bounded local inventory families, atomic resume receipt. Full offline Rust 892/892, 7 opt-in skipped; focused and check/fmt PASS. Independent acceptance pending.

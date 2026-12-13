@@ -12,6 +12,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let close = icon_action(kit.glyph.close, "Close details")
         .on_press(move |s: &mut State| {
             s.local_routines.clear_replacement();
+            s.clear_dispatch_review();
             s.schedule_lifecycle = Default::default();
             if handheld {
                 s.mobile_pane = MobilePane::Chat;
@@ -81,6 +82,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             icon_action(glyph, label)
                 .on_press(move |s: &mut State| {
                     s.local_routines.clear_replacement();
+                    s.clear_dispatch_review();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }
@@ -193,7 +195,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
             entries = entries.child(
                 Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {
-                    "Resume workspace dispatch"
+                    "Review workspace dispatch resume"
                 } else {
                     "Pause workspace dispatch"
                 })
@@ -203,6 +205,69 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .build(kit)
                 .key("workspace-dispatch-pause"),
             );
+            if let Some(r) = state.dispatch_resume_review.as_ref().filter(|r| {
+                r.bot == state.active_bot_id()
+                    && r.chat == state.current().id
+                    && !state.current().archived
+                    && state.dispatch_pause == Some(r.expected)
+            }) {
+                entries=entries.child(text(format!("Resume review · paused revision {}. Workspace-wide bounded inventory of eight local queue/policy families; not all external work. Existing approvals and claim checks still apply. No new permissions or automatic replay. Five-minute review.",r.expected.revision)).font(kit.ty.small).wrap_anywhere());
+                for i in &r.inventory {
+                    entries = entries.child(
+                        text(format!("{} · {} · SHA-256 {}", i.family, i.count, i.digest))
+                            .font(kit.ty.small)
+                            .wrap_anywhere(),
+                    );
+                }
+                let nonce = r.nonce.clone();
+                entries = entries
+                    .child(
+                        Button::new("Confirm reviewed workspace resume")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(r.expired())
+                            .on_press(move |s: &mut State| s.confirm_dispatch_resume(&nonce))
+                            .build(kit)
+                            .key("workspace-dispatch-resume-confirm"),
+                    )
+                    .child(
+                        Button::new("Discard resume review")
+                            .on_press(State::clear_dispatch_review)
+                            .build(kit),
+                    );
+            }
+            entries = entries.child(
+                Button::new("Inspect workspace pause receipts")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(State::inspect_dispatch_history)
+                    .build(kit)
+                    .key("workspace-pause-history"),
+            );
+            if let Some(rows) = &state.dispatch_history {
+                entries=entries.child(text("Newest 32 recorded transitions. Earlier or emergency transitions without a receipt remain unknown. Local metadata only; not proof of external cancellation.").font(kit.ty.small).wrap_anywhere());
+                for r in rows {
+                    entries = entries.child(
+                        text(format!(
+                            "r{} → r{} · {} · UTC {} · {} queue/policy families reviewed",
+                            r.previous.revision,
+                            r.current.revision,
+                            if r.current.paused {
+                                "Paused"
+                            } else {
+                                "Resumed"
+                            },
+                            r.recorded,
+                            r.inventory.len()
+                        ))
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    );
+                }
+                entries = entries.child(
+                    Button::new("Close pause history")
+                        .on_press(State::clear_dispatch_review)
+                        .build(kit),
+                );
+            }
         }
         if !state.worker_quarantines.is_empty() {
             entries=entries.child(text("Unknown worker outcomes · capacity held").font(kit.ty.ui_medium))

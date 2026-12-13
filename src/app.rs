@@ -457,6 +457,8 @@ pub struct State {
     pub worker_reconcile_review: Option<crate::backend_worker::Quarantine>,
     pub worker_stop_evidence: TextEdit,
     pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
+    pub dispatch_resume_review: Option<crate::dispatch_pause::ResumeReview>,
+    pub dispatch_history: Option<Vec<crate::dispatch_pause::Receipt>>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     pub schedule_inspection: Option<crate::schedule::Inspection>,
@@ -789,6 +791,8 @@ impl Default for State {
             worker_reconcile_review: None,
             worker_stop_evidence: TextEdit::default(),
             dispatch_pause: None,
+            dispatch_resume_review: None,
+            dispatch_history: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             schedule_inspection: None,
@@ -1685,6 +1689,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -6899,6 +6904,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -6998,6 +7004,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -7227,6 +7234,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -7278,6 +7286,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -7368,6 +7377,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
         self.project_history = None;
@@ -8460,38 +8470,102 @@ impl State {
             }
         }
     }
+    pub fn clear_dispatch_review(&mut self) {
+        self.dispatch_resume_review = None;
+        self.dispatch_history = None;
+    }
+    fn dispatch_review_allowed(&self) -> bool {
+        self.live_allowed()
+            && (self.section.is_none() || self.section == Some(Section::Search))
+            && (self.show_activity || self.mobile_pane == MobilePane::Activity)
+            && self.activity_tab == 1
+            && !self.current().archived
+    }
     pub fn toggle_dispatch_pause(&mut self) {
         if !self.live_allowed() {
             return;
         }
+        self.clear_dispatch_review();
         let Some(expected) = self.dispatch_pause else {
             return;
         };
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        if expected.paused {
+            if !self.dispatch_review_allowed() {
+                return;
+            }
+            self.dispatch_resume_review = crate::dispatch_pause::preview_resume(
+                self.store.as_ref().unwrap().connection(),
+                bot,
+                chat,
+                expected,
+            )
+            .ok();
+            if self.dispatch_resume_review.is_none() {
+                self.run_error =
+                    Some("Exact resume review unavailable. Workspace remains paused.".into());
+            }
+            return;
+        }
         self.checkpoint();
-        if self.dirty || self.storage_blocked {
+        if !self.backend_snapshot_ready() {
+            self.stop_local_streams();
+            self.run_error =
+                Some("Local streams stopped; durable workspace pause not confirmed.".into());
             return;
         }
         let result = self
             .store
             .as_mut()
             .unwrap()
-            .set_dispatch_pause(expected, !expected.paused);
+            .intelligence_write(|tx| crate::dispatch_pause::pause_now(tx, expected, bot, chat));
+        self.dispatch_pause = self.store.as_ref().unwrap().dispatch_pause().ok();
+        self.stop_local_streams();
+        self.run_error=Some(match result {
+            Ok(true)=>"Workspace dispatch paused. Existing external effects may be unknown.",
+            Ok(false)=>"Workspace dispatch paused; supplemental receipt unavailable. Prior history may be incomplete.",
+            Err(_)=>"Local streams stopped; durable pause update rejected or unavailable.",
+        }.into());
+    }
+    pub fn confirm_dispatch_resume(&mut self, nonce: &str) {
+        if !self
+            .dispatch_resume_review
+            .as_ref()
+            .is_some_and(|r| r.nonce == nonce)
+        {
+            return;
+        }
+        let r = self.dispatch_resume_review.take().unwrap();
+        if !self.dispatch_review_allowed()
+            || r.bot != self.active_bot_id()
+            || r.chat != self.current().id
+            || r.expired()
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::dispatch_pause::resume_reviewed(tx, r.bot, r.chat, &r, nonce)
+        });
         self.dispatch_pause = self.store.as_ref().unwrap().dispatch_pause().ok();
         if self.dispatch_pause.is_none_or(|p| p.paused) {
             self.stop_local_streams();
         }
-        self.run_error = Some(
-            if result.is_ok() {
-                if expected.paused {
-                    "Workspace resumed. Existing exact approvals still apply."
-                } else {
-                    "Workspace dispatch paused. Existing external effects may be unknown."
-                }
-            } else {
-                "Pause update rejected; workspace state changed or unavailable."
-            }
-            .into(),
-        );
+        self.run_error=Some(if result.is_ok(){"Workspace resumed. Existing exact approvals and claim fences still apply; no new authority."}else{"Resume rejected; current evidence changed or unavailable. Review again."}.into());
+    }
+    pub fn inspect_dispatch_history(&mut self) {
+        self.dispatch_history = None;
+        if !self.dispatch_review_allowed() {
+            return;
+        }
+        match crate::dispatch_pause::history(self.store.as_ref().unwrap().connection()) {
+            Ok(rows) => self.dispatch_history = Some(rows),
+            Err(_) => self.run_error = Some("Workspace pause history unavailable.".into()),
+        }
     }
     fn refresh_scheduler_presence(&mut self) -> bool {
         let old = (self.scheduler_presence, self.scheduler_recent);
@@ -8523,6 +8597,7 @@ impl State {
         let before = self.dispatch_pause;
         self.dispatch_pause = self.store.as_ref().and_then(|s| s.dispatch_pause().ok());
         if before != self.dispatch_pause {
+            self.clear_dispatch_review();
             if self.dispatch_pause.is_none_or(|p| p.paused) {
                 self.stop_local_streams();
             }
