@@ -147,3 +147,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 
 - Additive migration shortcuts must check new columns as well as table counts; test upgrading an otherwise complete latest-schema database. Scope duplicate-name checks and writes to the same owner as reads.
 - A new recurrence kind must bind its exact raw rule into lifecycle review digests and resume resolution, not only tick/create paths. Conflicting rule kinds fail closed; unknown outcomes never authorize backfill.
+
+- Never classify connector authority from a GET/LIST token or mint a second in-memory approval state. Reuse shared durable run claims; bind the full raw definition, arguments, owner/chat, nonce and response ID. Strictly reject unsupported response shapes, persist redacted verified metadata, and quarantine uncertain outcomes without replay. A fixture catalog or generic OAuth grant is not a live connection.
