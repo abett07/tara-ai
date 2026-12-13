@@ -18,15 +18,23 @@ pub enum Kind {
     Invoice,
     Product,
     Grocery,
+    Bill,
 }
 impl Kind {
-    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice, Self::Product, Self::Grocery];
+    pub const ALL: &'static [Self] = &[
+        Self::Meeting,
+        Self::Invoice,
+        Self::Product,
+        Self::Grocery,
+        Self::Bill,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Meeting => "Meeting notes and action items",
             Self::Invoice => "Local invoice draft",
             Self::Product => "Local product comparison",
             Self::Grocery => "Local grocery aggregation",
+            Self::Bill => "Local bill comparison",
         }
     }
     pub fn key(self) -> &'static str {
@@ -35,10 +43,14 @@ impl Kind {
             Self::Invoice => "invoice",
             Self::Product => "product",
             Self::Grocery => "grocery",
+            Self::Bill => "bill",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Bill => {
+                "JSON rows: account (nonsecret nickname), currency, prior {start,end,amount_minor}, current {start,end,amount_minor}, increase_threshold_minor (positive integer or null). Dates inclusive YYYY-MM-DD; periods ordered and nonoverlapping. Amounts nonnegative integer minor units or null. Only explicit same-account/currency comparisons; no inferred cause or savings."
+            }
             Self::Grocery => {
                 "JSON rows: recipe, name, unit, quantity (nonnegative integer or null for unknown). Exact name/unit pairs only. No conversion, serving scaling or nutrition estimates. Include every supplied ingredient row; repeated rows are added."
             }
@@ -55,6 +67,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Bill => {
+                r#"[{"account":"Example utility","currency":"USD","prior":{"start":"2027-01-01","end":"2027-01-31","amount_minor":8500},"current":{"start":"2027-02-01","end":"2027-02-28","amount_minor":10000},"increase_threshold_minor":1000}]"#
+            }
             Self::Grocery => {
                 r#"[{"recipe":"Example meal","name":"rice","unit":"g","quantity":250},{"recipe":"Another example","name":"rice","unit":"g","quantity":null}]"#
             }
@@ -485,6 +500,112 @@ fn grocery(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<L
     );
     Ok(vec![])
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BillPeriod {
+    start: String,
+    end: String,
+    amount_minor: Option<i64>,
+}
+impl BillPeriod {
+    fn valid(&self) -> bool {
+        date(&self.start)
+            && date(&self.end)
+            && self.start <= self.end
+            && !self.amount_minor.is_some_and(|v| v < 0)
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BillRow {
+    account: String,
+    currency: String,
+    prior: BillPeriod,
+    current: BillPeriod,
+    increase_threshold_minor: Option<i64>,
+}
+fn bill(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link>> {
+    let rows: Vec<BillRow> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if rows.is_empty() || rows.len() > 40 {
+        return Err(invalid());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    paragraph(blocks,"LOCAL BILL COMPARISON — supplied account nicknames and period totals only; no provider or bank retrieval, inferred cause, recurring monitoring, payment or guaranteed savings. Dates inclusive. Amount differences are not normalized for period duration, consumption, fees or rate changes. Currency labels are user-supplied; no conversion.".into());
+    let mut increased = 0;
+    let mut decreased = 0;
+    let mut unchanged = 0;
+    let mut unknown = 0;
+    let mut flagged = 0;
+    for r in rows {
+        if !valid(&r.account, 120, false)
+            || !currency(&r.currency)
+            || !r.prior.valid()
+            || !r.current.valid()
+            || r.prior.end >= r.current.start
+            || r.increase_threshold_minor.is_some_and(|v| v <= 0)
+            || !seen.insert((r.account.clone(), r.currency.clone()))
+        {
+            return Err(invalid());
+        }
+        let delta = match (r.prior.amount_minor, r.current.amount_minor) {
+            (Some(a), Some(b)) => Some(b.checked_sub(a).ok_or_else(invalid)?),
+            _ => None,
+        };
+        let (direction, threshold) = match delta {
+            None => {
+                unknown += 1;
+                ("Unknown comparison", "Not assessed: missing amount")
+            }
+            Some(d) => {
+                let direction = if d > 0 {
+                    increased += 1;
+                    "Increased"
+                } else if d < 0 {
+                    decreased += 1;
+                    "Decreased"
+                } else {
+                    unchanged += 1;
+                    "Unchanged"
+                };
+                let threshold = match r.increase_threshold_minor {
+                    None => "No threshold supplied",
+                    Some(t) if d >= t => {
+                        flagged += 1;
+                        "Meets supplied increase threshold"
+                    }
+                    Some(_) => "Below supplied increase threshold",
+                };
+                (direction, threshold)
+            }
+        };
+        let amount = |n: Option<i64>| n.map(|v| v.to_string()).unwrap_or_else(|| "Unknown".into());
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} (integer minor units)\nPrior: {} through {} · {}\nCurrent: {} through {} · {}\nDifference (current minus prior): {} · {}\nIncrease threshold: {} · {}",
+                r.account,
+                r.currency,
+                r.prior.start,
+                r.prior.end,
+                amount(r.prior.amount_minor),
+                r.current.start,
+                r.current.end,
+                amount(r.current.amount_minor),
+                amount(delta),
+                direction,
+                amount(r.increase_threshold_minor),
+                threshold
+            ),
+        );
+    }
+    paragraph(
+        blocks,
+        format!(
+            "Comparisons: {increased} increased · {decreased} decreased · {unchanged} unchanged · {unknown} unknown. {flagged} meet an explicitly supplied increase threshold. No cross-account or cross-currency total; no diagnosis of unexpected increases."
+        ),
+    );
+    Ok(vec![])
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -501,6 +622,7 @@ pub fn preview(
         Kind::Invoice => invoice(raw, &mut blocks)?,
         Kind::Product => product(&docs, raw, &mut blocks)?,
         Kind::Grocery => grocery(raw, &mut blocks)?,
+        Kind::Bill => bill(raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -703,6 +825,63 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn bill_comparison_exact_periods_unknowns_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-bill-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let raw = r#"[{"account":"Utility","currency":"USD","prior":{"start":"2027-01-01","end":"2027-01-31","amount_minor":100},"current":{"start":"2027-02-01","end":"2027-02-28","amount_minor":150},"increase_threshold_minor":50},{"account":"Other","currency":"EUR","prior":{"start":"2027-01-01","end":"2027-01-31","amount_minor":null},"current":{"start":"2027-02-01","end":"2027-02-28","amount_minor":0},"increase_threshold_minor":1}]"#;
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Bill, "Example", raw).unwrap();
+        let text = r.content.encode();
+        assert!(
+            text.contains("Difference (current minus prior): 50")
+                && text.contains("Meets supplied increase threshold")
+                && text.contains("Unknown comparison")
+                && text.contains("1 unknown")
+        );
+        for bad in [
+            raw.replace("2027-02-01", "2027-01-31"),
+            raw.replace("2027-02-28", "2027-02-30"),
+            raw.replace("150", "-1"),
+            raw.replace("150", "1.2"),
+            raw.replace("USD", "usd"),
+            raw.replace("Other", "Utility").replace("EUR", "USD"),
+            raw.replace(r#"minor":50"#, r#"minor":0"#),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Bill, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Bill);
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        s.local_report
+            .input
+            .replace_text(&raw.replace("150", "151"));
+        s.save_local_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        assert_eq!(s.local_report.receipts[0].kind, "bill");
+        assert!(s.local_report.receipts[0].original);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn grocery_exact_units_missing_quantities_and_review() {
         let path = std::env::temp_dir().join(format!(

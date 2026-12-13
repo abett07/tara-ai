@@ -313,3 +313,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Connector Read History]] — #63 metadata-only grant history.
 
 - [[Reviewed Structured Artifact Duplication]] — #64 exact local copy.
+
+- [[Reviewed Local Bill Comparisons]] — #65 supplied bill-period comparison.

@@ -534,3 +534,5 @@ SR-065–069/087/234/241 gain partial synthetic event evidence integrity. No req
 SR-074–076/087/119/124/239 gain partial local connector history evidence. No requirement-count change.
 
 SR-091/134/138/143 gain partial reviewed local structured copy evidence. No requirement-count change.
+
+SR-183/185–186 gain partial local bill comparison evidence. No requirement-count change.

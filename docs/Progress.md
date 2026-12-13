@@ -695,3 +695,7 @@ Selected local grant history and validated bounded metadata; see [[Connector Rea
 ## Queue #64 — reviewed structured artifact duplication
 
 Separate editable copy and source/copy receipt; see [[Reviewed Structured Artifact Duplication]].
+
+## Queue #65 — reviewed bill-change comparison
+
+Exact supplied period/amount comparison and threshold, unknown handling and local receipt; see [[Reviewed Local Bill Comparisons]].
