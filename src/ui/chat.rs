@@ -325,15 +325,15 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 })
                 .build(kit)
                 .key("open-history")
-                .size(38.0, 38.0)
-                .radius(19.0)
+                .size(44.0, 44.0)
+                .radius(22.0)
                 .fill(kit.c.bg_base)
                 .absolute(12.0, 12.0)
                 .child(
                     el().size(7.0, 7.0)
                         .radius(4.0)
                         .fill(kit.c.bg_accent)
-                        .absolute(26.0, 5.0),
+                        .absolute(32.0, 5.0),
                 )
         } else if !state.show_history {
             Button::new("Chats")

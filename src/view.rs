@@ -3548,6 +3548,61 @@ mod intelligence_native_tests {
         click(&mut r, "identity-context");
         assert!(r.find("context-trace-text").is_some());
     }
+    #[test]
+    fn dot_touch_remainder_targets_at_least_44() {
+        // Dot rev434 measured undersize: history38, identity links24,
+        // memory search28, memory save24 (tab28/soul40 fixed in 8c25472).
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            let tree = r.accessibility_tree();
+            // Label text nodes share the control label at text height;
+            // the control itself is the tallest node carrying the label.
+            tree.nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        assert!(
+            height_of(&r, "Open history") >= 44.0,
+            "history {}",
+            height_of(&r, "Open history")
+        );
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        click(&mut r, "activity-tab-2");
+        for label in [
+            "Soul — edit identity and personality",
+            "Memory — review and remember",
+        ] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} {}",
+                height_of(&r, label)
+            );
+        }
+        click(&mut r, "identity-memory");
+        // TextInput a11y bounds report the 16px text line, not the
+        // control box, so prove field height from stacked centers:
+        // 44px field + 12px gap = 56px pitch (was 28 + 12 = 40).
+        let (_, search_y) = r.find("memory-search").expect("memory-search");
+        let (_, topic_y) = r.find("memory-topic").expect("memory-topic");
+        assert!(
+            topic_y - search_y >= 50.0,
+            "memory search/topic pitch {}",
+            topic_y - search_y
+        );
+        assert!(
+            height_of(&r, "Remember") >= 44.0,
+            "Remember {}",
+            height_of(&r, "Remember")
+        );
+    }
 }
 
 #[cfg(test)]
