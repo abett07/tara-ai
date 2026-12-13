@@ -206,9 +206,11 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     {
         return Err(invalid());
     }
-    structured_store::save(tx, bot, chat, None, &r.content)?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
+    tx.execute_batch("SAVEPOINT grounded_report_save")?;
+    let result = (|| {
+        structured_store::save(tx, bot, chat, None, &r.content)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
         "INSERT INTO local_grounded_report_receipts(artifact_id,bot_id,source_run,source_digest,content_digest,source_count) VALUES(?,?,?,?,?,?)",
         params![
             id,
@@ -219,19 +221,31 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
             r.additional.len()+1
         ],
     )?;
-    for (i, v) in r.additional.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO local_grounded_report_sources VALUES(?,?,?,?)",
-            params![
-                id,
-                i + 2,
-                v.source.id,
-                crate::library::digest(v.source.result.as_ref().unwrap().as_bytes())
-            ],
-        )?;
+        for (i, v) in r.additional.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO local_grounded_report_sources VALUES(?,?,?,?)",
+                params![
+                    id,
+                    i + 2,
+                    v.source.id,
+                    crate::library::digest(v.source.result.as_ref().unwrap().as_bytes())
+                ],
+            )?;
+        }
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE grounded_report_save")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO grounded_report_save; RELEASE grounded_report_save")?;
+            Err(e)
+        }
     }
-    Ok(id)
 }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub artifact: i64,
@@ -317,9 +331,14 @@ pub struct Panel {
     pub excerpt: TextEdit,
     pub note: TextEdit,
     pub review: Option<(Review, Instant)>,
+    pub nonce: Option<String>,
     pub receipts: Vec<Receipt>,
 }
 impl Panel {
+    pub fn clear_review(&mut self) {
+        self.review = None;
+        self.nonce = None;
+    }
     pub fn comparison_edit(&mut self, id: i64) -> &mut TextEdit {
         match self.additional.iter_mut().find(|v| v.source.id == id) {
             Some(v) => &mut v.excerpt,
@@ -343,7 +362,7 @@ impl State {
         self.grounded_report.additional.clear();
         self.grounded_report.excerpt.replace_text("");
         self.grounded_report.note.replace_text("");
-        self.grounded_report.review = None;
+        self.grounded_report.clear_review();
     }
     pub fn add_report_source(&mut self, source: &Run) {
         let p = &self.grounded_report;
@@ -368,10 +387,10 @@ impl State {
             source: source.clone(),
             excerpt: TextEdit::default(),
         });
-        self.grounded_report.review = None;
+        self.grounded_report.clear_review();
     }
     pub fn review_grounded_report(&mut self) {
-        self.grounded_report.review = None;
+        self.grounded_report.clear_review();
         if !self.live_allowed() || self.section != Some(Section::Spaces) || self.current().archived
         {
             return;
@@ -397,6 +416,11 @@ impl State {
         );
         match result {
             Ok(r) => {
+                let Ok(nonce) = crate::native_session_auth::nonce() else {
+                    self.table_notice = Some("Review token unavailable.".into());
+                    return;
+                };
+                self.grounded_report.nonce = Some(nonce);
                 self.grounded_report.review = Some((r, Instant::now() + Duration::from_secs(300)))
             }
             Err(_) => {
@@ -407,7 +431,17 @@ impl State {
             }
         }
     }
+    #[cfg(test)]
     pub fn save_grounded_report(&mut self) {
+        if let Some(nonce) = self.grounded_report.nonce.clone() {
+            self.confirm_grounded_report(&nonce);
+        }
+    }
+    pub fn confirm_grounded_report(&mut self, nonce: &str) {
+        if self.grounded_report.nonce.as_deref() != Some(nonce) {
+            return;
+        }
+        self.grounded_report.nonce = None;
         let Some((r, until)) = self.grounded_report.review.take() else {
             return;
         };
@@ -531,6 +565,13 @@ mod tests {
             .note
             .replace_text("User comparison, not verified.");
         s.review_grounded_report();
+        let stale = s.grounded_report.nonce.clone().unwrap();
+        s.review_grounded_report();
+        let fresh = s.grounded_report.nonce.clone().unwrap();
+        assert_ne!(stale, fresh);
+        s.confirm_grounded_report(&stale);
+        assert_eq!(s.grounded_report.nonce.as_deref(), Some(fresh.as_str()));
+        assert!(s.structured_artifacts.is_empty());
         assert!(s.grounded_report.review.is_some());
         s.grounded_report.additional[0]
             .excerpt
@@ -541,7 +582,37 @@ mod tests {
             .excerpt
             .replace_text("Synthetic observation 2.");
         s.review_grounded_report();
+        let reviewed = s.grounded_report.review.as_ref().unwrap().0.clone();
+        let store = s.store.as_mut().unwrap();
+        // Force failure after the primary receipt has been written, then commit
+        // the outer transaction. No partial document, revision or receipt survives.
+        store.connection().execute_batch("CREATE TRIGGER fixture_grounded_extra_failure BEFORE INSERT ON local_grounded_report_sources BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        store
+            .intelligence_write(|tx| {
+                assert!(save(tx, bot, chat, &reviewed).is_err());
+                assert!(structured_store::list(tx, bot)?.is_empty());
+                for table in [
+                    "local_grounded_report_receipts",
+                    "local_grounded_report_sources",
+                    "local_structured_versions",
+                ] {
+                    assert_eq!(
+                        tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                            .get::<_, i64>(0))?,
+                        0
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .connection()
+            .execute_batch("DROP TRIGGER fixture_grounded_extra_failure")
+            .unwrap();
+        let accepted = s.grounded_report.nonce.clone().unwrap();
         s.save_grounded_report();
+        s.confirm_grounded_report(&accepted);
+        assert_eq!(s.structured_artifacts.len(), 1);
         let artifact = s.structured_artifacts[0].clone();
         let encoded = artifact.content.encode();
         assert!(

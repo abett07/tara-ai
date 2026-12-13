@@ -2401,7 +2401,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             Button::new("Remove comparison source")
                                 .on_press(move |s: &mut State| {
                                     s.grounded_report.additional.retain(|v| v.source.id != id);
-                                    s.grounded_report.review = None;
+                                    s.grounded_report.clear_review();
                                 })
                                 .build(k)
                                 .key(format!("grounded-report-remove-{id}")),
@@ -2414,7 +2414,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .pressed(state.grounded_report.mode == mode)
                             .on_press(move |s: &mut State| {
                                 s.grounded_report.mode = mode;
-                                s.grounded_report.review = None;
+                                s.grounded_report.clear_review();
                             })
                             .build(k),
                     );
@@ -2444,7 +2444,10 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key("grounded-report-review"),
                     );
-                if let Some((r, _)) = &state.grounded_report.review {
+                if let (Some((r, _)), Some(nonce)) =
+                    (&state.grounded_report.review, &state.grounded_report.nonce)
+                {
+                    let nonce = nonce.clone();
                     body=body.child(p(&format!("Reviewed {} · source #{} · completed {} UTC. Exact excerpt: {}. User-authored interpretation (unverified): {}",r.mode.label(),r.source.id,r.completed,r.excerpt,r.note),k));
                     for v in &r.additional {
                         body=body.child(p(&format!("Reviewed comparison source #{} · {} · completed {} UTC. Exact excerpt: {}",v.source.id,v.source.payload,v.completed,v.excerpt),k));
@@ -2453,13 +2456,13 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .child(
                             Button::new("Save exact reviewed document")
                                 .variant(ButtonVariant::Submit)
-                                .on_press(State::save_grounded_report)
+                                .on_press(move |s: &mut State| s.confirm_grounded_report(&nonce))
                                 .build(k)
                                 .key("grounded-report-save"),
                         )
                         .child(
                             Button::new("Discard report review")
-                                .on_press(|s: &mut State| s.grounded_report.review = None)
+                                .on_press(|s: &mut State| s.grounded_report.clear_review())
                                 .build(k),
                         );
                 }

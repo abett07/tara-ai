@@ -396,3 +396,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev171]] — planning provenance hardening
 - [[Reviewed Planning Provenance]] — exact retained original table and source checks
+
+- [[Build-first Queue rev174]] — grounded evidence brief review integrity
+- [[Grounded Evidence Brief Review Integrity]] — exact confirmation and atomic multi-source receipt

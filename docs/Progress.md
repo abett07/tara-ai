@@ -963,3 +963,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Owner-scoped retained original table and linked document revision verification; current, historical and unavailable legacy evidence separated. Detect receipt owner and digest corruption; no new restore or external authority. Expanded existing regression assertions; source counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #119 — grounded evidence brief review integrity
+
+Single-use native confirmation binds exact source selection and reviewed excerpts; savepoint rolls back document, history, primary receipt and all additional receipts even if caller commits. Expanded synthetic regressions for stale and replayed confirmations and partial-source receipt failure. No retrieval, inference or new authority; source classifications unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
