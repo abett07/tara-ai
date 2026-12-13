@@ -243,3 +243,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Saved Job Shortlists]] — exact local saved listing comparison.
 
 - [[Reviewed Memory Grant Limits]] — exact existing grant time restriction and scope fences.
+
+- [[Reviewed Synthetic Session Leases]] — exact local synthetic action lease and reviewed generation stop.

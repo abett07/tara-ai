@@ -555,3 +555,7 @@ Selected saved listing/visibility and candidate revision bound to local lexical 
 ## Queue #34 — reviewed memory grant limits
 
 Exact existing explicit memory grant can be narrowed to a bounded UTC deadline; new grant identity, retrieval/claim fencing and expired-grant revocation. No automatic renewal or remote recall. See [[Reviewed Memory Grant Limits]].
+
+## Queue #35 — synthetic session lease and stop
+
+Bounded local offline profile action lease and exact current-generation stop review; unknown/late result fencing, no remote closure claim. See [[Reviewed Synthetic Session Leases]].

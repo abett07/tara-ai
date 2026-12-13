@@ -9,10 +9,11 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 const PDF: &[u8] = include_bytes!("../assets/tools/resume-fixture.pdf");
 const NAME: &str = "tara-fixture.pdf";
+const LEASE_SECONDS: u64 = 60;
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
@@ -23,7 +24,14 @@ fn hex(v: &str, n: usize) -> bool {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS fixture_browser_profiles(owner INTEGER PRIMARY KEY,generation TEXT NOT NULL UNIQUE,revision INTEGER NOT NULL CHECK(revision>0),status TEXT NOT NULL CHECK(status IN ('pending','active','unknown','revoked')));
-    CREATE TABLE IF NOT EXISTS fixture_browser_actions(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,generation TEXT NOT NULL,revision INTEGER NOT NULL,rid TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN ('create','restore','download')),status TEXT NOT NULL CHECK(status IN ('running','completed','unknown')),receipt TEXT,bytes BLOB,sha256 TEXT);")
+    CREATE TABLE IF NOT EXISTS fixture_browser_actions(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,generation TEXT NOT NULL,revision INTEGER NOT NULL,rid TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN ('create','restore','download')),status TEXT NOT NULL CHECK(status IN ('running','completed','unknown')),receipt TEXT,bytes BLOB,sha256 TEXT);")?;
+    for column in ["lease_started", "lease_until"] {
+        let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name=?)",[column],|r|r.get(0))?;
+        if !present {
+            tx.execute_batch(&format!("ALTER TABLE fixture_browser_actions ADD COLUMN {column} INTEGER CHECK({column} IS NULL OR {column}>0);"))?;
+        }
+    }
+    Ok(())
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -68,6 +76,9 @@ struct Claim {
     id: i64,
     rid: String,
     action: Action,
+    started: u64,
+    until: u64,
+    monotonic_until: Instant,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
@@ -100,6 +111,103 @@ fn current(c: &Connection, owner: i64) -> rusqlite::Result<Option<Profile>> {
         },
     )
     .optional()
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Lease {
+    action_id: i64,
+    rid: String,
+    action: String,
+    started: Option<u64>,
+    until: Option<u64>,
+}
+impl Lease {
+    fn live_at(&self, now: u64) -> bool {
+        matches!((self.started,self.until),(Some(a),Some(b)) if a>0&&a.checked_add(LEASE_SECONDS)==Some(b)&&a<=now&&now<b)
+    }
+    fn label(&self) -> String {
+        if self.live_at(crate::runs::unix_now()) {
+            format!(
+                "Action #{} · bounded local lease until UTC epoch {} (not live-session proof)",
+                self.action_id,
+                self.until.unwrap()
+            )
+        } else {
+            format!(
+                "Action #{} · expired or unknown lease; outcome not established",
+                self.action_id
+            )
+        }
+    }
+}
+fn pending_lease(c: &Connection, p: &Profile) -> rusqlite::Result<Option<Lease>> {
+    if p.status != "pending" {
+        return Ok(None);
+    }
+    let mut q=c.prepare("SELECT id,rid,action,lease_started,lease_until FROM fixture_browser_actions WHERE owner=? AND generation=? AND revision=? AND status='running' LIMIT 2")?;
+    let rows = q
+        .query_map(params![p.owner, p.generation, p.revision], |r| {
+            Ok(Lease {
+                action_id: r.get(0)?,
+                rid: r.get(1)?,
+                action: r.get(2)?,
+                started: r.get(3)?,
+                until: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() != 1 {
+        return Err(invalid());
+    }
+    Ok(rows.into_iter().next())
+}
+impl Claim {
+    fn live(&self) -> bool {
+        let now = crate::runs::unix_now();
+        self.started > 0
+            && self.started.checked_add(LEASE_SECONDS) == Some(self.until)
+            && self.started <= now
+            && now < self.until
+            && Instant::now() < self.monotonic_until
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StopReview {
+    profile: Profile,
+    chat: i64,
+    lease: Option<Lease>,
+}
+fn chat_valid(c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON bots.id=chats.bot_id WHERE chats.id=? AND bots.id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get(0))
+}
+fn preview_stop(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    p: &Profile,
+) -> rusqlite::Result<StopReview> {
+    if p.owner != owner
+        || p.status == "revoked"
+        || !chat_valid(c, owner, chat)?
+        || current(c, owner)?.as_ref() != Some(p)
+    {
+        return Err(invalid());
+    }
+    Ok(StopReview {
+        profile: p.clone(),
+        chat,
+        lease: pending_lease(c, p)?,
+    })
+}
+fn stop_reviewed(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    r: &StopReview,
+) -> rusqlite::Result<()> {
+    if preview_stop(tx, owner, chat, &r.profile)? != *r {
+        return Err(invalid());
+    }
+    revoke(tx, owner, &r.profile)
 }
 fn downloads(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Download>> {
     let mut q=c.prepare("SELECT id,length(bytes),sha256 FROM fixture_browser_actions WHERE owner=? AND action='download' AND status='completed' ORDER BY id DESC LIMIT 32")?;
@@ -193,8 +301,15 @@ fn claim(tx: &Transaction<'_>, owner: i64, review: &Review) -> rusqlite::Result<
             .clone()
     };
     let rid = native_session_auth::nonce().map_err(|_| invalid())?;
+    let started = crate::runs::unix_now();
+    if started == 0 {
+        return Err(invalid());
+    }
+    let until = started.checked_add(LEASE_SECONDS).ok_or_else(invalid)?;
+    let monotonic_until = Instant::now() + Duration::from_secs(LEASE_SECONDS);
+
     tx.execute("INSERT INTO fixture_browser_profiles VALUES(?,?,?,'pending') ON CONFLICT(owner) DO UPDATE SET generation=excluded.generation,revision=excluded.revision,status='pending'",params![owner,generation,revision])?;
-    tx.execute("INSERT INTO fixture_browser_actions(owner,generation,revision,rid,action,status) VALUES(?,?,?,?,?,'running')",params![owner,generation,revision,rid,review.action.key()])?;
+    tx.execute("INSERT INTO fixture_browser_actions(owner,generation,revision,rid,action,status,lease_started,lease_until) VALUES(?,?,?,?,?,'running',?,?)",params![owner,generation,revision,rid,review.action.key(),started,until])?;
     Ok(Claim {
         profile: Profile {
             owner,
@@ -206,6 +321,9 @@ fn claim(tx: &Transaction<'_>, owner: i64, review: &Review) -> rusqlite::Result<
         pause_revision: review.pause_revision,
         rid,
         action: review.action,
+        started,
+        until,
+        monotonic_until,
     })
 }
 fn revoke(tx: &Transaction<'_>, owner: i64, p: &Profile) -> rusqlite::Result<()> {
@@ -293,7 +411,14 @@ fn finish(tx: &Transaction<'_>, c: &Claim, result: Result<Value, ()>) -> rusqlit
         return Err(invalid());
     }
     let pause = crate::dispatch_pause::get(tx)?;
-    let v = if pause.paused || pause.revision != c.pause_revision {
+    let lease_matches = pending_lease(tx, &c.profile)?.is_some_and(|l| {
+        l.action_id == c.id
+            && l.rid == c.rid
+            && l.action == c.action.key()
+            && l.started == Some(c.started)
+            && l.until == Some(c.until)
+    });
+    let v = if pause.paused || pause.revision != c.pause_revision || !lease_matches || !c.live() {
         Err(())
     } else {
         result.and_then(|v| verified(c, &v))
@@ -322,6 +447,9 @@ fn finish(tx: &Transaction<'_>, c: &Claim, result: Result<Value, ()>) -> rusqlit
     }
 }
 async fn request(c: &Claim, key: &str) -> Result<Value, ()> {
+    if !c.live() {
+        return Err(());
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -344,6 +472,7 @@ async fn request(c: &Claim, key: &str) -> Result<Value, ()> {
 }
 struct Pending {
     claim: Claim,
+    chat: i64,
     rx: Receiver<Result<Value, ()>>,
     held: bool,
 }
@@ -353,6 +482,9 @@ pub struct Panel {
     pub profile: Option<Profile>,
     pub downloads: Vec<Download>,
     review: Option<Review>,
+    review_scope: Option<(i64, Instant)>,
+    stop_review: Option<(StopReview, Instant)>,
+    lease: Option<Lease>,
     pending: Option<Pending>,
     pub notice: String,
 }
@@ -370,12 +502,30 @@ impl State {
             .is_some_and(|r| r.owner != owner)
         {
             self.profile_fixture.review = None;
+            self.profile_fixture.review_scope = None;
+            self.profile_fixture.stop_review = None;
         }
         self.profile_fixture.profile = self
             .store
             .as_ref()
             .and_then(|s| current(s.connection(), owner).ok())
             .flatten();
+        self.profile_fixture.lease = self.profile_fixture.profile.as_ref().and_then(|p| {
+            self.store
+                .as_ref()
+                .and_then(|s| pending_lease(s.connection(), p).ok().flatten())
+        });
+        if self
+            .profile_fixture
+            .stop_review
+            .as_ref()
+            .is_some_and(|(r, _)| {
+                self.profile_fixture.profile.as_ref() != Some(&r.profile)
+                    || self.profile_fixture.lease != r.lease
+            })
+        {
+            self.profile_fixture.stop_review = None;
+        }
         self.profile_fixture.downloads = self
             .store
             .as_ref()
@@ -386,6 +536,7 @@ impl State {
         if !enabled()
             || self.dialog != Dialog::BotComputer
             || !self.live_allowed()
+            || self.current().archived
             || self.dispatch_is_paused()
             || self.profile_fixture.pending.is_some()
         {
@@ -399,10 +550,16 @@ impl State {
             return;
         }
         self.refresh_profile_fixture();
+        self.profile_fixture.stop_review = None;
+        self.profile_fixture.review_scope = None;
         self.profile_fixture.review = self
             .store
             .as_ref()
             .and_then(|s| preview(s.connection(), self.active_bot_id(), action).ok());
+        if self.profile_fixture.review.is_some() {
+            self.profile_fixture.review_scope =
+                Some((self.current().id, Instant::now() + Duration::from_secs(300)));
+        }
         self.profile_fixture.notice = if self.profile_fixture.review.is_some() {
             "Review exact fixture action below."
         } else {
@@ -417,6 +574,12 @@ impl State {
         let Some(r) = self.profile_fixture.review.take() else {
             return;
         };
+        let Some((chat, expiry)) = self.profile_fixture.review_scope.take() else {
+            return;
+        };
+        if chat != self.current().id || Instant::now() >= expiry {
+            return;
+        }
         let owner = self.active_bot_id();
         let result = (|| {
             let key = native_session_auth::load(std::path::Path::new(
@@ -426,7 +589,12 @@ impl State {
                 .store
                 .as_mut()
                 .ok_or(())?
-                .intelligence_write(|tx| claim(tx, owner, &r))
+                .intelligence_write(|tx| {
+                    if !chat_valid(tx, owner, chat)? {
+                        return Err(invalid());
+                    }
+                    claim(tx, owner, &r)
+                })
                 .map_err(|_| ())?;
             let (tx, rx) = mpsc::sync_channel(1);
             let job = c.clone();
@@ -455,6 +623,7 @@ impl State {
             }
             self.profile_fixture.pending = Some(Pending {
                 claim: c,
+                chat,
                 rx,
                 held: false,
             });
@@ -493,10 +662,42 @@ impl State {
             Err(e) => e,
         };
     }
-    pub fn revoke_profile_fixture(&mut self, p: &Profile) {
+    pub fn review_profile_stop(&mut self, p: &Profile) {
+        self.profile_fixture.stop_review = None;
         if self.dialog != Dialog::BotComputer
             || !self.live_allowed()
+            || self.current().archived
             || p.owner != self.active_bot_id()
+        {
+            return;
+        }
+        self.profile_fixture.review = None;
+        self.profile_fixture.review_scope = None;
+        match self
+            .store
+            .as_ref()
+            .map(|s| preview_stop(s.connection(), self.active_bot_id(), self.current().id, p))
+        {
+            Some(Ok(r)) => {
+                self.profile_fixture.stop_review =
+                    Some((r, Instant::now() + Duration::from_secs(300)))
+            }
+            _ => {
+                self.profile_fixture.notice =
+                    "Profile or action changed; refresh and review again.".into()
+            }
+        }
+    }
+    pub fn confirm_profile_stop(&mut self) {
+        let Some((r, until)) = self.profile_fixture.stop_review.take() else {
+            return;
+        };
+        if self.dialog != Dialog::BotComputer
+            || !self.live_allowed()
+            || self.current().archived
+            || self.active_bot_id() != r.profile.owner
+            || self.current().id != r.chat
+            || Instant::now() >= until
         {
             return;
         }
@@ -504,21 +705,32 @@ impl State {
         if !self.backend_snapshot_ready() {
             return;
         }
-        self.profile_fixture.review = None;
-        let ok = self
-            .store
-            .as_mut()
-            .is_some_and(|s| s.intelligence_write(|tx| revoke(tx, p.owner, p)).is_ok());
-        self.profile_fixture.notice = if ok {
-            "Local synthetic generation revoked. Quarantine retained; no remote cleanup claim."
-        } else {
-            "Profile changed; refresh and review again."
+        let ok = self.store.as_mut().is_some_and(|s| {
+            s.intelligence_write(|tx| stop_reviewed(tx, r.profile.owner, r.chat, &r))
+                .is_ok()
+        });
+        if ok {
+            self.hold_profile_fixture();
         }
-        .into();
+        self.profile_fixture.notice=if ok{"Local generation revoked; pending outcome held unknown. No remote stop or cleanup proved."}else{"Profile or action changed; review again."}.into();
         self.refresh_profile_fixture();
     }
     pub(crate) fn hold_profile_fixture(&mut self) {
         self.profile_fixture.review = None;
+        self.profile_fixture.review_scope = None;
+        if self
+            .profile_fixture
+            .stop_review
+            .as_ref()
+            .is_some_and(|(r, _)| {
+                self.dialog != Dialog::BotComputer
+                    || r.profile.owner != self.active_bot_id()
+                    || r.chat != self.current().id
+                    || self.current().archived
+            })
+        {
+            self.profile_fixture.stop_review = None;
+        }
         if let Some(p) = &mut self.profile_fixture.pending {
             p.held = true;
         }
@@ -533,21 +745,37 @@ impl State {
         if (self.profile_fixture.pending.is_some() || self.profile_fixture.review.is_some())
             && (self.dialog != Dialog::BotComputer
                 || self.dispatch_is_paused()
-                || self
-                    .profile_fixture
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.claim.profile.owner != self.active_bot_id()))
+                || self.current().archived
+                || self.profile_fixture.pending.as_ref().is_some_and(|p| {
+                    p.claim.profile.owner != self.active_bot_id() || p.chat != self.current().id
+                }))
         {
             self.hold_profile_fixture();
+        }
+        if self
+            .profile_fixture
+            .stop_review
+            .as_ref()
+            .is_some_and(|(r, t)| {
+                self.dialog != Dialog::BotComputer
+                    || r.chat != self.current().id
+                    || r.profile.owner != self.active_bot_id()
+                    || Instant::now() >= *t
+            })
+        {
+            self.profile_fixture.stop_review = None;
         }
         let Some(p) = &mut self.profile_fixture.pending else {
             return false;
         };
-        let result = match p.rx.try_recv() {
-            Ok(v) => v,
-            Err(TryRecvError::Empty) => return false,
-            Err(_) => Err(()),
+        let result = if !p.claim.live() {
+            Err(())
+        } else {
+            match p.rx.try_recv() {
+                Ok(v) => v,
+                Err(TryRecvError::Empty) => return false,
+                Err(_) => Err(()),
+            }
         };
         let p = self.profile_fixture.pending.take().unwrap();
         let ok = self.store.as_mut().is_some_and(|s| {
@@ -564,7 +792,10 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune_kit::{Button, ButtonVariant};
     let mut out=col().gap(6.).child(text("Persistent offline fixture profile").font(k.ty.ui_medium)).child(text("Synthetic marker only, no real website login. Fixed PDF download is stored in owner-local quarantine, never opened automatically.").font(k.ty.small).wrap_anywhere());
     if !enabled() {
-        return out.child(text("Fixture profile bridge disabled.").font(k.ty.small));
+        out = out.child(
+            text("Fixture profile bridge disabled; local stop review remains available.")
+                .font(k.ty.small),
+        );
     }
     out = out.child(
         text(&s.profile_fixture.notice)
@@ -577,23 +808,49 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         .as_ref()
         .filter(|p| p.owner == s.active_bot_id())
     {
-        out = out.child(text(format!("Revision {} · {}", p.revision, p.status)).font(k.ty.small));
+        out = out.child(
+            text(format!(
+                "Generation {} · revision {} · local profile {}",
+                p.generation, p.revision, p.status
+            ))
+            .font(k.ty.small)
+            .wrap_anywhere(),
+        );
+        if p.status == "pending" {
+            out = out.child(
+                text(
+                    s.profile_fixture
+                        .lease
+                        .as_ref()
+                        .map(Lease::label)
+                        .unwrap_or_else(|| "Pending lease unavailable; outcome unknown.".into()),
+                )
+                .font(k.ty.small)
+                .wrap_anywhere(),
+            );
+        }
+
         if p.status != "revoked" {
             let snap = p.clone();
             out = out.child(
-                Button::new("Revoke local fixture generation")
+                Button::new("Review local generation stop")
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut State| s.revoke_profile_fixture(&snap))
+                    .on_press(move |s: &mut State| s.review_profile_stop(&snap))
                     .build(k)
                     .key("profile-fixture-revoke"),
             );
         }
     }
+    if let Some((r, _)) = &s.profile_fixture.stop_review {
+        out=out.child(text(format!("Stop local authority for generation {} r{}; {}. Pending outcomes become unknown, quarantine retained, remote closure not proved.",r.profile.generation,r.profile.revision,r.lease.as_ref().map(Lease::label).unwrap_or_else(||"No current pending lease".into()))).font(k.ty.small).wrap_anywhere())
+            .child(Button::new("Confirm reviewed local stop").variant(ButtonVariant::Submit).on_press(State::confirm_profile_stop).build(k).key("profile-fixture-stop-confirm"))
+            .child(Button::new("Discard stop review").on_press(|s:&mut State|s.profile_fixture.stop_review=None).build(k));
+    }
     for a in [Action::Create, Action::Restore, Action::Download] {
         out = out.child(
             Button::new(a.label())
                 .variant(ButtonVariant::Outline)
-                .disabled(s.profile_fixture.pending.is_some())
+                .disabled(!enabled() || s.profile_fixture.pending.is_some())
                 .on_press(move |s: &mut State| s.review_profile_fixture(a))
                 .build(k)
                 .key(format!("profile-fixture-{}", a.key())),
@@ -695,6 +952,93 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixture_lease_expiry_and_reviewed_stop_fence_generation_and_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-profile-lease-{}.sqlite",
+            native_session_auth::nonce().unwrap()
+        ));
+        let s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        let r = preview(store.connection(), owner, Action::Create).unwrap();
+        let mut c = store.intelligence_write(|tx| claim(tx, owner, &r)).unwrap();
+        let l = pending_lease(store.connection(), &c.profile)
+            .unwrap()
+            .unwrap();
+        assert!(l.live_at(c.started));
+        assert!(!l.live_at(c.started - 1));
+        assert!(!l.live_at(c.until));
+        let stop = preview_stop(store.connection(), owner, chat, &c.profile).unwrap();
+        assert!(preview_stop(store.connection(), owner, chat + 1, &c.profile).is_err());
+        c.monotonic_until = Instant::now();
+        let v = json!({"generation":c.profile.generation,"offline":true,"marker_verified":true,"closed":true,"receipt":{"id":"a".repeat(32),"request":c.rid,"agent":owner,"action":"create","status":"completed","fixture_only":true}});
+        assert!(
+            !store
+                .intelligence_write(|tx| finish(tx, &c, Ok(v)))
+                .unwrap()
+        );
+        assert_eq!(
+            current(store.connection(), owner).unwrap().unwrap().status,
+            "unknown"
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| stop_reviewed(tx, owner, chat, &stop))
+                .is_err()
+        );
+        let p = current(store.connection(), owner).unwrap().unwrap();
+        let stop = preview_stop(store.connection(), owner, chat, &p).unwrap();
+        store
+            .intelligence_write(|tx| stop_reviewed(tx, owner, chat, &stop))
+            .unwrap();
+        let r = preview(store.connection(), owner, Action::Create).unwrap();
+        let c2 = store.intelligence_write(|tx| claim(tx, owner, &r)).unwrap();
+        assert_ne!(c2.profile.generation, c.profile.generation);
+        let stop2 = preview_stop(store.connection(), owner, chat, &c2.profile).unwrap();
+        drop(store);
+        let reopened = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let mut store = reopened.store.unwrap();
+        assert_eq!(
+            pending_lease(store.connection(), &c2.profile).unwrap(),
+            stop2.lease
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| stop_reviewed(tx, owner, chat, &stop))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| {
+                let pause = crate::dispatch_pause::get(tx)?;
+                crate::dispatch_pause::set(tx, pause, true)?;
+                stop_reviewed(tx, owner, chat, &stop2)
+            })
+            .unwrap();
+        assert!(
+            !store
+                .intelligence_write(|tx| finish(tx, &c2, Err(())))
+                .unwrap()
+        );
+        assert_eq!(
+            current(store.connection(), owner).unwrap().unwrap().status,
+            "revoked"
+        );
+        assert_eq!(
+            store
+                .connection()
+                .query_row(
+                    "SELECT status FROM fixture_browser_actions WHERE id=?",
+                    [c2.id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "unknown"
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn pause_resume_invalidates_pending_fixture_receipt() {
         let path = std::env::temp_dir().join(format!(
