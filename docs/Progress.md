@@ -699,3 +699,7 @@ Separate editable copy and source/copy receipt; see [[Reviewed Structured Artifa
 ## Queue #65 — reviewed bill-change comparison
 
 Exact supplied period/amount comparison and threshold, unknown handling and local receipt; see [[Reviewed Local Bill Comparisons]].
+
+## Queue #66 — reviewed local itinerary draft
+
+Canonical civil date and local-clock labels, explicit overlap/unknown/cost distinctions, local receipt; see [[Reviewed Local Travel Itinerary]].

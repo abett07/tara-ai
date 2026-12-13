@@ -19,6 +19,7 @@ pub enum Kind {
     Product,
     Grocery,
     Bill,
+    Itinerary,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -27,6 +28,7 @@ impl Kind {
         Self::Product,
         Self::Grocery,
         Self::Bill,
+        Self::Itinerary,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -35,6 +37,7 @@ impl Kind {
             Self::Product => "Local product comparison",
             Self::Grocery => "Local grocery aggregation",
             Self::Bill => "Local bill comparison",
+            Self::Itinerary => "Local itinerary draft",
         }
     }
     pub fn key(self) -> &'static str {
@@ -44,10 +47,14 @@ impl Kind {
             Self::Product => "product",
             Self::Grocery => "grocery",
             Self::Bill => "bill",
+            Self::Itinerary => "itinerary",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Itinerary => {
+                "JSON rows: date (YYYY-MM-DD), destination, activity, clock_basis (user label or null), start/end (both HH:MM or both null), cost_minor (nonnegative integer or null), currency (uppercase code or null). Known times require a clock basis and same-day end after start. Compare overlaps only within the same date and exact clock basis. All activities unconfirmed; no bookings, routing or time-zone conversion."
+            }
             Self::Bill => {
                 "JSON rows: account (nonsecret nickname), currency, prior {start,end,amount_minor}, current {start,end,amount_minor}, increase_threshold_minor (positive integer or null). Dates inclusive YYYY-MM-DD; periods ordered and nonoverlapping. Amounts nonnegative integer minor units or null. Only explicit same-account/currency comparisons; no inferred cause or savings."
             }
@@ -67,6 +74,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Itinerary => {
+                r#"[{"date":"2027-03-01","destination":"Example town","activity":"Museum visit","clock_basis":"Example local clock","start":"10:00","end":"11:30","cost_minor":null,"currency":"USD"},{"date":"2027-03-01","destination":"Example town","activity":"Lunch","clock_basis":null,"start":null,"end":null,"cost_minor":null,"currency":null}]"#
+            }
             Self::Bill => {
                 r#"[{"account":"Example utility","currency":"USD","prior":{"start":"2027-01-01","end":"2027-01-31","amount_minor":8500},"current":{"start":"2027-02-01","end":"2027-02-28","amount_minor":10000},"increase_threshold_minor":1000}]"#
             }
@@ -606,6 +616,185 @@ fn bill(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link
     );
     Ok(vec![])
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItineraryRow {
+    date: String,
+    destination: String,
+    activity: String,
+    clock_basis: Option<String>,
+    start: Option<String>,
+    end: Option<String>,
+    cost_minor: Option<i64>,
+    currency: Option<String>,
+}
+fn clock(s: &str) -> Option<u16> {
+    let b = s.as_bytes();
+    if b.len() != 5 || b[2] != b':' || ![b[0], b[1], b[3], b[4]].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let h = u16::from(b[0] - b'0') * 10 + u16::from(b[1] - b'0');
+    let m = u16::from(b[3] - b'0') * 10 + u16::from(b[4] - b'0');
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+fn itinerary(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let rows: Vec<ItineraryRow> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if rows.is_empty() || rows.len() > 40 {
+        return Err(invalid());
+    }
+    let mut seen = BTreeSet::new();
+    let mut intervals = Vec::new();
+    let mut costs: BTreeMap<&str, (i64, usize, usize)> = BTreeMap::new();
+    let mut no_currency = 0usize;
+    for r in &rows {
+        if !date(&r.date)
+            || !valid(&r.destination, 120, false)
+            || !valid(&r.activity, 300, false)
+            || r.clock_basis.as_ref().is_some_and(|v| !valid(v, 80, false))
+            || r.currency.as_ref().is_some_and(|v| !currency(v))
+            || r.cost_minor.is_some_and(|v| v < 0 || r.currency.is_none())
+            || !seen.insert((
+                &r.date,
+                &r.destination,
+                &r.activity,
+                &r.clock_basis,
+                &r.start,
+                &r.end,
+            ))
+        {
+            return Err(invalid());
+        }
+        let interval = match (&r.start, &r.end, &r.clock_basis) {
+            (Some(a), Some(b), Some(_)) => {
+                let start = clock(a).ok_or_else(invalid)?;
+                let end = clock(b).ok_or_else(invalid)?;
+                if end <= start {
+                    return Err(invalid());
+                }
+                Some((start, end))
+            }
+            (None, None, _) => None,
+            _ => return Err(invalid()),
+        };
+        intervals.push(interval);
+        if let Some(cur) = r.currency.as_deref() {
+            let entry = costs.entry(cur).or_default();
+            if let Some(v) = r.cost_minor {
+                entry.0 = entry.0.checked_add(v).ok_or_else(invalid)?;
+                entry.1 += 1;
+            } else {
+                entry.2 += 1;
+            }
+        } else {
+            no_currency += 1;
+        }
+    }
+    let mut overlaps = vec![Vec::new(); rows.len()];
+    let mut conflicts = 0usize;
+    let mut assessed = 0usize;
+    let mut unassessed = 0usize;
+    for (i, a) in rows.iter().enumerate() {
+        for (j, b) in rows.iter().enumerate().skip(i + 1) {
+            if a.date != b.date {
+                continue;
+            }
+            match (intervals[i], intervals[j]) {
+                (Some((sa, ea)), Some((sb, eb))) if a.clock_basis == b.clock_basis => {
+                    assessed += 1;
+                    if sa < eb && sb < ea {
+                        conflicts += 1;
+                        overlaps[i].push(j + 1);
+                        overlaps[j].push(i + 1);
+                    }
+                }
+                _ => unassessed += 1,
+            }
+        }
+    }
+    paragraph(blocks,"UNCONFIRMED LOCAL ITINERARY DRAFT — user-supplied activities only. Dates are civil labels; clock bases are user labels, not validated time zones. Sorted by date, clock basis and supplied start, not by a global timeline. Only same-day same-clock intervals compared; touching endpoints do not overlap. No booking, maps, travel times, availability, prices or time-zone conversion verified.".into());
+    paragraph(
+        blocks,
+        format!(
+            "Same-day pairs: {assessed} compared; {conflicts} overlap(s); {unassessed} unassessed due to missing times or differing clock labels. Cross-day pairs not assessed. No overlap is not proof of feasibility."
+        ),
+    );
+    let mut order = (0..rows.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&i| {
+        (
+            &rows[i].date,
+            &rows[i].clock_basis,
+            intervals[i].is_none(),
+            intervals[i].map(|v| v.0),
+            i,
+        )
+    });
+    for i in order {
+        let r = &rows[i];
+        let time = match (&r.start, &r.end) {
+            (Some(a), Some(b)) => format!("{a}–{b}"),
+            _ => "Time not supplied".into(),
+        };
+        let cost = r
+            .cost_minor
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "Unknown".into());
+        let conflicts = if overlaps[i].is_empty() {
+            "No assessed overlap".into()
+        } else {
+            format!(
+                "Overlaps supplied row(s) {}",
+                overlaps[i]
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        paragraph(
+            blocks,
+            format!(
+                "Supplied row #{} · {} · {}\n{} · UNCONFIRMED\n{} · clock basis: {}\nCost: {} minor units · currency: {}\n{}",
+                i + 1,
+                r.date,
+                r.destination,
+                r.activity,
+                time,
+                r.clock_basis.as_deref().unwrap_or("Not supplied"),
+                cost,
+                r.currency.as_deref().unwrap_or("Not supplied"),
+                conflicts
+            ),
+        );
+    }
+    for (cur, (sum, known, unknown)) in costs {
+        paragraph(
+            blocks,
+            format!(
+                "{cur}: known supplied cost subtotal {} minor units · {known} known / {unknown} unknown. Complete subtotal: {}. Not a quote or total trip cost.",
+                if known == 0 {
+                    "None supplied".into()
+                } else {
+                    sum.to_string()
+                },
+                if unknown == 0 {
+                    sum.to_string()
+                } else {
+                    "Unknown".into()
+                }
+            ),
+        );
+    }
+    if no_currency > 0 {
+        paragraph(
+            blocks,
+            format!(
+                "{no_currency} activity cost(s) unknown with no currency supplied; excluded from currency subtotals. No currency conversion."
+            ),
+        );
+    }
+    Ok(vec![])
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -623,6 +812,7 @@ pub fn preview(
         Kind::Product => product(&docs, raw, &mut blocks)?,
         Kind::Grocery => grocery(raw, &mut blocks)?,
         Kind::Bill => bill(raw, &mut blocks)?,
+        Kind::Itinerary => itinerary(raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -825,6 +1015,87 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn itinerary_local_clock_overlap_unknown_cost_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-itinerary-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let raw = r#"[{"date":"2027-03-01","destination":"A","activity":"First","clock_basis":"Clock A","start":"10:00","end":"11:30","cost_minor":100,"currency":"USD"},{"date":"2027-03-01","destination":"A","activity":"Second","clock_basis":"Clock A","start":"11:00","end":"12:00","cost_minor":null,"currency":"USD"},{"date":"2027-03-01","destination":"B","activity":"Other clock","clock_basis":"Clock B","start":"10:00","end":"12:00","cost_minor":0,"currency":"EUR"},{"date":"2027-03-01","destination":"A","activity":"Flexible","clock_basis":null,"start":null,"end":null,"cost_minor":null,"currency":null}]"#;
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Itinerary, "Example", raw).unwrap();
+        let text = r.content.encode();
+        assert!(text.contains("1 compared; 1 overlap(s); 5 unassessed"));
+        assert!(
+            text.contains("Overlaps supplied row(s) 2")
+                && text.contains("Complete subtotal: Unknown")
+                && text.contains("EUR: known supplied cost subtotal 0")
+                && text.contains("1 activity cost(s) unknown")
+        );
+        for bad in [
+            raw.replace("2027-03-01", "2027-02-30"),
+            raw.replace("11:30", "24:00"),
+            raw.replace("11:30", "09:00"),
+            raw.replace(r#""start":"10:00""#, r#""start":null"#),
+            raw.replace(r#""clock_basis":"Clock A""#, r#""clock_basis":null"#),
+            raw.replace(r#""cost_minor":100"#, r#""cost_minor":-1"#),
+            raw.replace(r#""currency":"USD""#, r#""currency":null"#),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Itinerary, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        let touching = raw.replace("11:00", "11:30");
+        assert!(
+            preview(c, bot, chat, Kind::Itinerary, "Example", &touching)
+                .unwrap()
+                .content
+                .encode()
+                .contains("1 compared; 0 overlap(s)")
+        );
+        let overflow = raw
+            .replace(r#""cost_minor":100"#, r#""cost_minor":9223372036854775807"#)
+            .replace(
+                r#""cost_minor":null,"currency":"USD""#,
+                r#""cost_minor":1,"currency":"USD""#,
+            );
+        assert!(preview(c, bot, chat, Kind::Itinerary, "Example", &overflow).is_err());
+        assert!(preview(c, bot, chat + 1, Kind::Itinerary, "Example", raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Itinerary);
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        s.local_report.input.replace_text(&touching);
+        s.save_local_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        assert_eq!(s.local_report.receipts[0].kind, "itinerary");
+        assert!(s.local_report.receipts[0].original);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        assert!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .schedules()
+                .unwrap()
+                .valid
+                .is_empty()
+        );
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn bill_comparison_exact_periods_unknowns_and_review() {
         let path = std::env::temp_dir().join(format!(

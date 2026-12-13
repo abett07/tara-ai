@@ -536,3 +536,5 @@ SR-074–076/087/119/124/239 gain partial local connector history evidence. No r
 SR-091/134/138/143 gain partial reviewed local structured copy evidence. No requirement-count change.
 
 SR-183/185–186 gain partial local bill comparison evidence. No requirement-count change.
+
+SR-149/209–211 gain partial supplied local itinerary evidence. No requirement-count change.
