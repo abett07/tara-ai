@@ -6,13 +6,13 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `696de13` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `7db2f0d` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–73 integrated; #74–78 assigned, not yet integrated |
-| Rust full regression | **796 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#73) | **4 passed** |
+| Implementation queue | #1–78 integrated; independent acceptance pending |
+| Rust full regression | **842 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#77) | **35 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
@@ -29,12 +29,12 @@ The following are integrated capabilities with varying levels of local, syntheti
 |---|---|
 | Native workspace | Agent-owned chats, search, linked side chats, archives, replies, themes, avatars, responsive navigation, Goals, Activity, Library and Spaces. Demo data is explicit and separate from saved workspaces. |
 | Agent catalog and builder | Offline specialist catalog, editable identities and Soul, hidden agents, reviewed local and AI-assisted drafts, durable versioned template library, portable templates and reviewed sharing with provenance. |
-| Team coordination | Explicit recipient handoffs, group discussion and membership, reviewed result sharing, ordered plans, supervised dependency batches, bounded retries, synthesis and permanent batch stop. Independent recipient work is not recalled. |
-| Memory and personal context | Scoped private memory, reviewed suggestions, explicit sharing and expiry, grant inventory, revision history and reviewed restoration, private goals/preferences and project-status grants. No automatic sharing or resurrection of suppressed memory. |
-| Jobs | Saved public source records and discovery, candidate/resume preparation, local match evidence, candidate revision restoration, reviewed shortlists, visibility changes, local application tracking and synthetic ATS review/receipt workflows. No automatic employer submission or real authenticated browser acceptance. |
-| Scheduling and routines | Reviewed scheduled proposals, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing, briefing and dashboard refresh lifecycle. Scheduling does not confer approval for external actions. |
+| Team coordination | Explicit recipient handoffs, group discussion and membership with immutable audience lifecycle receipts, reviewed result sharing, ordered plans, supervised dependency batches, bounded retries, synthesis and permanent batch stop. Independent recipient work is not recalled. |
+| Memory and personal context | Scoped private memory, reviewed suggestions, explicit sharing and expiry, grant inventory, revision history and reviewed restoration, private goals/preferences with immutable revision history and reviewed restoration, and project-status grants. No automatic sharing or resurrection of suppressed memory. |
+| Jobs | Saved public source records and discovery, candidate/resume preparation and reviewed resume selection history/restoration, local match evidence, candidate revision restoration, reviewed shortlists, visibility changes, local application tracking and synthetic ATS review/receipt workflows. No automatic employer submission or real authenticated browser acceptance. |
+| Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing, briefing and dashboard refresh lifecycle. Scheduling does not confer approval for external actions. |
 | Connectors | Trusted loopback MCP with exact endpoint/tool restrictions; Gmail metadata and Calendar read-only lifecycle/history with bounded receipt checks; synthetic Drive/Sheets projection. No general write permission, automatic cloud sync or broad live connector parity. |
-| Artifacts and dashboards | Local structured documents/decks, tables, formulas, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, layout and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
+| Artifacts and dashboards | Local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, layout and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
 | Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries and campaign performance using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
 | Permissions and security | Default-deny registered operations, exact one-use approvals, workspace pause, selected-agent operation/resource restrictions, reviewed local preflight policy transitions and durable queue evidence. These are not an OS sandbox or independent security-agent attestation. |
 | Computer/browser | Synthetic fixture session leases/history and isolated HTTP/TLS mediator prototypes with deny tests. Real external browser/OS isolation, enforcing profile acceptance, public egress and credential custody remain blocked. |
@@ -53,20 +53,17 @@ Selected agent instructions and authorized context are data for the configured p
 | #72 | Structured artifact revision history and restore | `121cea3` | 795/795 |
 | #72 follow-up | Exact artifact/chat restoration callback fence | `b47b69f` | 795/795 |
 | #73 | Reviewed preflight policy transitions and exact queue history | `696de13` | 796/796 |
+| #75 | Resume selection history and reviewed restore | `1ae8a2c` | 805/805 |
+| #78 | Immutable table and formula revision history | `565ac9a` | 817/817 |
+| #76 | Private personal record history and reviewed restore | `16685e0` | 825/825 |
+| #74 | Reviewed group discussion lifecycle and audience history | `742e79f` | 832/832 |
+| #77 | Reviewed scheduled-proposal lifecycle and receipts | `7db2f0d` | 842/842 |
 
-All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68; the table is in specification queue order, not chronological commit order.
+All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
-### Next implementation batch — not integrated
+### Current batch — integrated, independent acceptance pending
 
-Five disjoint Codex assignments are recorded in the [build-first queue](docs/Build-first%20Queue%20rev102.md). Each requires lead review, migration/UI integration as applicable, focused invariants, full regression and sequential fast-forward integration before it can be reported as integrated.
-
-| Slice | Scope |
-|---|---|
-| #74 | Reviewed group discussion lifecycle and historical audience changes |
-| #75 | Resume selection history and reviewed restoration as a new selection |
-| #76 | Private personal goal/preference revision history and reviewed restore |
-| #77 | Reviewed scheduled-proposal pause/resume/cancel and durable receipts |
-| #78 | Local table/formula revision history and reviewed restoration |
+Five disjoint Codex assignments in the [build-first queue](docs/Build-first%20Queue%20rev102.md) passed lead integration, locked offline all-target checks, focused invariants and sequential full regressions. The queue note is the historical assignment record; the table above reflects actual integrations. Legacy history is current-only when earlier evidence is unavailable. History bounds, retention, and physical-erasure limitations remain; restore operations create new local revisions, never resurrect previous grants or authorize external actions.
 
 ## Evidence and release gates
 
