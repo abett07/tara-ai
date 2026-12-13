@@ -16,7 +16,7 @@ As of 2026-12-13 (CST), the integrated development checkpoint is `c12b216` on `i
 | Mailbox continuation | 5 complete additional originals, 131 unique parts, 123 files, 1025 mock passes |
 | Total recovered source integrity | 26 packages, 703 unique ordered parts, 682 files, all local hashes verified |
 | Grok remaining eight | SR105 original retained; SR108 incomplete 14/36; SR106/107/125/225/226/229 unlocated; VM coordination packet, no invented sources |
-| Frontend | Muse2 Soul document + 44px toolbar and coordinator structured title/six-section native styling integrated. Memory Markdown/export-delete/full reference parity remain open. Native scoped retest: soul-preview: 9 PASS, 0 FAIL, 6 BLOCKED |
+| Frontend | Muse2 Soul document + 44px toolbar and coordinator structured title/six-section native styling integrated. Memory Markdown/export-delete/full reference parity remain open. Native corrected retest: 15/15 PASS across six viewport/theme combinations; initial 9 PASS/6 navigation-settling blocks and intermediate wrong SQL-column instrumentation retained. Actual scrolled headings, 44px toolbar, Cancel/reopen and durable unchanged role/purpose verified |
 | I1 | Prior exact 066305e actual isolated native Strata response19 and cold no replay retained; full hardware/terminal acceptance pending |
 | I2 | No verified gateway/free inventory or actual zero-cost route; strict upstream policy reviewed; deny retained |
 | Live connectors / Orbit | Source-only inactive intake; no new real account consent or live runtime proof. Disposable Chromium under existing project seccomp failed Zygote startup; no unsafe fallback |
