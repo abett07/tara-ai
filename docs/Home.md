@@ -330,3 +330,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Finite Routine Hold]] — C92-D / #71.
 
 - [[Reviewed Structured Revision History]] — C92-E / #72.
+
+- [[Reviewed Preflight Policy History]] — #73.
+- [[Build-first Queue rev102]] — owner resume and parallel assignments.

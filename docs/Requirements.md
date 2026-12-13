@@ -550,3 +550,5 @@ SR-006/024/025/243 gain partial scoped memory revision review/restore evidence. 
 SR-062–064/069/079/087/241 gain partial reviewed finite routine hold/resume evidence. No requirement-count change.
 
 SR-091/134/138/142/143 gain partial reviewed structured revision history and restoration evidence. No requirement-count change.
+
+SR-234–238/241/087 gain partial exact local preflight transition history evidence. No requirement-count or authority change.

@@ -1472,6 +1472,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         }
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
+            let chat = s.current().id;
             body = body
                 .child(detail(
                     if policy.required {
@@ -1484,17 +1485,61 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .child(
                     Button::new("Review preflight policy change")
                         .variant(ButtonVariant::Outline)
-                        .on_press(State::review_preflight_policy)
+                        .on_press(move |s: &mut State| s.review_preflight_policy(policy, chat))
                         .build(k)
                         .key("preflight-policy-review"),
+                )
+                .child(
+                    Button::new("Inspect preflight policy history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.inspect_preflight_history(policy.bot, chat)
+                        })
+                        .build(k)
+                        .key("preflight-history"),
                 );
-            if s.preflight_policy_review
+            if let Some(review) = s
+                .preflight_policy_review
                 .as_ref()
-                .is_some_and(|(chat, p, _)| *chat == s.current().id && *p == policy)
+                .filter(|r| r.chat == chat && r.policy == policy)
             {
-                body=body.child(detail("Change the selected agent's extra local preflight requirement. Both enabling and disabling cancel pending registered tool proposals and revoke queued approvals; no new capability is granted.",k))
-                    .child(Button::new("Apply reviewed preflight policy").variant(ButtonVariant::Submit).on_press(State::confirm_preflight_policy).build(k).key("preflight-policy-save"))
-                    .child(Button::new("Discard policy review").on_press(|s:&mut State|s.preflight_policy_review=None).build(k));
+                let nonce = review.nonce.clone();
+                body=body.child(detail(&format!("{} extra local preflight; {} exact queued tool proposals will be cancelled or revoked. No new capability is granted. Five-minute review.",if policy.required{"Disable"}else{"Require"},review.queue.len()),k));
+                for row in &review.queue {
+                    body = body.child(detail(
+                        &format!(
+                            "Run #{} · {} · {} · chat #{}",
+                            row.id, row.operation, row.status, row.chat
+                        ),
+                        k,
+                    ));
+                }
+                body = body
+                    .child(
+                        Button::new("Apply reviewed preflight policy")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(move |s: &mut State| s.confirm_preflight_policy(&nonce))
+                            .build(k)
+                            .key("preflight-policy-save"),
+                    )
+                    .child(
+                        Button::new("Discard policy review")
+                            .on_press(|s: &mut State| s.preflight_policy_review = None)
+                            .build(k),
+                    );
+            }
+            if let Some((bot, owner_chat, rows)) = &s.preflight_history {
+                if *bot == policy.bot && *owner_chat == chat && !s.current().archived {
+                    body=body.child(detail("Last 32 reviewed local transitions. Earlier legacy changes may lack receipts. No external validation or payloads.",k));
+                    for row in rows {
+                        body=body.child(detail(&format!("Revision {} · {} · {} queue decisions · reviewed chat #{} · Unix {}",row.revision,if row.required{"required"}else{"optional"},row.queue.len(),row.chat,row.confirmed),k));
+                    }
+                    body = body.child(
+                        Button::new("Close preflight history")
+                            .on_press(|s: &mut State| s.preflight_history = None)
+                            .build(k),
+                    );
+                }
             }
         }
         for policy in &s.operation_policies {

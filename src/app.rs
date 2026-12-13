@@ -192,7 +192,8 @@ pub struct State {
     pub connector_history_scope: Option<(i64, crate::connector_backend::Grant)>,
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
-    pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
+    pub preflight_policy_review: Option<crate::security_preflight::PolicyReview>,
+    pub preflight_history: Option<(i64, i64, Vec<crate::security_preflight::Transition>)>,
     pub launcher_policies: Vec<crate::connector_policy::LauncherPolicy>,
     pub launcher_policy_review: Option<(i64, crate::connector_policy::LauncherPolicy, Instant)>,
     pub website_policy_input: TextEdit,
@@ -526,6 +527,7 @@ impl Default for State {
             connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
+            preflight_history: None,
             website_policy_input: TextEdit::default(),
             launcher_policies: vec![],
             launcher_policy_review: None,
@@ -1642,6 +1644,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
@@ -4548,6 +4552,7 @@ impl State {
         self.connector_policy_review = None;
         self.operation_policy_review = None;
         self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.refresh_connector_policy();
         self.refresh_runs();
     }
@@ -4557,6 +4562,7 @@ impl State {
         self.connector_policy_review = None;
         self.operation_policy_review = None;
         self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.connector_policy_notice = None;
         self.dialog = Dialog::None;
         self.connector_query.replace_text("");
@@ -6220,6 +6226,8 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
@@ -6283,6 +6291,7 @@ impl State {
             self.connector_policy_review = None;
             self.operation_policy_review = None;
             self.preflight_policy_review = None;
+            self.preflight_history = None;
         }
         if section == Section::Spaces {
             self.table_edit = None;
@@ -6305,6 +6314,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
@@ -6387,6 +6398,7 @@ impl State {
         self.connector_policy_review = None;
         self.operation_policy_review = None;
         self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.connector_policy_notice = None;
         self.deadline_inbox.clear();
         self.deadline_notice = None;
@@ -6519,6 +6531,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
@@ -6558,6 +6572,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.preflight_policy_review = None;
+        self.preflight_history = None;
         self.local_routines.clear_replacement();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;

@@ -727,3 +727,7 @@ Reviewed hold and future-only resume with durable skipped-slot receipts; see [[R
 ## C92-E / #72 — structured revision history
 
 Bounded immutable local snapshots and exact reviewed append-only restoration; see [[Reviewed Structured Revision History]].
+
+## Queue #73 — reviewed preflight policy transition history
+
+Exact local queue review and immutable transition receipt; see [[Reviewed Preflight Policy History]]. Scope/limitations recorded in evidence.
