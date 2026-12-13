@@ -86,6 +86,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     s.clear_dispatch_review();
                     s.clear_share_withdrawal();
                     s.clear_fixture_stop();
+                    s.clear_deadline_review();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }
@@ -1331,7 +1332,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     "Persistent monitor: {} · {}",
                     if m.enabled { "enabled" } else { "disabled" },
                     if m.at_capacity {
-                        "200-record capacity reached; monitoring stopped"
+                        "Active or retained capacity reached; monitoring stopped"
                     } else {
                         "local inbox only"
                     }
@@ -1473,6 +1474,36 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             }
             entries = entries.child(card.key(format!("recurring-briefing-{}", b.id)));
         }
+        entries=entries.child(text("200 active records; dismissed rows retain exact occurrence identity and desktop evidence. 4096 retained per agent, 65536 globally; no automatic pruning or reissue. Restart monitoring explicitly after active capacity recovery.").font(kit.ty.small).wrap_anywhere()).child(Button::new("Inspect reviewed inbox history").on_press(State::inspect_deadline_history).build(kit).key("deadline-history"));
+        if let Some((bot, chat, rows)) = state
+            .deadline_history
+            .as_ref()
+            .filter(|(b, c, _)| *b == state.active_bot_id() && *c == state.current().id)
+        {
+            let _ = (bot, chat);
+            entries=entries.child(text("Newest 200 reviewed transitions; older or legacy read/dismissal evidence may be unavailable. Local state is not display proof.").font(kit.ty.small).wrap_anywhere());
+            for r in rows {
+                entries = entries.child(
+                    text(format!(
+                        "Item #{} · {} · UTC {} · source {} #{} r{} · SHA-256 {}",
+                        r.evidence.item,
+                        r.evidence.action,
+                        r.at,
+                        r.evidence.kind,
+                        r.evidence.source,
+                        r.evidence.revision,
+                        r.digest
+                    ))
+                    .font(kit.ty.small)
+                    .wrap_anywhere(),
+                );
+            }
+            entries = entries.child(
+                Button::new("Close inbox history")
+                    .on_press(State::clear_deadline_review)
+                    .build(kit),
+            );
+        }
         let visible = state
             .deadline_inbox
             .iter()
@@ -1513,7 +1544,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 );
             if !item.read {
                 card = card.child(
-                    Button::new("Mark read")
+                    Button::new("Review mark read")
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.change_deadline(&read, false))
                         .build(kit)
@@ -1521,12 +1552,20 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 );
             }
             card = card.child(
-                Button::new("Dismiss")
+                Button::new("Review dismiss")
                     .variant(ButtonVariant::Ghost)
                     .on_press(move |s: &mut State| s.change_deadline(&dismiss, true))
                     .build(kit)
                     .key(format!("deadline-dismiss-{}", item.id)),
             );
+            if let Some((r, until)) = state
+                .deadline_review
+                .as_ref()
+                .filter(|(r, _)| r.item == *item && r.evidence.chat == state.current().id)
+            {
+                let nonce = r.nonce.clone();
+                card=card.child(text(format!("Exact local {} for item #{} · source r{} · UTC due {}. No delivery or recall claim.",r.evidence.action,item.id,item.revision,item.due)).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm reviewed inbox change").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_deadline_change(&nonce)).build(kit)).child(Button::new("Discard review").on_press(State::clear_deadline_review).build(kit));
+            }
             entries = entries.child(card.key(format!("deadline-{}", item.id)));
         }
     } else {

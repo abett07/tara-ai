@@ -562,3 +562,5 @@ SR-177–181/187 gain partial local supplied-source sales performance evidence f
 SR-065–069/087/234/241 gain partial reviewed synthetic source stop evidence, metadata-only receipts and separate source-only safety fencing. No live webhook, recall or status-count change. See [[Reviewed Synthetic Source Stop]].
 
 SR-008/017/018/080–082/087/242 gain partial private milestone and commitment revision evidence, reviewed edits and same-completion-state restore. No automatic trigger revival, physical erasure or status-count change. See [[Reviewed Private Goal Item History]].
+
+SR-016/079–082/087/206/242 gain partial local deadline inbox review/receipt and active-capacity recovery evidence. Occurrence and desktop claim retention preserved; no external delivery or status-count change. See [[Reviewed Deadline Inbox Lifecycle]].

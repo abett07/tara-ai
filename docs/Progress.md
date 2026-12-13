@@ -843,3 +843,9 @@ Exact source, receipt and standalone proposal metadata review, immutable stop re
 Immutable private goal item snapshots, exact scoped five-minute reviewed body/deadline edit and same-completion-state restore, no trigger firing. Legacy current-only, 32/item and 16000 total; capacity blocks new revision including completion/reopen, logical deletion available and purges retained item bodies. Initial focused restart fixture corrected; no physical erasure, no new authority.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #94 — reviewed local deadline inbox lifecycle
+
+Exact local read/dismiss nonce review and immutable metadata receipts, 200 active capacity recovered by dismissal, dedup against all retained occurrence identities; 4096 per owner and 65536 global retained cap, historical titles and desktop evidence retained, no physical erasure/reissue or new authority. Initial missing test import corrected; full rerun PASS.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

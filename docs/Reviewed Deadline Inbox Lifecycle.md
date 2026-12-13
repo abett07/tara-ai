@@ -1,0 +1,5 @@
+# Reviewed deadline inbox lifecycle
+
+Activity Inbox now offers exact five-minute reviewed local read and dismissal transitions. Immutable metadata receipts bind item identity, occurrence kind/source/revision/due, before-read state, title digest, owner/chat and action. Current nonarchived ownership, exact item and nonce are checked again before the atomic state/receipt write. Legacy rows have no invented transition receipts. Review and history do not prove OS display or human receipt.
+
+Capacity distinguishes 200 active rows from 4096 retained rows per agent and 65,536 globally. Dismissal frees an active slot but retains occurrence identity, historical title and any desktop delivery claim. Scans deduplicate against all retained rows, not just the current list; no deletion, reissue, automatic pruning or physical-erasure claim. At retained capacity, scanning stops even after dismissal. Explicitly re-enable monitoring after active capacity recovery. Newest 200 reviewed transitions and up to 200 dismissed rows are displayed; older evidence is retained. Existing desktop delivery evidence remains intact. No new external authority or dispatch.

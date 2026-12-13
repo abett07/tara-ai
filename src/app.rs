@@ -289,6 +289,8 @@ pub struct State {
     pub project_link_review: Option<crate::project_record::ProjectRecord>,
     pub project_link_id: TextEdit,
     pub deadline_inbox: Vec<crate::deadline_inbox::Item>,
+    pub deadline_review: Option<(crate::deadline_inbox::Review, Instant)>,
+    pub deadline_history: Option<(i64, i64, Vec<crate::deadline_inbox::Transition>)>,
     pub deadline_monitor: Option<crate::deadline_inbox::Monitor>,
     pub desktop_alert_policy: Option<crate::desktop_deadline_alert::Policy>,
     pub desktop_alert_counts: (i64, i64),
@@ -675,6 +677,8 @@ impl Default for State {
             project_link_review: None,
             project_link_id: TextEdit::default(),
             deadline_inbox: Vec::new(),
+            deadline_review: None,
+            deadline_history: None,
             deadline_monitor: None,
             desktop_alert_policy: None,
             desktop_alert_counts: (0, 0),
@@ -1744,6 +1748,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
@@ -5318,7 +5323,7 @@ impl State {
             ) {
                 Ok(n) => format!("{n} new local deadline records."),
                 Err(_) => {
-                    "Deadline scan failed or inbox limit reached (200 records per agent).".into()
+                    "Deadline scan failed or inbox limit reached (200 active / 4096 retained per agent, 65536 global).".into()
                 }
             },
         );
@@ -5385,29 +5390,87 @@ impl State {
             )
             || old_shares != self.project_sharing.rows
     }
+    pub fn clear_deadline_review(&mut self) {
+        self.deadline_review = None;
+        self.deadline_history = None;
+    }
+    fn deadline_review_scope(&self, bot: i64, chat: i64) -> bool {
+        self.live_allowed()
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && !self.current().archived
+            && self.activity_tab == 3
+            && (self.show_activity || self.mobile_pane == MobilePane::Activity)
+    }
     pub fn change_deadline(&mut self, item: &crate::deadline_inbox::Item, dismiss: bool) {
-        if !self.live_allowed() || item.bot != self.active_bot_id() {
+        self.clear_deadline_review();
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        if !self.deadline_review_scope(bot, chat) {
+            return;
+        }
+        match crate::deadline_inbox::preview(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+            item,
+            dismiss,
+            crate::runs::unix_now(),
+        ) {
+            Ok(r) => self.deadline_review = Some((r, Instant::now() + Duration::from_secs(300))),
+            Err(_) => self.deadline_notice = Some("Deadline record changed; refresh.".into()),
+        }
+    }
+    pub fn confirm_deadline_change(&mut self, nonce: &str) {
+        if !self
+            .deadline_review
+            .as_ref()
+            .is_some_and(|(r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let (r, until) = self.deadline_review.take().unwrap();
+        let bot = r.evidence.bot;
+        let chat = r.evidence.chat;
+        if !self.deadline_review_scope(bot, chat) || Instant::now() >= until {
             return;
         }
         self.checkpoint();
-        if self.dirty || self.storage_blocked {
+        if !self.backend_snapshot_ready() {
             return;
         }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::deadline_inbox::confirm(tx, bot, chat, &r, nonce, crate::runs::unix_now())
+            })
+            .is_ok();
+        self.refresh_deadline_inbox();
         self.deadline_notice = Some(
-            if self
-                .store
-                .as_mut()
-                .unwrap()
-                .change_deadline(item.bot, item, dismiss)
-                .is_ok()
-            {
-                "Inbox updated."
+            if ok {
+                "Reviewed local inbox transition recorded; not evidence of display."
             } else {
-                "Inbox record changed; refresh."
+                "Deadline review expired or changed."
             }
             .into(),
         );
-        self.refresh_deadline_inbox();
+        if ok {
+            self.inspect_deadline_history();
+        }
+    }
+    pub fn inspect_deadline_history(&mut self) {
+        self.deadline_history = None;
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        if !self.deadline_review_scope(bot, chat) {
+            return;
+        }
+        match crate::deadline_inbox::history(self.store.as_ref().unwrap().connection(), bot, chat) {
+            Ok(rows) => self.deadline_history = Some((bot, chat, rows)),
+            Err(_) => self.deadline_notice = Some("Deadline history unavailable.".into()),
+        }
     }
     fn project_history_allowed(
         &self,
@@ -7480,6 +7543,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
@@ -7588,6 +7652,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
@@ -7826,6 +7891,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
@@ -7886,6 +7952,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
@@ -7986,6 +8053,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;

@@ -194,7 +194,9 @@ impl Store {
         let draft_cancellation_ready = crate::job_store::cancellation::ready(&self.0)?;
         let synthetic_stop_ready = crate::synthetic_event_ingress::stop_ready(&self.0)?;
         let tracking_history_ready = crate::goal_tracking::history_ready(&self.0)?;
+        let deadline_lifecycle_ready = crate::deadline_inbox::lifecycle_ready(&self.0)?;
         if version == 11
+            && deadline_lifecycle_ready
             && tracking_history_ready
             && synthetic_stop_ready
             && draft_cancellation_ready
@@ -518,6 +520,7 @@ impl Store {
         }
         self.intelligence_write(|tx| crate::deadline_inbox::scan(tx, bot, chat, now))
     }
+    #[cfg(test)]
     pub fn change_deadline(
         &mut self,
         bot: i64,
