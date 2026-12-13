@@ -259,3 +259,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev61]] — next five platform increments.
 - [[Reviewed Website Host Restrictions]] — registered launch/retrieval host eligibility.
+
+- [[Delegation Preflight Consistency]] — exact handoff preflight and batch recipient policy fences.

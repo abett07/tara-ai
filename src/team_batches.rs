@@ -38,6 +38,7 @@ pub struct Batch {
     pub auto_queue: bool,
     pub worker_until: Option<i64>,
     pub retryable: Vec<FailedAttempt>,
+    pub recipient_policies: Vec<crate::connector_policy::RecipientPolicy>,
 }
 fn node(t: &Task, state: graph::TaskState) -> graph::Node {
     graph::Node {
@@ -175,6 +176,14 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
         let auto_queue = auto_enabled(c, id)?;
         let worker_until = worker_policy(c, id)?.map(|(_, _, until)| until);
         let retryable = failed_attempts(c, id, &tasks, &nodes)?;
+        let recipients = tasks
+            .iter()
+            .map(|t| t.bot)
+            .collect::<std::collections::BTreeSet<_>>();
+        let recipient_policies = recipients
+            .into_iter()
+            .map(|recipient| crate::connector_policy::recipient_policy(c, bot, recipient))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         out.push(Batch {
             id,
             bot,
@@ -185,6 +194,7 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
             auto_queue,
             worker_until,
             retryable,
+            recipient_policies,
         });
     }
     Ok(out)
@@ -202,6 +212,14 @@ fn spec_hash(b: &Batch) -> rusqlite::Result<String> {
     Ok(crate::library::digest(
         &serde_json::to_vec(&(b.bot, b.chat, &b.tasks)).map_err(|_| invalid())?,
     ))
+}
+fn recipients_allowed(c: &Connection, b: &Batch) -> rusqlite::Result<bool> {
+    for t in &b.tasks {
+        if !crate::connector_policy::permits_recipient(c, b.bot, t.bot, t.chat)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 pub fn set_worker(
     tx: &Transaction<'_>,
@@ -236,6 +254,7 @@ pub fn set_worker(
             return Err(invalid());
         }
         if pause.paused
+            || !recipients_allowed(tx, &b)?
             || b.nodes.iter().any(|n| {
                 matches!(
                     n.state,
@@ -288,6 +307,7 @@ pub fn tick_worker(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<bool> {
                 && p.2 > now
                 && spec_hash(b).is_ok_and(|h| h == p.0)
                 && runs::owner_exists(tx, bot, b.chat).unwrap_or(false)
+                && recipients_allowed(tx, b).unwrap_or(false)
                 && b.ready.completed_count < b.tasks.len()
                 && !b.nodes.iter().any(|n| {
                     matches!(
@@ -506,7 +526,7 @@ pub fn set_auto(
     if current != *snapshot
         || current.bot != bot
         || current.auto_queue == enabled
-        || (enabled && current.worker_until.is_some())
+        || (enabled && (current.worker_until.is_some() || !recipients_allowed(tx, &current)?))
         || !runs::owner_exists(tx, bot, current.chat)?
     {
         return Err(invalid());
@@ -536,6 +556,7 @@ pub fn tick_auto(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
             continue;
         };
         if !runs::owner_exists(tx, bot, b.chat)?
+            || !recipients_allowed(tx, &b)?
             || b.nodes.iter().any(|n| {
                 matches!(
                     n.state,
@@ -605,6 +626,11 @@ pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqli
         || b.ready.ready_ids.is_empty()
     {
         return Err(invalid());
+    }
+    for t in b.tasks.iter().filter(|t| b.ready.ready_ids.contains(&t.id)) {
+        if !crate::connector_policy::permits_recipient(tx, bot, t.bot, t.chat)? {
+            return Err(invalid());
+        }
     }
     let mut count = 0;
     for id in &b.ready.ready_ids {
@@ -764,6 +790,177 @@ mod tests {
         store.decide_run(0, &denied, Decision::Deny).unwrap();
         assert_eq!(store.tick_team_auto().unwrap(), 0);
         assert!(!store.team_batches(0).unwrap()[0].auto_queue);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn restricted_batch_automation_and_delegation_preflight() {
+        use crate::{
+            app::State,
+            connector_policy as policy,
+            runs::{Decision, Execution, Status},
+            security_preflight as preflight,
+            storage::Store,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "tara-restricted-batch-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = s.current().id;
+        let mut store = s.store.unwrap();
+        // A second synthetic owner/conversation via the existing full schema.
+        let c = store.connection();
+        let sql: String = c
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='bots'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let _ = sql; // fixture rows are copied from existing persisted identity below
+        let cols: Vec<String> = {
+            let mut q = c.prepare("PRAGMA table_info(bots)").unwrap();
+            q.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let bot_cols = cols.join(",");
+        let bot_values = cols
+            .iter()
+            .map(|v| if v == "id" { "1" } else { v.as_str() })
+            .collect::<Vec<_>>()
+            .join(",");
+        c.execute(
+            &format!("INSERT INTO bots({bot_cols}) SELECT {bot_values} FROM bots WHERE id=0"),
+            [],
+        )
+        .unwrap();
+        let cols: Vec<String> = {
+            let mut q = c.prepare("PRAGMA table_info(chats)").unwrap();
+            q.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let chat_cols = cols.join(",");
+        let chat_values = cols
+            .iter()
+            .map(|v| match v.as_str() {
+                "id" => "999",
+                "bot_id" => "1",
+                _ => v.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        c.execute(
+            &format!("INSERT INTO chats({chat_cols}) SELECT {chat_values} FROM chats WHERE id=?"),
+            [chat],
+        )
+        .unwrap();
+
+        let raw = r#"[{"id":1,"bot":1,"chat":999,"dependencies":[],"task":"First"},{"id":2,"bot":1,"chat":999,"dependencies":[1],"task":"Second"}]"#;
+        store.create_team_batch(0, chat, raw).unwrap();
+        let initial = store.team_batches(0).unwrap().remove(0);
+        store.set_team_auto(0, &initial, true).unwrap();
+        let b = store.team_batches(0).unwrap().remove(0);
+        let now = crate::runs::unix_now();
+        store
+            .intelligence_write(|tx| super::set_worker(tx, 0, &b, true, now as i64))
+            .unwrap();
+        let p = policy::recipient_policy(store.connection(), 0, 1).unwrap();
+        store
+            .intelligence_write(|tx| policy::toggle_recipient(tx, 0, chat, &p))
+            .unwrap();
+        let blocked = store.team_batches(0).unwrap().remove(0);
+        assert!(!blocked.auto_queue && blocked.worker_until.is_none());
+        assert!(store.set_team_auto(0, &blocked, true).is_err());
+        assert!(
+            store
+                .intelligence_write(|tx| super::set_worker(tx, 0, &blocked, true, now as i64))
+                .is_err()
+        );
+        assert!(store.propose_ready_tasks(0, &blocked).is_err());
+        assert_eq!(store.tick_team_auto().unwrap(), 0);
+        assert!(!store.scheduler_maintenance().unwrap());
+        let p = policy::recipient_policy(store.connection(), 0, 1).unwrap();
+        store
+            .intelligence_write(|tx| policy::toggle_recipient(tx, 0, chat, &p))
+            .unwrap();
+        assert!(store.set_team_auto(0, &initial, true).is_err());
+        assert!(
+            store
+                .intelligence_write(|tx| super::set_worker(tx, 0, &initial, true, now as i64))
+                .is_err()
+        );
+        let fresh = store.team_batches(0).unwrap().remove(0);
+        assert!(!fresh.auto_queue && fresh.worker_until.is_none());
+        let pf = preflight::policy(store.connection(), 0).unwrap();
+        store
+            .intelligence_write(|tx| preflight::toggle(tx, 0, chat, pf))
+            .unwrap();
+        store
+            .intelligence_write(|tx| super::set_worker(tx, 0, &fresh, true, now as i64))
+            .unwrap();
+        assert!(store.scheduler_maintenance().unwrap());
+        let parent = store.runs().unwrap().remove(0);
+        assert!(store.decide_run(0, &parent, Decision::Approve).is_err());
+        store
+            .intelligence_write(|tx| preflight::record(tx, 0, chat, &parent, now))
+            .unwrap();
+        store.decide_run(0, &parent, Decision::Approve).unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        let child = store.runs().unwrap().remove(0);
+        assert_eq!(child.bot, 1);
+        assert_eq!(child.status, Status::AwaitingApproval);
+        let p = policy::recipient_policy(store.connection(), 0, 1).unwrap();
+        store
+            .intelligence_write(|tx| policy::toggle_recipient(tx, 0, chat, &p))
+            .unwrap();
+        assert_eq!(
+            store
+                .runs()
+                .unwrap()
+                .iter()
+                .find(|r| r.id == child.id)
+                .unwrap()
+                .status,
+            Status::AwaitingApproval
+        );
+        assert!(store.team_batches(0).unwrap()[0].worker_until.is_none());
+        store.decide_run(1, &child, Decision::Approve).unwrap();
+        let Execution::Reason { run, claim } = store.execute_run().unwrap() else {
+            panic!("synthetic child")
+        };
+        store
+            .finish_run(run.id, &claim, &Ok("Synthetic result".into()), false)
+            .unwrap();
+        assert_eq!(store.team_batches(0).unwrap()[0].ready.ready_ids, [2]);
+        assert!(!store.scheduler_maintenance().unwrap());
+        drop(store);
+        let mut store = State::from_store(Store::open(&path).unwrap())
+            .unwrap()
+            .store
+            .unwrap();
+        assert!(!store.scheduler_maintenance().unwrap());
+        assert_eq!(store.tick_team_auto().unwrap(), 0);
+        let p = policy::recipient_policy(store.connection(), 0, 1).unwrap();
+        store
+            .intelligence_write(|tx| policy::toggle_recipient(tx, 0, chat, &p))
+            .unwrap();
+        let fresh = store.team_batches(0).unwrap().remove(0);
+        assert!(fresh.worker_until.is_none() && !fresh.auto_queue);
+        store.set_team_auto(0, &fresh, true).unwrap();
+        assert_eq!(store.tick_team_auto().unwrap(), 1);
+        let parent = store.runs().unwrap().remove(0);
+        // Directly inject a restriction to exercise the independent preflight fence.
+        store.connection().execute("UPDATE local_delegate_recipient_policy SET blocked=1 WHERE bot_id=0 AND recipient=1",[]).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| preflight::record(tx, 0, chat, &parent, now))
+                .is_err()
+        );
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

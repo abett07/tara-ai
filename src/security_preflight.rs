@@ -93,6 +93,18 @@ fn eligible(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
             return Ok(false);
         };
         id.to_string()
+    } else if run.operation == runs::Operation::Delegate {
+        // Stored handoffs are canonical JSON, not the original bot/chat command.
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&run.payload) else {
+            return Ok(false);
+        };
+        let Some((bot, chat)) = crate::tools::delegate_identity(&run.payload) else {
+            return Ok(false);
+        };
+        let Some(task) = v["task"].as_str() else {
+            return Ok(false);
+        };
+        format!("{bot}/{chat} {task}")
     } else {
         run.payload.clone()
     };

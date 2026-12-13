@@ -591,3 +591,7 @@ Next five: registered HTTPS host restrictions; delegation preflight/batch consis
 ## Queue #41 — reviewed website host restrictions
 
 Exact selected-agent normalized host restriction for registered launch/retrieval, matching queued invalidation and payload-bound checks. No browser-wide confinement or server contact. See [[Reviewed Website Host Restrictions]].
+
+## Queue #42 — delegation preflight and batch restriction consistency
+
+Canonical handoff round-trip, recipient policy revision snapshots, explicit fresh enable after restoration and dedicated restricted automation regression. See [[Delegation Preflight Consistency]].

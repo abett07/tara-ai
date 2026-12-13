@@ -484,3 +484,5 @@ SR-006/024–025/234/243 gain partial exact reviewed explicit memory grant creat
 SR-061–064/069/079/087–088 gain partial finite local routine inspection and reviewed stop evidence. No push delivery or status-count change.
 
 SR-044/046/234–235/238/240–241 gain partial registered website host restriction evidence. No browser-wide isolation, live destination verification or status-count change.
+
+SR-022/027–029/234–238/247 gain partial local preflight and batch recipient consistency evidence; no independent security-agent or status-count change.
