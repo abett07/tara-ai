@@ -188,7 +188,9 @@ impl Store {
         let template_restore_ready = crate::agent_template_library::restoration_ready(&self.0);
         let dispatch_history_ready = crate::dispatch_pause::history_ready(&self.0)?;
         let share_withdrawal_ready = crate::team_registry::withdrawal_ready(&self.0)?;
+        let plain_document_history_ready = crate::document_store::history_ready(&self.0)?;
         if version == 11
+            && plain_document_history_ready
             && share_withdrawal_ready
             && dispatch_history_ready
             && template_restore_ready

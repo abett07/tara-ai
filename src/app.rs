@@ -365,6 +365,13 @@ pub struct State {
     pub tables: Vec<crate::table_store::Table>,
     pub table_history: crate::table_store::HistoryPanel,
     pub documents: Vec<crate::document_store::Document>,
+    pub document_history: Option<(
+        i64,
+        crate::document_store::Document,
+        Vec<crate::document_store::Version>,
+    )>,
+    pub document_restore_review: Option<crate::document_store::RestoreReview>,
+
     pub grounded_report: crate::grounded_report::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
@@ -717,6 +724,8 @@ impl Default for State {
             tables: Vec::new(),
             table_history: Default::default(),
             documents: Vec::new(),
+            document_history: None,
+            document_restore_review: None,
             grounded_report: Default::default(),
             structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
@@ -1700,6 +1709,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
@@ -2091,6 +2101,7 @@ impl State {
         );
     }
     pub fn refresh_tables(&mut self) {
+        self.clear_document_history();
         self.clear_dashboard_config_history();
         self.table_history.clear();
         self.structured_copy.receipts.clear();
@@ -2408,11 +2419,123 @@ impl State {
             Err(e) => self.table_notice = Some(e),
         }
     }
+    pub fn clear_document_history(&mut self) {
+        self.document_history = None;
+        self.document_restore_review = None;
+    }
+    fn document_history_allowed(&self, chat: i64, d: &crate::document_store::Document) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Spaces)
+            && !self.current().archived
+            && self.current().id == chat
+            && self.active_bot_id() == d.bot
+            && self.documents.contains(d)
+            && self.document_edit.is_none()
+            && self.document_remove.is_none()
+            && self.structured_edit.is_none()
+    }
+    pub fn inspect_document_history(&mut self, chat: i64, d: &crate::document_store::Document) {
+        self.clear_document_history();
+        if !self.document_history_allowed(chat, d) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        match crate::document_store::history(
+            self.store.as_ref().unwrap().connection(),
+            d.bot,
+            chat,
+            d,
+        ) {
+            Ok(rows) => self.document_history = Some((chat, d.clone(), rows)),
+            Err(_) => self.table_notice = Some("Exact document history unavailable.".into()),
+        }
+    }
+    pub fn review_document_restore(
+        &mut self,
+        chat: i64,
+        d: &crate::document_store::Document,
+        revision: i64,
+        digest: &str,
+    ) {
+        if !self.document_history_allowed(chat, d)
+            || !self
+                .document_history
+                .as_ref()
+                .is_some_and(|(c, current, rows)| {
+                    *c == chat
+                        && current == d
+                        && rows
+                            .iter()
+                            .any(|v| v.document.revision == revision && v.digest == digest)
+                })
+        {
+            return;
+        }
+        self.document_restore_review = None;
+        let Ok(nonce) = crate::native_session_auth::nonce() else {
+            return;
+        };
+        match crate::document_store::preview_restore(
+            self.store.as_ref().unwrap().connection(),
+            d.bot,
+            chat,
+            d,
+            revision,
+            digest,
+            &nonce,
+        ) {
+            Ok(r) => self.document_restore_review = Some(r),
+            Err(_) => self.table_notice = Some("Exact restoration preview unavailable.".into()),
+        }
+    }
+    pub fn confirm_document_restore(&mut self, nonce: &str) {
+        if !self
+            .document_restore_review
+            .as_ref()
+            .is_some_and(|r| r.nonce() == nonce)
+        {
+            return;
+        }
+        let r = self.document_restore_review.take().unwrap();
+        if !self.document_history_allowed(r.chat(), r.current()) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = r.current().bot;
+        let chat = r.chat();
+        let id = r.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| crate::document_store::restore(tx, bot, chat, &r));
+        self.refresh_tables();
+        if result.is_ok() {
+            if let Some(d) = self.documents.iter().find(|d| d.id == id).cloned() {
+                self.inspect_document_history(chat, &d);
+            }
+        }
+        self.table_notice = Some(
+            if result.is_ok() {
+                "Historical document restored as a new local revision."
+            } else {
+                "Exact document evidence changed, expired or capacity reached."
+            }
+            .into(),
+        );
+    }
     pub fn begin_document(
         &mut self,
         kind: crate::document_store::Kind,
         old: Option<&crate::document_store::Document>,
     ) {
+        self.clear_document_history();
         self.file_export = Default::default();
         let bot = self.active_bot_id();
         if !self.live_allowed()
@@ -2432,6 +2555,7 @@ impl State {
         self.space_filter = 1;
     }
     pub fn save_document(&mut self) {
+        self.clear_document_history();
         let Some((bot, old, kind)) = self.document_edit.clone() else {
             return;
         };
@@ -2471,6 +2595,7 @@ impl State {
         self.refresh_tables();
     }
     pub fn remove_document(&mut self) {
+        self.clear_document_history();
         let Some(d) = self.document_remove.clone() else {
             return;
         };
@@ -7021,6 +7146,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
@@ -7122,6 +7248,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
@@ -7353,6 +7480,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
@@ -7406,6 +7534,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
@@ -7498,6 +7627,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_document_history();
         self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();

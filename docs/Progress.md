@@ -805,3 +805,9 @@ Immediate pause, supplemental metadata receipt, scoped nonce-bound resume agains
 Exact child-owner and chat review, five-minute nonce, canonical completed run and approval evidence, atomic withdrawal with immutable metadata receipt and anti-resurrection fence; future synthesis excludes withdrawn excerpt. Native Activity review and readiness.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #88 — feat: plain document revision history and reviewed restore
+
+Exact immutable title/body/kind snapshots for document/report/outline, current-only legacy baseline, nonce-scoped restore as new revision, deletion cleans owned history, native Spaces review and readiness.
+
+Independent acceptance remains pending. Release HOLD.

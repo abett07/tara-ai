@@ -2949,6 +2949,60 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("document-remove-{}", d.id)),
                     );
+                let chat = state.current().id;
+                let id = d.id;
+                let snap = d.clone();
+                card = card.child(
+                    Button::new("Inspect plain-document history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.inspect_document_history(chat, &snap))
+                        .build(k)
+                        .key(format!("document-history-{id}")),
+                );
+                if let Some((c, current, rows)) = &state.document_history {
+                    if *c == chat && current == d && !state.current().archived {
+                        card=card.child(p("Only retained exact revisions are shown; earlier legacy history is unknown.",k));
+                        for v in rows {
+                            card = card.child(p(
+                                &format!(
+                                    "r{} · {} · {} · SHA-256 {}",
+                                    v.document.revision,
+                                    v.document.kind.label(),
+                                    v.document.title,
+                                    v.digest
+                                ),
+                                k,
+                            ));
+                            if v.document.revision < d.revision {
+                                let snap = d.clone();
+                                let rev = v.document.revision;
+                                let digest = v.digest.clone();
+                                card = card.child(
+                                    Button::new(format!("Review restore r{rev}"))
+                                        .on_press(move |s: &mut State| {
+                                            s.review_document_restore(chat, &snap, rev, &digest)
+                                        })
+                                        .build(k)
+                                        .key(format!("document-restore-review-{id}-{rev}")),
+                                );
+                            }
+                        }
+                        if let Some(r) = state
+                            .document_restore_review
+                            .as_ref()
+                            .filter(|r| r.chat() == chat && r.current() == d)
+                        {
+                            let nonce = r.nonce().to_owned();
+                            let v = r.version();
+                            card=card.child(p(&format!("Restore r{} as new r{}; five-minute review, local text only. No export or permission change. Current {} SHA-256 {} → selected {} SHA-256 {}",v.document.revision,d.revision+1,d.title,rows.iter().find(|v|v.document==*d).map(|v|v.digest.as_str()).unwrap_or("unavailable"),v.document.title,v.digest),k)).child(text(&d.body).font(k.ty.small).wrap_anywhere()).child(text(&v.document.body).font(k.ty.small).wrap_anywhere()).child(Button::new("Confirm new document revision").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_document_restore(&nonce)).build(k).key(format!("document-restore-confirm-{id}")));
+                        }
+                        card = card.child(
+                            Button::new("Close document history")
+                                .on_press(State::clear_document_history)
+                                .build(k),
+                        );
+                    }
+                }
                 if state.document_remove.as_ref() == Some(d) {
                     card = card
                         .child(p(
