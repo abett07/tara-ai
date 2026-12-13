@@ -706,9 +706,94 @@ fn job_panel(s: &State, k: &Kit) -> El {
         panel = panel.child(
             Button::new("Edit candidate profile")
                 .variant(ButtonVariant::Outline)
-                .on_press(|s: &mut State| s.edit_candidate())
+                .on_press(|s: &mut State| {
+                    s.candidate_history = crate::job_store::Panel::default();
+                    s.edit_candidate();
+                })
                 .build(k)
                 .key("candidate-edit"),
+        );
+    }
+    panel = panel.child(
+        Button::new("Inspect candidate revision history")
+            .variant(ButtonVariant::Outline)
+            .disabled(s.current().archived || s.job_edit.is_some())
+            .on_press(State::open_candidate_history)
+            .build(k)
+            .key("candidate-history-open"),
+    );
+    if s.candidate_history.scope == Some((bot, s.current().id)) && !s.current().archived {
+        panel = panel.child(detail("Shared workspace profile · newest first, at most 200 revisions. Select an exact version to disclose its fields and compare. Restore creates a new revision; existing draft answers and ATS evidence stay historical and stale. No extraction or provider call.", k));
+        for v in &s.candidate_history.rows {
+            let id = v.id;
+            panel = panel
+                .child(detail(
+                    &format!(
+                        "Revision #{} · {} · {}{}",
+                        id,
+                        v.created,
+                        v.provenance,
+                        if s.job_data.candidate.as_ref().is_some_and(|c| c.id == id) {
+                            " · current"
+                        } else {
+                            " · historical"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new(format!("Inspect exact candidate #{id}"))
+                        .on_press(move |s: &mut State| s.inspect_candidate_history(id))
+                        .build(k)
+                        .key(format!("candidate-history-{id}")),
+                );
+        }
+        if let Some(r) = &s.candidate_history.review {
+            let valid = s
+                .store
+                .as_ref()
+                .is_some_and(|store| r.valid(store.connection(), bot, s.current().id).is_ok());
+            if valid {
+                panel = panel.child(detail(&format!("Explicit inspection: current #{} → selected #{}. Exact per-field comparison (empty fields shown as ∅).", r.current.id, r.source.id), k));
+                for (i, label) in crate::job_store::LABELS.iter().enumerate() {
+                    let before = &r.current.facts[i];
+                    let after = &r.source.facts[i];
+                    panel = panel.child(
+                        detail(
+                            &format!(
+                                "{} · {}\nCurrent: {}\nSelected: {}",
+                                label,
+                                if before == after {
+                                    "unchanged"
+                                } else {
+                                    "changed"
+                                },
+                                if before.is_empty() { "∅" } else { before },
+                                if after.is_empty() { "∅" } else { after }
+                            ),
+                            k,
+                        )
+                        .wrap_anywhere(),
+                    );
+                }
+                let nonce = r.nonce.clone();
+                panel = panel.child(
+                    Button::new("Confirm restore as NEW candidate revision")
+                        .disabled(r.current.id == r.source.id)
+                        .on_press(move |s: &mut State| s.confirm_candidate_restore(&nonce))
+                        .build(k)
+                        .key("candidate-history-confirm"),
+                );
+            } else {
+                panel = panel.child(detail("Review expired or exact candidate data changed. Inspect the version again; bodies are hidden.", k));
+            }
+        }
+        panel = panel.child(
+            Button::new("Close candidate inspection")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.candidate_history = crate::job_store::Panel::default())
+                .build(k)
+                .key("candidate-history-close"),
         );
     }
     if let Some(resume) = s.job_data.resume.as_ref().filter(|r| r.bot == bot) {

@@ -540,3 +540,5 @@ SR-183/185–186 gain partial local bill comparison evidence. No requirement-cou
 SR-149/209–211 gain partial supplied local itinerary evidence. No requirement-count change.
 
 SR-165/166/181/187 gain partial supplied campaign performance analysis evidence. No requirement-count change.
+
+SR-214/242/087 and JB04/05/06/14/33 gain partial candidate version review/restore evidence. No requirement-count change.

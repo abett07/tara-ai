@@ -707,3 +707,7 @@ Canonical civil date and local-clock labels, explicit overlap/unknown/cost disti
 ## Queue #67 — reviewed local campaign performance
 
 Supplied dated metrics, checked ratios, missing-data labels and durable local report receipt; see [[Reviewed Local Campaign Performance]].
+
+## C92-B / #69 — candidate revision history
+
+Explicit historical inspection and append-only restoration, pinned inputs unchanged; see [[Reviewed Candidate Revision History]].

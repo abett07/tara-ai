@@ -157,6 +157,7 @@ pub struct State {
     pub matching_jobs_only: bool,
     pub job_match_inspection: Option<crate::job_match::Evidence>,
     pub job_location_filter: TextEdit,
+    pub candidate_history: crate::job_store::Panel,
     pub job_data: crate::job_store::Snapshot,
     pub job_edit: Option<CandidateEdit>,
     pub job_field_edit: Option<JobFieldEdit>,
@@ -488,6 +489,7 @@ impl Default for State {
             matching_jobs_only: false,
             job_match_inspection: None,
             job_location_filter: TextEdit::default(),
+            candidate_history: Default::default(),
             job_data: crate::job_store::Snapshot::default(),
             job_edit: None,
             job_field_edit: None,
@@ -1662,6 +1664,7 @@ impl State {
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.candidate_history = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -3264,6 +3267,7 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.candidate_history = Default::default();
         self.job_match_inspection = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
@@ -6238,6 +6242,7 @@ impl State {
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.candidate_history = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6318,6 +6323,7 @@ impl State {
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.candidate_history = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6526,6 +6532,7 @@ impl State {
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.candidate_history = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6563,6 +6570,7 @@ impl State {
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.candidate_history = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6879,6 +6887,7 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.candidate_history = Default::default();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;
         self.intelligence.withdrawal_review = None;

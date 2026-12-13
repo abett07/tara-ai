@@ -320,3 +320,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev92]] — lead + five parallel Codex features.
 - [[Reviewed Local Campaign Performance]] — #67.
+
+- [[Reviewed Candidate Revision History]] — C92-B / #69.
