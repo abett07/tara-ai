@@ -702,6 +702,41 @@ pub fn builder(s: &State, k: &Kit) -> El {
         }
         let instance = s.agent_builder.instance;
         for version in &s.agent_builder.library {
+            let share = version.clone();
+            if let Some(v) = s
+                .agent_builder
+                .share_provenance
+                .iter()
+                .find(|v| v.copy == version.id)
+            {
+                body = body.child(p(
+                    &format!(
+                        "Shared copy · source agent #{} template #{} v{} · {}",
+                        v.owner,
+                        v.source,
+                        v.revision,
+                        if version.revision == 1 && v.original {
+                            "original copy"
+                        } else {
+                            "subsequent or changed revision"
+                        }
+                    ),
+                    k,
+                ));
+            }
+            body = body.child(
+                Button::new(format!(
+                    "Select #{} v{} for local sharing",
+                    version.id, version.revision
+                ))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.select_template_share(instance, &share))
+                .build(k)
+                .key(format!(
+                    "template-share-select-{}-{}",
+                    version.id, version.revision
+                )),
+            );
             let snap = version.clone();
             body = body.child(
                 Button::new(format!(
@@ -715,6 +750,57 @@ pub fn builder(s: &State, k: &Kit) -> El {
                     "agent-template-load-{}-{}",
                     version.id, version.revision
                 )),
+            );
+        }
+    }
+    if s.dialog == Dialog::AgentBuilder && s.live_allowed() {
+        if let Some(v) = &s.agent_builder.share_source {
+            body=body.child(title("Review exact saved template sharing",k)).child(p(&format!("Template #{} v{} · {}. Full saved template data copied, including inert capability/schedule descriptions. No context, grants, credentials or actual schedules.",v.id,v.revision,v.draft.name),k));
+            for c in s
+                .conversations
+                .iter()
+                .filter(|c| c.bot_id != s.active_bot_id() && !c.archived)
+            {
+                let bot = c.bot_id;
+                let chat = c.id;
+                let name = s
+                    .bots
+                    .iter()
+                    .find(|b| b.id == bot)
+                    .map(|b| b.profile.name.as_str())
+                    .unwrap_or("Unknown agent");
+                body = body.child(
+                    Button::new(format!("Review copy to {name} · agent #{bot} chat #{chat}"))
+                        .on_press(move |s: &mut State| s.review_template_share(bot, chat))
+                        .build(k)
+                        .key(format!("template-share-target-{bot}-{chat}")),
+                );
+            }
+            if let Some((r, _)) = &s.agent_builder.share_review {
+                body = body
+                    .child(p(
+                        &format!(
+                            "Exact recipient #{} chat #{} · source #{} v{} · SHA-256 {}",
+                            r.recipient, r.recipient_chat, r.source.id, r.source.revision, r.digest
+                        ),
+                        k,
+                    ))
+                    .child(p(&r.source.draft.encode().unwrap_or_default(), k))
+                    .child(
+                        Button::new("Confirm reviewed local copy")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::confirm_template_share)
+                            .build(k)
+                            .key("template-share-confirm"),
+                    );
+            }
+            body = body.child(
+                Button::new("Discard share")
+                    .on_press(|s: &mut State| {
+                        s.agent_builder.share_source = None;
+                        s.agent_builder.share_review = None;
+                    })
+                    .build(k),
             );
         }
     }

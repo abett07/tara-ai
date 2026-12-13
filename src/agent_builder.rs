@@ -10,6 +10,9 @@ pub struct Panel {
     pub instance: u64,
     pub ai_objective: TextEdit,
     pub library: Vec<crate::agent_template_library::Revision>,
+    pub share_source: Option<crate::agent_template_library::Revision>,
+    pub share_review: Option<(crate::agent_template_library::Share, Instant)>,
+    pub share_provenance: Vec<crate::agent_template_library::Provenance>,
     pub library_base: Option<crate::agent_template_library::Revision>,
     pub name: TextEdit,
     pub objective: TextEdit,
@@ -27,6 +30,9 @@ impl Default for Panel {
             instance: NEXT.fetch_add(1, Ordering::Relaxed),
             ai_objective: TextEdit::default(),
             library: Vec::new(),
+            share_source: None,
+            share_review: None,
+            share_provenance: vec![],
             library_base: None,
             name: TextEdit::default(),
             objective: TextEdit::default(),
@@ -323,6 +329,101 @@ impl State {
                 crate::agent_template_library::versions(s.connection(), self.active_bot_id()).ok()
             })
             .unwrap_or_default();
+        self.agent_builder.share_provenance = self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                crate::agent_template_library::provenance(
+                    s.connection(),
+                    self.active_bot_id(),
+                    &self.agent_builder.library,
+                )
+                .ok()
+            })
+            .unwrap_or_default();
+    }
+    pub fn select_template_share(
+        &mut self,
+        instance: u64,
+        source: &crate::agent_template_library::Revision,
+    ) {
+        if self.dialog != Dialog::AgentBuilder
+            || self.agent_builder.instance != instance
+            || !self.live_allowed()
+            || self.current().archived
+            || source.owner != self.active_bot_id()
+        {
+            return;
+        }
+        self.refresh_agent_template_library();
+        self.agent_builder.share_source = self
+            .agent_builder
+            .library
+            .contains(source)
+            .then(|| source.clone());
+        self.agent_builder.share_review = None;
+    }
+    pub fn review_template_share(&mut self, recipient: i64, chat: i64) {
+        self.agent_builder.share_review = None;
+        if self.dialog != Dialog::AgentBuilder || !self.live_allowed() || self.current().archived {
+            return;
+        }
+        let Some(source) = self.agent_builder.share_source.as_ref() else {
+            return;
+        };
+        match crate::agent_template_library::preview_share(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            self.current().id,
+            source,
+            recipient,
+            chat,
+        ) {
+            Ok(r) => {
+                self.agent_builder.share_review =
+                    Some((r, Instant::now() + Duration::from_secs(300)))
+            }
+            Err(_) => {
+                self.agent_builder.notice = Some(
+                    "Template or recipient unavailable, or this exact revision already shared.",
+                )
+            }
+        }
+    }
+    pub fn confirm_template_share(&mut self) {
+        let Some((r, until)) = self.agent_builder.share_review.take() else {
+            return;
+        };
+        if self.dialog != Dialog::AgentBuilder
+            || !self.live_allowed()
+            || self.current().archived
+            || r.source.owner != self.active_bot_id()
+            || r.source_chat != self.current().id
+            || self.agent_builder.share_source.as_ref() != Some(&r.source)
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::agent_template_library::share(tx, r.source.owner, r.source_chat, &r)
+            })
+            .is_ok();
+        if ok {
+            self.agent_builder.share_source = None;
+        }
+        self.agent_builder.notice = Some(if ok {
+            "Reviewed template copied to recipient library. No agent, grant or schedule created."
+        } else {
+            "Template share rejected: source/recipient changed or capacity."
+        });
     }
     pub fn load_agent_template_revision(
         &mut self,
@@ -356,6 +457,8 @@ impl State {
             .replace_text(draft.schedule_description.unwrap_or_default());
         self.agent_builder.library_base = Some(expected.clone());
         self.agent_builder.instance = Panel::default().instance;
+        self.agent_builder.share_source = None;
+        self.agent_builder.share_review = None;
         self.agent_builder.review = None;
         self.agent_builder.notice = Some(
             "Loaded exact revision. Saving an update requires the latest revision; older revisions may be saved as a new template.",
@@ -467,6 +570,64 @@ mod tests {
         s.agent_builder
             .instructions
             .replace_text("Keep sources. Ask before acting.");
+    }
+    #[test]
+    fn exact_template_share_inert_copy_replay_recipient_scope_and_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-template-share-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        draft(&mut s);
+        s.agent_builder.tools.replace_text("draft_note");
+        s.agent_builder.schedule.replace_text("Weekly review");
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        let old = s.agent_builder.library[0].clone();
+        s.agent_builder
+            .instructions
+            .replace_text("New instructions.");
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        s.preview_agent_builder();
+        s.confirm_agent_builder();
+        s.checkpoint();
+        let recipient = s.active_bot_id();
+        let target = s.current().id;
+        assert_ne!(owner, recipient);
+        s.choose_bot(owner);
+        s.open_bots();
+        s.open_agent_builder();
+        s.select_template_share(s.agent_builder.instance, &old);
+        s.review_template_share(recipient, chat);
+        assert!(s.agent_builder.share_review.is_none());
+        s.review_template_share(recipient, target);
+        assert!(s.agent_builder.share_review.is_some());
+        s.confirm_template_share();
+        let store = s.store.as_ref().unwrap();
+        let copies =
+            crate::agent_template_library::versions(store.connection(), recipient).unwrap();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].draft, old.draft);
+        assert_ne!(copies[0].id, old.id);
+        assert!(store.runs().unwrap().is_empty());
+        assert!(store.schedules().unwrap().valid.is_empty());
+        assert!(store.connector_grants(recipient).unwrap().is_empty());
+        s.select_template_share(s.agent_builder.instance, &old);
+        s.review_template_share(recipient, target);
+        assert!(s.agent_builder.share_review.is_none());
+        drop(s);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        s.choose_bot(recipient);
+        s.open_bots();
+        s.open_agent_builder();
+        assert_eq!(s.agent_builder.library, copies);
+        assert!(s.agent_builder.share_provenance[0].original);
+        assert_eq!(s.agent_builder.share_provenance[0].source, old.id);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn template_library_review_revisions_reopen_and_stale_edit() {

@@ -543,3 +543,7 @@ Next five: local MCP endpoint restrictions; reviewed agent template sharing; sav
 ## Queue #31 — local MCP endpoint restrictions
 
 Exact selected-agent canonical loopback endpoint block/restore, matching queued cancellation/revocation and payload-bound proposal/approval/preflight/claim checks. No server contact or new authority. See [[Local MCP Endpoint Restrictions]].
+
+## Queue #32 — reviewed agent template sharing
+
+Exact saved revision, selected recipient chat, five-minute review and atomic inert recipient copy with durable provenance. No grants or context transferred. See [[Reviewed Agent Template Sharing]].

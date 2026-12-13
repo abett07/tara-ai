@@ -237,3 +237,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev51]] — next five core platform increments.
 - [[Local MCP Endpoint Restrictions]] — exact local destination restriction and reviewed policy.
+
+- [[Reviewed Agent Template Sharing]] — local reviewed immutable revision copies.

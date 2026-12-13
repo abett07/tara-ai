@@ -464,3 +464,5 @@ SR-189–191/194/203 gain partial supplied-observation comparison and local quan
 SR-148/203–205 gain partial supplied-ingredient aggregation and local shopping list evidence; actual recipe retrieval, meal optimization and merchant carts remain open. No status-count change.
 
 SR-074/234–235/238–241 gain partial exact registered local MCP destination restriction evidence. No network isolation, OAuth revocation or new tool authority. No status-count change.
+
+SR-021/030–031/247–248 gain partial local reviewed template-copy evidence. No ownership transfer, tenant sharing or status-count change.
