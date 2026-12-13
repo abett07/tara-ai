@@ -367,6 +367,7 @@ pub struct State {
     pub table_column_offset: usize,
     pub table_grid: bool,
     pub content_plan: crate::content_plan::Panel,
+    pub prospect_plan: crate::prospect_plan::Panel,
     pub drive_sheet_fixture: crate::drive_sheet_fixture::Panel,
     pub domain_template: Option<crate::domain_tables::Template>,
     pub domain_input: TextEdit,
@@ -658,6 +659,7 @@ impl Default for State {
             table_column_offset: 0,
             table_grid: true,
             content_plan: Default::default(),
+            prospect_plan: Default::default(),
             drive_sheet_fixture: Default::default(),
             domain_template: None,
             domain_input: TextEdit::default(),
@@ -1572,6 +1574,7 @@ impl State {
     pub fn choose_bot(&mut self, id: i64) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.prospect_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -1707,6 +1710,7 @@ impl State {
         self.structured_artifacts.clear();
         self.grounded_report.receipts.clear();
         self.content_plan.receipts.clear();
+        self.prospect_plan.receipts.clear();
         self.drive_sheet_fixture.receipts.clear();
         self.budget_report_receipts.clear();
         self.dashboard_widgets.clear();
@@ -1750,6 +1754,19 @@ impl State {
             }
             match store.tables(self.active_bot_id()) {
                 Ok(t) => {
+                    match crate::prospect_plan::receipts(
+                        store.connection(),
+                        self.active_bot_id(),
+                        &t,
+                    ) {
+                        Ok(v) => self.prospect_plan.receipts = v,
+                        Err(_) => {
+                            self.table_notice = Some(
+                                "Prospect plan provenance unavailable; treat links as historical."
+                                    .into(),
+                            )
+                        }
+                    }
                     match crate::content_plan::receipts(
                         store.connection(),
                         self.active_bot_id(),
@@ -5604,6 +5621,7 @@ impl State {
     pub fn open_section(&mut self, section: Section) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.prospect_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5660,6 +5678,7 @@ impl State {
     pub fn show_chat(&mut self) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.prospect_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5845,6 +5864,7 @@ impl State {
     pub fn new_conversation(&mut self) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.prospect_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5860,6 +5880,7 @@ impl State {
     pub fn open_conversation(&mut self, index: usize) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.prospect_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;

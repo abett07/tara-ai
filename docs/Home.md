@@ -221,3 +221,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Table Cleaning]] — exact preview and separate local cleaned copy.
 
 - [[Reviewed Local Budget Reports]] — exact saved expense-table variance and local report.
+
+- [[Reviewed Local Prospect Plans]] — local organization-level planning and exact reviewed outreach excerpts.

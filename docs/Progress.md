@@ -507,3 +507,7 @@ Existing table editor previews and saves a separate whitespace-trimmed, empty-ro
 ## Queue #24 — reviewed local budget reports
 
 Existing expense tables support exact single-currency integer-cent report projection with explicit unknown actuals, source revision review and original/current provenance. No bank data or financial recommendation. See [[Reviewed Local Budget Reports]].
+
+## Queue #25 — reviewed local prospect plans
+
+Existing Spaces tables support supplied organization-level research and outreach excerpts with exact owned document revision links, local planning statuses and reviewed civil follow-up dates. No contact discovery, sending, scheduling or external CRM. See [[Reviewed Local Prospect Plans]].

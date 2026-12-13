@@ -294,6 +294,7 @@ mod fitness_tracker_template;
 mod habit_tracker_template;
 mod inventory_tracker_template;
 mod meal_planner_template;
+mod prospect_plan;
 mod reviewed_budget;
 mod reviewed_cleaning;
 mod study_tracker_template;

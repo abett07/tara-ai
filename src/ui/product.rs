@@ -2754,6 +2754,53 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k),
                     );
             }
+            body=body.child(sub("Local prospect and outreach preparation",k))
+                .child(p("Use supplied organization-level research and exact excerpts from saved documents. No contact discovery, external CRM, sending or scheduling.",k))
+                .child(Button::new("Create reviewed prospect plan").variant(ButtonVariant::Outline).on_press(State::begin_prospect_plan).build(k).key("prospect-plan-begin"));
+            if state.prospect_plan.open {
+                body=body.child(p("Rows (1–20): organization, status (research, qualified, draft_reviewed, follow_up_planned), source_id, source_excerpt, optional draft_id and exact outreach_excerpt together, next_step, optional follow_up (YYYY-MM-DD). Draft-reviewed needs a separate draft; follow-up planned requires a date. All statuses local only.",k))
+                    .child(TextInput::new(&state.prospect_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.prospect_plan.title).build(k).key("prospect-plan-title"))
+                    .child(TextInput::new(&state.prospect_plan.input).label("Explicit prospect rows (JSON)").width(None).height(140.).on_edit(|s:&mut State|&mut s.prospect_plan.input).build(k).key("prospect-plan-input"));
+                for r in state
+                    .structured_artifacts
+                    .iter()
+                    .filter(|r| matches!(r.content, crate::structured_store::Content::Document(_)))
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Owned document #{} r{} · {}",
+                            r.id,
+                            r.revision,
+                            r.content.title()
+                        ),
+                        k,
+                    ));
+                }
+                body = body.child(
+                    Button::new("Review exact prospect plan")
+                        .on_press(State::review_prospect_plan)
+                        .build(k)
+                        .key("prospect-plan-review"),
+                );
+                if let Some((r, _)) = &state.prospect_plan.review {
+                    body=body.child(p(&format!("{} · {} rows · {} document revisions. Exact local plan, no outreach authority.",r.title,r.table.rows.len(),r.links.len()),k));
+                    for row in &r.table.rows {
+                        body = body.child(p(&row.join(" · "), k));
+                    }
+                    body = body.child(
+                        Button::new("Save reviewed prospect plan")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_prospect_plan)
+                            .build(k)
+                            .key("prospect-plan-save"),
+                    );
+                }
+                body = body.child(
+                    Button::new("Discard prospect review")
+                        .on_press(|s: &mut State| s.prospect_plan.clear_draft())
+                        .build(k),
+                );
+            }
             body=body.child(sub("Reviewed content plan",k))
                 .child(p("Plan dates, channels, responsible roles and optional exact saved document links. No publication, calendar scheduling or task assignment.",k))
                 .child(Button::new("Create reviewed content plan").variant(ButtonVariant::Outline).on_press(State::begin_content_plan).build(k).key("content-plan-begin"));
@@ -3403,6 +3450,14 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 .build(k),
                         );
                 }
+            }
+            if let Some(v) = state
+                .prospect_plan
+                .receipts
+                .iter()
+                .find(|r| r.table == table.id)
+            {
+                body=body.child(p(&format!("Local prospect plan · {} · {} / {} document revisions current. No contact or publication evidence.",if v.original{"Original reviewed plan"}else{"Edited since review"},v.current,v.links),k));
             }
             let edit = table.clone();
             if let Some(r) = state

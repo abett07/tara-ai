@@ -1,0 +1,7 @@
+# Reviewed local prospect plans — queue #25
+
+Spaces supports 1–20 explicit organization-level planning rows supplied by the user. Each row selects an exact contiguous excerpt from an owned structured research document. An optional distinct owned outreach document and exact excerpt must be supplied together; draft-reviewed status requires both. Follow-up-planned status requires a valid ISO civil date. Other allowed states are research and qualified (user assessment). No contacted/sent/published state, contact harvesting, recipient lookup, assignment, delivery or scheduling. Organization labels, next steps, excerpts and dates are bounded; duplicate organization labels are refused. Research statements remain unverified.
+
+Five-minute review binds agent/chat, title, exact input, projected table and all referenced document revisions/digests. Confirm revalidates each link and saves a new editable table with atomic creation receipt. Only selected excerpts are copied. Inventory distinguishes original/edited table and counts document revisions still current. Existing local table/export workflows apply. Generic edits do not constitute a newly reviewed outreach plan. No external CRM, provider calls, permissions, sending or deployment.
+
+Synthetic invalid status/date/excerpt, foreign scope, changed draft revision, restart, original/current provenance and no runs/schedules tested. Independent native and physical export acceptance pending. No broad CRM automation or sales trend analysis claimed.
