@@ -241,3 +241,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Agent Template Sharing]] — local reviewed immutable revision copies.
 
 - [[Reviewed Saved Job Shortlists]] — exact local saved listing comparison.
+
+- [[Reviewed Memory Grant Limits]] — exact existing grant time restriction and scope fences.

@@ -215,6 +215,129 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
     #[test]
+    fn memory_grant_limit_rotates_identity_denies_expired_context_and_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-memory-limit-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let store = s.store.as_mut().unwrap();
+        let id = store
+            .intelligence_write(|tx| {
+                let id =
+                    intelligence::create(tx, Owner::User, "Garden", "Synthetic garden fact", None)?;
+                intelligence::set_share(tx, id, 1, bot, true)?;
+                Ok(id)
+            })
+            .unwrap();
+        let old = intelligence::memory_grants(store.connection(), Owner::User)
+            .unwrap()
+            .remove(0);
+        let before = intelligence::retrieve(store.connection(), bot, "garden", 4096).unwrap();
+        assert!(before.0.contains("Synthetic garden fact"));
+        let deadline = crate::runs::unix_now() + 3600;
+        store
+            .intelligence_write(|tx| intelligence::limit_exact_memory_grant(tx, &old, deadline))
+            .unwrap();
+        let new = intelligence::memory_grants(store.connection(), Owner::User)
+            .unwrap()
+            .remove(0);
+        assert_ne!(old.id, new.id);
+        assert_eq!(new.expires_at, Some(deadline));
+        assert_eq!(
+            before.0,
+            intelligence::retrieve(store.connection(), bot, "garden", 4096)
+                .unwrap()
+                .0
+        );
+        assert_ne!(
+            before.1,
+            intelligence::retrieve(store.connection(), bot, "garden", 4096)
+                .unwrap()
+                .1
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::revoke_exact_memory_grant(tx, &old))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::limit_exact_memory_grant(
+                    tx,
+                    &new,
+                    deadline + 1
+                ))
+                .is_err()
+        );
+        s.draft_for(chat).replace_text("/reason garden");
+        // Use the registered Reason proposal API via chat, then expire the
+        // synthetic grant before execution. No actual provider call.
+        assert!(s.send_draft());
+        let run = s
+            .runs
+            .iter()
+            .find(|r| {
+                r.operation == crate::runs::Operation::Reason
+                    && r.status == crate::runs::Status::AwaitingApproval
+            })
+            .unwrap()
+            .clone();
+        s.decide_run(&run, crate::runs::Decision::Approve);
+        let store = s.store.as_mut().unwrap();
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE context_read_grants SET expires_at=1 WHERE grant_id=?",
+                    [new.id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            intelligence::retrieve(store.connection(), bot, "garden", 4096)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            crate::runs::Execution::Changed
+        ));
+        assert_eq!(
+            crate::runs::find(store.connection(), run.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            crate::runs::Status::Cancelled
+        );
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let store = s.store.as_mut().unwrap();
+        assert!(
+            intelligence::retrieve(store.connection(), bot, "garden", 4096)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        let expired = intelligence::memory_grants(store.connection(), Owner::User)
+            .unwrap()
+            .remove(0);
+        assert_eq!(expired.memory, id);
+        store
+            .intelligence_write(|tx| intelligence::revoke_exact_memory_grant(tx, &expired))
+            .unwrap();
+        assert!(
+            intelligence::memory_grants(store.connection(), Owner::User)
+                .unwrap()
+                .is_empty()
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn memory_grant_inventory_and_stale_revoke_never_target_new_grant() {
         let path = std::env::temp_dir().join(format!(
             "tara-memory-grant-inventory-{}.sqlite3",

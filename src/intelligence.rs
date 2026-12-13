@@ -741,10 +741,11 @@ pub struct MemoryGrant {
     pub revision: i64,
     pub recipient: i64,
     pub owner: Owner,
+    pub expires_at: Option<u64>,
 }
 pub fn memory_grants(c: &Connection, owner: Owner) -> rusqlite::Result<Vec<MemoryGrant>> {
     validate_owner(c, owner)?;
-    let mut q=c.prepare("SELECT g.grant_id,g.resource_id,g.revision,g.bot_id FROM context_read_grants g JOIN memories m ON m.id=g.resource_id AND m.revision=g.revision JOIN bots b ON b.id=g.bot_id WHERE g.kind='memory' AND m.owner=? AND m.status='accepted' ORDER BY g.resource_id,g.bot_id LIMIT 1001")?;
+    let mut q=c.prepare("SELECT g.grant_id,g.resource_id,g.revision,g.bot_id,g.expires_at FROM context_read_grants g JOIN memories m ON m.id=g.resource_id AND m.revision=g.revision JOIN bots b ON b.id=g.bot_id WHERE g.kind='memory' AND m.owner=? AND m.status='accepted' ORDER BY g.resource_id,g.bot_id LIMIT 1001")?;
     let rows = q
         .query_map([owner_key(owner)], |r| {
             Ok(MemoryGrant {
@@ -753,6 +754,7 @@ pub fn memory_grants(c: &Connection, owner: Owner) -> rusqlite::Result<Vec<Memor
                 revision: r.get(2)?,
                 recipient: r.get(3)?,
                 owner,
+                expires_at: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -772,10 +774,20 @@ pub fn revoke_exact_memory_grant(
     if m.owner != expected.owner || m.revision != expected.revision || m.status != "accepted" {
         return Err(invalid());
     }
-    if context_access::grant_id(tx, &m.resource(), expected.recipient)? != Some(expected.id) {
+    // Inventory includes expired grants so owners can remove them. The exact
+    // row was rechecked above; no need to prove the recipient can still read.
+    set_share(tx, m.id, m.revision, expected.recipient, false)
+}
+pub fn limit_exact_memory_grant(
+    tx: &Transaction<'_>,
+    expected: &MemoryGrant,
+    deadline: u64,
+) -> rusqlite::Result<()> {
+    if expected.expires_at.is_some() || !memory_grants(tx, expected.owner)?.contains(expected) {
         return Err(invalid());
     }
-    set_share(tx, m.id, m.revision, expected.recipient, false)
+    let m = get(tx, expected.memory)?;
+    context_access::limit_memory_grant(tx, &m.resource(), expected.recipient, expected.id, deadline)
 }
 pub fn retrieve(
     c: &Connection,
@@ -828,8 +840,11 @@ pub fn retrieve(
         if json!({"MEMORY_DATA":candidate}).to_string().len() > budget {
             continue;
         }
+        let Some(grant) = context_access::grant_id(c, &m.resource(), bot)? else {
+            continue;
+        };
         records.push(record);
-        trace.push(json!({"relevance":"lexical overlap with current request","score":score,"id":m.id,"revision":m.revision,"grant_id":context_access::grant_id(c,&m.resource(),bot)?,"origin":m.origin,"source_chat":m.source_chat,"source_digest":m.source_digest,"updated":m.updated}));
+        trace.push(json!({"relevance":"lexical overlap with current request","score":score,"id":m.id,"revision":m.revision,"grant_id":grant,"origin":m.origin,"source_chat":m.source_chat,"source_digest":m.source_digest,"updated":m.updated}));
     }
     Ok((
         if records.is_empty() {

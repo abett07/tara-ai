@@ -551,3 +551,7 @@ Exact saved revision, selected recipient chat, five-minute review and atomic ine
 ## Queue #33 — reviewed saved-job shortlists
 
 Selected saved listing/visibility and candidate revision bound to local lexical comparison, with exact review and durable receipt. No new searches or application action. See [[Reviewed Saved Job Shortlists]].
+
+## Queue #34 — reviewed memory grant limits
+
+Exact existing explicit memory grant can be narrowed to a bounded UTC deadline; new grant identity, retrieval/claim fencing and expired-grant revocation. No automatic renewal or remote recall. See [[Reviewed Memory Grant Limits]].

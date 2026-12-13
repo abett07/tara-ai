@@ -17,6 +17,7 @@ pub struct IntelligenceUi {
     pub preview: bool,
     pub memories: Vec<Memory>,
     pub memory_grants: Vec<intelligence::MemoryGrant>,
+    pub memory_limit_review: Option<(i64, i64, intelligence::MemoryGrant, u64, std::time::Instant)>,
     pub memory_grant_review: Option<(i64, i64, intelligence::MemoryGrant, std::time::Instant)>,
     pub personal: bool,
     pub query: TextEdit,
@@ -155,6 +156,7 @@ impl State {
     }
     pub fn clear_memory_draft(&mut self) {
         self.intelligence.memory_grant_review = None;
+        self.intelligence.memory_limit_review = None;
         self.intelligence.withdrawal_review = None;
         self.intelligence.topic.replace_text("");
         self.intelligence.body.replace_text("");
@@ -381,8 +383,59 @@ impl State {
         self.memory_result(result);
         self.refresh_runs();
     }
+    pub fn review_memory_grant_limit(&mut self, expected: &intelligence::MemoryGrant) {
+        self.intelligence.memory_limit_review = None;
+        self.intelligence.memory_grant_review = None;
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || self.current().archived
+            || expected.owner != self.memory_owner()
+            || expected.expires_at.is_some()
+        {
+            return;
+        }
+        self.refresh_memories();
+        if self.intelligence.memory_grants.contains(expected) {
+            let now = crate::runs::unix_now();
+            if now > 0 {
+                self.intelligence.memory_limit_review = Some((
+                    self.active_bot_id(),
+                    self.current().id,
+                    expected.clone(),
+                    now + 86400,
+                    std::time::Instant::now() + std::time::Duration::from_secs(300),
+                ));
+            }
+        }
+    }
+    pub fn confirm_memory_grant_limit(&mut self) {
+        let Some((bot, chat, expected, deadline, until)) =
+            self.intelligence.memory_limit_review.take()
+        else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != bot
+            || expected.owner != self.memory_owner()
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            intelligence::limit_exact_memory_grant(tx, &expected, deadline)
+        });
+        self.memory_result(result);
+    }
     pub fn review_memory_grant_revoke(&mut self, expected: &intelligence::MemoryGrant) {
         self.intelligence.memory_grant_review = None;
+        self.intelligence.memory_limit_review = None;
         if !self.live_allowed()
             || self.dialog != Dialog::Memories
             || expected.owner != self.memory_owner()

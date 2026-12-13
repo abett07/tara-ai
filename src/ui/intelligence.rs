@@ -300,6 +300,7 @@ Five-minute review. Local save only; controlled live benchmark required before r
             );
             for grant in grants {
                 let snap = grant.clone();
+                let limit = grant.clone();
                 let name = s
                     .bots
                     .iter()
@@ -314,6 +315,37 @@ Five-minute review. Local save only; controlled live benchmark required before r
                     .font(k.ty.small)
                     .wrap_anywhere(),
                 );
+                if let Some(deadline) = grant.expires_at {
+                    actions = actions.child(
+                        text(format!(
+                            "{} · UTC expiry epoch {}",
+                            if crate::runs::unix_now() >= deadline {
+                                "Expired; no future retrieval"
+                            } else {
+                                "Time-limited"
+                            },
+                            deadline
+                        ))
+                        .font(k.ty.small),
+                    );
+                } else {
+                    actions = actions.child(
+                        button("Review 24-hour grant limit")
+                            .on_press(move |s: &mut State| s.review_memory_grant_limit(&limit))
+                            .build(k)
+                            .key(format!("memory-grant-limit-{}", grant.id)),
+                    );
+                }
+                if let Some((_, _, g, deadline, _)) = s
+                    .intelligence
+                    .memory_limit_review
+                    .as_ref()
+                    .filter(|(_, _, g, _, _)| g == grant)
+                {
+                    actions=actions.child(text(format!("Replace grant #{} with a new identity expiring at UTC epoch {}. No extension or automatic renewal. Earlier context approvals no longer match.",g.id,deadline)).font(k.ty.small).wrap_anywhere())
+                        .child(button("Confirm time limit").on_press(State::confirm_memory_grant_limit).build(k).key("memory-grant-limit-confirm"))
+                        .child(button("Discard limit").on_press(|s:&mut State|s.intelligence.memory_limit_review=None).build(k));
+                }
                 if s.intelligence
                     .memory_grant_review
                     .as_ref()

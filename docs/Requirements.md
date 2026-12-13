@@ -468,3 +468,5 @@ SR-074/234–235/238–241 gain partial exact registered local MCP destination r
 SR-021/030–031/247–248 gain partial local reviewed template-copy evidence. No ownership transfer, tenant sharing or status-count change.
 
 SR-214 and JB02–06/14/33 gain partial reviewed local saved-job comparison evidence. Candidate history retains dependent report fence; no status-count change.
+
+SR-006/024–025/239/243 gain partial bounded explicit memory grant lifecycle evidence; trusted wall clock and historical context limitations remain. No status-count change.

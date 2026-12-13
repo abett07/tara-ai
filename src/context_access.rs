@@ -51,33 +51,40 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       bot_id INTEGER NOT NULL CHECK(bot_id>=0),
       UNIQUE(kind,resource_id,revision,bot_id)
     );",
-    )
+    )?;
+    let ready:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('context_read_grants') WHERE name='expires_at')",[],|r|r.get(0))?;
+    if !ready {
+        tx.execute_batch("ALTER TABLE context_read_grants ADD COLUMN expires_at INTEGER CHECK(expires_at IS NULL OR (kind='memory' AND expires_at>0));")?;
+    }
+    Ok(())
 }
 /// Resource MUST come from an authoritative row in this transaction.
 pub fn permits(conn: &Connection, r: &Resource, bot: i64) -> rusqlite::Result<bool> {
+    Ok(grant_id(conn, r, bot)?.is_some())
+}
+/// Exact identity is checked with the same expiry predicate as access.
+pub fn grant_id(conn: &Connection, r: &Resource, bot: i64) -> rusqlite::Result<Option<i64>> {
+    grant_id_at(conn, r, bot, crate::runs::unix_now())
+}
+fn grant_id_at(
+    conn: &Connection,
+    r: &Resource,
+    bot: i64,
+    now: u64,
+) -> rusqlite::Result<Option<i64>> {
     if !valid(r) || !exists(conn, bot)? {
-        return Ok(false);
+        return Ok(None);
     }
     if let Owner::Agent(owner) = r.owner {
         if !exists(conn, owner)? {
-            return Ok(false);
+            return Ok(None);
         }
         if owner == bot {
-            return Ok(true);
+            return Ok(Some(0));
         }
     }
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM context_read_grants WHERE kind=? AND resource_id=? AND revision=? AND bot_id=?)",params![r.kind.key(),r.id,r.revision,bot],|r|r.get(0))
-}
-/// A fresh grant identifier changes after revoke/regrant. Use it in durable
-/// context snapshots so earlier approvals cannot become valid again.
-pub fn grant_id(conn: &Connection, r: &Resource, bot: i64) -> rusqlite::Result<Option<i64>> {
-    if !permits(conn, r, bot)? {
-        return Ok(None);
-    }
-    if matches!(r.owner,Owner::Agent(owner) if owner==bot) {
-        return Ok(Some(0));
-    }
-    conn.query_row("SELECT grant_id FROM context_read_grants WHERE kind=? AND resource_id=? AND revision=? AND bot_id=?",params![r.kind.key(),r.id,r.revision,bot],|r|r.get(0)).optional()
+    let now = i64::try_from(now).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    conn.query_row("SELECT grant_id FROM context_read_grants WHERE kind=? AND resource_id=? AND revision=? AND bot_id=? AND (expires_at IS NULL OR (?>0 AND ?<expires_at))",params![r.kind.key(),r.id,r.revision,bot,now,now],|r|r.get(0)).optional()
 }
 /// User-only entrypoint; caller verifies the exact current authoritative revision.
 pub fn set_grant(
@@ -102,6 +109,27 @@ pub fn set_grant(
     } else {
         tx.execute("DELETE FROM context_read_grants WHERE kind=? AND resource_id=? AND revision=? AND bot_id=?",params![r.kind.key(),r.id,r.revision,bot])?;
     }
+    Ok(())
+}
+pub fn limit_memory_grant(
+    tx: &Transaction<'_>,
+    r: &Resource,
+    bot: i64,
+    expected: i64,
+    deadline: u64,
+) -> rusqlite::Result<()> {
+    let now = crate::runs::unix_now();
+    if r.kind != Kind::Memory
+        || now == 0
+        || deadline <= now
+        || deadline > now.saturating_add(86400)
+        || grant_id(tx, r, bot)? != Some(expected)
+        || expected <= 0
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    if tx.execute("DELETE FROM context_read_grants WHERE grant_id=? AND kind='memory' AND resource_id=? AND revision=? AND bot_id=? AND expires_at IS NULL",params![expected,r.id,r.revision,bot])?!=1{return Err(rusqlite::Error::InvalidQuery);}
+    tx.execute("INSERT INTO context_read_grants(kind,resource_id,revision,bot_id,expires_at) VALUES('memory',?,?,?,?)",params![r.id,r.revision,bot,deadline])?;
     Ok(())
 }
 pub fn invalidate(tx: &Transaction<'_>, kind: Kind, id: i64) -> rusqlite::Result<()> {
