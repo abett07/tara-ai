@@ -232,3 +232,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Invoice Drafts]] — exact local invoice arithmetic and separate review.
 
 - [[Reviewed Local Product Comparisons]] — source-linked supplied observations and local preparation list.
+
+- [[Reviewed Local Grocery Aggregation]] — checked exact-unit aggregation and explicit unknown quantities.

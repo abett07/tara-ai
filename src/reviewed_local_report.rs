@@ -17,14 +17,16 @@ pub enum Kind {
     Meeting,
     Invoice,
     Product,
+    Grocery,
 }
 impl Kind {
-    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice, Self::Product];
+    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice, Self::Product, Self::Grocery];
     pub fn label(self) -> &'static str {
         match self {
             Self::Meeting => "Meeting notes and action items",
             Self::Invoice => "Local invoice draft",
             Self::Product => "Local product comparison",
+            Self::Grocery => "Local grocery aggregation",
         }
     }
     pub fn key(self) -> &'static str {
@@ -32,10 +34,14 @@ impl Kind {
             Self::Meeting => "meeting",
             Self::Invoice => "invoice",
             Self::Product => "product",
+            Self::Grocery => "grocery",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Grocery => {
+                "JSON rows: recipe, name, unit, quantity (nonnegative integer or null for unknown). Exact name/unit pairs only. No conversion, serving scaling or nutrition estimates. Include every supplied ingredient row; repeated rows are added."
+            }
             Self::Product => {
                 "JSON rows: name, group, currency, unit, price_minor (or null), specs (or null), quantity (or null), source_id, block_id, excerpt. Group/currency/unit must match for price comparison; quantity is preparation only. All observations user-supplied, not verified current prices."
             }
@@ -49,6 +55,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Grocery => {
+                r#"[{"recipe":"Example meal","name":"rice","unit":"g","quantity":250},{"recipe":"Another example","name":"rice","unit":"g","quantity":null}]"#
+            }
             Self::Product => {
                 r#"[{"name":"Example option","group":"Example product","currency":"USD","unit":"each","price_minor":null,"specs":null,"quantity":null,"source_id":1,"block_id":1,"excerpt":"Exact excerpt"}]"#
             }
@@ -397,6 +406,85 @@ fn product(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroceryRow {
+    recipe: String,
+    name: String,
+    unit: String,
+    quantity: Option<i64>,
+}
+fn grocery(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link>> {
+    use crate::meal_grocery::{self, Ingredient};
+    use std::collections::{BTreeMap, BTreeSet};
+    let rows: Vec<GroceryRow> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if rows.is_empty() || rows.len() > meal_grocery::MAX_INGREDIENTS {
+        return Err(invalid());
+    }
+    let mut known = vec![];
+    let mut counts: BTreeMap<(String, String), (usize, usize)> = BTreeMap::new();
+    let mut units: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut supplied = vec![];
+    for r in &rows {
+        if !valid(&r.recipe, 120, false)
+            || !valid(&r.name, meal_grocery::MAX_LABEL_BYTES, false)
+            || !valid(&r.unit, meal_grocery::MAX_LABEL_BYTES, false)
+            || r.quantity.is_some_and(|n| n < 0)
+        {
+            return Err(invalid());
+        }
+        let count = counts.entry((r.name.clone(), r.unit.clone())).or_default();
+        count.0 += 1;
+        units.entry(&r.name).or_default().insert(&r.unit);
+        if let Some(quantity) = r.quantity {
+            known.push(Ingredient {
+                name: r.name.clone(),
+                unit: r.unit.clone(),
+                quantity,
+            });
+        } else {
+            count.1 += 1;
+        }
+        supplied.push(format!(
+            "{} · {} · {} · {}",
+            r.recipe,
+            r.name,
+            r.unit,
+            r.quantity
+                .map(|n| n.to_string())
+                .unwrap_or("Unknown".into())
+        ));
+    }
+    let sums = meal_grocery::combine(&known)
+        .map_err(|_| invalid())?
+        .into_iter()
+        .map(|v| ((v.name, v.unit), v.quantity))
+        .collect::<BTreeMap<_, _>>();
+    paragraph(blocks,"LOCAL GROCERY LIST — user-supplied recipe rows only. Repeated rows are additive. Exact case-sensitive name/unit pairs; no unit conversion, serving adjustment, nutrition estimate or purchase. Missing quantities are not assumed zero.".into());
+    let mut totals = vec![];
+    for ((name, unit), (count, missing)) in counts {
+        let sum = sums.get(&(name.clone(), unit.clone()));
+        let known_text = sum.map(|n| n.to_string()).unwrap_or("None supplied".into());
+        let total = if missing == 0 {
+            known_text.clone()
+        } else {
+            "Unknown".into()
+        };
+        totals.push(format!("{name} · {unit}: known subtotal {known_text}; {missing}/{count} quantities unknown; complete quantity {total}.{}",if units.get(name.as_str()).is_some_and(|v|v.len()>1){" Multiple unit labels for this ingredient; kept separate."}else{""}));
+    }
+    paragraph(
+        blocks,
+        format!("Aggregated grocery quantities\n{}", totals.join("\n")),
+    );
+    paragraph(
+        blocks,
+        format!(
+            "Exact supplied recipe rows (not verified recipes)\n{}",
+            supplied.join("\n")
+        ),
+    );
+    Ok(vec![])
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -412,6 +500,7 @@ pub fn preview(
         Kind::Meeting => meeting(&docs, raw, &mut blocks)?,
         Kind::Invoice => invoice(raw, &mut blocks)?,
         Kind::Product => product(&docs, raw, &mut blocks)?,
+        Kind::Grocery => grocery(raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -614,6 +703,77 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn grocery_exact_units_missing_quantities_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-grocery-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let raw = r#"[{"recipe":"A","name":"rice","unit":"g","quantity":250},{"recipe":"B","name":"rice","unit":"g","quantity":100},{"recipe":"C","name":"rice","unit":"kg","quantity":1},{"recipe":"D","name":"rice","unit":"g","quantity":null},{"recipe":"E","name":"salt","unit":"g","quantity":0},{"recipe":"F","name":"milk","unit":"ml","quantity":null}]"#;
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Grocery, "Example", raw).unwrap();
+        let t = r.content.encode();
+        assert!(t.contains(
+            "rice · g: known subtotal 350; 1/3 quantities unknown; complete quantity Unknown"
+        ));
+        assert!(
+            t.contains("rice · kg: known subtotal 1; 0/1 quantities unknown; complete quantity 1")
+        );
+        assert!(
+            t.contains("Multiple unit labels")
+                && t.contains("salt · g: known subtotal 0")
+                && t.contains("milk · ml: known subtotal None supplied; 1/1 quantities unknown")
+        );
+        for bad in [
+            raw.replace("250", "9223372036854775807"),
+            raw.replace("250", "-1"),
+            raw.replace("250", "1.5"),
+            raw.replace("\"unit\":\"g\"", "\"unit\":\"\""),
+            raw.replace("\"recipe\":\"A\"", "\"recipe\":\" A\""),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Grocery, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(preview(c, bot, chat + 1, Kind::Grocery, "Example", raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Grocery);
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        s.local_report
+            .input
+            .replace_text(&raw.replace("250", "251"));
+        s.save_local_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        assert_eq!(s.local_report.receipts[0].kind, "grocery");
+        assert!(s.local_report.receipts[0].original);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        assert!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .schedules()
+                .unwrap()
+                .valid
+                .is_empty()
+        );
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        assert_eq!(s.local_report.receipts[0].links, 0);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn product_exact_sources_unknown_and_comparable_groups() {
         let path = std::env::temp_dir().join(format!(

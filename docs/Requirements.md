@@ -460,3 +460,5 @@ SR-111/114/128/188/228 gain partial supplied-note report evidence only; actual m
 SR-137/183–184/187 gain partial local invoice drafting and checked arithmetic evidence; actual tax/billing/payment integration remains open. No status-count change.
 
 SR-189–191/194/203 gain partial supplied-observation comparison and local quantity-list evidence; actual discovery, personalized recommendation, merchant cart and purchase remain open. No status-count change.
+
+SR-148/203–205 gain partial supplied-ingredient aggregation and local shopping list evidence; actual recipe retrieval, meal optimization and merchant carts remain open. No status-count change.

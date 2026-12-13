@@ -531,3 +531,7 @@ Shared report panel projects unissued local invoice documents with checked integ
 ## Queue #29 — reviewed local product comparisons
 
 Shared report panel compares supplied observations within exact group/currency/unit labels, unknown price/spec disclosure and checked local selection subtotals. No live shopping or checkout. See [[Reviewed Local Product Comparisons]].
+
+## Queue #30 — reviewed local grocery aggregation
+
+Shared report panel combines explicitly supplied recipe rows using exact name/unit and checked integer quantities, reports unknowns and separate units, and saves reviewed local document with creation digest. No shopping transport or recipe scraping. See [[Reviewed Local Grocery Aggregation]].
