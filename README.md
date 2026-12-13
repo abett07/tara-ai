@@ -6,28 +6,26 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the integrated development code checkpoint is `066305e` on `integration/build-first`. Release remains HOLD.
+As of 2026-12-13 (CST), the integrated development checkpoint is `c12b216` on `integration/build-first`. Release remains HOLD.
 
 | Item | Verified status |
 |---|---|
-| Combined Rust library regression | **1346 passed**, 0 failed, 7 ignored, default test-thread stack |
-| Locked offline all-target check, formatting | PASS |
-| Node tests / native app build | 32/32 PASS; exact archive SHA-256 `27a241741aa3a75be7b96da854c282426c0993f457669ea0b699177a9ae1ab36` |
-| Recovered connector prototypes | 21 inactive packages, 572 ordered parts, 559 files; **3807 mock passes, 5 skipped** in combined isolated suites |
-| I1 Strata | I1-DOT-BIND-01 repaired without changing reserved admission; focused provider 12/12. Actual native app selected qwen4-35b-a3b-compact over isolated local Strata, answer 19 persisted across cold reopen, no replay/vault |
-| I2 OmniRoute Free Auto | No verified local gateway or real free inventory; reserved admission deny retained |
-| Frontend | Unique Muse2 4932026 memory-control heights; owner and independent Dot corrected native retests each 51/51 PASS across six viewport/theme combinations. Full reference Markdown and video parity not qualified |
-| Native provider guards | PASS mock, PASS omni-alias, PASS omni-port, PASS strata-mismatch |
-| Orbit | Prior approved local selected-agent note/restart scope retained; Synthetic authenticated Chromium fixture blocked: no usable Chromium sandbox; no unsafe fallback. No actual authenticated persistent Orbit session |
-| Dot / Muse1 | Strict full P0 acceptance remains 0/10; no unsupported new credit |
+| Rust library regression | 1348 passed / 0 failed / 7 ignored; default test-thread stack |
+| Native build | Native build and doc gate PASS; exact archive SHA-256 `bc705eac686f1f321aa788cb4631f3db4de62933f0ea0a8286a0fdf9d4d27dbc` |
+| Node tests / recovered mock suites | 32/32 PASS; 26 inactive packages, 4832 mocked passes, 5 skipped |
+| Mailbox continuation | 5 complete additional originals, 131 unique parts, 123 files, 1025 mock passes |
+| Total recovered source integrity | 26 packages, 703 unique ordered parts, 682 files, all local hashes verified |
+| Grok remaining eight | SR105 original retained; SR108 incomplete 14/36; SR106/107/125/225/226/229 unlocated; VM coordination packet, no invented sources |
+| Frontend | Muse2 Soul document + 44px toolbar and coordinator structured title/six-section native styling integrated. Memory Markdown/export-delete/full reference parity remain open. Native scoped retest: soul-preview: 9 PASS, 0 FAIL, 6 BLOCKED |
+| I1 | Prior exact 066305e actual isolated native Strata response19 and cold no replay retained; full hardware/terminal acceptance pending |
+| I2 | No verified gateway/free inventory or actual zero-cost route; strict upstream policy reviewed; deny retained |
+| Live connectors / Orbit | Source-only inactive intake; no new real account consent or live runtime proof. Disposable Chromium under existing project seccomp failed Zygote startup; no unsafe fallback |
 | Production | `3c1153c` unchanged; no deployment |
 | Release | **HOLD** |
 
-Actual I1 inference uses installed Strata 0.1.77 and server 0.1.78, a disposable native app SQLite store and synthetic key in a dedicated network namespace with loopback only. Canonical endpoint key binding now uses the selected reviewed model instead of a placeholder, preserving all existing destination and reserved-model restrictions. Full model benchmark, physical resource acceptance and independent whole-lane acceptance are not established.
+SR103 RCS, SR105 AgentMail and SR227 Vanta are new original source packages; SR217 Drive and SR221 Notion earlier originals are now also retained. SR217 identical duplicate messages deduplicated; original line-delimited reconstruction requires preserving LF, first syntax-failing reconstruction corrected (44/44). All five new packages pass their original isolated mocked suites. They remain inactive, with no native credential authority or automatic registration. SR108 parts 15–36 missing, no invented source. Muse1 independently reconciled the eight target IDs and retained mock verdicts; new implementation handoff remains separate from original recovery.
 
-No OmniRoute executable/image/listener was verified. No paid route, external account, real OAuth consent or connector live action was enabled. All 21 recovered mailbox packages are retained inactive. Original sender provenance and the earlier SR-195 mock-test synthetic /etc/passwd fixture caveat remain in `tools/recovered-connectors/` and `evidence/owner-mega-rev446/`.
-
-The current code gate cleaned application package artifacts before rebuild (Cargo fresh=`False`). See `evidence/owner-mega-fix-rev458/` for exact native receipt, guard regression, screenshots, actual browser fixture outcome and remaining acceptance gates. The earlier full reference-parity defects and live/shared-authority gaps remain open. Prior independent scoped results on 8c25472 and 2f59b63 remain bound to their original binary hashes. Historical counts C29/P118/M102/D13; 262 consecutive IDs, 249 active; Batch10 2/10, P0 0/10. This is not a newly reconciled per-ID classification audit.
+The previous scoped native Strata and Memory44 acceptance on 066305e remains bound to its original executable SHA. Dot's full lane verdicts remain 0/10; Muse1's latest source audit does not establish all live/physical lanes. Upstream OmniRoute strict free-access policy is separate from ordinary free-model classification; actual account hard-stop, quota, privacy and zero-cost path still need proof. No gateway installed, no live account action or paid fallback. Soul heading/toolbar work does not establish full Memory editor, export/delete, resizable split or reference-video parity. See evidence/owner-mega-rev466 for precise gates, retained failed attempts and independent reports. Historical ledger C29/P118/M102/D13 (262 IDs, active249), Batch10 2/10, P0 0/10; no unsupported new credits.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
