@@ -104,6 +104,42 @@ pub fn grant_lock(path: &Path) -> Result<File, ()> {
     flock(&f, FlockOperation::NonBlockingLockExclusive).map_err(|_| ())?;
     Ok(f)
 }
+/// Foreground-only exact credential snapshot. No secret, digest or token
+/// is displayed or persisted by the review. Caller holds the private lock.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct CredentialReview {
+    binding: String,
+    scope: GoogleScope,
+    revision: String,
+    pub renew: bool,
+}
+impl CredentialReview {
+    pub fn inspect(path: &Path, scope: GoogleScope, binding: &str) -> Result<Self, ()> {
+        let session = Session::load_scope(path, scope)?;
+        if !session.authorized() || session.binding() != binding {
+            return Err(());
+        }
+        Ok(Self {
+            binding: binding.into(),
+            scope,
+            revision: crate::library::digest(&private_read(path, 16384)?),
+            renew: session.needs_refresh(),
+        })
+    }
+    pub fn load_exact(&self, path: &Path) -> Result<Session, ()> {
+        if Self::inspect(path, self.scope, &self.binding)? != *self {
+            return Err(());
+        }
+        Session::load_scope(path, self.scope)
+    }
+    pub fn label(&self) -> &'static str {
+        if self.renew {
+            "Exact local credential requires renewal; approval includes one same-scope refresh before this read."
+        } else {
+            "Exact local credential is not near expiry; no refresh authorized by this review."
+        }
+    }
+}
 /// Private fingerprint is used only for a foreground review of the exact
 /// standalone credential revision. Never displayed or persisted.
 pub(crate) fn standalone_revision(path: &Path) -> Result<String, ()> {
@@ -453,7 +489,10 @@ impl Session {
                 .map_err(|_| ())?,
         )
         .await?;
-        let mut next = Self::parse_scope(&raw, Some(&self.refresh), self.scope)?;
+        self.apply_refresh_response(&raw)
+    }
+    fn apply_refresh_response(&mut self, raw: &[u8]) -> Result<(), ()> {
+        let mut next = Self::parse_scope(raw, Some(&self.refresh), self.scope)?;
         next.binding = self.binding.clone();
         *self = next;
         Ok(())
@@ -1075,6 +1114,60 @@ mod tests {
 #[cfg(test)]
 mod vault_tests {
     use super::*;
+    #[test]
+    fn credential_review_exact_refresh_transition_and_restart() {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!(
+            "tara-credential-review-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let file = dir.join("synthetic.json");
+        for scope in [GoogleScope::GmailMetadata, GoogleScope::CalendarRead] {
+            let mut session = if scope == GoogleScope::GmailMetadata {
+                Session::synthetic()
+            } else {
+                Session::synthetic_calendar()
+            };
+            let binding = session.binding().to_owned();
+            session.expires = now() + 3600;
+            session.save(&file).unwrap();
+            let first = CredentialReview::inspect(&file, scope, &binding).unwrap();
+            assert!(!first.renew);
+            assert!(first.load_exact(&file).is_ok());
+            let foreign = if scope == GoogleScope::GmailMetadata {
+                GoogleScope::CalendarRead
+            } else {
+                GoogleScope::GmailMetadata
+            };
+            assert!(CredentialReview::inspect(&file, foreign, &binding).is_err());
+            assert!(CredentialReview::inspect(&file, scope, "wrong").is_err());
+            session.expires = now() - 1;
+            session.save(&file).unwrap();
+            assert!(first.load_exact(&file).is_err());
+            let expired = CredentialReview::inspect(&file, scope, &binding).unwrap();
+            assert!(expired.renew);
+            let mut session = expired.load_exact(&file).unwrap();
+            let bad=serde_json::to_vec(&serde_json::json!({"token_type":"Bearer","scope":"https://mail.google.com/","access_token":"synthetic_access","expires_in":3600})).unwrap();
+            assert!(session.apply_refresh_response(&bad).is_err());
+            assert!(session.needs_refresh());
+            let good=serde_json::to_vec(&serde_json::json!({"token_type":"Bearer","access_token":"synthetic_rotated_access","expires_in":3600})).unwrap();
+            session.apply_refresh_response(&good).unwrap();
+            assert_eq!(session.binding(), binding);
+            assert!(session.scope() == scope);
+            assert!(!session.needs_refresh());
+            session.save(&file).unwrap();
+            drop(session);
+            assert!(expired.load_exact(&file).is_err());
+            assert!(
+                !CredentialReview::inspect(&file, scope, &binding)
+                    .unwrap()
+                    .renew
+            );
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn private_vault_round_trip_preserves_binding_and_rejects_links() {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};

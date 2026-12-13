@@ -169,6 +169,66 @@ pub fn revoke(tx: &Transaction<'_>, owner: i64, grant: &Grant) -> rusqlite::Resu
     tx.execute("UPDATE connector_read_reviews SET status='cancelled' WHERE grant_id=? AND status IN ('proposed','approved')",[grant.id])?;
     Ok(())
 }
+/// Local-only exact grant revocation review, including the provider/scope
+/// and current chat. No grant creation or provider request here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevokeReview {
+    pub grant: Grant,
+    pub chat: i64,
+    pub provider: String,
+    pub scope: String,
+    pub until: u64,
+}
+pub fn preview_revoke(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    g: &Grant,
+    now: u64,
+) -> rusqlite::Result<RevokeReview> {
+    if !g.active||get(c,owner,g.id)?!=*g||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+    let (provider, scope): (String, String) = c.query_row(
+        "SELECT provider,scope FROM connector_authorizations WHERE grant_id=?",
+        [g.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if !matches!(
+        (provider.as_str(), scope.as_str()),
+        ("gmail", crate::gmail_oauth::SCOPE) | ("calendar", crate::calendar_read_plan::SCOPE)
+    ) {
+        return Err(invalid());
+    }
+    Ok(RevokeReview {
+        grant: g.clone(),
+        chat,
+        provider,
+        scope,
+        until: now.checked_add(300).ok_or_else(invalid)?,
+    })
+}
+pub fn revoke_reviewed(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    r: &RevokeReview,
+    now: u64,
+) -> rusqlite::Result<()> {
+    if r.chat != chat
+        || r.grant.owner != owner
+        || now >= r.until
+        || r.until > now.saturating_add(300)
+        || preview_revoke(
+            tx,
+            owner,
+            chat,
+            &r.grant,
+            r.until.checked_sub(300).ok_or_else(invalid)?,
+        )? != *r
+    {
+        return Err(invalid());
+    }
+    revoke(tx, owner, &r.grant)
+}
 pub fn preview(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Review> {
     if !grant.active || get(c, owner, grant.id)? != *grant {
         return Err(invalid());
@@ -716,6 +776,74 @@ mod snapshot_compatibility_tests {
 #[cfg(test)]
 mod gmail_tests {
     use super::*;
+    #[test]
+    fn reviewed_connector_revocation_exact_scope_and_read_cancellation() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-revoke-review-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let gmail = crate::gmail_oauth::Session::synthetic();
+        let cal = crate::gmail_oauth::Session::synthetic_calendar();
+        let g = store
+            .intelligence_write(|tx| register_gmail(tx, 0, &gmail))
+            .unwrap();
+        let c = store
+            .intelligence_write(|tx| register_calendar(tx, 0, &cal))
+            .unwrap();
+        let review = store.connector_preview(0, &g).unwrap();
+        let id = store.propose_connector_read(0, &review).unwrap();
+        let calendar =
+            preview_calendar(store.connection(), 0, &c, "2026-12-13", "2026-12-20").unwrap();
+        let cid = store.propose_connector_read(0, &calendar).unwrap();
+        let now = crate::runs::unix_now();
+        let r = preview_revoke(store.connection(), 0, chat, &g, now).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| revoke_reviewed(tx, 0, chat, &r, r.until))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| revoke_reviewed(tx, 0, chat + 1, &r, now))
+                .is_err()
+        );
+        let mut changed = r.clone();
+        changed.scope = crate::calendar_read_plan::SCOPE.into();
+        assert!(
+            store
+                .intelligence_write(|tx| revoke_reviewed(tx, 0, chat, &changed, now))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| revoke_reviewed(tx, 0, chat, &r, now))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| revoke_reviewed(tx, 0, chat, &r, now))
+                .is_err()
+        );
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "cancelled"
+        );
+        assert_eq!(
+            store.connector_read_result(0, cid).unwrap().status,
+            "proposed"
+        );
+        assert!(store.approve_connector_read(0, id, &review).is_err());
+        drop(store);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.unwrap();
+        assert!(!get(store.connection(), 0, g.id).unwrap().active);
+        assert!(get(store.connection(), 0, c.id).unwrap().active);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn gmail_uses_owned_shared_grants_exact_read_review_and_revocation() {
         let path = std::env::temp_dir().join(format!(

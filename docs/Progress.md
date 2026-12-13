@@ -427,3 +427,7 @@ Exact reviewed one-shot shared-goal milestone completion creates only a separate
 ## Queue #7 — synthetic event ingress
 
 In-process fixed source fixtures, strict authenticated envelopes, bounded durable replay protection, separate reviewed routing and approval/dispatch fences. No live listener or permissions. See [[Synthetic Event Ingress]].
+
+## Queue #8 — reviewed connector lifecycle
+
+Gmail/Calendar foreground read review binds exact local credential revision and explicit conditional same-scope refresh. Exact owner/chat/grant/scope revocation review; queued reads cancelled, prior receipts retained. Synthetic credential rotation/reopen only. See [[Reviewed Connector Lifecycle]].

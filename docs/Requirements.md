@@ -416,3 +416,5 @@ SR-006–009/015–019/024–025/243 gain partial grant-inspection and scoped lo
 SR-065/069/081 gain partial local reviewed milestone completion trigger evidence. SR-066–068 remain external event ingestion work; no live webhook listener. See [[Build-first Queue rev26]] and [[Local Milestone Event Triggers]]. No requirement reclassification.
 
 SR-066–068/075 gain partial synthetic event-envelope/receipt/review evidence only; no actual webhook, Slack/GitHub event subscription or new grant. No status-count change.
+
+SR-073–077/119/124 gain partial exact credential/refresh and revocation review evidence; no live lifecycle verification or new scopes. No status-count change.

@@ -35,6 +35,8 @@ struct Pending {
 pub struct Panel {
     pub grants: Vec<c::Grant>,
     pub review: Option<(i64, c::Review)>,
+    credential_review: Option<(i64, g::CredentialReview)>,
+    revoke_review: Option<(c::RevokeReview, bool, Option<g::CredentialReview>)>,
     pub notice: String,
     pub inbox: Option<(c::Grant, g::InboxPreview)>,
     adoption: Option<Adoption>,
@@ -52,7 +54,16 @@ impl Panel {
         self.pending.is_some()
     }
 }
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
 pub(crate) fn root() -> Result<PathBuf, ()> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return Ok(root);
+    }
+
     Ok(directories::BaseDirs::new()
         .ok_or(())?
         .config_dir()
@@ -278,7 +289,13 @@ impl State {
         {
             return;
         }
+        self.gmail.review = None;
+        self.gmail.credential_review = None;
         let result = (|| {
+            let file = path(grant)?;
+            let _lock = g::grant_lock(&file)?;
+            let credential =
+                g::CredentialReview::inspect(&file, g::GoogleScope::GmailMetadata, &grant.binding)?;
             let store = self.store.as_mut().ok_or(())?;
             let review = if inbox {
                 c::preview_gmail_inbox(store.connection(), grant.owner, grant)
@@ -296,10 +313,13 @@ impl State {
             let id = store
                 .propose_connector_read(grant.owner, &review)
                 .map_err(|_| ())?;
-            Ok((id, review))
+            Ok((id, review, credential))
         })();
         match result {
-            Ok(v) => self.gmail.review = Some(v),
+            Ok((id, r, credential)) => {
+                self.gmail.review = Some((id, r));
+                self.gmail.credential_review = Some((id, credential));
+            }
             Err(_) => self.gmail.notice = "Read review unavailable or grant revoked.".into(),
         }
     }
@@ -316,7 +336,15 @@ impl State {
         let result = (|| -> Result<Pending, ()> {
             let file = path(&review.grant)?;
             let lock = g::grant_lock(&file)?;
-            let session = g::Session::load(&file)?;
+            let credential = self
+                .gmail
+                .credential_review
+                .take()
+                .filter(|(n, _)| *n == id)
+                .ok_or(())?
+                .1;
+            let session = credential.load_exact(&file)?;
+            let renew = credential.renew;
             let claim = self
                 .store
                 .as_mut()
@@ -340,7 +368,7 @@ impl State {
                         tokio::select!{
                             result=tokio::time::timeout(std::time::Duration::from_secs(25),async{
                                 let mut session=session;
-                                if session.needs_refresh(){
+                                if renew{
                                     let config=g::Config::load(&root()?.join("google-oauth-client.json"))?;
                                     session.refresh(&config,true).await?;
                                     if stop.load(Ordering::Acquire){return Err(());}
@@ -390,7 +418,58 @@ impl State {
             }
         }
     }
-    pub fn revoke_gmail(&mut self, grant: &c::Grant, provider: bool) {
+    pub fn review_gmail_revoke(&mut self, grant: &c::Grant, provider: bool) {
+        self.gmail.revoke_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.gmail.busy()
+            || grant.owner != self.active_bot_id()
+        {
+            return;
+        }
+        let result = (|| {
+            let file = path(grant)?;
+            let _lock = g::grant_lock(&file)?;
+            let credential =
+                g::CredentialReview::inspect(&file, g::GoogleScope::GmailMetadata, &grant.binding)
+                    .ok();
+            if provider && credential.is_none() {
+                return Err(());
+            }
+            let r = c::preview_revoke(
+                self.store.as_ref().ok_or(())?.connection(),
+                grant.owner,
+                self.current().id,
+                grant,
+                crate::runs::unix_now(),
+            )
+            .map_err(|_| ())?;
+            if r.provider != "gmail" {
+                return Err(());
+            }
+            Ok((r, provider, credential))
+        })();
+        match result {
+            Ok(r) => self.gmail.revoke_review = Some(r),
+            Err(()) => self.gmail.notice = "Revocation review unavailable.".into(),
+        }
+    }
+    pub fn confirm_gmail_revoke(&mut self) {
+        let Some((r, provider, credential)) = self.gmail.revoke_review.take() else {
+            return;
+        };
+        self.revoke_gmail(&r, provider, credential.as_ref());
+    }
+    fn revoke_gmail(
+        &mut self,
+        review: &c::RevokeReview,
+        provider: bool,
+        credential: Option<&g::CredentialReview>,
+    ) {
+        let grant = &review.grant;
+        if review.chat != self.current().id || review.provider != "gmail" {
+            return;
+        }
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || grant.owner != self.active_bot_id()
@@ -416,8 +495,14 @@ impl State {
                 return;
             }
         };
+        let current =
+            g::CredentialReview::inspect(&file, g::GoogleScope::GmailMetadata, &grant.binding).ok();
+        if current.as_ref() != credential {
+            self.gmail.notice = "Credential changed; review revocation again.".into();
+            return;
+        }
         let session = if provider {
-            match g::Session::load(&file) {
+            match credential.ok_or(()).and_then(|v| v.load_exact(&file)) {
                 Ok(v) if v.binding() == grant.binding => Some(v),
                 _ => {
                     self.gmail.notice="Private grant unavailable. Revoke locally or manage access in your Google Account.".into();
@@ -431,7 +516,15 @@ impl State {
             .store
             .as_mut()
             .unwrap()
-            .revoke_connector(grant.owner, grant)
+            .intelligence_write(|tx| {
+                c::revoke_reviewed(
+                    tx,
+                    grant.owner,
+                    review.chat,
+                    review,
+                    crate::runs::unix_now(),
+                )
+            })
             .is_err()
         {
             self.gmail.notice = "Local revocation rejected: grant changed.".into();
@@ -448,12 +541,15 @@ impl State {
                 match launch("revoke",grant.owner,self.wake.clone(),move|_stop|{let _lock=lock;let result=(||{let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|())?;let revoked=rt.block_on(session.revoke(true));let removed=g::Session::delete_local(&file,&g.binding);revoked.and(removed)})();Event::Revoked{grant:g,result}}){Ok(p)=>{self.gmail.pending=Some(p);self.gmail.notice="Locally revoked. Waiting for explicit provider revocation verification.".into();},Err(_)=>self.gmail.notice="Locally revoked; provider revocation unverified. Manage access in your Google Account.".into()}
             }
         } else {
-            let removed = g::Session::delete_local(&file, &grant.binding).is_ok();
+            let removed =
+                credential.is_some() && g::Session::delete_local(&file, &grant.binding).is_ok();
             self.gmail.notice=if removed{"Local grant revoked and private token file deleted. Google authorization is unchanged."}else{"Local grant revoked. Token file deletion unverified; inspect the owner-only vault. Google authorization is unchanged."}.into();
         }
         self.refresh_gmail();
     }
     pub(crate) fn stop_gmail_local(&mut self) {
+        self.gmail.revoke_review = None;
+        self.gmail.credential_review = None;
         if let Some(p) = &self.gmail.pending {
             p.stop.store(true, Ordering::Release);
         }
@@ -593,18 +689,28 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 let g = grant.clone();
                 card = card.child(
                     Button::new(if provider {
-                        "Revoke Google grant and delete local tokens"
+                        "Review Google grant revocation"
                     } else {
-                        "Revoke locally and delete private tokens"
+                        "Review local grant revocation"
                     })
                     .disabled(s.gmail.busy())
                     .variant(ButtonVariant::Ghost)
-                    .on_press(move |s: &mut State| s.revoke_gmail(&g, provider))
+                    .on_press(move |s: &mut State| s.review_gmail_revoke(&g, provider))
                     .build(k)
                     .key(format!("gmail-revoke-{}-{provider}", grant.id)),
                 );
             }
         }
+    }
+    if let Some((r, provider, credential)) = s
+        .gmail
+        .revoke_review
+        .as_ref()
+        .filter(|(r, _, _)| r.grant.owner == s.active_bot_id() && r.chat == s.current().id)
+    {
+        card=card.child(text(format!("Review grant #{} r{} · {}. {}. {}. Queued reads cancelled; completed history retained.",r.grant.id,r.grant.revision,r.scope,if *provider{"Explicit Google provider revocation requested"}else{"Local revocation only; Google access unchanged"},if credential.is_some(){"Matching private credential will be removed"}else{"Private credential unavailable; no file deletion claim"})).font(k.ty.small).wrap_anywhere())
+            .child(Button::new("Confirm reviewed Gmail revocation").on_press(State::confirm_gmail_revoke).build(k).key("gmail-revoke-confirm"))
+            .child(Button::new("Keep grant").on_press(|s:&mut State|s.gmail.revoke_review=None).build(k));
     }
     if let Some((_, r)) = s
         .gmail
@@ -614,6 +720,17 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     {
         card = card
             .child(text(&r.disclosure).color(k.c.text_base).wrap())
+            .child(
+                text(
+                    s.gmail
+                        .credential_review
+                        .as_ref()
+                        .map(|(_, v)| v.label())
+                        .unwrap_or("Credential review unavailable; review again."),
+                )
+                .font(k.ty.small)
+                .wrap_anywhere(),
+            )
             .child(
                 text(format!("{} {}", r.method, r.destination))
                     .color(k.c.text_base)
@@ -772,6 +889,16 @@ mod tests {
             .unwrap()
             .intelligence_write(|tx| c::register_gmail(tx, 0, &session))
             .unwrap();
+        // The production review now requires a matching local credential.
+        // Supply an isolated synthetic vault; never touch the real config.
+        use std::os::unix::fs::DirBuilderExt;
+        let root = file.with_extension("private");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.clone()));
+        session.save(&path(&grant).unwrap()).unwrap();
         state.open_connectors();
         let mut r = Runtime::new(
             state,
@@ -827,6 +954,8 @@ mod tests {
         r.state.review_gmail_profile(&wrong);
         assert_eq!(r.state.gmail.review.as_ref().unwrap().1.grant.owner, 0);
         drop(r);
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_file(file).unwrap();
     }
 }

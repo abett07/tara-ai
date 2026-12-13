@@ -36,6 +36,8 @@ struct Pending {
 pub struct Connector {
     pub grants: Vec<Grant>,
     pub review: Option<(i64, Review, Plan)>,
+    credential_review: Option<(i64, g::CredentialReview)>,
+    revoke_review: Option<(c::RevokeReview, Option<g::CredentialReview>)>,
     pub page: Option<(Grant, Page)>,
     pending: Option<Pending>,
     pub notice: String,
@@ -51,6 +53,8 @@ impl Connector {
             p.stop.store(true, Ordering::Release);
         }
         self.review = None;
+        self.credential_review = None;
+        self.revoke_review = None;
         self.page = None;
     }
     fn busy(&self) -> bool {
@@ -186,11 +190,16 @@ impl State {
             return;
         }
         self.calendar_read.connector.review = None;
+        self.calendar_read.connector.credential_review = None;
         self.calendar_read.connector.page = None;
         let Some(plan) = self.calendar_read.preview.clone() else {
             return;
         };
         let result = (|| {
+            let file = path(grant)?;
+            let _lock = g::grant_lock(&file)?;
+            let credential =
+                g::CredentialReview::inspect(&file, g::GoogleScope::CalendarRead, &grant.binding)?;
             let store = self.store.as_mut().ok_or(())?;
             let pause = crate::dispatch_pause::get(store.connection()).map_err(|_| ())?;
             if !plan.valid_now(
@@ -212,11 +221,12 @@ impl State {
             let id = store
                 .propose_connector_read(grant.owner, &review)
                 .map_err(|_| ())?;
-            Ok((id, review, plan))
+            Ok((id, review, plan, credential))
         })();
         match result {
-            Ok(v) => {
-                self.calendar_read.connector.review = Some(v);
+            Ok((id, r, p, credential)) => {
+                self.calendar_read.connector.review = Some((id, r, p));
+                self.calendar_read.connector.credential_review = Some((id, credential));
                 self.calendar_read.connector.notice =
                     "Review the exact request; separate approval required.".into();
             }
@@ -240,7 +250,16 @@ impl State {
             }
             let file = path(&review.grant)?;
             let lock = g::grant_lock(&file)?;
-            let session = g::Session::load_scope(&file, g::GoogleScope::CalendarRead)?;
+            let credential = self
+                .calendar_read
+                .connector
+                .credential_review
+                .take()
+                .filter(|(n, _)| *n == id)
+                .ok_or(())?
+                .1;
+            let session = credential.load_exact(&file)?;
+            let renew = credential.renew;
             let store = self.store.as_mut().ok_or(())?;
             let claim = store
                 .intelligence_write(|tx| {
@@ -263,7 +282,7 @@ impl State {
                     rt.block_on(async{tokio::select!{
                         r=tokio::time::timeout(Duration::from_secs(25),async{
                             let mut session=session;
-                            if session.needs_refresh(){session.refresh(&config()?,true).await?;if flag.load(Ordering::Acquire){return Err(());}session.save(&file)?;}
+                            if renew{session.refresh(&config()?,true).await?;if flag.load(Ordering::Acquire){return Err(());}session.save(&file)?;}
                             if flag.load(Ordering::Acquire){return Err(());}
                             session.read_calendar(&plan,true).await
                         })=>r.map_err(|_|())?,
@@ -297,7 +316,57 @@ impl State {
             }
         }
     }
-    pub fn revoke_calendar_local(&mut self, grant: &Grant) {
+    pub fn review_calendar_revoke(&mut self, grant: &Grant) {
+        self.calendar_read.connector.revoke_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.calendar_read.connector.busy()
+            || grant.owner != self.active_bot_id()
+        {
+            return;
+        }
+        let result = (|| {
+            let file = path(grant)?;
+            let _lock = g::grant_lock(&file)?;
+            let credential =
+                g::CredentialReview::inspect(&file, g::GoogleScope::CalendarRead, &grant.binding)
+                    .ok();
+            let r = c::preview_revoke(
+                self.store.as_ref().ok_or(())?.connection(),
+                grant.owner,
+                self.current().id,
+                grant,
+                crate::runs::unix_now(),
+            )
+            .map_err(|_| ())?;
+            if r.provider != "calendar" {
+                return Err(());
+            }
+            Ok((r, credential))
+        })();
+        match result {
+            Ok(r) => self.calendar_read.connector.revoke_review = Some(r),
+            Err(()) => {
+                self.calendar_read.connector.notice =
+                    "Calendar revocation review unavailable.".into()
+            }
+        }
+    }
+    pub fn confirm_calendar_revoke(&mut self) {
+        let Some((r, credential)) = self.calendar_read.connector.revoke_review.take() else {
+            return;
+        };
+        self.revoke_calendar_local(&r, credential.as_ref());
+    }
+    fn revoke_calendar_local(
+        &mut self,
+        review: &c::RevokeReview,
+        credential: Option<&g::CredentialReview>,
+    ) {
+        let grant = &review.grant;
+        if review.chat != self.current().id || review.provider != "calendar" {
+            return;
+        }
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.calendar_read.connector.busy()
@@ -313,10 +382,27 @@ impl State {
         let result = (|| {
             let file = path(grant)?;
             let _lock = g::grant_lock(&file)?;
+            let current =
+                g::CredentialReview::inspect(&file, g::GoogleScope::CalendarRead, &grant.binding)
+                    .ok();
+            if current.as_ref() != credential {
+                return Err(());
+            }
             let store = self.store.as_mut().ok_or(())?;
-            store.revoke_connector(grant.owner, grant).map_err(|_| ())?;
-            if g::Session::load_scope(&file, g::GoogleScope::CalendarRead)
-                .is_ok_and(|s| s.binding() == grant.binding)
+            store
+                .intelligence_write(|tx| {
+                    c::revoke_reviewed(
+                        tx,
+                        grant.owner,
+                        review.chat,
+                        review,
+                        crate::runs::unix_now(),
+                    )
+                })
+                .map_err(|_| ())?;
+            if credential.is_some()
+                && g::Session::load_scope(&file, g::GoogleScope::CalendarRead)
+                    .is_ok_and(|s| s.binding() == grant.binding)
             {
                 std::fs::remove_file(file).map_err(|_| ())?;
             } else {
@@ -460,17 +546,37 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .key(format!("calendar-review-{}", g.id)),
             )
             .child(
-                Button::new("Revoke local Calendar grant")
+                Button::new("Review local Calendar revocation")
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut State| s.revoke_calendar_local(&revoke))
+                    .on_press(move |s: &mut State| s.review_calendar_revoke(&revoke))
                     .build(k)
                     .key(format!("calendar-revoke-{}", g.id)),
             );
+    }
+    if let Some((r, credential)) = panel
+        .revoke_review
+        .as_ref()
+        .filter(|(r, _)| r.grant.owner == s.active_bot_id() && r.chat == s.current().id)
+    {
+        out=out.child(text(format!("Revoke local Calendar grant #{} r{} · {}. Google access unchanged. {}. Queued reads cancelled; completed history retained.",r.grant.id,r.grant.revision,r.scope,if credential.is_some(){"Matching private credential will be removed"}else{"Credential unavailable; no file deletion claim"})).font(k.ty.small).wrap_anywhere())
+            .child(Button::new("Confirm reviewed Calendar revocation").on_press(State::confirm_calendar_revoke).build(k).key("calendar-revoke-confirm"))
+            .child(Button::new("Keep grant").on_press(|s:&mut State|s.calendar_read.connector.revoke_review=None).build(k));
     }
     if let Some((_, r, p)) = panel.review.as_ref().filter(|(_, r, p)| {
         r.grant.owner == s.active_bot_id() && s.calendar_read.preview.as_ref() == Some(p)
     }) {
         out = out
+            .child(
+                text(
+                    panel
+                        .credential_review
+                        .as_ref()
+                        .map(|(_, v)| v.label())
+                        .unwrap_or("Credential review unavailable; review again."),
+                )
+                .font(k.ty.small)
+                .wrap_anywhere(),
+            )
             .child(
                 text(format!(
                     "{} · {} to {} · grant #{}",
