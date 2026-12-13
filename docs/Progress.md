@@ -423,3 +423,7 @@ Next five: local event trigger; reviewed external event ingestion; connector lif
 ## Queue #6 — local milestone event triggers
 
 Exact reviewed one-shot shared-goal milestone completion creates only a separately approved checklist proposal, atomically with the local event. Scope/pause/revision/expiry and stop fences; no external listener or automatic execution. See [[Local Milestone Event Triggers]].
+
+## Queue #7 — synthetic event ingress
+
+In-process fixed source fixtures, strict authenticated envelopes, bounded durable replay protection, separate reviewed routing and approval/dispatch fences. No live listener or permissions. See [[Synthetic Event Ingress]].

@@ -182,3 +182,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev26]] — next five spec-order scheduling, connector and artifact slices.
 - [[Local Milestone Event Triggers]] — reviewed local one-shot completion trigger.
+
+- [[Synthetic Event Ingress]] — fixture-only authenticated event receipts and reviewed proposal routing.

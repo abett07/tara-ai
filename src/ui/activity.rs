@@ -266,6 +266,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         if state.live_allowed() {
             entries = entries.child(crate::local_routine::card(state, kit));
+            entries = entries.child(crate::synthetic_event_ingress::card(state, kit));
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
                 .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
                 .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))

@@ -705,3 +705,4 @@ mod agent_template_library;
 mod group_discussion;
 mod local_event_trigger;
 mod scoped_proactive;
+mod synthetic_event_ingress;

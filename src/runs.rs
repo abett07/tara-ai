@@ -467,6 +467,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     PRAGMA user_version=11;")?;
     crate::backend_worker::migrate(tx)?;
     crate::local_event_trigger::migrate(tx)?;
+    crate::synthetic_event_ingress::migrate(tx)?;
     Ok(())
 }
 /// Independent component migration, avoiding a core schema version collision.
@@ -666,6 +667,8 @@ pub fn decide(
         || (matches!(decision, Decision::Approve) && !owner_exists(&tx, current.bot, current.chat)?)
         || (matches!(decision, Decision::Approve)
             && !crate::local_event_trigger::can_dispatch(&tx, &current, unix_now())?)
+        || (matches!(decision, Decision::Approve)
+            && !crate::synthetic_event_ingress::can_dispatch(&tx, &current, unix_now())?)
         || (matches!(decision, Decision::Approve) && !crate::plans::can_dispatch(&tx, current.id)?)
         || (matches!(decision, Decision::Approve)
             && !crate::coordinator::can_dispatch(&tx, &current)?)
@@ -799,6 +802,7 @@ pub fn execute_with_capacity(
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if !owner_exists(&tx, run.bot, run.chat)?
         || !crate::local_event_trigger::can_dispatch(&tx, &run, at)?
+        || !crate::synthetic_event_ingress::can_dispatch(&tx, &run, at)?
         || !crate::plans::can_dispatch(&tx, id)?
         || !crate::coordinator::can_dispatch(&tx, &run)?
         || !crate::team_ai::can_dispatch(&tx, &run)?

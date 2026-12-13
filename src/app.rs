@@ -397,6 +397,7 @@ pub struct State {
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
     pub local_routines: crate::local_routine::Panel,
+    pub fixture_events: crate::synthetic_event_ingress::Panel,
     pub schedule_edit: Option<crate::schedule::Schedule>,
     pub calendar_dates: TextEdit,
     pub calendar_offset: TextEdit,
@@ -674,6 +675,7 @@ impl Default for State {
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
             local_routines: Default::default(),
+            fixture_events: Default::default(),
             schedule_edit: None,
             calendar_dates: TextEdit::default(),
             calendar_offset: TextEdit::default(),
@@ -6226,6 +6228,7 @@ impl State {
     }
 
     pub(crate) fn refresh_runs(&mut self) {
+        self.refresh_fixture_events();
         self.refresh_local_routines();
         self.refresh_scheduler_presence();
         self.worker_quarantines = self
