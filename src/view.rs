@@ -198,6 +198,169 @@ mod tests {
     }
 
     #[test]
+    fn sr138_native_pitch_create_edit_reopen_and_reviewed_export() {
+        use rune::accesskit::Action;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        use crate::{
+            reviewed_file_export::GeneratedSource, storage::Store, structured_store::Content,
+            workspace::Section,
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr138-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        state.space_filter = 1;
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "pitch-brief-new");
+        r.state.pitch_input.replace_text(r#"{"title":"Synthetic pitch","summary":["Supplied summary"],"problem":["Fixture problem"],"solution":["Fixture solution"],"audience":["Fixture audience"],"business_model":["Fixture model"],"evidence":["Fixture evidence"],"go_to_market":["Fixture route"],"ask":["Fixture ask"]}"#);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "pitch-brief-create");
+        let Content::Presentation(original) =
+            Content::parse(&r.state.structured_input.text).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(original.slides.len(), 8);
+        assert!(r.state.structured_artifacts.is_empty());
+        activate(&mut r, "slide-add");
+        activate(&mut r, "slide-edit-9");
+        r.state.slide_title.replace_text("Edited appendix");
+        r.state.slide_bullets.replace_text("Evidence  with  spaces");
+        r.state.slide_notes.replace_text("First\nSecond");
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.state.slide_edit.is_some());
+        activate(&mut r, "slide-apply");
+        assert!(r.state.slide_edit.is_none(), "{:?}", r.state.table_notice);
+        activate(&mut r, "slide-up-9");
+        let Content::Presentation(moved) = Content::parse(&r.state.structured_input.text).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(moved.slides[7].id, 9, "{:?}", r.state.table_notice);
+        activate(&mut r, "slide-add");
+        activate(&mut r, "slide-delete-10");
+        let Content::Presentation(edited) = Content::parse(&r.state.structured_input.text).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            edited.slides.iter().map(|x| x.id).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6, 7, 9, 8]
+        );
+        assert_eq!(edited.slides[7].title, "Edited appendix");
+        // A change to a different slide invalidates the full-deck snapshot.
+        r.state.begin_slide_edit(0, &edited);
+        let mut changed = edited.clone();
+        changed.slides[1].title = "Other change".into();
+        r.state
+            .structured_input
+            .replace_text(&Content::Presentation(changed.clone()).encode());
+        r.state.slide_title.replace_text("Stale change");
+        r.state.apply_slide_edit();
+        assert_eq!(
+            Content::parse(&r.state.structured_input.text).unwrap(),
+            Content::Presentation(changed)
+        );
+        r.state.slide_edit = None;
+        r.state
+            .structured_input
+            .replace_text(&Content::Presentation(edited.clone()).encode());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "structured-save");
+        let first = r.state.structured_artifacts[0].clone();
+        assert_eq!(first.content, Content::Presentation(edited));
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        state.space_filter = 1;
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.invalidate();
+        r.frame(0.);
+        assert_eq!(r.state.structured_artifacts[0], first);
+        activate(&mut r, &format!("structured-open-{}", first.id));
+        activate(&mut r, "slide-edit-9");
+        r.state.slide_title.replace_text("Reopened appendix");
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "slide-apply");
+        assert!(r.state.slide_edit.is_none(), "{:?}", r.state.table_notice);
+        activate(&mut r, "structured-save");
+        let saved = r.state.structured_artifacts[0].clone();
+        assert_eq!(saved.revision, 2);
+        let mut foreign = saved.clone();
+        foreign.bot += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Structured(foreign), "odp")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Structured(first), "odp")
+                .is_none()
+        );
+        for format in ["odp", "pptx"] {
+            assert!(
+                r.find(&format!("structured-export-{}-{format}", saved.id))
+                    .is_some()
+            );
+            let token = r
+                .state
+                .begin_generated_export(GeneratedSource::Structured(saved.clone()), format)
+                .unwrap();
+            let dest = dir.join(format!("native-sr138.{format}"));
+            r.state.review_generated_destination(&token, &dest);
+            assert!(
+                r.state.table_notice.is_none(),
+                "export destination: {:?}",
+                r.state.table_notice
+            );
+            r.invalidate();
+            r.frame(0.);
+            assert!(
+                r.find("spaces-export-confirm").is_some(),
+                "native review control missing; {:?}",
+                r.state.table_notice
+            );
+            activate(&mut r, "spaces-export-confirm");
+            assert!(dest.is_file(), "{:?}", r.state.table_notice);
+            if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+                std::fs::copy(
+                    &dest,
+                    std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+                )
+                .unwrap();
+            }
+        }
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::write(
+                std::path::PathBuf::from(e).join("native-sr138.json"),
+                saved.content.encode(),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

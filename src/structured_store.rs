@@ -130,20 +130,28 @@ impl Content {
                     .unwrap_or(0)
                     .checked_add(1)
                     .ok_or("Slide ID exhausted.")?;
-                d.slides.push(slides::Slide {
-                    id,
-                    title: "New slide".into(),
-                    bullets: vec![],
-                    speaker_notes: None,
-                });
+                *d = crate::presentation_slide_edit::edit_deck(
+                    d,
+                    d,
+                    crate::presentation_slide_edit::DeckEdit::Insert {
+                        index: d.slides.len(),
+                        slide: slides::Slide {
+                            id,
+                            title: "New slide".into(),
+                            bullets: vec![],
+                            speaker_notes: None,
+                        },
+                    },
+                )
+                .map_err(str::to_owned)?;
             }
             (Self::Presentation(d), StructureEdit::RemoveSlide(id)) => {
-                let i = d
-                    .slides
-                    .iter()
-                    .position(|s| s.id == id)
-                    .ok_or("Slide missing.")?;
-                d.slides.remove(i);
+                *d = crate::presentation_slide_edit::edit_deck(
+                    d,
+                    d,
+                    crate::presentation_slide_edit::DeckEdit::Remove { id },
+                )
+                .map_err(str::to_owned)?;
             }
             _ => return Err("Wrong artifact type.".into()),
         }

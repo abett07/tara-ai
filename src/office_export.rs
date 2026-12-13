@@ -331,7 +331,7 @@ fn theme() -> String {
     t
 }
 pub fn pptx(deck: &crate::presentation_slide_model::SlideDeck) -> Result<Vec<u8>, String> {
-    crate::presentation_slide_model::validate_deck(deck).map_err(str::to_owned)?;
+    crate::presentation_slide_model::validate_basic_layout(deck).map_err(str::to_owned)?;
     // Conservative explicit text budgets; reject overfull content rather than omit it.
     // Speaker notes are intentionally not included in this slides-only format.
     let mut parts: Vec<(String, String)> = Vec::new();
@@ -384,25 +384,7 @@ pub fn pptx(deck: &crate::presentation_slide_model::SlideDeck) -> Result<Vec<u8>
         "slideMaster",
         "slideMasters/slideMaster1.xml".to_owned(),
     )];
-    // Estimate conservative line widths; no silent overflow/truncation.
-    let units = |s: &str| {
-        s.chars()
-            .map(|c| if c.is_ascii() { 1usize } else { 2 })
-            .sum::<usize>()
-    };
     for (i, s) in deck.slides.iter().enumerate() {
-        if units(&s.title) > 100
-            || s.bullets
-                .iter()
-                .map(|b| (units(b) + 2).div_ceil(65).max(1))
-                .sum::<usize>()
-                > 10
-        {
-            return Err(format!(
-                "Slide {} exceeds basic PPTX text layout; shorten content or use ODP.",
-                i + 1
-            ));
-        }
         let title = shape(
             2,
             "Title",

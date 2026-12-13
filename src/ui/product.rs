@@ -2467,6 +2467,20 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         );
                 }
             }
+            body = body.child(
+                Button::new("New pitch deck from supplied brief")
+                    .variant(ButtonVariant::Outline)
+                    .disabled(state.structured_edit.is_some() || state.document_edit.is_some())
+                    .on_press(State::begin_pitch_brief)
+                    .build(k)
+                    .key("pitch-brief-new"),
+            );
+            if state.pitch_scope == Some((state.active_bot_id(), state.current().id)) {
+                body=body.child(p("Supply title and eight text sections. No claims are generated automatically.",k))
+                .child(TextInput::new(&state.pitch_input).label("Pitch brief JSON").width(None).height(160.).on_edit(|s:&mut State|&mut s.pitch_input).build(k).key("pitch-brief-input"))
+                .child(Button::new("Create editable pitch draft").on_press(State::create_pitch_draft).build(k).key("pitch-brief-create"))
+                .child(Button::new("Discard brief").on_press(State::clear_pitch_brief).build(k));
+            }
             for deck in [false, true] {
                 body = body.child(
                     Button::new(if deck {
@@ -2591,7 +2605,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         for (i, slide) in d.slides.iter().enumerate() {
                             body =
                                 body.child(sub(&format!("Slide {} · {}", i + 1, slide.title), k));
-                            let edit = slide.clone();
+                            let edit = d.clone();
                             body = body.child(
                                 Button::new("Edit slide content")
                                     .variant(ButtonVariant::Outline)
@@ -2615,7 +2629,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 body = body.child(p(b, k));
                             }
                             if i > 0 {
-                                let snap = slide.clone();
+                                let snap = d.clone();
                                 body = body.child(
                                     Button::new("Move slide earlier")
                                         .variant(ButtonVariant::Outline)
@@ -2627,7 +2641,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 );
                             }
                             if i + 1 < d.slides.len() {
-                                let snap = slide.clone();
+                                let snap = d.clone();
                                 body = body.child(
                                     Button::new("Move slide later")
                                         .variant(ButtonVariant::Outline)
@@ -2674,7 +2688,8 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             Button::new("Apply slide edit")
                                 .variant(ButtonVariant::Outline)
                                 .on_press(State::apply_slide_edit)
-                                .build(k),
+                                .build(k)
+                                .key("slide-apply"),
                         )
                         .child(
                             Button::new("Discard slide edit")

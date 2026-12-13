@@ -981,3 +981,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Single-use exact native review; atomic report history and receipt; deterministic historical source recomputation and retained original/source evidence. Expanded stale, failure, tamper and legacy baseline regression. No bank access, external authority or classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #105 — native pitch deck creation and exact review
+
+SR-138 Codex delivered six new tests, native integration adds one headless accessibility lifecycle test; exact pitch brief, full-deck edit, save/reopen, stale/foreign export rejection and reviewed ODP/PPTX export. Independent ZIP/XML checks match nine slides, exact text/order, ODP notes; PPTX slides-only. Physical visual/OS picker and Muse verdict pending, no classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

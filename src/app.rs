@@ -401,7 +401,9 @@ pub struct State {
     pub structured_input: TextEdit,
     pub block_edit: Option<crate::document_block_model::DocumentBlock>,
     pub block_text: TextEdit,
-    pub slide_edit: Option<(usize, crate::presentation_slide_model::Slide)>,
+    pub slide_edit: Option<(usize, crate::presentation_slide_model::SlideDeck)>,
+    pub pitch_scope: Option<(i64, i64)>,
+    pub pitch_input: TextEdit,
     pub slide_title: TextEdit,
     pub slide_bullets: TextEdit,
     pub slide_notes: TextEdit,
@@ -775,6 +777,8 @@ impl Default for State {
             block_edit: None,
             block_text: TextEdit::default(),
             slide_edit: None,
+            pitch_scope: None,
+            pitch_input: TextEdit::default(),
             slide_title: TextEdit::default(),
             slide_bullets: TextEdit::default(),
             slide_notes: TextEdit::default(),
@@ -1752,6 +1756,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
@@ -2263,7 +2268,54 @@ impl State {
             }
         }
     }
+    pub fn clear_pitch_brief(&mut self) {
+        self.pitch_scope = None;
+        self.pitch_input.replace_text("");
+    }
+    pub fn begin_pitch_brief(&mut self) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.current().archived
+            || self.structured_edit.is_some()
+            || self.document_edit.is_some()
+        {
+            return;
+        }
+        self.pitch_scope = Some((self.active_bot_id(), self.current().id));
+        self.pitch_input.replace_text(r#"{"title":"","summary":[],"problem":[],"solution":[],"audience":[],"business_model":[],"evidence":[],"go_to_market":[],"ask":[]}"#);
+    }
+    pub fn create_pitch_draft(&mut self) {
+        use crate::presentation_slide_model::{PitchDeckBrief, pitch_deck};
+        if self.pitch_scope != Some((self.active_bot_id(), self.current().id))
+            || !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.current().archived
+            || self.structured_edit.is_some()
+            || self.document_edit.is_some()
+        {
+            return;
+        }
+        let result = if self.pitch_input.text.len() > 64 * 1024 {
+            Err("Pitch brief exceeds 64 KiB.".into())
+        } else {
+            serde_json::from_str::<PitchDeckBrief>(&self.pitch_input.text)
+                .map_err(|e| e.to_string())
+                .and_then(|b| pitch_deck(b).map_err(str::to_owned))
+        };
+        match result {
+            Ok(d) => {
+                self.begin_structured(true, None);
+                self.structured_input
+                    .replace_text(&crate::structured_store::Content::Presentation(d).encode());
+                self.table_notice = Some(
+                    "Pitch draft created from supplied text. Review and save explicitly.".into(),
+                );
+            }
+            Err(e) => self.table_notice = Some(e),
+        }
+    }
     pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
+        self.clear_pitch_brief();
         self.structured_copy.clear();
         self.file_export = Default::default();
         self.job_shortlist.removal_review = None;
@@ -2391,37 +2443,53 @@ impl State {
             Err(e) => self.table_notice = Some(e),
         }
     }
-    pub fn begin_slide_edit(&mut self, index: usize, s: &crate::presentation_slide_model::Slide) {
-        if self
-            .structured_edit
-            .as_ref()
-            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
+    fn deck_edit_allowed(&self) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Spaces)
+            && !self.current().archived
+            && self
+                .structured_edit
+                .as_ref()
+                .is_some_and(|(bot, _)| *bot == self.active_bot_id())
+    }
+    pub fn begin_slide_edit(
+        &mut self,
+        index: usize,
+        expected: &crate::presentation_slide_model::SlideDeck,
+    ) {
+        use crate::structured_store::Content;
+        if !self.deck_edit_allowed()
+            || Content::parse(&self.structured_input.text).ok()
+                != Some(Content::Presentation(expected.clone()))
         {
             return;
         }
-        self.slide_edit = Some((index, s.clone()));
-        self.slide_title.replace_text(&s.title);
-        self.slide_bullets.replace_text(&s.bullets.join("\n"));
-        self.slide_notes
-            .replace_text(s.speaker_notes.as_deref().unwrap_or(""));
-    }
-    pub fn apply_slide_edit(&mut self) {
-        let Some((index, old)) = self.slide_edit.clone() else {
+        let Some(slide) = expected.slides.get(index) else {
             return;
         };
-        if self
-            .structured_edit
-            .as_ref()
-            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
-        {
+        self.slide_edit = Some((index, expected.clone()));
+        self.slide_title.replace_text(&slide.title);
+        self.slide_bullets.replace_text(&slide.bullets.join("\n"));
+        self.slide_notes
+            .replace_text(slide.speaker_notes.as_deref().unwrap_or(""));
+    }
+    pub fn apply_slide_edit(&mut self) {
+        use crate::presentation_slide_edit::{DeckEdit, edit_deck};
+        use crate::structured_store::Content;
+        let Some((index, expected)) = self.slide_edit.clone() else {
+            return;
+        };
+        if !self.deck_edit_allowed() {
             return;
         }
         let result = (|| {
-            let crate::structured_store::Content::Presentation(deck) =
-                crate::structured_store::Content::parse(&self.structured_input.text)?
-            else {
+            let Content::Presentation(deck) = Content::parse(&self.structured_input.text)? else {
                 return Err("Not a slide deck.".into());
             };
+            let old = expected
+                .slides
+                .get(index)
+                .ok_or("Missing reviewed slide.")?;
             let replacement = crate::presentation_slide_model::Slide {
                 id: old.id,
                 title: self.slide_title.text.trim().into(),
@@ -2435,14 +2503,9 @@ impl State {
                 speaker_notes: (!self.slide_notes.text.trim().is_empty())
                     .then(|| self.slide_notes.text.clone()),
             };
-            crate::presentation_slide_edit::edit_slide(
-                &deck,
-                index,
-                &old,
-                crate::presentation_slide_edit::SlideEdit::Replace(replacement),
-            )
-            .map(crate::structured_store::Content::Presentation)
-            .map_err(str::to_owned)
+            edit_deck(&deck, &expected, DeckEdit::Replace(replacement))
+                .map(Content::Presentation)
+                .map_err(str::to_owned)
         })();
         match result {
             Ok(c) => {
@@ -2455,19 +2518,26 @@ impl State {
     pub fn move_structured_slide(
         &mut self,
         index: usize,
-        expected: &crate::presentation_slide_model::Slide,
+        expected: &crate::presentation_slide_model::SlideDeck,
         to: usize,
     ) {
-        if self
-            .structured_edit
-            .as_ref()
-            .is_none_or(|(bot, _)| *bot != self.active_bot_id())
-        {
+        use crate::presentation_slide_edit::{DeckEdit, edit_deck};
+        use crate::structured_store::Content;
+        if !self.deck_edit_allowed() || self.slide_edit.is_some() {
             return;
         }
-        match crate::structured_store::Content::parse(&self.structured_input.text)
-            .and_then(|c| c.move_slide(index, expected, to))
-        {
+        let Some(slide) = expected.slides.get(index) else {
+            return;
+        };
+        let result = Content::parse(&self.structured_input.text).and_then(|c| {
+            let Content::Presentation(deck) = c else {
+                return Err("Not a deck.".into());
+            };
+            edit_deck(&deck, expected, DeckEdit::Move { id: slide.id, to })
+                .map(Content::Presentation)
+                .map_err(str::to_owned)
+        });
+        match result {
             Ok(c) => self.structured_input.replace_text(&c.encode()),
             Err(e) => self.table_notice = Some(e),
         }
@@ -7549,6 +7619,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
@@ -7660,6 +7731,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
@@ -7901,6 +7973,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
