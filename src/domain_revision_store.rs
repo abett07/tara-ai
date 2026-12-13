@@ -14,7 +14,10 @@ fn key_ok(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
 }
 fn kind_ok(kind: &str) -> bool {
-    matches!(kind, "grocery" | "recipe" | "meal")
+    matches!(
+        kind,
+        "grocery" | "recipe" | "meal" | "itinerary" | "learning"
+    )
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -27,9 +30,18 @@ pub struct Record {
     pub digest: String,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
+    let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'itinerary')=0)",[],|r|r.get(0))?;
+    if old {
+        tx.execute_batch("DROP TRIGGER IF EXISTS local_domain_revision_immutable; DROP TRIGGER IF EXISTS local_domain_revision_no_delete; ALTER TABLE local_domain_revisions RENAME TO local_domain_revisions_legacy;")?;
+    }
+
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal','itinerary','learning')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
     CREATE TRIGGER IF NOT EXISTS local_domain_revision_immutable BEFORE UPDATE ON local_domain_revisions BEGIN SELECT RAISE(ABORT,'immutable domain revision'); END;
-    CREATE TRIGGER IF NOT EXISTS local_domain_revision_no_delete BEFORE DELETE ON local_domain_revisions WHEN EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=OLD.chat_id AND bots.id=OLD.bot_id) BEGIN SELECT RAISE(ABORT,'retained domain revision'); END;")
+    CREATE TRIGGER IF NOT EXISTS local_domain_revision_no_delete BEFORE DELETE ON local_domain_revisions WHEN EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=OLD.chat_id AND bots.id=OLD.bot_id) BEGIN SELECT RAISE(ABORT,'retained domain revision'); END;")?;
+    if old {
+        tx.execute_batch("INSERT INTO local_domain_revisions SELECT * FROM local_domain_revisions_legacy; DROP TABLE local_domain_revisions_legacy;")?;
+    }
+    Ok(())
 }
 pub fn owned(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<bool> {
     Ok(crate::runs::owner_exists(c, bot, chat)?
@@ -141,4 +153,42 @@ pub fn append(
         body: body.into(),
         digest,
     })
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    #[test]
+    fn domain_revision_kind_upgrade_retains_existing_payload_and_guards() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0); INSERT INTO chats VALUES(1,0); CREATE TABLE local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;").unwrap();
+        let body = "old exact grocery payload";
+        let digest = crate::library::digest(body.as_bytes());
+        c.execute(
+            "INSERT INTO local_domain_revisions VALUES('grocery',0,1,'legacy',1,?,?)",
+            params![body, digest],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        let r = history(&tx, "grocery", 0, 1).unwrap().remove(0);
+        assert_eq!(r.body, body);
+        assert_eq!(r.digest, digest);
+        assert!(
+            tx.execute("UPDATE local_domain_revisions SET body='changed'", [])
+                .is_err()
+        );
+        assert!(
+            tx.execute("DELETE FROM local_domain_revisions", [])
+                .is_err()
+        );
+        append(&tx, "itinerary", 0, 1, "1", None, "new itinerary payload").unwrap();
+        assert!(append(&tx, "itinerary", 0, 1, "1", None, "stale").is_err());
+        tx.commit().unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        assert_eq!(history(&tx, "grocery", 0, 1).unwrap(), vec![r]);
+        assert_eq!(history(&tx, "itinerary", 0, 1).unwrap().len(), 1);
+        tx.commit().unwrap();
+    }
 }

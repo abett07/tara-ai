@@ -197,7 +197,9 @@ impl Store {
         let deadline_lifecycle_ready = crate::deadline_inbox::lifecycle_ready(&self.0)?;
         let desktop_history_ready = crate::desktop_deadline_alert::history_ready(&self.0)?;
         let share_retirement_ready = crate::agent_template_library::retirement_ready(&self.0)?;
+        let domain_v2_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'itinerary')>0 AND instr(sql,'learning')>0)",[],|r|r.get(0))?;
         if version == 11
+            && domain_v2_ready
             && share_retirement_ready
             && desktop_history_ready
             && deadline_lifecycle_ready

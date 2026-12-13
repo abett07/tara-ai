@@ -1120,6 +1120,103 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr210_native_itinerary_edit_reopen_export() {
+        use crate::{reviewed_file_export::GeneratedSource, storage::Store, workspace::Section};
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr210-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        let mut draft = serde_json::json!({"title":"Synthetic itinerary","items":[{"id":"late","date":"2026-12-15","place":"Museum","activity":"Visit","clock":null,"cost_minor":null,"currency":"USD"},{"id":"early","date":"2026-12-14","place":"Park","activity":"Walk","clock":{"basis":"Supplied local time","start":"09:00","end":"10:00"},"cost_minor":500,"currency":"USD"},{"id":"overlap","date":"2026-12-14","place":"Cafe","activity":"Meal","clock":{"basis":"Supplied local time","start":"09:30","end":"10:30"},"cost_minor":200,"currency":"EUR"}]});
+        activate(&mut r, "itinerary-new");
+        r.state.itinerary.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "itinerary-review");
+        activate(&mut r, "itinerary-save");
+        assert_eq!(
+            r.state.itinerary.rows.len(),
+            1,
+            "{:?}",
+            r.state.itinerary.notice
+        );
+        let first = r.state.itinerary.rows[0].clone();
+        let first_view: serde_json::Value = serde_json::from_str(&first.inspection).unwrap();
+        assert_eq!(
+            first_view["overlaps"],
+            serde_json::json!([["early", "overlap"]])
+        );
+        activate(&mut r, "itinerary-open-1");
+        draft["items"][2]["clock"]["start"] = serde_json::json!("10:00");
+        r.state.itinerary.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "itinerary-review");
+        activate(&mut r, "itinerary-save");
+        let saved = r.state.itinerary.rows[0].clone();
+        assert_eq!(saved.record.revision, 2);
+        let inspect: serde_json::Value = serde_json::from_str(&saved.inspection).unwrap();
+        assert_eq!(inspect["overlaps"], serde_json::json!([]));
+        assert_eq!(inspect["unknown_cost_items"], 1);
+        assert_eq!(inspect["ordered_items"][0]["id"], "early");
+        assert_eq!(inspect["currency_totals"][0]["currency"], "EUR");
+        assert_eq!(inspect["currency_totals"][1]["known_minor"], 500);
+        assert!(inspect["currency_totals"][1]["complete_minor"].is_null());
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.itinerary.rows[0], saved);
+        let mut foreign = saved.clone();
+        foreign.record.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Itinerary(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Itinerary(first), "json")
+                .is_none()
+        );
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::Itinerary(saved.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr210.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), saved.export);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

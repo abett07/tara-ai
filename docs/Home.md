@@ -418,3 +418,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-207 Fitness Goal Closure Evidence]] — private goal plan and observed progress
 
 - [[SR-141 Interactive Report Evidence]] — typed selection and exact report export
+
+- [[SR-210 Itinerary Evidence]] — supplied editable local itineraries

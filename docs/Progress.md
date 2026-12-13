@@ -1017,3 +1017,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Batch A1 SR-141 typed report filters, selected rows/summary, immutable configuration revisions and reviewed source refresh/export. Native headless create/filter/save/reopen/refresh/export and independent JSON inspection PASS. Initial check/fixture errors corrected and retained. Physical UI/OS picker and broader chart acceptance open; Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #123 — native local itinerary revision planning
+
+Batch A2 SR-210 typed supplied itinerary, checked clock/cost/overlap inspection, native headless create/edit/save/reopen/reviewed export and independent JSON inspection PASS; exact old domain revision migration verified. Local supplied clocks only; no timezone conversion/booking/research, physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

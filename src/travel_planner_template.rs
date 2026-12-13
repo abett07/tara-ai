@@ -1,5 +1,9 @@
-//! Build an editable draft itinerary from opaque date/destination labels and
-//! optional user-entered cost. Every row is unconfirmed; no booking or quotes.
+//! Legacy table projection and typed editable local itineraries.
+//! Every row is unconfirmed; no booking, research or quotes.
+
+// Reachable without changes to the shared module registry.
+#[path = "travel_itinerary_plan.rs"]
+pub mod itinerary_plan;
 
 use crate::artifact_table::{ArtifactTable, MAX_ROWS};
 

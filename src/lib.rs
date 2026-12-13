@@ -301,6 +301,7 @@ mod meal_planner_template;
 mod native_dashboard_report;
 mod native_fitness_goal;
 mod native_grocery_cart;
+mod native_itinerary;
 mod native_recipe_plan;
 mod prospect_plan;
 mod reviewed_budget;

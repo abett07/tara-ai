@@ -408,6 +408,7 @@ pub struct State {
     pub recipe_plan: crate::native_recipe_plan::Panel,
     pub fitness_goal: crate::native_fitness_goal::Panel,
     pub interactive_report: crate::native_dashboard_report::Panel,
+    pub itinerary: crate::native_itinerary::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
@@ -790,6 +791,7 @@ impl Default for State {
             recipe_plan: Default::default(),
             fitness_goal: Default::default(),
             interactive_report: Default::default(),
+            itinerary: Default::default(),
             structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
@@ -1780,6 +1782,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -2186,6 +2189,7 @@ impl State {
     pub fn refresh_tables(&mut self) {
         self.refresh_grocery();
         self.refresh_recipe_plan();
+        self.refresh_itinerary();
         self.clear_layout_history();
         self.clear_document_history();
         self.clear_dashboard_config_history();
@@ -3431,6 +3435,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -7797,6 +7802,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7915,6 +7921,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8163,6 +8170,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8233,6 +8241,7 @@ impl State {
         self.recipe_plan.clear();
         self.fitness_goal.clear();
         self.interactive_report.clear();
+        self.itinerary.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
