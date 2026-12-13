@@ -422,10 +422,10 @@ pub fn inspect(
                                 .next_after(due as i64 - 1)
                                 .is_ok_and(|o| o.due as u64 == due)
                     });
-                let unresolved = if (rule.is_some() || cron.is_some())
+                let unresolved = if recurring
                     && latest.is_some_and(|r| r.status == runs::Status::OutcomeUnknown)
                 {
-                    !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=?)",[current.run.unwrap()],|r|r.get::<_,bool>(0))?
+                    !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=? AND owner=?)",params![current.run.unwrap(),bot],|r|r.get::<_,bool>(0))?
                 } else {
                     false
                 };
@@ -455,7 +455,14 @@ pub fn inspect(
                 if invalid_rule {
                     "Named recurrence identity invalid; no eligibility asserted".into()
                 } else if unresolved {
-                    format!("{time}; named recurrence held by unresolved prior unknown outcome")
+                    format!(
+                        "{time}; {} held by unresolved prior unknown outcome",
+                        if cron.is_some() || rule.is_some() {
+                            "named recurrence"
+                        } else {
+                            "interval recurrence"
+                        }
+                    )
                 } else if outstanding {
                     format!(
                         "{time}; new proposal held while prior review/run remains outstanding; worker may coalesce"
@@ -1402,8 +1409,8 @@ pub fn pause(
     if cron.is_some() && zoned.is_some() {
         return Err(invalid());
     }
-    if !pause && (zoned.is_some() || cron.is_some()) {
-        let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id))",[id],|r|r.get(0))?;
+    if !pause && (zoned.is_some() || cron.is_some() || tx.query_row("SELECT interval_secs IS NOT NULL AND run_id IS NOT NULL FROM scheduled_proposals WHERE id=? AND bot_id=?",params![id,bot],|r|r.get::<_,bool>(0))?) {
+        let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id AND x.owner=s.bot_id))",[id],|r|r.get(0))?;
         if unresolved {
             return Err(invalid());
         }
@@ -1575,11 +1582,11 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
             tx.commit()?;
             return Ok(true);
         }
-        if cron.is_some() || zoned.is_some() {
+        if next.is_some() {
             if let Some(run) = s.run {
                 let unknown: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id))",
-                    [run],
+                    "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id AND x.owner=?2))",
+                    params![run,s.bot],
                     |r| r.get(0),
                 )?;
                 if unknown {
@@ -3166,6 +3173,44 @@ mod tests {
         )
         .unwrap();
         assert!(create_cron(&tx, 0, chat, raw, 1000).is_err());
+        tx.rollback().unwrap();
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn interval_unknown_outcome_pauses_without_replay_or_resume_authority() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        assert!(tick(&mut c, 1060).unwrap());
+        let before = selected(&c);
+        let id = before.run.unwrap();
+        c.execute("UPDATE agent_runs SET status='unknown' WHERE id=?", [id])
+            .unwrap();
+        let observed = inspect(&c, 0, chat, &before, 1061).unwrap();
+        assert!(
+            observed
+                .next
+                .contains("interval recurrence held by unresolved prior unknown outcome")
+        );
+        assert_eq!(observed.occurrences.len(), 1);
+        assert_eq!(observed.occurrences[0].status, runs::Status::OutcomeUnknown);
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        assert!(tick(&mut c, 1120).unwrap());
+        let paused = selected(&c);
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.run, Some(id));
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [paused.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert!(!tick(&mut c, 5000).unwrap());
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &paused, LifecycleAction::Resume, 5000).is_err());
+        assert!(pause(&tx, 0, paused.id, false, 5000).is_err());
         tx.rollback().unwrap();
         remove_fixture(path, c);
     }
