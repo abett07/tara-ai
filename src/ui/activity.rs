@@ -1503,19 +1503,22 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 Button::new("Soul — edit identity and personality")
                     .on_press(State::open_soul)
                     .build(kit)
-                    .key("identity-soul"),
+                    .key("identity-soul")
+                    .h(44.0),
             )
             .child(
                 Button::new("Memory — review and remember")
                     .on_press(State::open_memories)
                     .build(kit)
-                    .key("identity-memory"),
+                    .key("identity-memory")
+                    .h(44.0),
             )
             .child(
                 Button::new("Inspect request context")
                     .on_press(State::preview_context)
                     .build(kit)
-                    .key("identity-context"),
+                    .key("identity-context")
+                    .h(44.0),
             );
     } else if state.live_allowed() {
         entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
