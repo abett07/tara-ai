@@ -3603,6 +3603,55 @@ mod intelligence_native_tests {
             height_of(&r, "Remember")
         );
     }
+    #[test]
+    fn soul_reference_markdown_toolbar_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        click(&mut r, "activity-tab-2");
+        click(&mut r, "identity-soul");
+        for label in ["Preview", "Reset draft", "Cancel", "Save Soul"] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} {}",
+                height_of(&r, label)
+            );
+        }
+        // Multiline preview text is not exposed as an a11y label, so
+        // prove presence toggling here and Markdown content in the
+        // soul_markdown_document unit test / draft below.
+        assert!(r.find("soul-preview-text").is_none());
+        click(&mut r, "soul-preview");
+        assert!(r.find("soul-preview-text").is_some());
+        assert!(r.find("soul-preview-heading").is_some());
+        let labels: Vec<String> = r
+            .accessibility_tree()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        assert!(
+            labels.iter().any(|l| l == "Soul Markdown preview"),
+            "preview heading semantics missing: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Soul Markdown preview document"),
+            "preview document semantics missing: {labels:?}"
+        );
+        let md = r.state.draft_soul().expect("draft soul").markdown();
+        assert!(md.contains("## Role"), "{md}");
+        assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
+    }
 }
 
 #[cfg(test)]
