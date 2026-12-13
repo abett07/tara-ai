@@ -247,7 +247,15 @@ pub struct State {
     avatar_live_started: Instant,
     avatar_last_frame: Option<Instant>,
     avatar_snapshot: bool,
-    avatar_ticker: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Frame-budget ticker interval in ms; 0 stops avatar wakeups.
+    avatar_ticker: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Live window focus from the shell root handler. Starts false:
+    /// unknown focus maps to the unfocused frame budget.
+    pub window_focused: bool,
+    /// Reduced-motion seam: Rune tracks the system preference but
+    /// exposes no getter to the app, so this stays false until the
+    /// shell can feed it; policy and picker honor it when set.
+    pub reduced_motion: bool,
 
     pub feed_prompt: TextEdit,
     pub feed_draft: TextEdit,
@@ -689,7 +697,9 @@ impl Default for State {
             avatar_live_started: Instant::now(),
             avatar_last_frame: None,
             avatar_snapshot: false,
-            avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            window_focused: false,
+            reduced_motion: false,
 
             feed_prompt: TextEdit::new(
                 "Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.",
@@ -1199,25 +1209,28 @@ impl State {
     pub fn setup(&mut self, wake: Waker) {
         if self.wake.is_none() {
             // One sleeping clock per app state, stopped when the state is dropped:
-            // avatar frames at ~12/s while animating, schedule wake every ~2s.
+            // avatar wakeups at the frame-budget interval poll_avatar sets
+            // (83ms focused, 250ms unfocused, 0 = stopped), schedule wake ~2s.
             let clock = std::sync::Arc::downgrade(&self.schedule_clock);
             let ticking = std::sync::Arc::downgrade(&self.avatar_ticker);
             let schedule_live = self.live_allowed();
             let tick = wake.clone();
             std::thread::spawn(move || {
-                let mut elapsed_ms = 0u64;
+                let mut since_avatar_ms = 0u64;
+                let mut since_schedule_ms = 0u64;
                 loop {
-                    std::thread::sleep(Duration::from_millis(
-                        crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS,
-                    ));
-                    elapsed_ms += crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS;
+                    std::thread::sleep(Duration::from_millis(16));
+                    since_avatar_ms += 16;
+                    since_schedule_ms += 16;
                     let (Some(_clock), Some(flag)) = (clock.upgrade(), ticking.upgrade()) else {
                         break;
                     };
-                    if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    let interval_ms = flag.load(std::sync::atomic::Ordering::Relaxed);
+                    if interval_ms > 0 && since_avatar_ms >= interval_ms {
+                        since_avatar_ms = 0;
                         tick();
-                    } else if schedule_live && elapsed_ms >= 2000 {
-                        elapsed_ms = 0;
+                    } else if schedule_live && since_schedule_ms >= 2000 {
+                        since_schedule_ms = 0;
                         tick();
                     }
                 }
@@ -1371,9 +1384,9 @@ impl State {
         } else {
             None
         };
-        self.avatar_ticker
-            .store(selection.is_some(), std::sync::atomic::Ordering::Relaxed);
         let Some(selection) = selection else {
+            self.avatar_ticker
+                .store(0, std::sync::atomic::Ordering::Relaxed);
             self.avatar_live_selection = None;
             return self.avatar_live.take().is_some();
         };
@@ -1397,10 +1410,30 @@ impl State {
             self.avatar_live_started = now;
             self.avatar_last_frame = None;
         }
-        if self.avatar_last_frame.is_some_and(|t| {
-            now.duration_since(t)
-                < Duration::from_millis(crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS)
-        }) {
+        // Live frame budget: window focus comes from the shell root
+        // handler; reduced motion is the seam documented on the field.
+        // Hidden/minimized visibility is not exposed to the app yet, so
+        // an occluded-but-focused window still animates at the focused
+        // budget until Rune surfaces that fact.
+        let decision =
+            crate::avatar_frame_budget::decide(crate::avatar_frame_budget::FrameRequest {
+                visibility: if self.window_focused {
+                    crate::avatar_frame_budget::Visibility::VisibleFocused
+                } else {
+                    crate::avatar_frame_budget::Visibility::VisibleUnfocused
+                },
+                animating: true,
+                reduced_motion: self.reduced_motion,
+                surface_px: if studio { 224 } else { 128 },
+            });
+        self.avatar_ticker.store(
+            crate::avatar_frame_budget::interval_ms(decision).unwrap_or(0),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let elapsed_ms = self
+            .avatar_last_frame
+            .map(|t| now.duration_since(t).as_millis() as u64);
+        if !crate::avatar_frame_budget::frame_due(decision, elapsed_ms) {
             return false;
         }
         self.avatar_last_frame = Some(now);
@@ -1618,6 +1651,14 @@ impl State {
         }
     }
 
+    /// Shell window activation fact, fed by the root `on_window_focus`.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
+    }
+    /// Reduced-motion seam; see the field doc for the shell blocker.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
+    }
     pub fn open_avatar_studio(&mut self) {
         self.avatar_studio = crate::profile::AvatarStudio::default();
         if let Some(selection) = self.profile.character {
@@ -10656,13 +10697,45 @@ mod provider_context_tests {
         s.avatar_studio.animate = false;
         assert!(s.poll_avatar());
         assert!(s.avatar_live.is_none());
-        assert!(!s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
         s.avatar_studio.animate = true;
         assert!(s.poll_avatar());
         s.close_dialog();
         s.open_settings();
         assert!(s.poll_avatar());
         assert!(s.avatar_live.is_none());
+    }
+    #[test]
+    fn avatar_frame_budget_uses_live_focus_and_reduced_motion() {
+        let mut s = State::default();
+        s.open_avatar_studio();
+        // Focus unknown at startup maps to visible-unfocused: 250ms budget.
+        assert!(s.poll_avatar());
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            crate::avatar_frame_budget::UNFOCUSED_FRAME_INTERVAL_MS
+        );
+        s.avatar_last_frame = Some(Instant::now() - Duration::from_millis(100));
+        assert!(!s.poll_avatar(), "100ms is inside the unfocused budget");
+        s.set_window_focused(true);
+        assert!(s.poll_avatar(), "100ms passes the focused 83ms budget");
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS
+        );
+        // Reduced motion: exactly one static frame, ticker stopped.
+        s.set_reduced_motion(true);
+        s.avatar_last_frame = None;
+        assert!(s.poll_avatar());
+        assert_eq!(
+            s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        s.avatar_last_frame = Some(Instant::now() - Duration::from_secs(60));
+        assert!(!s.poll_avatar(), "static frame is held, not re-rendered");
     }
     #[test]
     fn demo_and_temporary_dispatch_are_mock_only_even_with_live_config() {

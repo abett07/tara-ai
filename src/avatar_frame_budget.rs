@@ -6,13 +6,15 @@
 //! may animate, must hold a single static frame, or must pause entirely.
 //! It performs no IO and reads no clock; callers supply elapsed time.
 //!
-//! Wiring status: `app.rs` uses [`MIN_FRAME_INTERVAL_MS`] for its ticker
-//! and frame gate. The shell does not yet expose a window
-//! visibility/focus/reduced-motion signal in `src/`, so [`decide`] is not
-//! yet fed live window facts; until that seam exists the avatar keeps the
-//! existing selection-based pause (no visible surface, no ticker) and this
-//! policy remains the reviewed contract for that wiring. No throughput,
-//! battery, or physical-device claim is made here.
+//! Wiring status: `poll_avatar` in `app.rs` feeds [`decide`] live
+//! window focus (root `El::on_window_focus`; unknown focus maps to
+//! visible-unfocused) and drives its ticker interval and frame gate
+//! from the decision. Reduced motion reaches the policy through
+//! `State::set_reduced_motion`, but Rune exposes no reduced-motion
+//! getter to the app yet, and hidden/minimized visibility is likewise
+//! not exposed, so those two facts cannot be fed live until the shell
+//! surfaces them. No throughput, battery, or physical-device claim is
+//! made here.
 
 /// Minimum interval between animated avatar frames while visible and
 /// focused. 1000 / 83 = 12, so the cap is ~12 fps, not a measured rate.

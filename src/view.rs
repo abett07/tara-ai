@@ -152,6 +152,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         body
     };
     ui::dialogs::overlays(body, state, kit, cx.window_size().0)
+        .on_window_focus(|s: &mut State, focused, _tx| s.set_window_focused(focused))
 }
 
 fn section_page(
@@ -2675,6 +2676,49 @@ mod tests {
                 .profile
                 .character
                 .is_some_and(|selection| selection.is_v1_preset())
+        );
+    }
+    #[test]
+    fn avatar_picker_keyboard_selection_and_legacy_note() {
+        let mut runtime = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "rail-avatar");
+        click(&mut runtime, "avatar-change");
+        // Presets are radios with descriptive names; Enter selects by keyboard.
+        runtime.focus_by_role("radio", "Frog character preset");
+        key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.state.avatar_studio.shape, 7);
+        // Selected state is conveyed in the accessible name, not color alone.
+        runtime.focus_by_role("radio", "Frog character preset, selected");
+        runtime.focus_by_role("radio", "Color 3");
+        key(&mut runtime, Key::Enter);
+        assert_eq!(runtime.state.avatar_studio.color, 2);
+        runtime.focus_by_role("radio", "Color 3, selected");
+        // A saved legacy character is announced as kept, by name (fresh
+        // runtime, as after a restart with a legacy selection saved).
+        let mut legacy_state = State::default();
+        legacy_state.profile.character = Some(crate::avatar3d::Selection { shape: 8, color: 0 });
+        legacy_state.open_avatar_studio();
+        assert_eq!(legacy_state.avatar_studio.shape, 8);
+        let mut legacy = Runtime::new(legacy_state, view, (1440.0, 900.0), Env::new(false, 1.0));
+        legacy.frame(0.0);
+        assert!(
+            legacy.find("avatar-legacy-note").is_some()
+                || !legacy
+                    .find_all_by_role(
+                        "status",
+                        &format!(
+                            "Saved legacy character {} is kept until you choose a preset above.",
+                            crate::profile::SHAPES[8]
+                        ),
+                    )
+                    .is_empty(),
+            "legacy note not rendered"
         );
     }
     #[test]
