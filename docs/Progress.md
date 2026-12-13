@@ -511,3 +511,11 @@ Existing expense tables support exact single-currency integer-cent report projec
 ## Queue #25 — reviewed local prospect plans
 
 Existing Spaces tables support supplied organization-level research and outreach excerpts with exact owned document revision links, local planning statuses and reviewed civil follow-up dates. No contact discovery, sending, scheduling or external CRM. See [[Reviewed Local Prospect Plans]].
+
+## Build-first queue rev46 reconciliation
+
+Next five: Gmail header triage; supplied meeting notes; local invoice preparation; product comparison; grocery aggregation. All source IDs retained without reclassification. See [[Build-first Queue rev46]].
+
+## Queue #26 — reviewed Gmail header triage
+
+Exact completed read receipt and grant/chat scope, temporary manual review/draft-needed marks, explicit unread/unknown counts and partial batch. No headers persisted, message bodies or sending. See [[Reviewed Gmail Header Triage]].

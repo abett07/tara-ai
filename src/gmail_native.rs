@@ -20,6 +20,7 @@ enum Event {
         claim: String,
         result: Result<ReadOutcome, ()>,
         renewed: bool,
+        chat: i64,
     },
     Revoked {
         grant: c::Grant,
@@ -39,9 +40,94 @@ pub struct Panel {
     credential_review: Option<(i64, g::CredentialReview)>,
     revoke_review: Option<(c::RevokeReview, bool, Option<g::CredentialReview>)>,
     pub notice: String,
-    pub inbox: Option<(c::Grant, g::InboxPreview)>,
+    inbox: Option<InboxSnapshot>,
+    read_chat: Option<i64>,
+    triage: Option<Triage>,
     adoption: Option<Adoption>,
     pending: Option<Pending>,
+}
+struct InboxSnapshot {
+    chat: i64,
+    id: i64,
+    review: c::Review,
+    inbox: g::InboxPreview,
+}
+fn inbox_receipt(inbox: &g::InboxPreview) -> Result<String, ()> {
+    let mut ids = std::collections::BTreeSet::new();
+    if inbox.items.len() > g::INBOX_LIMIT
+        || inbox.items.iter().any(|item| {
+            item.id.is_empty()
+                || item.id.len() > 128
+                || !item
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                || !ids.insert(&item.id)
+        })
+    {
+        return Err(());
+    }
+    for item in &inbox.items {
+        crate::gmail_message_preview::message_preview(
+            crate::gmail_message_preview::MessagePreview {
+                sender: item.sender.as_deref(),
+                subject: item.subject.as_deref(),
+                received_at: item.received_at,
+                snippet: None,
+                unread: item.unread,
+            },
+        )
+        .map_err(|_| ())?;
+    }
+    let encoded = zeroize::Zeroizing::new(serde_json::to_vec(inbox).map_err(|_| ())?);
+    Ok(serde_json::json!({"count":inbox.items.len(),"more":inbox.more,"sha256":crate::library::digest(&encoded)}).to_string())
+}
+impl InboxSnapshot {
+    fn valid(&self, store: &crate::storage::Store, bot: i64, chat: i64) -> bool {
+        let grant = &self.review.grant;
+        self.chat==chat&&grant.owner==bot&&grant.active&&self.review.capability=="gmail.inbox-metadata.read"
+        &&store.connection().query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",rusqlite::params![chat,bot],|r|r.get::<_,bool>(0)).unwrap_or(false)
+        &&store.connector_grants(bot).is_ok_and(|v|v.contains(grant))
+        &&c::read_blocked(store.connection(),grant).is_ok_and(|v|!v)
+        &&c::refresh_state(store.connection(),grant).is_ok_and(|v|!v.blocked())
+        &&serde_json::to_string(&self.review).is_ok_and(|raw|store.connection().query_row("SELECT EXISTS(SELECT 1 FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='completed')",rusqlite::params![self.id,bot,grant.id,raw],|r|r.get::<_,bool>(0)).unwrap_or(false))
+        &&inbox_receipt(&self.inbox).is_ok_and(|raw|store.connector_read_result(bot,self.id).is_ok_and(|v|v.status=="completed"&&v.public_projection.as_ref()==Some(&raw)))
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Unreviewed,
+    ReviewLater,
+    DraftNeeded,
+}
+impl Mark {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unreviewed => "No local mark",
+            Self::ReviewLater => "Review later",
+            Self::DraftNeeded => "Draft needed (not created)",
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+struct Triage {
+    read: i64,
+    receipt: String,
+    marks: Vec<Mark>,
+}
+impl Triage {
+    fn new(v: &InboxSnapshot) -> Result<Self, ()> {
+        Ok(Self {
+            read: v.id,
+            receipt: inbox_receipt(&v.inbox)?,
+            marks: vec![Mark::Unreviewed; v.inbox.items.len()],
+        })
+    }
+    fn matches(&self, v: &InboxSnapshot) -> bool {
+        self.read == v.id
+            && self.marks.len() == v.inbox.items.len()
+            && inbox_receipt(&v.inbox).as_ref() == Ok(&self.receipt)
+    }
 }
 impl Drop for Panel {
     fn drop(&mut self) {
@@ -183,14 +269,6 @@ impl State {
         }
         if self
             .gmail
-            .inbox
-            .as_ref()
-            .is_some_and(|(g, _)| g.owner != owner)
-        {
-            self.gmail.inbox = None;
-        }
-        if self
-            .gmail
             .review
             .as_ref()
             .is_some_and(|(_, r)| r.grant.owner != owner)
@@ -198,19 +276,19 @@ impl State {
             self.gmail.review = None;
         }
         self.gmail.grants=self.store.as_ref().and_then(|s|s.connector_grants(self.active_bot_id()).ok().map(|v|v.into_iter().filter(|g|s.connector_preview(g.owner,g).is_ok_and(|r|r.capability=="gmail.metadata-profile.read")||(!g.active&&s.connection().query_row("SELECT provider='gmail' FROM connector_authorizations WHERE grant_id=?",[g.id],|r|r.get::<_,bool>(0)).unwrap_or(false))).collect())).unwrap_or_default();
-        if self
-            .gmail
-            .inbox
-            .as_ref()
-            .is_some_and(|(g, _)| !self.gmail.grants.contains(g))
-        {
-            self.gmail.inbox = None;
+        if self.gmail.inbox.as_ref().is_some_and(|v| {
+            self.store
+                .as_ref()
+                .is_none_or(|store| !v.valid(store, owner, self.current().id))
+        }) {
+            self.clear_gmail_inbox();
         }
     }
     fn gmail_ready(&mut self) -> bool {
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.gmail.busy()
+            || self.current().archived
             || self.dispatch_is_paused()
         {
             return false;
@@ -224,6 +302,7 @@ impl State {
         }
         self.gmail.review = None;
         self.gmail.inbox = None;
+        self.gmail.triage = None;
         self.gmail.adoption = vault()
             .and_then(|v| adoption_preview(&v.join("gmail-profile.json"), self.active_bot_id()))
             .ok();
@@ -294,6 +373,9 @@ impl State {
             return;
         }
         self.gmail.review = None;
+        self.gmail.read_chat = None;
+        self.gmail.inbox = None;
+        self.gmail.triage = None;
         self.gmail.credential_review = None;
         let result = (|| {
             let file = path(grant)?;
@@ -322,6 +404,7 @@ impl State {
         match result {
             Ok((id, r, credential)) => {
                 self.gmail.review = Some((id, r));
+                self.gmail.read_chat = Some(self.current().id);
                 self.gmail.credential_review = Some((id, credential));
             }
             Err(_) => self.gmail.notice = "Read review unavailable or grant revoked.".into(),
@@ -334,7 +417,11 @@ impl State {
         let Some((id, review)) = self.gmail.review.clone() else {
             return;
         };
-        if review.grant.owner != self.active_bot_id() {
+        let chat = self.current().id;
+        if review.grant.owner != self.active_bot_id()
+            || self.gmail.read_chat != Some(chat)
+            || self.current().archived
+        {
             return;
         }
         let result = (|| -> Result<Pending, ()> {
@@ -385,8 +472,7 @@ impl State {
                                 if stop.load(Ordering::Acquire){return Err(());}
                                 if review.capability=="gmail.inbox-metadata.read"{
                                     let inbox=session.read_inbox(true).await?;
-                                    let encoded=zeroize::Zeroizing::new(serde_json::to_vec(&inbox).map_err(|_|())?);
-                                    let receipt=serde_json::json!({"count":inbox.items.len(),"more":inbox.more,"sha256":crate::library::digest(&encoded)}).to_string();
+                                    let receipt=inbox_receipt(&inbox)?;
                                     Ok(ReadOutcome{receipt,inbox:Some(inbox)})
                                 }else{
                                     session.verify_profile(true).await?;
@@ -399,6 +485,7 @@ impl State {
                 })();
                 Event::Profile {
                     renewed: renew && result.is_ok(),
+                    chat,
                     review,
                     id,
                     claim,
@@ -416,6 +503,8 @@ impl State {
         })();
         self.gmail.review = None;
         self.gmail.inbox = None;
+        self.gmail.triage = None;
+        self.gmail.read_chat = None;
         match result {
             Ok(p) => {
                 self.gmail.pending = Some(p);
@@ -541,6 +630,7 @@ impl State {
         }
         self.gmail.review = None;
         self.gmail.inbox = None;
+        self.gmail.triage = None;
         if let Some(mut session) = session {
             if self.gmail.busy() {
                 let _ = g::Session::delete_local(&file, &grant.binding);
@@ -563,12 +653,49 @@ impl State {
             p.stop.store(true, Ordering::Release);
         }
         self.gmail.review = None;
+        self.gmail.read_chat = None;
         self.gmail.inbox = None;
+        self.gmail.triage = None;
         self.gmail.adoption = None;
     }
     pub fn clear_gmail_inbox(&mut self) {
         self.gmail.inbox = None;
+        self.gmail.triage = None;
         self.gmail.adoption = None;
+    }
+    fn visible_inbox(&self) -> Option<&InboxSnapshot> {
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+        {
+            return None;
+        }
+        self.gmail.inbox.as_ref().filter(|v| {
+            self.store
+                .as_ref()
+                .is_some_and(|store| v.valid(store, self.active_bot_id(), self.current().id))
+        })
+    }
+    fn begin_inbox_triage(&mut self, id: i64) {
+        self.gmail.triage = self
+            .visible_inbox()
+            .filter(|v| v.id == id)
+            .and_then(|v| Triage::new(v).ok());
+    }
+    fn mark_inbox_header(&mut self, id: i64, row: usize, mark: Mark) {
+        let valid = self.visible_inbox().is_some_and(|v| {
+            v.id == id
+                && self
+                    .gmail
+                    .triage
+                    .as_ref()
+                    .is_some_and(|t| t.matches(v) && row < t.marks.len())
+        });
+        if !valid {
+            self.gmail.triage = None;
+            return;
+        }
+        self.gmail.triage.as_mut().unwrap().marks[row] = mark;
     }
     pub(crate) fn poll_gmail(&mut self) -> bool {
         let Some(p) = &self.gmail.pending else {
@@ -585,18 +712,19 @@ impl State {
             let registered=self.store.as_mut().ok_or(()).and_then(|s|s.intelligence_write(|tx|c::register_gmail(tx,p.owner,&session)).map_err(|_|()));
             match registered{Ok(grant)=>{if path(&grant).and_then(|f|session.save(&f)).is_ok(){self.gmail.notice="Google grant saved privately for its selected agent. Profile access still requires an exact read review.".into();}else{let _=self.store.as_mut().unwrap().revoke_connector(grant.owner,&grant);self.gmail.notice="Private token storage failed. Local grant revoked; no profile read occurred.".into();}},Err(_)=>self.gmail.notice="Authorization could not bind to its owner. No profile read or connected status claimed.".into()}
           },
-          Some(Event::Profile{review,id,claim,result,renewed})=>{
+          Some(Event::Profile{review,id,claim,result,renewed,chat})=>{
             let result=if p.stop.load(Ordering::Acquire){Err(())}else{result};
             let durable=result.as_ref().map(|r|r.receipt.clone()).map_err(|_|());
             let finished=self.store.as_mut().is_some_and(|s|s.intelligence_write(|tx|c::finish_with_refresh(tx,review.grant.owner,id,&review,&claim,&durable,renewed)).is_ok()&&s.connector_read_result(review.grant.owner,id).is_ok_and(|r|r.status=="completed"));
             if finished{
                 if review.capability=="gmail.inbox-metadata.read"{
-                    if self.active_bot_id()==review.grant.owner&&self.section==Some(Section::Connectors){
-                        self.gmail.inbox=result.ok().and_then(|r|r.inbox).map(|v|(review.grant.clone(),v));
+                    if self.active_bot_id()==review.grant.owner&&self.section==Some(Section::Connectors)&&self.current().id==chat&&!self.current().archived{
+                        self.gmail.triage=None;
+                        self.gmail.inbox=result.ok().and_then(|r|r.inbox).map(|inbox|InboxSnapshot{chat,id,review:review.clone(),inbox});
                     }
                     self.gmail.notice="Reviewed inbox metadata received. Only count and digest retained; headers are temporary.".into();
                 }else{self.gmail.notice="Gmail profile verified. Address discarded; no messages accessed.".into();}
-            }else{self.gmail.inbox=None;self.gmail.notice="Read outcome unverified or authority changed. No automatic retry.".into();}
+            }else{self.gmail.inbox=None;self.gmail.triage=None;self.gmail.notice="Read outcome unverified or authority changed. No automatic retry.".into();}
           },
           Some(Event::Revoked{grant,result})=>{self.gmail.notice=format!("Grant #{} locally revoked. {}",grant.id,if result.is_ok(){"Google revocation and local token deletion verified."}else{"Google revocation or token deletion unverified; manage access normally in your Google Account."});},
           _=>self.gmail.notice="Google authorization incomplete or cancelled. No account connection claimed. Correct setup and use normal consent again.".into()
@@ -780,12 +908,28 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .build(k),
             );
     }
-    if let Some((grant, inbox)) = s
-        .gmail
-        .inbox
-        .as_ref()
-        .filter(|(g, _)| g.owner == s.active_bot_id() && s.gmail.grants.contains(g))
-    {
+    if let Some(v) = s.visible_inbox() {
+        let grant = &v.review.grant;
+        let inbox = &v.inbox;
+        let id = v.id;
+        let triage = s.gmail.triage.as_ref().filter(|t| t.matches(v));
+        card=card.child(text(format!("Completed metadata read #{id}. Review only this temporary batch; no bodies, mailbox changes or reply transmission.")).font(k.ty.small).wrap_anywhere());
+        card = card.child(
+            Button::new("Review local header triage")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.begin_inbox_triage(id))
+                .build(k)
+                .key("gmail-triage-review"),
+        );
+        if let Some(t) = triage {
+            let unread = inbox
+                .items
+                .iter()
+                .filter(|r| r.unread == Some(true))
+                .count();
+            let unknown = inbox.items.iter().filter(|r| r.unread.is_none()).count();
+            card=card.child(text(format!("{unread} unread · {unknown} read state unknown · {} marked for review · {} marked draft needed. Header metadata is not message meaning or priority. {}",t.marks.iter().filter(|m|**m==Mark::ReviewLater).count(),t.marks.iter().filter(|m|**m==Mark::DraftNeeded).count(),if inbox.more{"More not fetched."}else{"Only returned headers assessed."})).font(k.ty.small).wrap_anywhere());
+        }
         let rows = inbox
             .items
             .iter()
@@ -825,7 +969,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             .font(k.ty.ui_medium)
             .wrap_anywhere(),
         );
-        for item in &inbox.items {
+        for (row, item) in inbox.items.iter().enumerate() {
             card = card
                 .child(
                     text(format!(
@@ -851,6 +995,18 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                         .font(k.ty.ui)
                         .wrap_anywhere(),
                 );
+            if let Some(t) = triage {
+                card = card.child(text(t.marks[row].label()).font(k.ty.small));
+                for mark in [Mark::ReviewLater, Mark::DraftNeeded, Mark::Unreviewed] {
+                    card = card.child(
+                        Button::new(mark.label())
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.mark_inbox_header(id, row, mark))
+                            .build(k)
+                            .key(format!("gmail-triage-{row}-{mark:?}")),
+                    );
+                }
+            }
         }
         card = card.child(
             Button::new("Clear temporary inbox headers")
@@ -900,6 +1056,120 @@ mod tests {
         assert_eq!(store.connector_grants(0).unwrap().len(), 1);
         drop(store);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn header_triage_exact_completed_batch_and_scope() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-header-triage-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let session = g::Session::synthetic();
+        let store = s.store.as_mut().unwrap();
+        let grant = store
+            .intelligence_write(|tx| c::register_gmail(tx, bot, &session))
+            .unwrap();
+        let review = c::preview_gmail_inbox(store.connection(), bot, &grant).unwrap();
+        let id = store.propose_connector_read(bot, &review).unwrap();
+        let inbox = g::InboxPreview {
+            items: vec![
+                g::InboxItem {
+                    id: "synthetic-a".into(),
+                    sender: Some("Example <sender@example.test>".into()),
+                    subject: Some("Synthetic header".into()),
+                    received_at: Some(1),
+                    unread: Some(true),
+                },
+                g::InboxItem {
+                    id: "synthetic-b".into(),
+                    sender: None,
+                    subject: None,
+                    received_at: None,
+                    unread: None,
+                },
+            ],
+            more: true,
+        };
+        let v = InboxSnapshot {
+            chat,
+            id,
+            review: review.clone(),
+            inbox,
+        };
+        assert!(!v.valid(store, bot, chat));
+        let claim = store
+            .intelligence_write(|tx| {
+                c::approve(tx, bot, id, &review)?;
+                c::claim_gmail(tx, bot, id, &review, &session)
+            })
+            .unwrap();
+        let receipt = inbox_receipt(&v.inbox).unwrap();
+        store
+            .intelligence_write(|tx| c::finish(tx, bot, id, &review, &claim, &Ok(receipt.clone())))
+            .unwrap();
+        assert!(v.valid(store, bot, chat));
+        assert!(!v.valid(store, bot + 1, chat));
+        assert!(!v.valid(store, bot, chat + 1));
+        assert!(!receipt.contains("Synthetic header") && !receipt.contains("example.test"));
+        s.open_connectors();
+        s.gmail.inbox = Some(v);
+        s.begin_inbox_triage(id + 1);
+        assert!(s.gmail.triage.is_none());
+        s.begin_inbox_triage(id);
+        assert_eq!(
+            s.gmail.triage.as_ref().unwrap().marks,
+            vec![Mark::Unreviewed; 2]
+        );
+        s.mark_inbox_header(id, 0, Mark::DraftNeeded);
+        s.mark_inbox_header(id, 1, Mark::ReviewLater);
+        assert_eq!(
+            s.gmail.triage.as_ref().unwrap().marks,
+            vec![Mark::DraftNeeded, Mark::ReviewLater]
+        );
+        s.gmail.inbox.as_mut().unwrap().inbox.items[0].subject = Some("Changed".into());
+        s.mark_inbox_header(id, 0, Mark::Unreviewed);
+        assert!(s.gmail.triage.is_none());
+        assert!(s.visible_inbox().is_none());
+        s.gmail.inbox.as_mut().unwrap().inbox.items[0].subject = Some("Synthetic header".into());
+        s.begin_inbox_triage(id);
+        assert!(s.gmail.triage.is_some());
+        let store = s.store.as_mut().unwrap();
+        let inv = c::inventory(store.connection(), bot, &grant).unwrap();
+        store
+            .intelligence_write(|tx| c::toggle_read_restriction(tx, bot, chat, &inv))
+            .unwrap();
+        s.mark_inbox_header(id, 0, Mark::ReviewLater);
+        assert!(s.gmail.triage.is_none());
+        assert!(s.visible_inbox().is_none());
+        s.show_chat();
+        assert!(s.gmail.inbox.is_none());
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        assert!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .schedules()
+                .unwrap()
+                .valid
+                .is_empty()
+        );
+        drop(s);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        s.open_connectors();
+        assert!(s.gmail.inbox.is_none() && s.gmail.triage.is_none());
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .connector_read_result(bot, id)
+                .unwrap()
+                .public_projection,
+            Some(receipt)
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn native_profile_review_creates_exact_pending_read_without_network_or_auto_approval() {

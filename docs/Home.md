@@ -223,3 +223,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Budget Reports]] — exact saved expense-table variance and local report.
 
 - [[Reviewed Local Prospect Plans]] — local organization-level planning and exact reviewed outreach excerpts.
+
+- [[Build-first Queue rev46]] — next five communication and domain increments.
+- [[Reviewed Gmail Header Triage]] — exact temporary completed batch and local user marks.

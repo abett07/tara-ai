@@ -1572,6 +1572,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5619,6 +5620,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5676,6 +5678,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5862,6 +5865,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5878,6 +5882,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5929,6 +5934,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.stop_gmail_local();
         self.history_menu = false;
         if self.busy() {
             self.notice = Some((
