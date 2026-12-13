@@ -78,7 +78,7 @@ pub fn toggle(
 fn eligible(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
     if !run.operation.is_tool()
         || !valid_chat(tx, run.bot, run.chat)?
-        || !crate::connector_policy::permits(tx, run.bot, run.operation)?
+        || !crate::connector_policy::permits_payload(tx, run.bot, run.operation, &run.payload)?
         || crate::dispatch_pause::get(tx)?.paused
     {
         return Ok(false);

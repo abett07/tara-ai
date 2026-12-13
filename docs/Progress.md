@@ -535,3 +535,11 @@ Shared report panel compares supplied observations within exact group/currency/u
 ## Queue #30 — reviewed local grocery aggregation
 
 Shared report panel combines explicitly supplied recipe rows using exact name/unit and checked integer quantities, reports unknowns and separate units, and saves reviewed local document with creation digest. No shopping transport or recipe scraping. See [[Reviewed Local Grocery Aggregation]].
+
+## Build-first queue rev51 reconciliation
+
+Next five: local MCP endpoint restrictions; reviewed agent template sharing; saved-job shortlist comparison; scoped memory grant lifecycle; synthetic computer-session lease/stop. All source IDs retained, no reclassification. See [[Build-first Queue rev51]].
+
+## Queue #31 — local MCP endpoint restrictions
+
+Exact selected-agent canonical loopback endpoint block/restore, matching queued cancellation/revocation and payload-bound proposal/approval/preflight/claim checks. No server contact or new authority. See [[Local MCP Endpoint Restrictions]].

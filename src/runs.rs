@@ -602,7 +602,7 @@ pub fn insert_proposal(
     if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD || !owner_exists(tx, bot, chat)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    if !crate::connector_policy::permits(tx, bot, operation)? {
+    if !crate::connector_policy::permits_payload(tx, bot, operation, payload)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tool_payload;
@@ -679,7 +679,12 @@ pub fn decide(
         || (matches!(decision, Decision::Approve)
             && !crate::security_preflight::permits(&tx, &current, unix_now())?)
         || (matches!(decision, Decision::Approve)
-            && !crate::connector_policy::permits(&tx, current.bot, current.operation)?)
+            && !crate::connector_policy::permits_payload(
+                &tx,
+                current.bot,
+                current.operation,
+                &current.payload,
+            )?)
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -815,7 +820,7 @@ pub fn execute_with_capacity(
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if !crate::security_preflight::permits(&tx, &run, at)?
-        || !crate::connector_policy::permits(&tx, run.bot, run.operation)?
+        || !crate::connector_policy::permits_payload(&tx, run.bot, run.operation, &run.payload)?
     {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Operation access restricted; review a fresh proposal after restoration.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
@@ -993,6 +998,82 @@ mod tests {
             t.commit().unwrap();
         }
         c
+    }
+    #[test]
+    fn endpoint_restrictions_exact_transport_scope_restart_and_claim_fence() {
+        use crate::connector_policy as p;
+        let path = std::env::temp_dir().join(format!(
+            "tara-endpoint-policy-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut c = fixture(&path);
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let ep = "http://127.0.0.1:8765/mcp";
+        let other = "http://127.0.0.1:8766/mcp";
+        let call = serde_json::json!({"endpoint":ep,"name":"fixture","arguments":{}}).to_string();
+        let a = propose(&mut c, 0, 10, Operation::McpList, ep).unwrap();
+        let b = propose(&mut c, 0, 10, Operation::McpCall, &call).unwrap();
+        let different = propose(&mut c, 0, 10, Operation::McpList, other).unwrap();
+        let foreign = propose(&mut c, 1, 11, Operation::McpCall, &call).unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let before = p::endpoint_policy(&c, 0, ep).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_endpoint(&tx, 1, 11, &before).is_err());
+        assert!(p::toggle_endpoint(&tx, 0, 11, &before).is_err());
+        assert_eq!(p::toggle_endpoint(&tx, 0, 10, &before).unwrap(), 2);
+        assert!(p::toggle_endpoint(&tx, 0, 10, &before).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        for id in [different.id, foreign.id] {
+            assert_eq!(
+                find(&c, id).unwrap().unwrap().status,
+                Status::AwaitingApproval
+            );
+        }
+        assert!(
+            propose(
+                &mut c,
+                0,
+                10,
+                Operation::McpList,
+                "http://127.0.0.1:08765/mcp"
+            )
+            .is_err()
+        );
+        assert!(propose(&mut c, 0, 10, Operation::McpCall, &call).is_err());
+        assert!(p::permits_payload(&c, 1, Operation::McpCall, &call).unwrap());
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        let blocked = p::endpoint_policy(&c, 0, ep).unwrap();
+        assert!(blocked.blocked);
+        assert_eq!(p::endpoint_policies(&c, 0).unwrap(), vec![blocked.clone()]);
+        let tx = c.transaction().unwrap();
+        assert_eq!(p::toggle_endpoint(&tx, 0, 10, &blocked).unwrap(), 0);
+        tx.commit().unwrap();
+        assert!(decide(&mut c, 0, &a, Decision::Approve).is_err());
+        let fresh = propose(&mut c, 0, 10, Operation::McpCall, &call).unwrap();
+        // Synthetic injected policy change without normal cancellation: prove
+        // approval and claim independently recheck the exact payload.
+        c.execute("UPDATE local_mcp_endpoint_policy SET blocked=1,revision=revision+1 WHERE bot_id=0 AND endpoint=?",[ep]).unwrap();
+        assert!(decide(&mut c, 0, &fresh, Decision::Approve).is_err());
+        c.execute("UPDATE local_mcp_endpoint_policy SET blocked=0,revision=revision+1 WHERE bot_id=0 AND endpoint=?",[ep]).unwrap();
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        c.execute("UPDATE local_mcp_endpoint_policy SET blocked=1,revision=revision+1 WHERE bot_id=0 AND endpoint=?",[ep]).unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        assert!(p::endpoint_policy(&c, 0, "https://example.com/mcp").is_err());
+        drop(c);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn operation_restriction_revokes_only_selected_owner_and_kind() {

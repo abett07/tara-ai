@@ -1254,6 +1254,49 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard restriction review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.operation_policy_review=None).build(k));
             }
         }
+        body=body.child(detail("Exact local MCP destination restrictions. Both discovery and invocation are covered. No network access is tested.",k))
+            .child(TextInput::new(&s.endpoint_policy_input).label("Loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.endpoint_policy_input).build(k).key("mcp-endpoint-input"))
+            .child(Button::new("Review endpoint restriction").variant(ButtonVariant::Outline).on_press(State::review_endpoint_policy).build(k).key("mcp-endpoint-review"));
+        for p in s
+            .endpoint_policies
+            .iter()
+            .filter(|p| p.bot == s.active_bot_id())
+        {
+            let ep = p.endpoint.clone();
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} · r{} · {}",
+                        p.endpoint,
+                        p.revision,
+                        if p.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Select endpoint")
+                        .on_press(move |s: &mut State| {
+                            s.endpoint_policy_review = None;
+                            s.endpoint_policy_input.replace_text(&ep);
+                        })
+                        .build(k)
+                        .key(format!("mcp-endpoint-select-{}", p.endpoint)),
+                );
+        }
+        if let Some((chat, p, _)) = &s.endpoint_policy_review {
+            if *chat == s.current().id
+                && p.bot == s.active_bot_id()
+                && s.endpoint_policy_input.text == p.endpoint
+            {
+                body=body.child(detail(&format!("{} {} · both transitions invalidate queued decisions at this exact endpoint. Already dispatched effects may continue; no new authorization.",if p.blocked{"Restore eligibility for"}else{"Restrict"},p.endpoint),k))
+                    .child(Button::new("Apply reviewed endpoint change").variant(ButtonVariant::Submit).on_press(State::save_endpoint_policy).build(k).key("mcp-endpoint-save"))
+                    .child(Button::new("Discard endpoint review").on_press(|s:&mut State|s.endpoint_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }

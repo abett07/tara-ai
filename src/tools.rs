@@ -209,6 +209,15 @@ fn mcp_payload(raw: &str) -> Option<(Url, String, Value, Option<Value>)> {
     };
     Some((url, name.into(), v["arguments"].clone(), definition))
 }
+/// Use the same validated transport parser for restriction identity as execution,
+/// including cache-wrapped calls. Never perform discovery or network I/O here.
+pub(crate) fn mcp_endpoint(op: Operation, raw: &str) -> Option<String> {
+    match op {
+        Operation::McpList => endpoint(raw).map(|v| v.to_string()),
+        Operation::McpCall => mcp_payload(raw).map(|(v, _, _, _)| v.to_string()),
+        _ => None,
+    }
+}
 fn delegate_payload(raw: &str) -> Option<(i64, i64, &str)> {
     let (target, task) = raw.split_once(' ')?;
     let (bot, chat) = target.split_once('/')?;

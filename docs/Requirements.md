@@ -462,3 +462,5 @@ SR-137/183–184/187 gain partial local invoice drafting and checked arithmetic 
 SR-189–191/194/203 gain partial supplied-observation comparison and local quantity-list evidence; actual discovery, personalized recommendation, merchant cart and purchase remain open. No status-count change.
 
 SR-148/203–205 gain partial supplied-ingredient aggregation and local shopping list evidence; actual recipe retrieval, meal optimization and merchant carts remain open. No status-count change.
+
+SR-074/234–235/238–241 gain partial exact registered local MCP destination restriction evidence. No network isolation, OAuth revocation or new tool authority. No status-count change.

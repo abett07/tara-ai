@@ -186,6 +186,9 @@ pub struct State {
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
+    pub endpoint_policy_input: TextEdit,
+    pub endpoint_policies: Vec<crate::connector_policy::EndpointPolicy>,
+    pub endpoint_policy_review: Option<(i64, crate::connector_policy::EndpointPolicy, Instant)>,
     pub operation_policies: Vec<crate::connector_policy::OperationPolicy>,
     pub operation_policy_review: Option<(i64, crate::connector_policy::OperationPolicy, Instant)>,
 
@@ -497,6 +500,9 @@ impl Default for State {
             connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
+            endpoint_policy_input: TextEdit::default(),
+            endpoint_policies: vec![],
+            endpoint_policy_review: None,
             operation_policies: Vec::new(),
             operation_policy_review: None,
 
@@ -1576,6 +1582,8 @@ impl State {
     pub fn choose_bot(&mut self, id: i64) {
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -3804,6 +3812,14 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        self.endpoint_policies = self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                crate::connector_policy::endpoint_policies(s.connection(), self.active_bot_id())
+                    .ok()
+            })
+            .unwrap_or_default();
         self.preflight_policy = self.store.as_ref().and_then(|s| {
             crate::security_preflight::policy(s.connection(), self.active_bot_id()).ok()
         });
@@ -3822,6 +3838,8 @@ impl State {
         expected: &crate::connector_backend::Inventory,
     ) {
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.current().archived
@@ -3878,6 +3896,65 @@ impl State {
             Err(_) => "Grant or read history changed; review again.".into(),
         });
         self.refresh_gmail();
+    }
+    pub fn review_endpoint_policy(&mut self) {
+        self.endpoint_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+        {
+            return;
+        }
+        let bot = self.active_bot_id();
+        match crate::connector_policy::endpoint_policy(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            self.endpoint_policy_input.text.trim(),
+        ) {
+            Ok(p) => {
+                self.endpoint_policy_input.replace_text(&p.endpoint);
+                self.endpoint_policy_review = Some((
+                    self.current().id,
+                    p,
+                    Instant::now() + Duration::from_secs(300),
+                ));
+            }
+            Err(_) => {
+                self.connector_policy_notice = Some(
+                    "Invalid local MCP endpoint; use an explicit supported loopback URL.".into(),
+                )
+            }
+        }
+    }
+    pub fn save_endpoint_policy(&mut self) {
+        let Some((chat, expected, until)) = self.endpoint_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != expected.bot
+            || self.endpoint_policy_input.text != expected.endpoint
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::connector_policy::toggle_endpoint(tx, expected.bot, chat, &expected)
+        });
+        self.connector_policy_notice = Some(match result {
+            Ok(n) => format!(
+                "Local MCP destination restriction updated; {n} queued decisions invalidated. No remote access or approval granted."
+            ),
+            Err(_) => "Endpoint policy changed or capacity reached; review again.".into(),
+        });
+        self.refresh_connector_policy();
+        self.refresh_runs();
     }
     pub fn review_operation_policy(&mut self, expected: crate::connector_policy::OperationPolicy) {
         if !self.live_allowed()
@@ -5636,6 +5713,8 @@ impl State {
     pub fn open_section(&mut self, section: Section) {
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5695,6 +5774,8 @@ impl State {
     pub fn show_chat(&mut self) {
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5883,6 +5964,8 @@ impl State {
     pub fn new_conversation(&mut self) {
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5901,6 +5984,8 @@ impl State {
     pub fn open_conversation(&mut self, index: usize) {
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
+        self.endpoint_policy_review = None;
+        self.endpoint_policy_input.replace_text("");
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();

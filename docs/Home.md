@@ -234,3 +234,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Product Comparisons]] — source-linked supplied observations and local preparation list.
 
 - [[Reviewed Local Grocery Aggregation]] — checked exact-unit aggregation and explicit unknown quantities.
+
+- [[Build-first Queue rev51]] — next five core platform increments.
+- [[Local MCP Endpoint Restrictions]] — exact local destination restriction and reviewed policy.
