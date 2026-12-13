@@ -1,0 +1,7 @@
+# SR-045 — Automated clicking, typing, scrolling and form filling
+
+Codex Batch A5 implements a bounded semantic synthetic fixture action model, exact session/lease/document/control/pause revision binding, immutable proposal/approval/consumed claim state, and verified post-action receipt/readback contract. Closed fixture values exclude arbitrary text, credentials, payment, navigation, submission and automated coordinates. Lead registers the contracts and exposes explicit native fail-closed status and command denial. Existing human-only inert click and fixed MCP fixture form remain separate, unchanged capabilities.
+
+No trusted semantic worker manifest, durable claim ledger, worker action adapter, enforcing OS isolation or actual semantic input execution is available. The native denial is not successful browser automation, and unit-test synthetic results are not real DOM or provider evidence. No external browser calls, credential access, new authority or weakened isolation. SR-045 remains Partial. Separate trusted worker integration and enforcing browser acceptance required.
+
+Lead gates: locked offline all-target check and fmt/diff checks passed; focused 25/25, full 1069/1069 (7 opt-in skipped). Initial native fixture compile failure (Message lacked Clone/Debug) preserved in evidence; corrected to count assertions. Native test verifies denial, no run or dispatch, and restart remains fail-closed.

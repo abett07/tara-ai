@@ -1454,6 +1454,53 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr045_native_semantic_browser_commands_fail_closed_without_trusted_worker() {
+        use crate::storage::Store;
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr045-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_computer();
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("semantic-browser-action-status").is_some());
+        assert!(r.state.computer_live.is_none());
+        r.state.show_chat();
+        r.invalidate();
+        r.frame(0.);
+        let before = r.state.current().messages.len();
+        for command in [
+            "/browser action click-inert",
+            "/browser action type-synthetic",
+            "/browser action scroll-down",
+            "/browser action fill-synthetic",
+            "/browser action type arbitrary-secret",
+        ] {
+            let i = r.state.active;
+            r.state.conversations[i].draft.replace_text(command);
+            assert!(!r.state.send_draft());
+            assert!(r.state.run_error.is_some());
+            assert!(r.state.runs.is_empty());
+            assert_eq!(r.state.current().messages.len(), before);
+            assert!(r.state.computer_live.is_none());
+        }
+        let i = r.state.active;
+        r.state.conversations[i].draft.replace_text("");
+        r.state.mark_dirty();
+        r.state.checkpoint();
+        drop(r);
+        let state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        assert!(state.runs.is_empty());
+        assert!(state.computer_live.is_none());
+        assert_eq!(state.current().messages.len(), before);
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

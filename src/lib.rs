@@ -18,6 +18,12 @@ mod connector_oauth;
 #[allow(dead_code)]
 mod gmail_oauth;
 
+#[allow(dead_code)]
+mod browser_action_receipt;
+#[allow(dead_code)]
+mod browser_input_event;
+#[allow(dead_code)]
+mod browser_reviewed_actions;
 mod context_access;
 mod coordinator;
 mod desktop;
@@ -32,6 +38,7 @@ mod job_shortlist;
 mod job_store;
 pub mod jobs;
 mod library;
+mod native_browser_action;
 mod native_session_auth;
 mod personal;
 mod plans;
@@ -498,7 +505,6 @@ mod browser_boundary_status_card;
 #[cfg(test)]
 #[allow(dead_code)]
 mod browser_cleanup_evidence;
-#[cfg(test)]
 #[allow(dead_code)]
 mod browser_receipt_state;
 #[cfg(test)]

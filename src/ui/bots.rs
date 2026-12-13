@@ -534,6 +534,11 @@ pub fn computer(s: &State, k: &Kit) -> El {
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
         .child(live)
         .child(crate::profile_fixture::card(s,k))
+        .child(col().gap(5.).w_full().key("semantic-browser-action-status")
+            .child(title("Reviewed agent browser input — unavailable",k))
+            .child(p(crate::native_browser_action::STATUS,k))
+            .child(p("Existing human-only inert click and fixed synthetic form validation are separate. No agent semantic-action approval, dispatch or result is available.",k)))
+
         .child(preview)
         .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview"))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))

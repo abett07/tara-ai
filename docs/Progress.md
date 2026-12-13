@@ -1035,3 +1035,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Batch A4 SR-164 exact public metadata and account-review contract; native headless review/deny/approve/claim/synthetic receipt/reopen/export and independent parser PASS, no transport. Live identity/retrieval, private/ref/file/write operations remain absent or unverified; keep P, Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #126 — semantic browser action contract and native deny gate
+
+Batch A5 SR-045 bounded typed synthetic fixture contract; native blocked request/no runs/restart verified; no trusted worker or real dispatch, keep P, independent Muse verdict pending; C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

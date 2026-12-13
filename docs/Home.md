@@ -424,3 +424,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-216 Personalized Learning Plan Evidence]] — editable learning plan and supplied progress
 
 - [[SR-164 GitHub Contract Evidence]] — typed metadata and identity scope
+
+- [[SR-045 Browser Action Contract Evidence]] — bounded semantic contract, native denial

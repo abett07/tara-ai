@@ -8798,6 +8798,17 @@ impl State {
             }
             return done;
         }
+        if prompt == "/browser action" || prompt.starts_with("/browser action ") {
+            // There is no registered trusted semantic worker or durable action-claim ledger.
+            // Do not silently route an automated action command to a provider or existing MCP.
+            self.run_error =
+                Some(crate::native_browser_action::blocked_request(&prompt).to_owned());
+            self.notice = Some((
+                self.current().id,
+                crate::native_browser_action::blocked_request(&prompt).to_owned(),
+            ));
+            return false;
+        }
         if prompt == "/browser preview" {
             return self.propose_run(
                 crate::runs::Operation::McpCall,
