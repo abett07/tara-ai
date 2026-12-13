@@ -3486,10 +3486,10 @@ mod p0_computer_keyboard_tests {
                 }
                 assert!(focused(&r, launcher), "{width} {launcher}");
                 key(&mut r, Key::Enter);
-                assert_eq!(r.state.dialog, Dialog::BotComputer);
+                assert!(r.state.dialog == Dialog::BotComputer);
                 assert!(focused(&r, "bot-back"));
                 key(&mut r, Key::Enter);
-                assert_eq!(r.state.dialog, Dialog::None);
+                assert!(r.state.dialog == Dialog::None);
                 assert!(focused(&r, launcher), "{width} {launcher}");
             }
         }

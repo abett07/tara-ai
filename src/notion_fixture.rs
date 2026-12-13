@@ -310,7 +310,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
  .child(TextInput::new(&s.notion_fixture.page).label("Exact fixture page or parent ID").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.page).build(k).key("notion-fixture-page"))
  .child(Button::new("Prepare scoped page read").press_on_return(true).disabled(discovered.is_none()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_notion_fixture(1)).build(k).key("notion-fixture-read"))
  .child(TextInput::new(&s.notion_fixture.title).label("Reviewed fixture page title").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.title).build(k).key("notion-fixture-title"))
- .child(TextArea::new(&s.notion_fixture.body).label("Exact fixture write body").height(80.).on_edit(|s:&mut State|&mut s.notion_fixture.body).build(k).key("notion-fixture-body"))
+ .child(TextArea::new(&s.notion_fixture.body).label("Exact fixture write body").max_height(80.).on_edit(|s:&mut State|&mut s.notion_fixture.body).build(k).key("notion-fixture-body"))
  .child(Button::new("Prepare page creation · separate write approval").press_on_return(true).disabled(discovered.is_none()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_notion_fixture(2)).build(k).key("notion-fixture-create"))
  .child(Button::new("Review restricting fixture proposals").press_on_return(true).variant(ButtonVariant::Outline).on_press(State::review_notion_fixture_restriction).build(k).key("notion-fixture-restrict"));
     if let Some(n) = &s.notion_fixture.notice {
