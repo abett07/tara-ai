@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn dashboard_filter_projects_all_card_kinds_and_refresh_stops_on_schema_change() {
         let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        c.execute_batch("CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
         let tx = c.transaction().unwrap();
         crate::dispatch_pause::migrate(&tx).unwrap();
         table_store::migrate(&tx).unwrap();

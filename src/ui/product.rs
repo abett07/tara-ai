@@ -3422,7 +3422,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     if p0.active {
                         let snap = p0.clone();
                         card = card.child(
-                            Button::new("Disable scheduled refresh")
+                            Button::new("Review stopping scheduled refresh")
                                 .variant(ButtonVariant::Outline)
                                 .on_press(move |s: &mut State| s.stop_dashboard_refresh(&snap))
                                 .build(k)
@@ -3439,15 +3439,66 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k)
                         .key(format!("refresh-review-{}", w.id)),
                 );
-                if state
+                if let Some(r) = state
                     .dashboard_refresh_review
                     .as_ref()
-                    .is_some_and(|(snap, _)| snap == w)
+                    .filter(|r| r.widget == *w)
                 {
-                    card=card.child(p("Allow future versions of this exact local table, named value column and any unique chart label column. No network; selected-agent app polling only. Manual card edits disable this policy.",k))
-                        .child(TextInput::new(&state.dashboard_refresh_interval).label("Interval seconds (60–86400)").width(None).on_edit(|s:&mut State|&mut s.dashboard_refresh_interval).build(k).key("refresh-interval"))
-                        .child(Button::new("Enable reviewed local refresh").variant(ButtonVariant::Submit).on_press(State::save_dashboard_refresh).build(k).key("refresh-enable"))
-                        .child(Button::new("Discard refresh review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.dashboard_refresh_review=None).build(k));
+                    let token = r.token;
+                    card=card.child(p(&format!("Review agent {} / nonarchived chat {} · widget {} r{} · source {} pinned r{}, current r{:?} · config {:?} · old policy {:?} · pause {:?} at review · expires within 5 minutes. Local table only; no external retrieval. Manual edits stop policy.",w.bot,r.chat,w.id,w.revision,w.source,w.source_revision,r.source.as_ref().map(|t|t.revision),w.config,r.old,r.pause),k));
+                    if !r.stop {
+                        card = card
+                            .child(
+                                TextInput::new(&state.dashboard_refresh_interval)
+                                    .label("Interval seconds (60–86400)")
+                                    .width(None)
+                                    .on_edit(|s: &mut State| {
+                                        if let Some(r) = s.dashboard_refresh_review.as_mut() {
+                                            r.previewed = false;
+                                        }
+                                        &mut s.dashboard_refresh_interval
+                                    })
+                                    .build(k)
+                                    .key("refresh-interval"),
+                            )
+                            .child(
+                                Button::new("Preview exact refresh interval")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.preview_dashboard_refresh(token)
+                                    })
+                                    .build(k)
+                                    .key("refresh-preview"),
+                            );
+                    }
+                    if r.previewed {
+                        card=card.child(p(&format!("{} · reviewed interval {} seconds · earliest enable due UTC epoch {} (scheduled from confirmation) · confirmation expires UTC epoch {}",if r.stop {"Stop this exact policy"} else {"Enable this exact policy"},r.interval,r.created.saturating_add(r.interval),r.created.saturating_add(300)),k))
+                            .child(Button::new(if r.stop {"Confirm reviewed stop once"} else {"Confirm reviewed refresh once"}).variant(ButtonVariant::Submit).on_press(move |s:&mut State|s.save_dashboard_refresh(token)).build(k).key("refresh-confirm"));
+                    }
+                    card = card.child(
+                        Button::new("Discard refresh review")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(|s: &mut State| s.dashboard_refresh_review = None)
+                            .build(k),
+                    );
+                }
+                let snap = w.clone();
+                card = card.child(
+                    Button::new("Inspect local refresh history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.inspect_dashboard_refresh_history(&snap))
+                        .build(k)
+                        .key(format!("refresh-history-{}", w.id)),
+                );
+                if let Some((_, h)) = state
+                    .dashboard_refresh_history
+                    .as_ref()
+                    .filter(|(id, _)| *id == w.id)
+                {
+                    card=card.child(p(&format!("Actual tick receipts: {} total; {} retained (maximum 32). {} Missed intervals coalesce into one observed tick; no invented slots. Manual stop is policy state, not a tick receipt.",h.total,h.receipts.len(),if h.legacy_gap {"Legacy history gap: ticks before evidence migration are unknown."} else {"No legacy tick history gap recorded."}),k));
+                    for r in &h.receipts {
+                        card=card.child(p(&format!("#{} {} / {} · due {} observed {} · widget r{} → {:?} · source r{:?} → {:?}",r.sequence,r.outcome,r.reason,r.due,r.observed,r.old_widget_revision,r.new_widget_revision,r.old_source_revision,r.new_source_revision),k));
+                    }
                 }
                 let duplicate = w.clone();
                 card = card.child(

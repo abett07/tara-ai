@@ -659,3 +659,7 @@ Exact original snapshot and distinct future schedule, atomic stop/create, bounde
 ## C75-D / queue #55 — reviewed local Calendar agenda
 
 Selected projected rows, explicit all selection, exact local preview/nonce-bound confirmation and durable receipt; no provider sync. See [[Reviewed Calendar Agenda]].
+
+## C75-E / queue #56 — reviewed dashboard refresh lifecycle
+
+Exact review/interval/stop confirmation, epoch fences and bounded durable local tick metadata; no provider access. See [[Reviewed Dashboard Refresh History]].

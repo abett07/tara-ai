@@ -293,3 +293,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Routine Replacement]] — C75-C / #54 future-only exact local replacement.
 
 - [[Reviewed Calendar Agenda]] — C75-D / #55 exact historical local agenda copy.
+
+- [[Reviewed Dashboard Refresh History]] — C75-E / #56 reviewed policy and actual tick history.

@@ -352,10 +352,8 @@ pub struct State {
     pub dashboard_widgets: Vec<crate::dashboard_store::Widget>,
     pub dashboard_events: Vec<crate::dashboard_history::Event>,
     pub dashboard_refresh_policies: Vec<crate::dashboard_refresh::Policy>,
-    pub dashboard_refresh_review: Option<(
-        crate::dashboard_store::Widget,
-        Option<crate::dashboard_refresh::Policy>,
-    )>,
+    pub dashboard_refresh_review: Option<crate::dashboard_refresh::Review>,
+    pub dashboard_refresh_history: Option<(i64, crate::dashboard_refresh::History)>,
     pub dashboard_refresh_interval: TextEdit,
     dashboard_refresh_poll_at: Option<Instant>,
     pub dashboard_layout: Option<crate::dashboard_layout_store::Layout>,
@@ -673,6 +671,7 @@ impl Default for State {
             dashboard_events: Vec::new(),
             dashboard_refresh_policies: Vec::new(),
             dashboard_refresh_review: None,
+            dashboard_refresh_history: None,
             dashboard_refresh_interval: TextEdit::default(),
             dashboard_refresh_poll_at: None,
             dashboard_layout: None,
@@ -1123,6 +1122,8 @@ impl State {
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.history_return_focus = trigger;
         self.mobile_pane = MobilePane::History;
         tx.focus_when_shown("history-search", true);
@@ -1130,6 +1131,8 @@ impl State {
 
     pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.mobile_pane = MobilePane::Chat;
         tx.focus_when_shown(self.history_return_focus, true);
     }
@@ -1407,6 +1410,8 @@ impl State {
     }
     pub fn open_computer(&mut self) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.computer_preview = None;
         let bot = self.active_bot_id();
         if let Some(r) = self.runs.iter().find(|r| {
@@ -1614,6 +1619,8 @@ impl State {
     }
     pub fn choose_bot(&mut self, id: i64) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -2274,92 +2281,168 @@ impl State {
         self.refresh_tables();
     }
     pub fn review_dashboard_refresh(&mut self, w: &crate::dashboard_store::Widget) {
+        self.begin_dashboard_refresh_review(w, false);
+    }
+    fn begin_dashboard_refresh_review(&mut self, w: &crate::dashboard_store::Widget, stop: bool) {
+        self.dashboard_refresh_review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Spaces)
             || w.bot != self.active_bot_id()
             || !self.dashboard_widgets.contains(w)
-            || crate::dashboard_store::source(w, &self.tables).is_none()
         {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
             return;
         }
         let old = self
             .dashboard_refresh_policies
             .iter()
-            .find(|p| p.widget == w.id)
-            .cloned();
-        self.dashboard_refresh_interval
-            .replace_text(&old.as_ref().map_or(300, |p| p.interval).to_string());
-        self.dashboard_refresh_review = Some((w.clone(), old));
+            .find(|p| p.widget == w.id);
+        let result = self
+            .store
+            .as_ref()
+            .ok_or(rusqlite::Error::InvalidQuery)
+            .and_then(|store| {
+                crate::dashboard_refresh::review(
+                    store.connection(),
+                    w.bot,
+                    self.current().id,
+                    w,
+                    old,
+                    stop,
+                    crate::runs::unix_now() as i64,
+                )
+            });
+        match result {
+            Ok(mut r) => {
+                self.dashboard_refresh_interval
+                    .replace_text(&r.interval.to_string());
+                if stop {
+                    r.previewed = true;
+                }
+                self.dashboard_refresh_review = Some(r);
+            }
+            Err(_) => self.table_notice = Some(
+                "Refresh review unavailable: reload exact card, source, policy and unpaused chat."
+                    .into(),
+            ),
+        }
     }
-    pub fn save_dashboard_refresh(&mut self) {
-        let Some((w, old)) = self.dashboard_refresh_review.clone() else {
+    pub fn preview_dashboard_refresh(&mut self, token: u64) {
+        if !self.live_allowed() || self.section != Some(Section::Spaces) {
+            return;
+        }
+        let Some(mut r) = self.dashboard_refresh_review.take() else {
+            return;
+        };
+        let interval = self
+            .dashboard_refresh_interval
+            .text
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(0);
+        if r.token != token || r.widget.bot != self.active_bot_id() || r.chat != self.current().id {
+            return;
+        }
+        if self.store.as_ref().is_some_and(|store| {
+            crate::dashboard_refresh::preview(
+                store.connection(),
+                &mut r,
+                interval,
+                crate::runs::unix_now() as i64,
+            )
+            .is_ok()
+        }) {
+            self.dashboard_refresh_review = Some(r);
+        } else {
+            self.table_notice =
+                Some("Preview rejected: interval must be 60–86400; reopen stale reviews.".into());
+        }
+    }
+    pub fn save_dashboard_refresh(&mut self, token: u64) {
+        // Spend even a failed token; confirmation never silently recreates a review.
+        let Some(r) = self.dashboard_refresh_review.take() else {
             return;
         };
         if !self.live_allowed()
             || self.section != Some(Section::Spaces)
-            || w.bot != self.active_bot_id()
+            || r.widget.bot != self.active_bot_id()
+            || r.chat != self.current().id
+            || r.token != token
         {
             return;
         }
-        let Ok(interval) = self.dashboard_refresh_interval.text.trim().parse::<i64>() else {
-            self.table_notice = Some("Enter 60–86400 seconds.".into());
-            return;
-        };
+        let interval = self
+            .dashboard_refresh_interval
+            .text
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(0);
         self.checkpoint();
         if self.dirty || self.storage_blocked {
             return;
         }
-        let chat = self.current().id;
+        let stopped = r.stop;
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::dashboard_refresh::confirm(
+                tx,
+                r,
+                token,
+                interval,
+                crate::runs::unix_now() as i64,
+            )
+        });
         self.table_notice = Some(
-            if self
-                .store
-                .as_mut()
-                .unwrap()
-                .configure_dashboard_refresh(
-                    w.bot,
-                    chat,
-                    &w,
-                    old.as_ref(),
-                    interval,
-                    crate::runs::unix_now() as i64,
-                )
-                .is_ok()
-            {
-                self.dashboard_refresh_review = None;
-                "Local scheduled refresh enabled."
+            if result.is_ok() {
+                if stopped {
+                    "Reviewed local refresh stopped."
+                } else {
+                    "Reviewed local refresh enabled."
+                }
             } else {
-                "Refresh policy rejected; reopen current card/source."
+                "Confirmation spent or stale; review the current card/source/policy again."
             }
             .into(),
         );
+        self.dashboard_refresh_history = None;
         self.refresh_tables();
     }
     pub fn stop_dashboard_refresh(&mut self, p: &crate::dashboard_refresh::Policy) {
+        if !self.dashboard_refresh_policies.contains(p) || !p.active {
+            return;
+        }
+        if let Some(w) = self
+            .dashboard_widgets
+            .iter()
+            .find(|w| w.id == p.widget)
+            .cloned()
+        {
+            self.begin_dashboard_refresh_review(&w, true);
+        }
+    }
+    pub fn inspect_dashboard_refresh_history(&mut self, w: &crate::dashboard_store::Widget) {
+        self.dashboard_refresh_history = None;
         if !self.live_allowed()
-            || p.bot != self.active_bot_id()
             || self.section != Some(Section::Spaces)
+            || w.bot != self.active_bot_id()
+            || !self.dashboard_widgets.contains(w)
         {
             return;
         }
-        self.checkpoint();
-        if self.dirty || self.storage_blocked {
-            return;
-        }
-        self.table_notice = Some(
-            if self
-                .store
-                .as_mut()
-                .unwrap()
-                .stop_dashboard_refresh(p.bot, p)
-                .is_ok()
-            {
-                "Scheduled refresh disabled."
-            } else {
-                "Refresh policy changed."
+        match self
+            .store
+            .as_ref()
+            .map(|s| crate::dashboard_refresh::history(s.connection(), w.bot, w.id))
+        {
+            Some(Ok(h)) => self.dashboard_refresh_history = Some((w.id, h)),
+            _ => {
+                self.table_notice = Some(
+                    "Refresh history unavailable or invalid; no success evidence inferred.".into(),
+                )
             }
-            .into(),
-        );
-        self.refresh_tables();
+        }
     }
     fn poll_dashboard_refresh(&mut self) -> bool {
         if !self.live_allowed()
@@ -2380,6 +2463,7 @@ impl State {
             .tick_dashboard_refresh(bot, crate::runs::unix_now() as i64)
         {
             Ok(true) => {
+                self.dashboard_refresh_history = None;
                 if self.section == Some(Section::Spaces) {
                     self.refresh_tables();
                 }
@@ -6000,6 +6084,8 @@ impl State {
 
     pub fn open_section(&mut self, section: Section) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -6074,6 +6160,8 @@ impl State {
 
     pub fn show_chat(&mut self) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.job_visibility_review = None;
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -6116,6 +6204,7 @@ impl State {
         self.ats_preview = None;
         self.ats_reviews.clear();
         self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.dashboard_refresh_policies.clear();
         self.dashboard_refresh_poll_at = None;
         self.calendar_preview = None;
@@ -6276,6 +6365,8 @@ impl State {
     }
     pub fn new_conversation(&mut self) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -6304,6 +6395,8 @@ impl State {
 
     pub fn open_conversation(&mut self, index: usize) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
@@ -6370,6 +6463,8 @@ impl State {
     }
     pub fn archive_current(&mut self) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.history_menu = false;
@@ -7328,6 +7423,8 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.local_routines.clear_replacement();
+        self.dashboard_refresh_review = None;
+        self.dashboard_refresh_history = None;
         self.local_routines.preview = None;
         self.stop_gmail_local();
         self.calendar_read.preview = None;

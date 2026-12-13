@@ -516,3 +516,5 @@ SR-087/091/214 and JB14/18–24/32–34 gain partial local application tracker r
 SR-087/088/234–241 gain partial local routine replacement and lineage evidence; no new authority or status-count change.
 
 SR-074–076/087/091/234–241 gain partial local Calendar agenda artifact evidence; no additional connector permission or status-count change.
+
+SR-087/091/234–241 gain partial reviewed local dashboard refresh and history evidence; no additional authority or status-count change.
