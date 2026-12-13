@@ -3320,6 +3320,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k),
                 );
             }
+            body = body.child(crate::reviewed_local_report::gift_occasion_reminder::card(
+                state, k,
+            ));
             body=body.child(sub("Local prospect and outreach preparation",k))
                 .child(p("Use supplied organization-level research and exact excerpts from saved documents. No contact discovery, external CRM, sending or scheduling.",k))
                 .child(Button::new("Create reviewed prospect plan").variant(ButtonVariant::Outline).on_press(State::begin_prospect_plan).build(k).key("prospect-plan-begin"));

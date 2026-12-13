@@ -1,4 +1,6 @@
 //! Reviewed local document projections. No execution, transmission or provider access.
+#[path = "gift_occasion_reminder.rs"]
+pub mod gift_occasion_reminder;
 use crate::{
     app::State,
     document_block_model::{BlockKind, Document, DocumentBlock},
@@ -3358,9 +3360,11 @@ pub struct Panel {
     pub review: Option<(Review, Instant)>,
     pub nonce: Option<String>,
     pub receipts: Vec<Receipt>,
+    pub reminder: Box<gift_occasion_reminder::Panel>,
 }
 impl Panel {
     pub fn clear_draft(&mut self) {
+        self.reminder.clear();
         self.kind = None;
         self.title.replace_text("");
         self.input.replace_text("");
