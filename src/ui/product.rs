@@ -628,6 +628,89 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     ),
                     k,
                 ));
+            let chat = state.current().id;
+            let selected = record.clone();
+            card = card
+                .child(p(&format!("Status: {}", record.status()), k))
+                .child(
+                    Button::new("Inspect private revision history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| {
+                            s.inspect_personal_history(active, chat, &selected)
+                        })
+                        .build(k)
+                        .key(format!("personal-history-{id}")),
+                );
+            if let Some((b, c, current, rows)) =
+                state
+                    .personal_history
+                    .as_ref()
+                    .filter(|(b, c, current, _)| {
+                        *b == active && *c == chat && current == record && !state.current().archived
+                    })
+            {
+                for v in rows.iter().rev() {
+                    card=card.child(p(&format!("Revision {} · {} · {} · {} · SHA-256 {} · legacy baseline {} · restored from {:?}",v.record.revision,v.record.status(),v.record.category,v.record.body,v.digest,v.baseline,v.restored_from),k));
+                    if !record.archived && !v.record.archived && v.record.revision < record.revision
+                    {
+                        let cur = current.clone();
+                        let ver = v.clone();
+                        let owner = *b;
+                        let ch = *c;
+                        card = card.child(
+                            Button::new(format!("Review restore revision {}", v.record.revision))
+                                .on_press(move |s: &mut State| {
+                                    s.review_personal_restore(owner, ch, &cur, &ver)
+                                })
+                                .build(k)
+                                .key(format!("personal-restore-{id}-{}", v.record.revision)),
+                        );
+                    }
+                }
+                if let Some((r, _)) = state
+                    .personal_restore_review
+                    .as_ref()
+                    .filter(|(r, _)| r.current == *record && r.owner == active && r.chat == chat)
+                {
+                    let nonce = r.nonce.clone();
+                    card = card
+                        .child(crate::personal::restore_review_card(r, k))
+                        .child(
+                            Button::new("Confirm private restoration as new revision")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(move |s: &mut State| s.confirm_personal_restore(&nonce))
+                                .build(k)
+                                .key(format!("personal-restore-confirm-{id}")),
+                        );
+                }
+                card = card.child(
+                    Button::new("Close personal history")
+                        .on_press(State::close_personal_history)
+                        .build(k),
+                );
+            }
+            if record.archived {
+                let remove = record.clone();
+                body = body.child(
+                    card.child(
+                        Button::new("Remove archived record and retained history")
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| {
+                                s.change_personal(&remove, Change::Remove)
+                            })
+                            .build(k),
+                    ),
+                );
+                continue;
+            }
+            let archive = record.clone();
+            card = card.child(
+                Button::new("Archive record (no restoration after archive)")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.change_personal(&archive, Change::Archive))
+                    .build(k)
+                    .key(format!("personal-archive-{id}")),
+            );
             let edit = record.clone();
             let remove = record.clone();
             card = card.child(

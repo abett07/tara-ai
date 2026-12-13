@@ -244,6 +244,13 @@ pub struct State {
     pub feed_generation: u32,
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
+    pub personal_history: Option<(
+        i64,
+        i64,
+        crate::personal::Record,
+        Vec<crate::personal::HistoryVersion>,
+    )>,
+    pub personal_restore_review: Option<(crate::personal::RestoreReview, Instant)>,
     pub milestone_triggers: Vec<crate::local_event_trigger::Trigger>,
     pub milestone_trigger_review: Option<crate::local_event_trigger::Review>,
     pub scoped_suggestions: Vec<crate::scoped_proactive::Suggestion>,
@@ -581,6 +588,8 @@ impl Default for State {
             feed_generation: 0,
             goal_category: String::new(),
             personal: Vec::new(),
+            personal_history: None,
+            personal_restore_review: None,
             milestone_triggers: Vec::new(),
             milestone_trigger_review: None,
             scoped_suggestions: Vec::new(),
@@ -1659,6 +1668,8 @@ impl State {
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.stop_gmail_local();
         self.connector_history_scope = None;
         self.connector_read_policy_review = None;
@@ -3325,6 +3336,8 @@ impl State {
     }
     pub fn begin_goal(&mut self, category: &str) {
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.personal_error = None;
         self.goal_category = category.into();
         self.workspace_input.replace_text("");
@@ -5107,7 +5120,114 @@ impl State {
         );
         self.refresh_projects();
     }
+    fn personal_history_allowed(&self, bot: i64, chat: i64) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Goals)
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && !self.current().archived
+            && self.personal_edit.is_none()
+    }
+    pub fn inspect_personal_history(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        record: &crate::personal::Record,
+    ) {
+        if !self.personal_history_allowed(bot, chat) || !self.personal.contains(record) {
+            return;
+        }
+        self.personal_history = None;
+        self.personal_restore_review = None;
+        match self
+            .store
+            .as_ref()
+            .map(|st| crate::personal::history(st.connection(), bot, chat, record))
+        {
+            Some(Ok(rows)) => self.personal_history = Some((bot, chat, record.clone(), rows)),
+            _ => {
+                self.personal_error =
+                    Some("Personal history unavailable; refresh exact record.".into())
+            }
+        }
+    }
+    pub fn review_personal_restore(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        current: &crate::personal::Record,
+        selected: &crate::personal::HistoryVersion,
+    ) {
+        if !self.personal_history_allowed(bot, chat)
+            || current.archived
+            || !self
+                .personal_history
+                .as_ref()
+                .is_some_and(|(b, c, r, rows)| {
+                    *b == bot && *c == chat && r == current && rows.contains(selected)
+                })
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let res = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::personal::preview_restore(tx, bot, chat, current, selected)
+        });
+        self.personal_restore_review = res
+            .ok()
+            .map(|r| (r, Instant::now() + std::time::Duration::from_secs(300)));
+        if self.personal_restore_review.is_none() {
+            self.personal_error = Some("Personal restore preview rejected.".into());
+        }
+    }
+    pub fn confirm_personal_restore(&mut self, nonce: &str) {
+        if !self
+            .personal_restore_review
+            .as_ref()
+            .is_some_and(|(r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let Some((r, until)) = self.personal_restore_review.take() else {
+            return;
+        };
+        if !self.personal_history_allowed(r.owner, r.chat) || Instant::now() >= until {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::personal::confirm_restore(tx, r.owner, r.chat, &r, nonce)
+        });
+        self.refresh_personal();
+        self.refresh_runs();
+        self.personal_error = Some(
+            if result.is_ok() {
+                "Restored as a new private revision; previous grants invalidated."
+            } else {
+                "Restore rejected; inspect current record again."
+            }
+            .into(),
+        );
+    }
+    pub fn close_personal_history(&mut self) {
+        if let Some((r, _)) = self.personal_restore_review.take() {
+            if self.personal_history_allowed(r.owner, r.chat) && self.backend_snapshot_ready() {
+                let _ = self.store.as_mut().unwrap().intelligence_write(|tx| {
+                    crate::personal::cancel_restore(tx, r.owner, r.chat, &r)
+                });
+            }
+        }
+        self.personal_history = None;
+    }
     pub fn refresh_personal(&mut self) {
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.refresh_milestone_triggers();
         self.refresh_projects();
         self.scoped_suggestions = self
@@ -5204,6 +5324,8 @@ impl State {
     }
     pub fn begin_preference(&mut self) {
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.personal_error = None;
         self.personal_edit = None;
         self.personal_input.replace_text("");
@@ -5211,6 +5333,8 @@ impl State {
     }
     pub fn edit_personal(&mut self, record: &crate::personal::Record) {
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.personal_error = None;
         self.personal_edit = Some(record.clone());
         self.personal_input.replace_text(&record.body);
@@ -5249,6 +5373,8 @@ impl State {
             return;
         }
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.checkpoint();
         let result = if self.dirty || self.storage_blocked {
             Err(())
@@ -6347,6 +6473,8 @@ impl State {
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
         self.stop_gmail_local();
@@ -6436,6 +6564,8 @@ impl State {
         self.job_visibility_review = None;
         self.schedule_inspection = None;
         self.personal_grant_review = None;
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.stop_gmail_local();
         self.connector_history_scope = None;
         self.connector_read_policy_review = None;
@@ -6641,6 +6771,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
@@ -6683,6 +6815,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.personal_history = None;
+        self.personal_restore_review = None;
         self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;

@@ -743,3 +743,9 @@ Independent acceptance remains pending. Release HOLD.
 Exact immutable table/title/formula snapshots, current-only legacy migration, owner/chat nonce restoration as new version and atomic dashboard refresh stop; lead native Spaces card, readiness150, private nonce accessor corrected.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #76 — feat: private personal revision history and reviewed restore
+
+Exact immutable personal record history, private restored revision with grants and plan context invalidation, explicit archive and logical history deletion; lead Goals card, scoped callback and readiness153.
+
+Independent acceptance remains pending. Release HOLD.
