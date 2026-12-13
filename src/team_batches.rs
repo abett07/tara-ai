@@ -498,6 +498,15 @@ pub fn synthesis_data(
         {
             return Err(invalid());
         }
+        crate::team_registry::validate_shared(
+            c,
+            owner,
+            &crate::team_registry::Shared {
+                parent,
+                child,
+                body: body.clone(),
+            },
+        )?;
         items.push(serde_json::json!({"task_id":t.id,"handoff":parent,"recipient_run":child,"shared_excerpt":body}));
     }
     let data = serde_json::json!({"batch_id":id,"shared_results":items});
@@ -1157,6 +1166,26 @@ mod tests {
                 && data.contains("Second shared synthetic result.")
                 && !data.contains("Private remainder")
         );
+        // Even a different contiguous excerpt from the same completed result was
+        // not the excerpt explicitly shared. Neither display nor synthesis may use it.
+        store
+            .connection()
+            .execute(
+                "UPDATE coordinator_shared_results SET body='Private remainder.' WHERE child_run=?",
+                [first.id],
+            )
+            .unwrap();
+        assert!(store.shared_results(0).is_err());
+        assert!(
+            store
+                .intelligence_write(|tx| super::synthesis_data(tx, 0, chat, batch))
+                .is_err()
+        );
+        store.connection().execute("UPDATE coordinator_shared_results SET body='First shared synthetic result.' WHERE child_run=?",[first.id]).unwrap();
+        store.connection().execute("UPDATE agent_runs SET result='First shared synthetic result. Changed remainder.' WHERE id=?",[first.id]).unwrap();
+        assert!(store.shared_results(0).is_err());
+        store.connection().execute("UPDATE agent_runs SET result='First shared synthetic result. Private remainder.' WHERE id=?",[first.id]).unwrap();
+        assert_eq!(store.shared_results(0).unwrap().len(), 2);
         let synth = store
             .request_team_assist(0, chat, &crate::team_ai::Input::SynthesizeBatch { batch })
             .unwrap();

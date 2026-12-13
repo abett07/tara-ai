@@ -667,3 +667,7 @@ Exact review/interval/stop confirmation, epoch fences and bounded durable local 
 ## Queue #57 — reviewed Library text-read restrictions
 
 Exact owned imported text and policy snapshot, both-transition queue invalidation; see [[Reviewed Library Read Restrictions]] and [[Build-first Queue rev82]].
+
+## Queue #58 — shared handoff provenance
+
+Exact approved parent/child, handoff and excerpt digest; common revalidation for display and synthesis. See [[Shared Handoff Result Provenance]].

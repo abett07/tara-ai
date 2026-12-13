@@ -520,3 +520,5 @@ SR-074–076/087/091/234–241 gain partial local Calendar agenda artifact evide
 SR-087/091/234–241 gain partial reviewed local dashboard refresh and history evidence; no additional authority or status-count change.
 
 SR-053/234–235/238/240–241 gain partial registered Library read restriction evidence. No OS permission or requirement-count change.
+
+SR-022/027–030/087/247–248 gain partial shared handoff provenance evidence. No requirement-count or authority change.

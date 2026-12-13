@@ -1729,51 +1729,53 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 ));
             }
         }
-        if state.shared_results.iter().any(|s| {
-            state
-                .runs
-                .iter()
-                .any(|r| r.id == s.parent && r.bot == state.active_bot_id())
-        }) {
-            body = body.child(
-                Button::new("Aggregate shared results in Spaces")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(State::aggregate_shared_results)
-                    .build(k)
-                    .key("aggregate-shared-results"),
-            );
-            body = body.child(
-                Button::new("Prepare AI synthesis of shared results")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut State| {
-                        s.request_team_assist(crate::team_ai::Input::Synthesize)
-                    })
-                    .build(k)
-                    .key("synthesize-shared-results"),
-            );
-        }
-        for shared in state
-            .shared_results
-            .iter()
-            .filter(|s| {
-                state
-                    .runs
-                    .iter()
-                    .any(|r| r.id == s.parent && r.bot == state.active_bot_id())
-            })
-            .take(20)
-        {
-            body = body
-                .child(sub(
-                    &format!("Shared result · handoff #{}", shared.parent),
-                    k,
-                ))
-                .child(
-                    text(&shared.body)
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .wrap_anywhere(),
-                );
+        // Do not display a previously cached excerpt after source/link changes.
+        let verified = state
+            .store
+            .as_ref()
+            .map(|store| store.shared_results(state.active_bot_id()));
+        if let Some(Ok(shares)) = verified {
+            if !shares.is_empty() {
+                body = body
+                    .child(
+                        Button::new("Aggregate shared results in Spaces")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(State::aggregate_shared_results)
+                            .build(k)
+                            .key("aggregate-shared-results"),
+                    )
+                    .child(
+                        Button::new("Prepare AI synthesis of shared results")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| {
+                                s.request_team_assist(crate::team_ai::Input::Synthesize)
+                            })
+                            .build(k)
+                            .key("synthesize-shared-results"),
+                    );
+            }
+            for shared in shares.iter().take(20) {
+                body = body
+                    .child(sub(
+                        &format!(
+                            "Shared result · handoff #{} · recipient run #{}",
+                            shared.parent, shared.child
+                        ),
+                        k,
+                    ))
+                    .child(p("Verified local exact excerpt; not external evidence.", k))
+                    .child(
+                        text(&shared.body)
+                            .font(k.ty.ui)
+                            .color(k.c.text_base)
+                            .wrap_anywhere(),
+                    );
+            }
+        } else if state.store.is_some() {
+            body = body.child(p(
+                "Shared result evidence unavailable or invalid; no excerpt or synthesis inferred.",
+                k,
+            ));
         }
         body = body.child(sub("Durable plans", k));
         for plan in state

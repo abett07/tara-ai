@@ -15,6 +15,10 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
       child_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),
       body TEXT NOT NULL CHECK(length(body)<=2000)
     );
+    CREATE TABLE IF NOT EXISTS coordinator_shared_evidence(
+      parent_run INTEGER PRIMARY KEY REFERENCES coordinator_shared_results(parent_run),
+      digest TEXT NOT NULL CHECK(length(digest)=64)
+    );
     CREATE TABLE IF NOT EXISTS skill_evaluations(
       id INTEGER PRIMARY KEY AUTOINCREMENT,procedure_id INTEGER NOT NULL REFERENCES reusable_procedures(id),
       cases TEXT NOT NULL CHECK(length(cases)<=16384)
@@ -180,54 +184,153 @@ pub struct Shared {
     pub child: i64,
     pub body: String,
 }
-pub fn shares(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Shared>> {
-    let mut q=c.prepare("SELECT s.parent_run,s.child_run,s.body FROM coordinator_shared_results s JOIN agent_runs p ON p.id=s.parent_run WHERE p.bot_id=? ORDER BY s.parent_run DESC LIMIT 200")?;
-    q.query_map([bot], |r| {
-        Ok(Shared {
-            parent: r.get(0)?,
-            child: r.get(1)?,
-            body: r.get(2)?,
+// Validate the exact parent/recipient handoff before accepting or exposing
+// any shared excerpt. The receipt is a local consistency fingerprint only.
+fn shared_digest(
+    c: &Connection,
+    owner: i64,
+    parent: i64,
+    child: i64,
+    body: &str,
+) -> rusqlite::Result<String> {
+    let p = runs::find(c, parent)?.ok_or_else(invalid)?;
+    let r = runs::find(c, child)?.ok_or_else(invalid)?;
+    if parent <= 0
+        || child <= 0
+        || p.bot != owner
+        || p.bot == r.bot
+        || p.operation != Operation::Delegate
+        || r.operation != Operation::Reason
+        || p.status != Status::Completed
+        || r.status != Status::Completed
+        || !runs::owner_exists(c, p.bot, p.chat)?
+        || !runs::owner_exists(c, r.bot, r.chat)?
+        || !runs::approval_matches(c, &p)?
+        || !runs::approval_matches(c, &r)?
+        || !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM coordinator_handoffs WHERE parent_run=? AND child_run=?)",
+            params![parent, child],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Target {
+        recipient_bot: i64,
+        recipient_chat: i64,
+        task: String,
+    }
+    let target: Target = serde_json::from_str(&p.payload).map_err(|_| invalid())?;
+    if target.recipient_bot != r.bot
+        || target.recipient_chat != r.chat
+        || target.task != r.payload
+        || target.task.trim() != target.task
+        || target.task.is_empty()
+        || target.task.len() > 3000
+    {
+        return Err(invalid());
+    }
+    let expected = format!(
+        "Recipient agent #{}, conversation #{}: proposal #{} awaits separate approval. No private source context transferred.",
+        r.bot, r.chat, r.id
+    );
+    if p.result.as_deref() != Some(expected.as_str()) {
+        return Err(invalid());
+    }
+    let result = r.result.as_deref().ok_or_else(invalid)?;
+    if body.len() > 2000
+        || !result.find(body).is_some_and(|start| {
+            crate::handoff_excerpt::select_excerpt(result, start..start + body.len()).is_ok()
         })
-    })?
-    .collect()
+    {
+        return Err(invalid());
+    }
+    let raw = serde_json::to_vec(&(
+        p.id,
+        p.bot,
+        p.chat,
+        &p.payload,
+        &p.result,
+        r.id,
+        r.bot,
+        r.chat,
+        &r.payload,
+        crate::library::digest(result.as_bytes()),
+        body,
+    ))
+    .map_err(|_| invalid())?;
+    Ok(crate::library::digest(&raw))
+}
+pub fn validate_shared(c: &Connection, owner: i64, s: &Shared) -> rusqlite::Result<()> {
+    let digest: String = c.query_row(
+        "SELECT digest FROM coordinator_shared_evidence WHERE parent_run=?",
+        [s.parent],
+        |r| r.get(0),
+    )?;
+    if digest != shared_digest(c, owner, s.parent, s.child, &s.body)? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+pub fn shares(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Shared>> {
+    let mut q=c.prepare("SELECT s.parent_run,s.child_run,s.body FROM coordinator_shared_results s JOIN agent_runs p ON p.id=s.parent_run WHERE p.bot_id=? ORDER BY s.parent_run DESC LIMIT 201")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok(Shared {
+                parent: r.get(0)?,
+                child: r.get(1)?,
+                body: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 200 {
+        return Err(invalid());
+    }
+    for s in &rows {
+        validate_shared(c, bot, s)?;
+    }
+    Ok(rows)
 }
 pub fn share(tx: &Transaction<'_>, bot: i64, r: &Run, excerpt: &str) -> rusqlite::Result<()> {
     if r.bot != bot
-        || r.status != Status::Completed
         || runs::find(tx, r.id)?.as_ref() != Some(r)
-        || !runs::approval_matches(tx, r)?
-        || !runs::owner_exists(tx, bot, r.chat)?
-        || excerpt.trim().is_empty()
-        || excerpt.len() > 2000
-        || !r.result.as_ref().is_some_and(|s| {
-            s.find(excerpt).is_some_and(|start| {
-                crate::handoff_excerpt::select_excerpt(s, start..start + excerpt.len()).is_ok()
-            })
-        })
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [r.chat],
+            |r| r.get::<_, bool>(0),
+        )?
     {
         return Err(invalid());
     }
-    let parent: i64 = tx
-        .query_row(
-            "SELECT parent_run FROM coordinator_handoffs WHERE child_run=?",
-            [r.id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(invalid)?;
-    let p = runs::find(tx, parent)?.ok_or_else(invalid)?;
-    if p.operation != Operation::Delegate
-        || p.status != Status::Completed
-        || !runs::owner_exists(tx, p.bot, p.chat)?
-        || !runs::approval_matches(tx, &p)?
-    {
-        return Err(invalid());
-    }
-    tx.execute(
-        "INSERT INTO coordinator_shared_results(parent_run,child_run,body) VALUES(?,?,?)",
-        params![parent, r.id, excerpt],
+    let parent: i64 = tx.query_row(
+        "SELECT parent_run FROM coordinator_handoffs WHERE child_run=?",
+        [r.id],
+        |r| r.get(0),
     )?;
-    Ok(())
+    let p = runs::find(tx, parent)?.ok_or_else(invalid)?;
+    let digest = shared_digest(tx, p.bot, parent, r.id, excerpt)?;
+    if tx.query_row("SELECT count(*) FROM coordinator_shared_results s JOIN agent_runs p ON p.id=s.parent_run WHERE p.bot_id=?",[p.bot],|r|r.get::<_,i64>(0))?>=200{return Err(invalid());}
+    tx.execute_batch("SAVEPOINT shared_result")?;
+    let result = (|| {
+        tx.execute(
+            "INSERT INTO coordinator_shared_results(parent_run,child_run,body) VALUES(?,?,?)",
+            params![parent, r.id, excerpt],
+        )?;
+        tx.execute(
+            "INSERT INTO coordinator_shared_evidence VALUES(?,?)",
+            params![parent, digest],
+        )?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => tx.execute_batch("RELEASE shared_result"),
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO shared_result; RELEASE shared_result")?;
+            Err(e)
+        }
+    }
 }
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
