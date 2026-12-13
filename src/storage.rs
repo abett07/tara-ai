@@ -191,7 +191,9 @@ impl Store {
         let plain_document_history_ready = crate::document_store::history_ready(&self.0)?;
         let milestone_stop_ready = crate::local_event_trigger::stop_schema_ready(&self.0)?;
         let layout_history_ready = crate::dashboard_layout_store::ready(&self.0)?;
+        let draft_cancellation_ready = crate::job_store::cancellation::ready(&self.0)?;
         if version == 11
+            && draft_cancellation_ready
             && layout_history_ready
             && milestone_stop_ready
             && plain_document_history_ready
@@ -1201,15 +1203,20 @@ impl Store {
         }
         self.intelligence_write(|tx| crate::job_store::change_fields(tx, bot, draft, action))
     }
+    #[cfg(test)]
     pub fn cancel_job(
         &mut self,
         bot: i64,
         draft: &crate::job_store::Draft,
     ) -> rusqlite::Result<()> {
-        if !self.2 {
+        if !self.2 || draft.bot != bot {
             return Err(rusqlite::Error::InvalidQuery);
         }
-        self.intelligence_write(|tx| crate::job_store::cancel(tx, bot, draft))
+        let chat:i64=self.0.query_row("SELECT id FROM chats WHERE bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id) ORDER BY id LIMIT 1",[bot],|r|r.get(0))?;
+        let r = crate::job_store::cancellation::preview(&self.0, bot, chat, draft)?;
+        self.intelligence_write(|tx| {
+            crate::job_store::cancellation::confirm(tx, bot, chat, &r, r.nonce()).map(|_| ())
+        })
     }
     pub fn saved_sources(&self, bot: i64) -> rusqlite::Result<Vec<i64>> {
         crate::records::saved(&self.0, bot)

@@ -116,6 +116,8 @@ pub fn page(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(move |s: &mut State| {
                             s.library_media = media;
+                            s.job_cancel_confirm = None;
+                            s.job_cancel_history = None;
                             s.job_shortlist.tracker_review = None;
                             s.job_shortlist.tracker_inventory.clear();
                             s.job_visibility_review = None;
@@ -1187,12 +1189,26 @@ fn job_panel(s: &State, k: &Kit) -> El {
             }
 
             let id = draft.id;
-            if s.job_cancel_confirm == Some(id) {
-                let draft = draft.clone();
+            let chat = s.current().id;
+            if let Some(r) = s.job_cancel_confirm.as_ref().filter(|r| {
+                r.evidence().draft == id
+                    && r.evidence().owner == bot
+                    && r.evidence().chat == chat
+                    && !s.current().archived
+            }) {
+                let nonce = r.nonce().to_owned();
                 card = card
+                    .child(detail(crate::job_store::cancellation::LOCAL_ONLY, k))
                     .child(
-                        Button::new("Confirm cancel draft")
-                            .on_press(move |s: &mut State| s.cancel_job(bot, &draft))
+                        text(serde_json::to_string_pretty(r.evidence()).unwrap_or_default())
+                            .font(k.ty.small)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        Button::new("Confirm reviewed local cancellation")
+                            .variant(ButtonVariant::Submit)
+                            .disabled(r.expired())
+                            .on_press(move |s: &mut State| s.confirm_job_cancel(&nonce))
                             .build(k)
                             .key(format!("job-cancel-confirm-{id}")),
                     )
@@ -1204,12 +1220,56 @@ fn job_panel(s: &State, k: &Kit) -> El {
                             .key(format!("job-cancel-keep-{id}")),
                     );
             } else {
+                let snap = draft.clone();
                 card = card.child(
-                    Button::new("Cancel draft")
+                    Button::new("Review local draft cancellation")
                         .variant(ButtonVariant::Outline)
-                        .on_press(move |s: &mut State| s.job_cancel_confirm = Some(id))
+                        .on_press(move |s: &mut State| s.review_job_cancel(bot, chat, &snap))
                         .build(k)
                         .key(format!("job-cancel-{id}")),
+                );
+            }
+        }
+        let chat = s.current().id;
+        let id = draft.id;
+        card = card.child(
+            Button::new("Inspect local cancellation history")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.inspect_job_cancel_history(bot, chat))
+                .build(k)
+                .key(format!("job-cancel-history-{id}")),
+        );
+        if let Some((b, c, h)) = &s.job_cancel_history {
+            if *b == bot && *c == chat && !s.current().archived {
+                if let Some(r) = h.receipt_for(draft) {
+                    card = card
+                        .child(detail(
+                            &format!(
+                                "Reviewed local cancellation UTC {} · SHA-256 {}",
+                                r.recorded_at, r.digest
+                            ),
+                            k,
+                        ))
+                        .child(detail(crate::job_store::cancellation::LOCAL_ONLY, k));
+                } else if draft.status == crate::jobs::Status::Cancelled {
+                    card = card.child(detail(
+                        "No matching reviewed cancellation receipt; legacy history unknown.",
+                        k,
+                    ));
+                }
+                for r in h.receipts.iter().filter(|r| r.evidence.draft == id) {
+                    card = card.child(detail(
+                        &format!(
+                            "Historical cancellation · fields r{} · UTC {} · SHA-256 {}",
+                            r.evidence.field_revision, r.recorded_at, r.digest
+                        ),
+                        k,
+                    ));
+                }
+                card = card.child(
+                    Button::new("Close cancellation history")
+                        .on_press(|s: &mut State| s.job_cancel_history = None)
+                        .build(k),
                 );
             }
         }

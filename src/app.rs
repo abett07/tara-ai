@@ -169,7 +169,8 @@ pub struct State {
     pub local_ats: crate::local_ats_native::Panel,
     pub local_ats_history: Vec<crate::local_ats::History>,
     pub ats_preview: Option<crate::ats_backend::Manifest>,
-    pub job_cancel_confirm: Option<i64>,
+    pub job_cancel_confirm: Option<crate::job_store::cancellation::Review>,
+    pub job_cancel_history: Option<(i64, i64, crate::job_store::cancellation::History)>,
     pub job_removal: Option<(i64, crate::job_store::Removal, std::time::Instant)>,
     pub job_recovery: Option<(i64, crate::job_store::Recovery, std::time::Instant)>,
     pub saved_sources: Vec<i64>,
@@ -565,6 +566,7 @@ impl Default for State {
             local_ats_history: Vec::new(),
             ats_preview: None,
             job_cancel_confirm: None,
+            job_cancel_history: None,
             job_recovery: None,
             job_removal: None,
             saved_sources: Vec::new(),
@@ -1730,6 +1732,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
@@ -3799,6 +3803,7 @@ impl State {
         self.job_field_edit = None;
         self.job_notice = None;
         self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
@@ -3816,6 +3821,8 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.library_remove_confirm = None;
         self.library_removal_history = None;
         self.candidate_history = Default::default();
@@ -3887,6 +3894,8 @@ impl State {
         true
     }
     pub fn preview_ats_fixture(&mut self, draft: &crate::job_store::Draft, detection: i64) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         let bot = self.active_bot_id();
         if !self.job_write_ready(bot) || draft.bot != bot {
             return;
@@ -3943,6 +3952,8 @@ impl State {
         self.refresh_library();
     }
     pub fn advance_ats_fixture(&mut self, r: &crate::ats_backend::ReviewRecord) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         let bot = self.active_bot_id();
         if r.manifest.owner != bot || !self.job_write_ready(bot) || !self.ats_reviews.contains(r) {
             return;
@@ -4046,6 +4057,8 @@ impl State {
         }
     }
     pub fn select_job_resume(&mut self, bot: i64, id: i64) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         if !self.job_write_ready(bot) {
             return;
         }
@@ -4090,6 +4103,8 @@ impl State {
         expected: crate::job_saved::Visibility,
         hidden: bool,
     ) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_visibility_review = None;
         self.job_visibility_history = None;
         if self.current().archived || !self.job_write_ready(bot) {
@@ -4187,6 +4202,8 @@ impl State {
         {
             return;
         }
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_field_edit = Some(JobFieldEdit {
             draft_id: id,
             key: TextEdit::default(),
@@ -4267,6 +4284,8 @@ impl State {
         draft: &crate::job_store::Draft,
         action: crate::job_store::FieldAction,
     ) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         use crate::job_store::FieldAction;
         if !self
             .job_field_edit
@@ -4310,6 +4329,8 @@ impl State {
         }
     }
     pub fn review_job_removal(&mut self, bot: i64, kind: crate::job_store::RemovalKind) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_removal = None;
         if !self.job_write_ready(bot) || self.current().archived {
             return;
@@ -4344,6 +4365,8 @@ impl State {
         self.job_notice=Some(if result.is_ok(){"Reviewed local records removed. Files, run history, backups and external copies are not erased."}else{"Deletion rejected: dependency or exact reviewed records changed."}.into());
     }
     pub fn review_job_recovery(&mut self, bot: i64, draft: &crate::job_store::Draft) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
@@ -4385,26 +4408,77 @@ impl State {
             .into(),
         );
     }
-    pub fn cancel_job(&mut self, bot: i64, draft: &crate::job_store::Draft) {
-        if self.job_cancel_confirm != Some(draft.id) || !self.job_write_ready(bot) {
+    pub fn inspect_job_cancel_history(&mut self, bot: i64, chat: i64) {
+        self.job_cancel_history = None;
+        if self.current().id != chat
+            || self.current().archived
+            || self.library_media
+            || !self.job_write_ready(bot)
+        {
             return;
         }
-        let result = self.store.as_mut().unwrap().cancel_job(bot, draft);
+        match crate::job_store::cancellation::history(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+        ) {
+            Ok(h) => self.job_cancel_history = Some((bot, chat, h)),
+            Err(_) => self.job_notice = Some("Local cancellation history unavailable.".into()),
+        }
+    }
+    pub fn review_job_cancel(&mut self, bot: i64, chat: i64, draft: &crate::job_store::Draft) {
         self.job_cancel_confirm = None;
+        if self.current().id != chat
+            || self.current().archived
+            || self.library_media
+            || !self.job_write_ready(bot)
+        {
+            return;
+        }
+        match crate::job_store::cancellation::preview(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+            draft,
+        ) {
+            Ok(r) => self.job_cancel_confirm = Some(r),
+            Err(_) => {
+                self.job_notice = Some("Exact local cancellation evidence unavailable.".into())
+            }
+        }
+    }
+    pub fn confirm_job_cancel(&mut self, nonce: &str) {
+        if !self
+            .job_cancel_confirm
+            .as_ref()
+            .is_some_and(|r| r.nonce() == nonce)
+        {
+            return;
+        }
+        let r = self.job_cancel_confirm.take().unwrap();
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        if r.expired()
+            || self.current().archived
+            || self.library_media
+            || r.evidence().owner != bot
+            || r.evidence().chat != chat
+            || !self.job_write_ready(bot)
+        {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::job_store::cancellation::confirm(tx, bot, chat, &r, nonce)
+        });
         self.job_recovery = None;
         self.job_evidence = None;
-        self.job_visibility_review = None;
-        self.job_visibility_history = None;
         self.job_removal = None;
-        if result.is_ok() {
-            self.job_field_edit = None;
-        }
+        self.job_field_edit = None;
         self.refresh_library();
-        self.job_notice = Some(if result.is_ok() {
-            "Local application draft cancelled. No external action occurred.".into()
-        } else {
-            "Draft changed or is unavailable. Review its current status.".into()
-        });
+        if result.is_ok() {
+            self.inspect_job_cancel_history(bot, chat);
+        }
+        self.job_notice=Some(if result.is_ok(){"Local application preparation cancelled. No actual employer withdrawal or submission."}else{"Cancellation evidence changed or review expired; review again."}.into());
     }
     pub fn import_library(&mut self, bot: i64, path: &std::path::Path, media: bool) {
         if self.section != Some(Section::Library)
@@ -7269,6 +7343,8 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
@@ -7373,6 +7449,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
@@ -7607,6 +7685,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
@@ -7663,6 +7743,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();
@@ -7727,6 +7809,7 @@ impl State {
         self.job_data = crate::job_store::Snapshot::default();
         self.job_notice = None;
         self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.job_recovery = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
@@ -7758,6 +7841,8 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.job_cancel_confirm = None;
+        self.job_cancel_history = None;
         self.clear_layout_history();
         self.clear_milestone_stop();
         self.clear_document_history();

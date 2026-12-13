@@ -823,3 +823,9 @@ Independent acceptance remains pending. Release HOLD.
 Canonical edit/append/remove geometry snapshots, current-only baseline, scoped nonce-bound restoration as new revision for identical current widget/config/source identities; no data, refresh or dispatch changes. Native Spaces geometry review and migration readiness. Existing dashboard fixture corrected to include archive table; full gate rerun.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #90 — feat: exact reviewed local job draft cancellation receipts
+
+Five-minute exact current owner/chat and preparation/source/candidate/resume/ATS evidence review; atomic cancellation, immutable metadata receipts and historical lineage; native Library review and history, readiness, scope invalidation. Existing test-only Store helper routes through the reviewed API.
+
+Independent acceptance remains pending. Release HOLD.
