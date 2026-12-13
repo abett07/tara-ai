@@ -121,35 +121,40 @@ pub fn soul(s: &State, k: &Kit) -> El {
             .gap(8.0)
             .child(
                 button("Preview")
+                    .pressed(s.intelligence.preview)
                     .on_press(|s: &mut State| s.intelligence.preview = !s.intelligence.preview)
                     .build(k)
-                    .key("soul-preview"),
+                    .key("soul-preview")
+                    .h(44.0),
             )
             .child(
                 button("Reset draft")
                     .on_press(State::reset_soul_draft)
                     .build(k)
-                    .key("soul-reset"),
+                    .key("soul-reset")
+                    .h(44.0),
             )
             .child(
                 button("Cancel")
                     .on_press(State::close_dialog)
                     .build(k)
-                    .key("soul-cancel"),
+                    .key("soul-cancel")
+                    .h(44.0),
             )
             .child(
                 Button::new("Save Soul")
                     .variant(ButtonVariant::Submit)
                     .on_press(State::save_soul_draft)
                     .build(k)
-                    .key("soul-save"),
+                    .key("soul-save")
+                    .h(44.0),
             ),
     );
     if s.intelligence.preview
         && let Some(d) = s.draft_soul()
     {
         body = body.child(
-            text(d.context())
+            text(d.markdown())
                 .key("soul-preview-text")
                 .font(k.ty.ui)
                 .color(k.c.text_base)

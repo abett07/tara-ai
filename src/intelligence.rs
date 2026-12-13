@@ -41,6 +41,34 @@ impl Soul {
             &self.instructions,
         ]
     }
+    /// Reference-style Markdown document for the Soul preview/export
+    /// surface. Display only: never includes POLICY or the JSON context
+    /// envelope, and grants no permission.
+    pub fn markdown(&self) -> String {
+        let title = if self.name.trim().is_empty() {
+            "Soul"
+        } else {
+            self.name.trim()
+        };
+        let mut out = format!("# {title}\n");
+        for (label, value) in [
+            ("Role", &self.role),
+            ("Purpose", &self.purpose),
+            ("Personality", &self.personality),
+            ("Communication style", &self.style),
+            ("Values", &self.values),
+            ("Behavioral instructions", &self.instructions),
+        ] {
+            out.push_str(&format!("\n## {label}\n\n"));
+            if value.trim().is_empty() {
+                out.push_str("_Not set._\n");
+            } else {
+                out.push_str(value.trim());
+                out.push('\n');
+            }
+        }
+        out
+    }
     pub fn context(&self) -> String {
         format!("{POLICY}\nUSER_CONFIGURED_SOUL {}", self.json())
     }
@@ -1407,6 +1435,25 @@ mod tests {
         let h = memory_history(&tx, 0, 1, &get(&tx, id).unwrap()).unwrap();
         tx.commit().unwrap();
         h
+    }
+    #[test]
+    fn soul_markdown_document_has_headings_without_policy_or_json() {
+        let mut soul = Soul::baseline(1, "TARA", "Be precise.");
+        soul.role = "Companion".into();
+        let md = soul.markdown();
+        assert!(md.starts_with("# TARA\n"), "{md}");
+        assert!(md.contains("## Role\n\nCompanion\n"), "{md}");
+        assert!(md.contains("## Purpose\n\n_Not set._\n"), "{md}");
+        assert!(
+            md.contains("## Behavioral instructions\n\nBe precise.\n"),
+            "{md}"
+        );
+        assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
+        assert!(!md.contains(POLICY), "{md}");
+        assert_eq!(
+            Soul::baseline(1, "  ", "").markdown().lines().next(),
+            Some("# Soul")
+        );
     }
     #[test]
     fn memory_restore_exact_one_use_expiry_scope_and_no_grants() {
