@@ -540,6 +540,7 @@ pub struct State {
     pub recurring_briefings: Vec<crate::calendar_plan::RecurringBriefing>,
     briefing_poll_at: Option<Instant>,
     pub calendar_read: crate::calendar_read_plan::Panel,
+    pub calendar_events: crate::native_calendar_event::Panel,
     pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
     pub schedule_edit_recurring: bool,
@@ -907,6 +908,7 @@ impl Default for State {
             briefing_poll_at: None,
             calendar_notice: None,
             calendar_read: Default::default(),
+            calendar_events: Default::default(),
             schedule_edit_text: TextEdit::default(),
             schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
@@ -1153,6 +1155,7 @@ impl State {
             state.mark_dirty();
         }
         state.checkpoint();
+        state.refresh_calendar_events();
         Ok(state)
     }
 
@@ -1792,6 +1795,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -3109,6 +3113,7 @@ impl State {
     }
     pub fn clear_layout_history(&mut self) {
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.layout_history = None;
         self.layout_restore = None;
     }
@@ -3452,6 +3457,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -7822,6 +7828,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7944,6 +7951,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8196,6 +8204,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8270,6 +8279,7 @@ impl State {
         self.learning_plan.clear();
         self.living_report.clear();
         self.arrangement.clear();
+        self.calendar_events.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
@@ -9068,6 +9078,7 @@ impl State {
         result.is_ok()
     }
     pub fn refresh_calendar(&mut self) {
+        self.refresh_calendar_events();
         let bot = self.active_bot_id();
         self.calendar_labels.clear();
         self.scheduled_briefings.clear();

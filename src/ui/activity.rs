@@ -12,6 +12,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let close = icon_action(kit.glyph.close, "Close details")
         .on_press(move |s: &mut State| {
             s.local_routines.clear_replacement();
+            s.calendar_events.clear();
             s.clear_dispatch_review();
             s.clear_share_withdrawal();
             s.schedule_lifecycle = Default::default();
@@ -96,6 +97,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     } else {
                         s.schedule_inspection = None;
                         s.schedule_lifecycle = Default::default();
+                        s.calendar_events.clear();
                         s.activity_tab = i
                     }
                 })
@@ -341,6 +343,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         if state.live_allowed() {
             entries = entries.child(crate::local_routine::card(state, kit));
+            entries = entries.child(crate::native_calendar_event::card(state, kit));
             entries = entries.child(crate::synthetic_event_ingress::card(state, kit));
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
                 .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())

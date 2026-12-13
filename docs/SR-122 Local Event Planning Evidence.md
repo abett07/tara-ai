@@ -1,0 +1,3 @@
+# SR-122 — Scheduling appointments and events
+
+Codex B3 provides explicit local calendar selection, wall-clock intervals, offset/named-zone and fold validation, bounded recurrence, exact owner/chat review, local conflict inspection and atomic plan/receipt persistence and cancellation. Lead registers native local event planning in Activity and the additive workspace migration. Local conflicts are advisory; external availability unknown. No provider event creation, alteration or cancellation; existing external Calendar remains read-only. SR-122 remains Partial pending actual authorized provider operation and independent acceptance.

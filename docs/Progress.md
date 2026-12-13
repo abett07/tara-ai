@@ -1053,3 +1053,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 B2 SR-144 reviewed complete arrangement/configuration, atomic order, responsive viewport stack and exact selected-report export. Native headless create/edit/save/reopen/export and independent parser PASS; physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #129 — native reviewed local appointment and event planning
+
+B3 SR-122 local create/edit/cancel/reopen receipts independently inspected; external provider event write unavailable, retain P. Initial fixture stack limit and startup load failure corrected; logs retained. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

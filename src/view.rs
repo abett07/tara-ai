@@ -1784,6 +1784,126 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr122_native_local_event_edit_cancel_reopen() {
+        // The full Activity renderer and multiple disposable State/Runtime
+        // lifetimes exceed the 2 MiB libtest worker stack in debug builds.
+        // Keep the complete lifecycle in a dedicated 8 MiB fixture thread.
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
+
+        use crate::{
+            calendar_plan::event_review::{self as m, Status},
+            storage::Store,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr122-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.show_activity = true;
+        state.activity_tab = 1;
+        let date = (jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date()
+            .checked_add(jiff::Span::new().days(2))
+            .unwrap())
+        .to_string();
+        let mut draft = serde_json::json!({"title":"Synthetic appointment","location":"Local fixture","notes":"Supplied plan","calendar":"LocalOnly","zone":{"FixedOffsetMinutes":0},"start":format!("{date} 09:00"),"end":format!("{date} 10:00"),"recurrence":"Once"});
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, "event-new");
+        r.state
+            .calendar_events
+            .input
+            .replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "event-review");
+        activate(&mut r, "event-confirm");
+        assert_eq!(
+            r.state.calendar_events.rows.len(),
+            1,
+            "{:?}",
+            r.state.calendar_events.notice
+        );
+        let first = r.state.calendar_events.rows[0].clone();
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.intervals[0].end - first.intervals[0].start, 3600);
+        activate(&mut r, &format!("event-open-{}", first.id));
+        draft["end"] = serde_json::json!(format!("{date} 10:30"));
+        r.state
+            .calendar_events
+            .input
+            .replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "event-review");
+        activate(&mut r, "event-confirm");
+        let saved = r.state.calendar_events.rows[0].clone();
+        assert_eq!(saved.revision, 2);
+        assert_eq!(saved.intervals[0].end - saved.intervals[0].start, 5400);
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.show_activity = true;
+        state.activity_tab = 1;
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.calendar_events.rows[0], saved);
+        activate(&mut r, &format!("event-open-{}", saved.id));
+        activate(&mut r, "event-cancel-review");
+        activate(&mut r, "event-confirm");
+        let cancelled = r.state.calendar_events.rows[0].clone();
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert_eq!(cancelled.revision, 3);
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        let state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        assert_eq!(state.calendar_events.rows[0], cancelled);
+        let c = state.store.as_ref().unwrap().connection();
+        let rows = m::list(c, state.active_bot_id()).unwrap();
+        assert_eq!(rows, vec![cancelled.clone()]);
+        let receipts: i64 = c
+            .query_row(
+                "SELECT count(*) FROM local_calendar_event_receipts",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(receipts, 3);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            let mut q = c
+                .prepare("SELECT result FROM local_calendar_event_receipts ORDER BY rowid")
+                .unwrap();
+            let records = q
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            let vals = records
+                .iter()
+                .map(|v| serde_json::from_str::<serde_json::Value>(v).unwrap())
+                .collect::<Vec<_>>();
+            std::fs::write(
+                std::path::PathBuf::from(e).join("native-sr122-receipts.json"),
+                serde_json::to_vec(&vals).unwrap(),
+            )
+            .unwrap();
+        }
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

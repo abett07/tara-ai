@@ -432,3 +432,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-142 Living Page Evidence]] — exact local living report revisions
 
 - [[SR-144 Dashboard Arrangement Evidence]] — whole-dashboard personalization
+
+- [[SR-122 Local Event Planning Evidence]] — reviewed local appointment/event plans
