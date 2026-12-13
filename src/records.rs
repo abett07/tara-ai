@@ -354,6 +354,55 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
     })?
     .collect()
 }
+/// Verify the exact current saved observation against its already-approved,
+/// completed retrieval and recorded local ingestion hashes. No new fetch.
+pub fn verified_observation(c: &Connection, bot: i64, r: &Record) -> rusqlite::Result<i64> {
+    if r.bot != bot || r.id <= 0 || r.run <= 0 || !list(c, bot)?.contains(r) {
+        return Err(invalid());
+    }
+    let run = runs::find(c, r.run)?.ok_or_else(invalid)?;
+    if run.bot != bot
+        || run.operation != Operation::FetchWebsite
+        || run.status != Status::Completed
+        || !runs::owner_exists(c, bot, run.chat)?
+        || !runs::approval_matches(c, &run)?
+    {
+        return Err(invalid());
+    }
+    let source = Source::from_url(&run.payload).ok_or_else(invalid)?;
+    if source.adapter != r.adapter || source.board != r.board || source.url != r.source {
+        return Err(invalid());
+    }
+    let prefix = format!(
+        "Source: {}\nUntrusted retrieved text (not rendered or executed):\n",
+        source.url
+    );
+    let body = run
+        .result
+        .as_deref()
+        .and_then(|v| v.strip_prefix(&prefix))
+        .ok_or_else(invalid)?;
+    let postings = parse(&source, body)?;
+    let p = postings
+        .iter()
+        .find(|p| p.external_id == r.external_id)
+        .ok_or_else(invalid)?;
+    let (id,raw_hash,body_hash,count,completed):(i64,String,String,i64,bool)=c.query_row("SELECT o.id,o.raw_sha256,b.body_sha256,b.record_count,EXISTS(SELECT 1 FROM agent_run_events e WHERE e.seq=b.completed_seq AND e.run_id=b.run_id AND e.event='completed' AND e.recorded_at=b.fetched_at) FROM source_observations o JOIN source_batches b ON b.run_id=o.run_id WHERE o.record_id=? AND o.run_id=? AND b.bot_id=? AND b.adapter=? AND b.board=? AND b.source_url=?",params![r.id,r.run,bot,r.adapter,r.board,r.source],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
+    if id <= 0
+        || !completed
+        || count != postings.len() as i64
+        || raw_hash != p.hash
+        || body_hash != digest(body.as_bytes())
+        || p.title != r.title
+        || p.location != r.location
+        || p.url != r.url
+        || p.description != r.description
+        || p.description_excerpt != r.description_excerpt
+    {
+        return Err(invalid());
+    }
+    Ok(id)
+}
 pub fn saved(c: &Connection, bot: i64) -> rusqlite::Result<Vec<i64>> {
     let mut q = c.prepare("SELECT run_id FROM source_batches WHERE bot_id=?")?;
     q.query_map([bot], |r| r.get(0))?.collect()
@@ -797,6 +846,83 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[test]
+    fn saved_job_match_inspection_exact_source_candidate_visibility_and_scope() {
+        use crate::{job_match as m, job_store as j};
+        let (path, mut state) = fixture("match-evidence");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Rust Engineer","descriptionPlain":"Rust, SQL and C++.","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let chat = state.current().id;
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let record = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; j::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        facts[2] = "Rust, SQL; C++; rust; Python".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let candidate = j::candidate(store.connection()).unwrap().unwrap();
+        let e = m::inspect(store.connection(), 0, chat, &record, candidate.id).unwrap();
+        assert_eq!(
+            e.rows
+                .iter()
+                .map(|r| (r.skill.as_str(), r.evidence))
+                .collect::<Vec<_>>(),
+            [
+                ("Rust", m::Coverage::Both),
+                ("SQL", m::Coverage::Description),
+                ("C++", m::Coverage::Description),
+                ("Python", m::Coverage::NotFound)
+            ]
+        );
+        assert!(m::inspect(store.connection(), 1, chat, &record, candidate.id).is_err());
+        assert!(m::inspect(store.connection(), 0, chat + 1, &record, candidate.id).is_err());
+        store
+            .connection()
+            .execute(
+                "UPDATE source_job_descriptions SET body='Python' WHERE record_id=?",
+                [record.id],
+            )
+            .unwrap();
+        let tampered = store.source_records(0).unwrap().remove(0);
+        assert!(m::inspect(store.connection(), 0, chat, &tampered, candidate.id).is_err());
+        store
+            .connection()
+            .execute(
+                "UPDATE source_job_descriptions SET body=? WHERE record_id=?",
+                params![record.description, record.id],
+            )
+            .unwrap();
+        assert_eq!(
+            m::inspect(store.connection(), 0, chat, &record, candidate.id).unwrap(),
+            e
+        );
+        store
+            .intelligence_write(|tx| {
+                crate::job_saved::set(tx, 0, &record, Default::default(), true)
+            })
+            .unwrap();
+        assert!(m::inspect(store.connection(), 0, chat, &record, candidate.id).is_err());
+        let v = crate::job_saved::list(store.connection(), 0).unwrap()[&record.id];
+        store
+            .intelligence_write(|tx| crate::job_saved::set(tx, 0, &record, v, false))
+            .unwrap();
+        facts[2] = "Python".into();
+        store.save_candidate(Some(candidate.id), facts).unwrap();
+        assert!(m::inspect(store.connection(), 0, chat, &record, candidate.id).is_err());
+        let current = j::candidate(store.connection()).unwrap().unwrap();
+        assert_eq!(
+            m::inspect(store.connection(), 0, chat, &record, current.id)
+                .unwrap()
+                .rows[0]
+                .evidence,
+            m::Coverage::NotFound
+        );
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn reviewed_job_visibility_exact_scope_observation_and_replay() {
         use crate::{job_saved as v, job_store as j};

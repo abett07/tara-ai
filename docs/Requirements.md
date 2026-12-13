@@ -522,3 +522,5 @@ SR-087/091/234–241 gain partial reviewed local dashboard refresh and history e
 SR-053/234–235/238/240–241 gain partial registered Library read restriction evidence. No OS permission or requirement-count change.
 
 SR-022/027–030/087/247–248 gain partial shared handoff provenance evidence. No requirement-count or authority change.
+
+SR-214/087 and JB11/12 gain partial exact local match evidence inspection. No requirement-count change or employer action.

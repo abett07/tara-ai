@@ -499,6 +499,8 @@ pub fn page(s: &State, k: &Kit) -> El {
             let visibility = s.job_visibility.get(&r.id).copied().unwrap_or_default();
             let visibility_record = record.clone();
             let shortlist_record = record.clone();
+            let match_record = record.clone();
+            let candidate_id = s.job_data.candidate.as_ref().map(|c| c.id);
             let overlap = s.job_data.candidate.as_ref().and_then(|c| {
                 if let Some(d) = &r.description {
                     crate::job_match::overlap(&r.title, Some(d), &c.facts[2])
@@ -559,6 +561,17 @@ pub fn page(s: &State, k: &Kit) -> El {
                         k,
                     ))
                     .child(detail(&match_text,k))
+                    .child(Button::new("Inspect exact saved-job match evidence").disabled(visibility.hidden||candidate_id.is_none()||s.current().archived).on_press(move|s:&mut State|{if let Some(id)=candidate_id{s.inspect_job_match(&match_record,id)}}).build(k).key(format!("job-match-inspect-{}",r.id)))
+                    .child(if let Some(e)=s.job_match_inspection.as_ref().filter(|e|e.record==r.id&&e.bot==bot&&e.chat==s.current().id){
+                        let valid=s.store.as_ref().is_some_and(|store|crate::job_match::inspect(store.connection(),bot,e.chat,r,e.candidate).is_ok_and(|current|current==*e));
+                        let mut panel=col().gap(4.);
+                        if valid{
+                            panel=panel.child(detail(&format!("Exact observation #{} · reviewed source run #{} · candidate revision #{} · visibility r{} · lexical evidence only, not qualifications or hiring probability. First 40 comma/semicolon-separated skills; duplicate normalized terms excluded.",e.observation,e.run,e.candidate,e.visibility_revision),k));
+                            if e.rows.is_empty(){panel=panel.child(detail("No usable listed skills supplied.",k));}
+                            for row in &e.rows{panel=panel.child(detail(&format!("{} · {}",row.skill,row.evidence.label()),k));}
+                        }else{panel=panel.child(detail("Match evidence changed or unavailable; inspect again.",k));}
+                        panel.child(Button::new("Close match evidence").on_press(|s:&mut State|s.job_match_inspection=None).build(k))
+                    }else{col()})
                     .child(Button::new(if s.job_shortlist.selected.iter().any(|v|v.record.id==r.id){"Remove from shortlist"}else{"Select for shortlist"}).disabled(visibility.hidden).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.toggle_shortlist(&shortlist_record,visibility)).build(k).key(format!("job-shortlist-{}",r.id)))
                     .child(if let Some(d)=&r.description{col().gap(4.).child(detail(if r.description_excerpt{"Source description excerpt"}else{"Source plain-text description"},k)).child(text(d).font(k.ty.small).color(k.c.text_base).wrap_anywhere())}else{col()})
                     .child(Button::new(if visibility.hidden{"Review restore saved job"}else{"Review unsave job"}).variant(ButtonVariant::Outline)

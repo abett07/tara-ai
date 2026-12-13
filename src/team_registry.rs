@@ -1,6 +1,6 @@
 //! User-reviewed reusable procedures and explicit cross-agent result sharing.
 use crate::runs::{self, Operation, Run, Status};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }

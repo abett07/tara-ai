@@ -155,6 +155,7 @@ pub struct State {
     pub job_visibility_review: Option<(crate::job_saved::Review, String, Instant)>,
     pub show_unsaved_jobs: bool,
     pub matching_jobs_only: bool,
+    pub job_match_inspection: Option<crate::job_match::Evidence>,
     pub job_location_filter: TextEdit,
     pub job_data: crate::job_store::Snapshot,
     pub job_edit: Option<CandidateEdit>,
@@ -483,6 +484,7 @@ impl Default for State {
             job_visibility_review: None,
             show_unsaved_jobs: false,
             matching_jobs_only: false,
+            job_match_inspection: None,
             job_location_filter: TextEdit::default(),
             job_data: crate::job_store::Snapshot::default(),
             job_edit: None,
@@ -1125,6 +1127,7 @@ impl State {
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.history_return_focus = trigger;
@@ -1135,6 +1138,7 @@ impl State {
     pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.mobile_pane = MobilePane::Chat;
@@ -1415,6 +1419,7 @@ impl State {
     pub fn open_computer(&mut self) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.computer_preview = None;
@@ -1625,6 +1630,7 @@ impl State {
     pub fn choose_bot(&mut self, id: i64) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -3232,6 +3238,7 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.job_match_inspection = None;
         self.job_evidence = None;
         self.job_visibility_review = None;
         self.refresh_external_job_reviews();
@@ -3467,6 +3474,22 @@ impl State {
         } else {
             "Could not select this resume. Choose an available, nonempty local text file.".into()
         });
+    }
+    pub fn inspect_job_match(&mut self, r: &crate::records::Record, candidate: i64) {
+        self.job_match_inspection = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Library)
+            || self.library_media
+            || self.current().archived
+            || r.bot != self.active_bot_id()
+        {
+            return;
+        }
+        let store = self.store.as_ref().unwrap();
+        match crate::job_match::inspect(store.connection(),r.bot,self.current().id,r,candidate){
+            Ok(e)=>self.job_match_inspection=Some(e),
+            Err(_)=>self.job_notice=Some("Match inspection unavailable: current saved observation, source evidence, candidate or visibility changed.".into()),
+        }
     }
     pub fn review_job_visibility(
         &mut self,
@@ -3880,6 +3903,7 @@ impl State {
     }
     pub fn review_library_read_policy(&mut self, id: i64) {
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         if !self.live_allowed()
             || self.section != Some(Section::Library)
             || self.library_media
@@ -6152,6 +6176,7 @@ impl State {
     pub fn open_section(&mut self, section: Section) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -6229,6 +6254,7 @@ impl State {
     pub fn show_chat(&mut self) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.job_visibility_review = None;
@@ -6435,6 +6461,7 @@ impl State {
     pub fn new_conversation(&mut self) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.stop_gmail_local();
@@ -6466,6 +6493,7 @@ impl State {
     pub fn open_conversation(&mut self, index: usize) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -6535,6 +6563,7 @@ impl State {
     pub fn archive_current(&mut self) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -7496,6 +7525,7 @@ impl State {
     fn stop_local_streams(&mut self) {
         self.local_routines.clear_replacement();
         self.library_read_policy_review = None;
+        self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.local_routines.preview = None;

@@ -671,3 +671,7 @@ Exact owned imported text and policy snapshot, both-transition queue invalidatio
 ## Queue #58 — shared handoff provenance
 
 Exact approved parent/child, handoff and excerpt digest; common revalidation for display and synthesis. See [[Shared Handoff Result Provenance]].
+
+## Queue #59 — saved-job match evidence
+
+Exact approved observation and current candidate revision, explicit per-term title/description/missing evidence. See [[Saved Job Match Evidence]].

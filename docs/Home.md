@@ -300,3 +300,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Library Read Restrictions]] — #57 exact local text-read eligibility.
 
 - [[Shared Handoff Result Provenance]] — #58 exact scoped shared excerpt evidence.
+
+- [[Saved Job Match Evidence]] — #59 selected exact observation/skill evidence.
