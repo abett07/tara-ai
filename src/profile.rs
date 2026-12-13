@@ -139,15 +139,21 @@ impl AvatarStudio {
         self.update();
     }
     pub fn choose_shape(&mut self, i: usize) {
-        self.shape = i % SHAPES.len();
-        self.update();
+        // Only v1 presets are newly selectable; a saved legacy character
+        // (restored via select_character) is kept until a preset is chosen.
+        if crate::avatar3d::is_v1_preset(i) {
+            self.shape = i;
+            self.update();
+        }
     }
     pub fn choose_color(&mut self, i: usize) {
         self.color = i % COLORS.len();
         self.update();
     }
-    pub fn generate(&mut self) {
-        self.shape = (self.shape + 1) % SHAPES.len();
+    /// Honest local variation: cycle bundled v1 presets and palette only.
+    /// No generation, import, network or paid service.
+    pub fn next_variation(&mut self) {
+        self.shape = crate::avatar3d::next_v1_preset(self.shape);
         self.color = (self.color + 3) % COLORS.len();
         self.update();
     }
@@ -206,5 +212,27 @@ mod tests {
         assert_eq!(profile.pixels.as_ref().unwrap().size(), (256, 256));
         profile.reset_avatar();
         assert!(profile.pixels.is_none() && profile.bytes.is_empty());
+    }
+    #[test]
+    fn studio_new_selections_stay_in_v1_presets_but_legacy_restore_is_kept() {
+        let mut studio = super::AvatarStudio::default();
+        assert_eq!(super::SHAPES[studio.shape], "Cloud");
+        // Heart (8) is a hidden legacy shape: not newly selectable.
+        studio.choose_shape(8);
+        assert_eq!(super::SHAPES[studio.shape], "Cloud");
+        studio.choose_shape(7);
+        assert_eq!(super::SHAPES[studio.shape], "Frog");
+        // A saved legacy selection restores exactly and survives until a
+        // preset is explicitly chosen.
+        let heart = crate::avatar3d::Selection { shape: 8, color: 2 };
+        studio.select_character(heart);
+        assert_eq!(studio.selection(), heart);
+        studio.choose_shape(8);
+        assert_eq!(studio.selection(), heart);
+        // Variation from legacy lands in the v1 set and stays there.
+        for _ in 0..8 {
+            studio.next_variation();
+            assert!(crate::avatar3d::is_v1_preset(studio.shape));
+        }
     }
 }

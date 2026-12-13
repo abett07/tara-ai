@@ -27,6 +27,20 @@ const ASSETS: [&[u8]; 9] = [
     include_bytes!("../assets/avatars/frog.glb"),
     include_bytes!("../assets/avatars/heart.glb"),
 ];
+/// Provisional v1 visible presets (owner art approval pending), in picker
+/// order: Cloud, Bean, Frog, Star. All nine IDs above stay valid; hidden
+/// legacy shapes keep rendering/restoring but are not newly selectable.
+pub const V1_PRESETS: [usize; 4] = [1, 2, 7, 3];
+pub fn is_v1_preset(shape: usize) -> bool {
+    V1_PRESETS.contains(&shape)
+}
+/// Next v1 preset after `shape`; a legacy shape moves to the first preset.
+pub fn next_v1_preset(shape: usize) -> usize {
+    match V1_PRESETS.iter().position(|preset| *preset == shape) {
+        Some(position) => V1_PRESETS[(position + 1) % V1_PRESETS.len()],
+        None => V1_PRESETS[0],
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub shape: usize,
@@ -46,6 +60,9 @@ impl Selection {
     }
     pub fn id(self) -> &'static str {
         IDS[self.shape.min(IDS.len() - 1)]
+    }
+    pub fn is_v1_preset(self) -> bool {
+        is_v1_preset(self.shape)
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -357,5 +374,28 @@ mod tests {
             assert_eq!(Selection::from_id(s.id(), 2), Some(s));
         }
         assert_eq!(thumbnails().len(), 9);
+    }
+    #[test]
+    fn v1_presets_are_cloud_bean_frog_star_and_legacy_ids_stay_valid() {
+        let names: Vec<&str> = V1_PRESETS.iter().map(|shape| NAMES[*shape]).collect();
+        assert_eq!(names, ["Cloud", "Bean", "Frog", "Star"]);
+        assert!(Selection::default().is_v1_preset());
+        assert_eq!(NAMES[Selection::default().shape], "Cloud");
+        // Every saved ID, including hidden legacy Heart, still resolves.
+        for (shape, id) in IDS.iter().enumerate() {
+            assert_eq!(
+                Selection::from_id(id, 0).map(|selection| selection.shape),
+                Some(shape)
+            );
+        }
+        let heart = Selection::from_id("char_heart_01", 2).unwrap();
+        assert!(!heart.is_v1_preset());
+        // Variation cycling never lands outside the v1 set.
+        let mut shape = heart.shape;
+        for _ in 0..8 {
+            shape = next_v1_preset(shape);
+            assert!(is_v1_preset(shape));
+        }
+        assert_eq!(next_v1_preset(heart.shape), V1_PRESETS[0]);
     }
 }

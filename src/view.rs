@@ -2658,16 +2658,23 @@ mod tests {
         assert_eq!(runtime.state.current().reply_to, None);
         click(&mut runtime, "rail-avatar");
         click(&mut runtime, "avatar-change");
-        click(&mut runtime, "avatar-shape-4");
+        click(&mut runtime, "avatar-shape-7");
         click(&mut runtime, "avatar-color-5");
         let first = runtime.state.avatar_studio.bytes.clone();
         click(&mut runtime, "avatar-tab-1");
-        click(&mut runtime, "avatar-generate");
+        click(&mut runtime, "avatar-variation");
         assert_ne!(runtime.state.avatar_studio.bytes, first);
         click(&mut runtime, "avatar-studio-done");
         assert_eq!(
             runtime.state.profile.bytes.len(),
             crate::profile::AVATAR_BYTES
+        );
+        assert!(
+            runtime
+                .state
+                .profile
+                .character
+                .is_some_and(|selection| selection.is_v1_preset())
         );
     }
     #[test]

@@ -1457,7 +1457,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .center_y()
                 .gap(5.0)
                 .children(
-                    ["Characters", "Create", "Custom"]
+                    ["Characters", "Variation", "Custom"]
                         .into_iter()
                         .enumerate()
                         .map(|(i, label)| {
@@ -1517,9 +1517,9 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(palette)
             .child(crate::widgets::horizontal_rule(k));
         let mut grid = col().gap(10.0);
-        for group in 0..3 {
+        for group in 0..2 {
             let mut line = row().w_full().gap(10.0);
-            for i in group * 3..group * 3 + 3 {
+            for &i in &crate::avatar3d::V1_PRESETS[group * 2..group * 2 + 2] {
                 line = line.child(
                     col()
                         .grow(1.0)
@@ -1555,10 +1555,21 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
         card = card
             .child(text("Characters").font(k.ty.ui_medium).color(k.c.text_base))
             .child(grid);
+        if !a.custom && !crate::avatar3d::is_v1_preset(a.shape) {
+            card = card.child(
+                text(format!(
+                    "Saved legacy character {} is kept until you choose a preset above.",
+                    crate::profile::SHAPES[a.shape.min(crate::profile::SHAPES.len() - 1)]
+                ))
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .wrap(),
+            );
+        }
     } else if a.tab == 1 {
-        card=card.child(text("Create a local 3D variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
-            .child(text("Create an original 3D character locally using the bundled meshes and palette. No AI service or paid generation.").font(k.ty.body).color(k.c.text_muted).wrap())
-            .child(Button::new("Create variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.generate()).build(k).key("avatar-generate").w_full().h(42.0).radius(22.0));
+        card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
+            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_muted).wrap())
+            .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(42.0).radius(22.0));
     } else {
         card = card
             .child(
