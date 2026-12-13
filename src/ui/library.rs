@@ -116,6 +116,8 @@ pub fn page(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(move |s: &mut State| {
                             s.library_media = media;
+                            s.job_shortlist.tracker_review = None;
+                            s.job_shortlist.tracker_inventory.clear();
                             s.job_visibility_review = None;
                             s.file_export = Default::default();
                             s.library_selected = None;
@@ -724,12 +726,87 @@ fn job_panel(s: &State, k: &Kit) -> El {
             );
         }
     }
+    panel=panel.child(detail(&format!("Application tracker report · {} of 12 drafts selected. Copies only bounded local preparation metadata to a new editable Spaces document.",s.job_shortlist.tracker_selected.len()),k))
+        .child(Button::new("Review selected application tracker report").disabled(!s.live_allowed() || s.current().archived || s.job_shortlist.tracker_selected.is_empty()).on_press(State::review_application_tracker).build(k).key("application-tracker-review"))
+        .child(Button::new("Clear tracker selection and review").on_press(|s:&mut State|{s.job_shortlist.tracker_selected.clear();s.job_shortlist.tracker_review=None;}).build(k).key("application-tracker-clear"));
+    if let Some((r, until)) = &s.job_shortlist.tracker_review {
+        if r.bot == bot
+            && r.chat == s.current().id
+            && r.selected == s.job_shortlist.tracker_selected
+        {
+            panel=panel.child(detail("Exact report content below. Separate one-use confirmation expires after five minutes; all draft snapshots and local evidence will be rechecked atomically. No employer or provider action.",k));
+            if let crate::structured_store::Content::Document(d) = &r.content {
+                panel = panel.child(text(&d.title).font(k.ty.ui_medium).wrap());
+                for block in &d.blocks {
+                    panel = panel.child(detail(&block.text, k));
+                }
+            }
+            let token = r.confirmation.clone();
+            panel = panel
+                .child(
+                    Button::new("Confirm exact tracker report creation in Spaces")
+                        .disabled(
+                            std::time::Instant::now() >= *until
+                                || !s.live_allowed()
+                                || s.current().archived,
+                        )
+                        .variant(ButtonVariant::Submit)
+                        .on_press(move |s: &mut State| s.save_application_tracker(&token))
+                        .build(k)
+                        .key("application-tracker-confirm"),
+                )
+                .child(
+                    Button::new("Discard tracker review")
+                        .on_press(|s: &mut State| s.job_shortlist.tracker_review = None)
+                        .build(k)
+                        .key("application-tracker-discard"),
+                );
+        }
+    }
+    panel = panel.child(
+        Button::new("Inspect / refresh local tracker receipts")
+            .disabled(!s.live_allowed() || s.current().archived)
+            .on_press(State::inspect_application_tracker_receipts)
+            .build(k)
+            .key("application-tracker-receipts"),
+    );
+    if !s.job_shortlist.tracker_inventory.is_empty() {
+        panel=panel.child(detail("Receipt verification snapshot; refresh to recheck current artifact and sources. Edited content never inherits the original report's verification.",k));
+    }
+    for r in &s.job_shortlist.tracker_inventory {
+        panel=panel.child(detail(&format!("Tracker artifact #{}\n{} · {}\nCreated content SHA-256 {}\nSource evidence SHA-256 {}",r.artifact,r.artifact_status,r.source_status,r.digest,r.source_digest),k));
+        for reference in &r.references {
+            panel=panel.child(detail(&format!("Created reference: draft #{} · saved record #{} · source run #{} · fields r{}\nExact draft SHA-256 {}\nLocal evidence SHA-256 {}",reference.draft,reference.record,reference.source_run,reference.field_revision,reference.snapshot_digest,reference.evidence_digest),k));
+        }
+    }
     for draft in s.job_data.drafts.iter().filter(|d| d.bot == bot) {
         let mut card=col().gap(6.).padding(8.).radius(8.).fill(k.c.page)
             .child(text(&draft.title).font(k.ty.ui_medium).color(k.c.text_base).wrap())
             .child(detail(&format!("Draft #{} · {} · Board identifier: {}\nSource run #{} · Candidate #{} · Resume #{}\n{}",draft.id,
                 if draft.status==crate::jobs::Status::Queued {"Queued locally — not submitted"} else {"Cancelled locally"},
                 draft.board,draft.source_run,draft.candidate_version,draft.resume_version,draft.destination),k));
+        let snap = draft.clone();
+        let selected = s
+            .job_shortlist
+            .tracker_selected
+            .iter()
+            .any(|d| d.id == draft.id);
+        card = card.child(
+            Button::new(if selected {
+                "Remove from tracker report"
+            } else {
+                "Select for tracker report"
+            })
+            .pressed(selected)
+            .disabled(
+                !s.live_allowed()
+                    || s.current().archived
+                    || (!selected && s.job_shortlist.tracker_selected.len() >= 12),
+            )
+            .on_press(move |s: &mut State| s.toggle_application_tracker(&snap))
+            .build(k)
+            .key(format!("application-tracker-select-{}", draft.id)),
+        );
         let current = crate::job_store::pinned_inputs_match(
             draft,
             s.job_data.candidate.as_ref(),

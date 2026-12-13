@@ -510,3 +510,5 @@ SR-008/017/019/025/082/247–248 gain partial reviewed project-status grant/revo
 SR-074–076/087/234–241 gain partial local connector read integrity evidence. No provider authenticity or requirement-count change.
 
 SR-029/030/087/247/248 gain partial scoped discussion history and reply metadata evidence. No new sharing or execution authority, no requirement-count change.
+
+SR-087/091/214 and JB14/18–24/32–34 gain partial local application tracker report evidence. No employer action or status-count change.

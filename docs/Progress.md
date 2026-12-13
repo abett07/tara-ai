@@ -647,3 +647,7 @@ Exact queue fingerprint, grant row fence and bounded typed historical receipt pr
 ## C75-A / queue #52 — discussion reply evidence
 
 Bounded historical membership, audience and source proof checks; native reply metadata and approval status inspection. See [[Discussion Reply Evidence]].
+
+## C75-B / queue #53 — reviewed local application tracker
+
+Selected owned draft and preparation evidence snapshots, separate nonce-bound confirmation, editable Spaces document and local receipt inventory. See [[Reviewed Local Application Tracker]].
