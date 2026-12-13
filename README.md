@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `43cc038` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `5dfc4a2` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–104 and #110–115 integrated; #105–109 reserved for Codex; independent acceptance pending |
-| Rust full regression | **980 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#115) | **29 passed** |
+| Implementation queue | #1–104 and #110–116 integrated; #105–109 reserved for Codex; independent acceptance pending |
+| Rust full regression | **981 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#116) | **44 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev161.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev165.md).
 
 ## Implemented capabilities and boundaries
 
@@ -90,12 +90,13 @@ Selected agent instructions and authorized context are data for the configured p
 | #113 | Reviewed local expense observations | `5b6e2ed` | 975/975 |
 | #114 | Reviewed local household responsibilities | `deb176c` | 976/976 |
 | #115 | Reviewed local habit observations | `43cc038` | 980/980 |
+| #116 | Reviewed local report historical provenance | `5dfc4a2` | 981/981 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-The [build-first queue](docs/Build-first%20Queue%20rev161.md) records lead assignments #114–115, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Household responsibilities organize supplied assignee labels, status and due-date comparisons; habit observations summarize selected supplied dates, unknowns and evidenced consecutive done dates. Both use complete selected owned source blocks and inert reviewed save. No assignment, completion mutation, health claims, reminders or dispatch. Independent acceptance, retention and physical erasure remain open; original requirement counts unchanged.
+The [build-first queue](docs/Build-first%20Queue%20rev165.md) records lead assignment #116, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Local report receipts now independently check current and retained historical document/source revisions against local digests. The native UI distinguishes edited reports and unavailable legacy history, without re-attestation. No provider verification, new authority, erasure guarantee or classification change. Independent acceptance remains pending.
 
 ## Evidence and release gates
 
