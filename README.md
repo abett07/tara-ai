@@ -6,19 +6,25 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `8d537cd` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified development code checkpoint is `859edb9` on `integration/build-first`. This README records the integrated slices and outstanding acceptance gates; it is not a release declaration.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–138 integrated; Batch C 5/5; lead follow-ups integrated; Batch D quota-blocked 0/5; independent acceptance pending |
-| Rust full regression | **1177 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#138) | **39 passed** |
-| Formatting and locked offline all-target check | PASS |
-| Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
-| Release | **HOLD** — independent acceptance and external security gates remain open |
-| Native 3D avatars | Nine animated bundled GLB characters, persistent per-agent selection, local static image uploads (ported candidate; current-base gates in evidence) |
+| Combined Rust library regression | **1281 passed**, 7 ignored, test-thread stack 64 MiB |
+| Locked offline all-target check, formatting | PASS on integrated checkpoint |
+| Previous native app build / Node tests | `4c8aadf`: build PASS, 26/26 Node tests |
+| SR-192 / SR-193 | Integrated test-only evaluators; original three boundary failures repaired; independent QA found three additional edge-case failures |
+| A1 avatar | Four V1 presets, legacy IDs preserved; native keyboard/defaults/legacy/pause tests passed; radio checked-state, light contrast and copy/focus repair pending |
+| M1 / M2 / M4 / G1 / G2 | Combined native repairs integrated; independent full-lane acceptance pending |
+| M3 / SR-221 | M3 synthetic safety repair in progress; Notion original handoff missing; neither integrated |
+| Production baseline | `3c1153c` unchanged; no deployment |
+| Release | **HOLD** |
 
-These results are from the build-first integration gates, not certification of all functionality. The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Owner/Muse scope reconciliation (STATE rev204) treats SR-157 and SR-256–260 as Missing→Deferred: **22 completed, 125 partial, 102 missing, 13 deferred; 249 active requirements**. These six owner exclusions are not implementation completion; the original audit IDs remain. Dot independently audited Batch A/B evidence and accepted SR-141, SR-142, SR-144, SR-210 and SR-216 as Completed. The planning roll-forward is **27 completed, 120 partial, 102 missing, 13 deferred** (249 active). Dot’s separately reproducible desk rows (22/139/93/8) use a different basis; the newer exact Muse per-ID ledger remains unavailable, so the planning counts are not a reconciled independent row ledger. No Batch C reclassification is inferred. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
+The default-stack regression abort is independently reproduced on the earlier base. The 64 MiB test-stack workaround is disclosed, not a normal-stack pass. SR-192/193 are registered only in tests and do not implement live monitoring, notifications or purchases. Independent QA on those exact source blobs found one cooldown and two restock state/freshness failures; repair remains open. The previous native build is not represented as a new binary for this code checkpoint.
+
+Independent native QA on `4c8aadf` verified G1 private Spaces/Tasks and legacy migration, G2 bounded preview/deployment and legacy restart/dedup, and A1 keyboard traversal/activation and V1 defaults. Reviewed handoff/agent-only stop, supervision and failure recovery, A1 machine-readable checked state (and 4.25:1 light preview text), physical/OS/resource testing, browser enforcement and live connector authority remain open.
+
+The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
 See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev180.md).
 
