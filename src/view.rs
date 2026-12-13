@@ -1217,6 +1217,111 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr216_native_personalized_learning_edit_reopen_export() {
+        use crate::{reviewed_file_export::GeneratedSource, storage::Store, workspace::Section};
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr216-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        let mut draft = serde_json::json!({"goal":"Synthetic learning goal","level":"Beginner","preferences":["Read examples"],"daily_minutes":20,"horizon_days":4,"lessons":[{"id":"b","title":"Second","activity":null,"prerequisites":["a"],"planned_minutes":15,"planned_completion_percent":100,"observed_status":"unknown","observed_completion_percent":null,"observed_minutes":null},{"id":"a","title":"First","activity":"Read","prerequisites":[],"planned_minutes":25,"planned_completion_percent":100,"observed_status":"not_started","observed_completion_percent":0,"observed_minutes":0}]});
+        activate(&mut r, "learning-plan-new");
+        r.state.learning_plan.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "learning-plan-review");
+        activate(&mut r, "learning-plan-save");
+        assert_eq!(
+            r.state.learning_plan.rows.len(),
+            1,
+            "{:?}",
+            r.state.learning_plan.notice
+        );
+        let first = r.state.learning_plan.rows[0].clone();
+        let inspect: serde_json::Value = serde_json::from_str(&first.inspection).unwrap();
+        assert_eq!(inspect["sequence"], serde_json::json!(["a", "b"]));
+        assert_eq!(inspect["progress"]["completed"], 0);
+        assert_eq!(inspect["progress"]["known_planned_minutes"], 40);
+        assert_eq!(inspect["progress"]["known_observed_minutes"], 0);
+        activate(&mut r, "learning-plan-open-1");
+        let mut bad = draft.clone();
+        bad["lessons"][1]["prerequisites"] = serde_json::json!(["b"]);
+        r.state.learning_plan.input.replace_text(&bad.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "learning-plan-review");
+        assert!(r.state.learning_plan.notice.is_some());
+        assert_eq!(r.state.learning_plan.rows[0], first);
+        draft["lessons"][1]["observed_status"] = serde_json::json!("completed");
+        draft["lessons"][1]["observed_completion_percent"] = serde_json::json!(100);
+        draft["lessons"][1]["observed_minutes"] = serde_json::json!(18);
+        r.state.learning_plan.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "learning-plan-review");
+        activate(&mut r, "learning-plan-save");
+        let saved = r.state.learning_plan.rows[0].clone();
+        assert_eq!(saved.record.revision, 2);
+        let inspect: serde_json::Value = serde_json::from_str(&saved.inspection).unwrap();
+        assert_eq!(inspect["progress"]["completed"], 1);
+        assert_eq!(inspect["progress"]["unknown"], 1);
+        assert_eq!(inspect["progress"]["known_observed_minutes"], 18);
+        assert_eq!(inspect["progress"]["unknown_observed_minutes"], 1);
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.learning_plan.rows[0], saved);
+        let mut foreign = saved.clone();
+        foreign.record.bot += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::LearningPlan(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::LearningPlan(first), "json")
+                .is_none()
+        );
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::LearningPlan(saved.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr216.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), saved.export);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

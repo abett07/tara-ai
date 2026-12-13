@@ -1023,3 +1023,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Batch A2 SR-210 typed supplied itinerary, checked clock/cost/overlap inspection, native headless create/edit/save/reopen/reviewed export and independent JSON inspection PASS; exact old domain revision migration verified. Local supplied clocks only; no timezone conversion/booking/research, physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #124 — native personalized learning plan revisions
+
+Batch A3 SR-216 typed personalized goal, preference, budget, prerequisites and explicit observed progress. Native headless create/edit/save/reopen/reviewed export, cycle/stale/foreign denial and independent JSON inspection PASS. No inferred mastery, grading or enrollment; physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
