@@ -574,3 +574,5 @@ SR-180/187 gain partial local supplied-source customer-response preparation and 
 SR-197/198/187 gain partial local supplied-source order/return observation and reviewed save evidence. No live tracking, merchant verification, eligibility determination, refunds or return initiation; no status-count change. See [[Reviewed Local Order Return Observations]].
 
 SR-212/187 gain partial local exact-source event logistics and invitation draft evidence, with same-resource overlap candidates. No external availability, attendance, calendar write, sending, booking or status-count change. See [[Reviewed Local Event Logistics]].
+
+SR-213/187 gain partial local exact-source insurance term organization and reviewed save evidence. No provider lookup, coverage/eligibility determination, policy change, claim, advice or status-count change. See [[Reviewed Local Insurance Terms]].

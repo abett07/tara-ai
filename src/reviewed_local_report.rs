@@ -25,6 +25,7 @@ pub enum Kind {
     CustomerResponse,
     OrderReturn,
     EventLogistics,
+    InsuranceTerms,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -39,6 +40,7 @@ impl Kind {
         Self::CustomerResponse,
         Self::OrderReturn,
         Self::EventLogistics,
+        Self::InsuranceTerms,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -53,6 +55,7 @@ impl Kind {
             Self::CustomerResponse => "Local customer response preparation",
             Self::OrderReturn => "Local order and return observations",
             Self::EventLogistics => "Local event logistics draft",
+            Self::InsuranceTerms => "Local insurance term organization",
         }
     }
     pub fn key(self) -> &'static str {
@@ -68,10 +71,14 @@ impl Kind {
             Self::CustomerResponse => "customer_response",
             Self::OrderReturn => "order_return",
             Self::EventLogistics => "event_logistics",
+            Self::InsuranceTerms => "insurance_terms",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::InsuranceTerms => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, policy_type, observed (YYYY-MM-DD), currency, premium_minor (nonnegative integer or null), premium_period (month/year/one_time or null), deductible_minor (nonnegative integer or null), coverage_excerpt, exclusions_excerpt, questions (strings or null). Supplied terms only; no eligibility, adequacy, recommendation, coverage verification or policy change."
+            }
             Self::EventLogistics => {
                 "JSON: event_alias, event_date (YYYY-MM-DD), clock_basis (explicit local label), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]), invitation_draft (supplied text or null). Each block: task_alias, resource_alias (or null), start/end (both HH:MM or null), status (planned/ready/blocked/unknown), note (or null). Flag overlapping time windows only for same explicit resource; unknown times/resources stay unknown. No attendance claims, calendar write, booking or invitation sending."
             }
@@ -109,6 +116,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::InsuranceTerms => {
+                r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example option\",\"policy_type\":\"Example category\",\"observed\":\"2027-02-20\",\"currency\":\"USD\",\"premium_minor\":12000,\"premium_period\":\"month\",\"deductible_minor\":null,\"coverage_excerpt\":\"Supplied coverage description\",\"exclusions_excerpt\":null,\"questions\":\"Confirm exclusions with provider\"}"}]}"#
+            }
             Self::EventLogistics => {
                 r#"{"event_alias":"Example event","event_date":"2027-03-01","clock_basis":"Example local clock","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"task_alias\":\"Setup\",\"resource_alias\":\"Room A\",\"start\":\"09:00\",\"end\":\"10:00\",\"status\":\"planned\",\"note\":null}"}],"invitation_draft":"Please save the proposed date; details are not confirmed."}"#
             }
@@ -1522,6 +1532,121 @@ fn event_logistics(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InsuranceInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InsuranceObservation {
+    option_alias: String,
+    policy_type: String,
+    observed: String,
+    currency: String,
+    premium_minor: Option<i64>,
+    premium_period: Option<String>,
+    deductible_minor: Option<i64>,
+    coverage_excerpt: Option<String>,
+    exclusions_excerpt: Option<String>,
+    questions: Option<String>,
+}
+fn insurance_terms(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: InsuranceInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows: BTreeMap<String, Vec<(InsuranceObservation, Link, i64)>> = BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: InsuranceObservation =
+            serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.option_alias, 100, false)
+            || !valid(&t.policy_type, 100, false)
+            || !date(&t.observed)
+            || t.observed > input.as_of
+            || !currency(&t.currency)
+            || t.premium_minor.is_some() != t.premium_period.is_some()
+            || t.premium_period
+                .as_deref()
+                .is_some_and(|s| !matches!(s, "month" | "year" | "one_time"))
+            || [t.premium_minor, t.deductible_minor]
+                .iter()
+                .flatten()
+                .any(|n| *n < 0)
+            || [&t.coverage_excerpt, &t.exclusions_excerpt, &t.questions]
+                .into_iter()
+                .flatten()
+                .any(|s| !valid(s, 1000, true))
+        {
+            return Err(invalid());
+        }
+        let group = rows.entry(t.option_alias.clone()).or_default();
+        if group.iter().any(|(prior, _, _)| {
+            prior.observed == t.observed
+                || prior.policy_type != t.policy_type
+                || prior.currency != t.currency
+        }) {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        group.push((t, l, source.block_id));
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL INSURANCE TERM ORGANIZATION — as of {} (supplied date). Selected source observations only, not verified policy or quote terms. No coverage, eligibility, adequacy, price ranking, recommendation, claim decision or policy change. Monetary values are supplied currency minor units; unknown is not zero.",
+            input.as_of
+        ),
+    );
+    for (alias, mut group) in rows {
+        group.sort_by(|(a, _, _), (b, _, _)| a.observed.cmp(&b.observed));
+        let latest = group.last().ok_or_else(invalid)?.0.observed.clone();
+        for (t, l, block) in group {
+            paragraph(
+                blocks,
+                format!(
+                    "{} · {} · {} · {} · {} · {} · block #{}\nSupplied premium: {} · period: {} · supplied deductible: {}\nSupplied coverage description: {}\nSupplied exclusions description: {}\nQuestions for independent verification: {}",
+                    alias,
+                    t.policy_type,
+                    t.currency,
+                    t.observed,
+                    if t.observed == latest {
+                        "Latest supplied observation"
+                    } else {
+                        "Earlier supplied observation"
+                    },
+                    reference(&l),
+                    block,
+                    display(t.premium_minor.map(i128::from)),
+                    t.premium_period.as_deref().unwrap_or("Unknown"),
+                    display(t.deductible_minor.map(i128::from)),
+                    t.coverage_excerpt.as_deref().unwrap_or("Unknown"),
+                    t.exclusions_excerpt.as_deref().unwrap_or("Unknown"),
+                    t.questions
+                        .as_deref()
+                        .unwrap_or("None supplied; not evidence of completeness")
+                ),
+            );
+        }
+    }
+    paragraph(blocks,"No amounts have been annualized, combined or ranked. Missing exclusions do not mean no exclusions. A supplied premium or deductible does not establish actual coverage or total cost.".into());
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1545,6 +1670,7 @@ pub fn preview(
         Kind::CustomerResponse => customer_response(&docs, raw, &mut blocks)?,
         Kind::OrderReturn => order_return(&docs, raw, &mut blocks)?,
         Kind::EventLogistics => event_logistics(&docs, raw, &mut blocks)?,
+        Kind::InsuranceTerms => insurance_terms(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1863,6 +1989,123 @@ mod tests {
         assert_eq!(s.structured_artifacts.len(), 2);
         assert_eq!(s.local_report.receipts[0].kind, "customer_response");
         assert_eq!(s.local_report.receipts[0].current, 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn insurance_terms_exact_sources_unknown_chronology_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-insurance-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let template: serde_json::Value =
+            serde_json::from_str(Kind::InsuranceTerms.example()).unwrap();
+        let first = template["sources"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut latest: serde_json::Value = serde_json::from_str(&first).unwrap();
+        latest["observed"] = "2027-02-25".into();
+        latest["premium_minor"] = 15000.into();
+        let latest = latest.to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic insurance observations".into(),
+            blocks: [first.clone(), latest.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let raw=serde_json::json!({"as_of":"2027-03-01","sources":[{"source_id":doc.id,"block_id":2,"excerpt":latest},{"source_id":doc.id,"block_id":1,"excerpt":first}]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::InsuranceTerms, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("deductible: Unknown")
+                && out.contains("exclusions description: Unknown")
+                && out.contains("Latest supplied observation")
+                && out.contains("No amounts have been annualized")
+        );
+        assert!(
+            out.find("Earlier supplied observation").unwrap()
+                < out.find("Latest supplied observation").unwrap()
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::InsuranceTerms,
+                "Review",
+                &raw.replace("15000", "15001")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::InsuranceTerms,
+                "Review",
+                &raw.replace("2027-03-01", "2027-02-23")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::InsuranceTerms, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::InsuranceTerms);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        let nonce = s.local_report.nonce.clone().unwrap();
+        let mut changed = doc.content.clone();
+        if let Content::Document(d) = &mut changed {
+            d.title = "Updated observations".into();
+        }
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&doc), &changed)
+            .unwrap();
+        s.confirm_local_report(&nonce);
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .structured_artifacts(bot)
+                .unwrap()
+                .len(),
+            1
+        );
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "insurance_terms");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
