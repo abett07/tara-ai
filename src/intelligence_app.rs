@@ -191,36 +191,47 @@ impl State {
         }
     }
     /// Export the previewed exact revision as a new Markdown file.
-    /// The picker callback re-reads the authoritative Store record:
-    /// exact owner/revision/status/content equality with the preview
-    /// snapshot is required, so a Store edit/forget after the picker
-    /// opened (with no list refresh) writes nothing. Closed dialog or
-    /// changed owner scope also reject. Existing files are never
-    /// overwritten (export_new). The get-to-create sequence is not
-    /// atomic against a concurrent external writer; no such claim.
+    /// The picker callback holds BEGIN IMMEDIATE (Store::
+    /// intelligence_export_locked) while re-reading the authoritative
+    /// record and creating the file: exact owner/revision/status/
+    /// content equality with the preview snapshot is required, so a
+    /// Store edit/forget after the picker opened (with no list
+    /// refresh) writes nothing and no concurrent writer can race
+    /// between check and create. Closed dialog or changed owner
+    /// scope also reject. Existing files are never overwritten
+    /// (export_new); settings revision is fenced, not advanced.
     pub fn export_memory_markdown(&mut self, snapshot: &Memory, path: &std::path::Path) {
-        let authoritative = self
-            .store
-            .as_ref()
-            .and_then(|store| intelligence::get(store.connection(), snapshot.id).ok());
         let valid = self.dialog == Dialog::Memories
             && self.intelligence.memory_preview.as_ref() == Some(snapshot)
             && snapshot.owner == self.memory_owner()
             && snapshot.status != "deleted"
             && snapshot.status != "rejected"
-            && self.intelligence.memories.contains(snapshot)
-            && authoritative.as_ref() == Some(snapshot);
+            && self.intelligence.memories.contains(snapshot);
         if !valid {
             self.intelligence.error =
                 Some("Memory changed; preview the current record before export.".into());
             return;
         }
+        let snapshot = snapshot.clone();
+        let result = match self.store.as_mut() {
+            Some(store) => {
+                store.intelligence_export_locked(|tx| match intelligence::get(tx, snapshot.id) {
+                    Ok(current) if current == snapshot => {
+                        crate::tools::export_new(path, &snapshot.markdown())
+                            .map_err(|_| "export".to_string())
+                    }
+                    _ => Err("changed".to_string()),
+                })
+            }
+            None => Err("changed".to_string()),
+        };
         self.intelligence.error = Some(
-            match crate::tools::export_new(path, &snapshot.markdown()) {
+            match result {
                 Ok(()) => {
                     "Memory Markdown exported as a new file. Existing files are never overwritten."
                 }
-                Err(_) => "Export failed; existing files are never overwritten.",
+                Err(e) if e == "export" => "Export failed; existing files are never overwritten.",
+                Err(_) => "Memory changed; preview the current record before export.",
             }
             .into(),
         );
@@ -1638,6 +1649,15 @@ mod review_regressions {
                 .unwrap()
                 .contains("Synthetic sage")
         );
+        // Export advanced no settings revision: a normal write at the
+        // same State revision still succeeds afterwards.
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::edit(tx, id2, live.revision, "herbs", "Synthetic thyme")
+            })
+            .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
