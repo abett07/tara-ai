@@ -6,30 +6,25 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the integrated application checkpoint is `9bd0f1c` on `integration/build-first`. Release remains HOLD.
+As of 2026-12-13 (CST), the integrated application checkpoint is `0bfa707` on `integration/build-first`. Release remains HOLD.
 
 | Item | Verified status |
 |---|---|
-| Rust library regression | **1358 passed**, 0 failed, 7 ignored, default test-thread stack |
-| Locked offline check / Node / doc / native build | PASS; Node 32/32; exact archive SHA-256 `2b356e54aa6065fedeeca941fea018559e68c2872e4803bf311e377f2f7507fe` |
-| M1 | Durable known-no-dispatch fence, contradictory warning corrected and explicit terminal-event regression PASS. Actual local Strata retry dispatch produced native delta; terminal durable save timed out on prior pin. Current exact-pin actual native cold Retry still times out without durable assistant commit despite direct successful SSE terminal proof. |
-| M2 | Actual isolated native Chromium authenticated frames, takeover, inert human click and release transport receipts on both widths; full semantic agent action/egress and real account custody not qualified. Desktop corrected journey 6/6 incl observation/navigation and explicit close to zero contexts. Mobile read-only affordance restore assertion remains blocked. |
-| M4 | Retained previous exact-pin latest elapsed repair, native4/4 + actual scheduler SIGKILL/restart seeded unknown4/4; no replay; no new independent full lane |
-| G1 | Current exact native 3/3: two actual approved independent loopback HTTP streams; selected in-flight stop retained unknown and unrelated worker completed, one request each |
-| G2 | Current exact native 4/4: actual native process SIGKILL during HTTP stream; natural worker lease expiry and scheduler recovery leave original unknown, one request and no replay. Synthetic effect, not an external persistent side effect |
-| G3 | Current exact native 2/2: actual synthetic structured AI draft transport, separate Reason approval and reviewed local create; no automatic schedules or grants. Real authenticated persistent Orbit not verified |
-| A1 | Rune host reduced-motion Cx and window visibility Tx connected; focused 2/2, hidden ticker pauses, inactive wake interval 250ms. Physical OS and measured resource qualification separate |
-| I1 | RTX 4050 actual isolated exact-model benchmark: 0.425s short request, 3 generated tokens; context rejection 400 against 4096. Direct SSE terminal metadata verified; native rerun exit 1. Actual native in-flight Stop/no assistant/no replay/cold reopen PASS; subsequent local request admitted. |
-| M3 / Gmail / I2 | Live Composio read/revoke not verified; official Gmail consent returned no new grant; Groq free-plan confirmation, pinned catalog and strict routing policy retained, no actual eligible free inference/cost receipt. No paid fallback |
-| Recovered originals | 26 inactive packages, 703 unique parts, 682 original file hashes verified; 4832 mocked passes, 5 skipped |
-| SR106 | Original-preserving inactive overlay 307/307 mocked tests; unknown consumer outcomes require reviewed reconciliation, no automatic replay |
-| Remaining SRs | SR108 14/36, parts15–36 missing; SR106/107/125/225/226/229 originals absent. SR106 repair is new source, not a recovered original |
-| Production | `3c1153c` unchanged; no deployment |
+| Rust library regression | **1359 passed**, 0 failed, 7 ignored, default test-thread stack |
+| Locked offline check / Node / doc / native build | PASS; Node 32/32; exact archive SHA-256 `4da6bb4f90b95e1894848eb230c81483b360ad4465c0bc4a7f0837986a6b7ed4` |
+| M1 / I1 | Actual old-pin Strata wire fully framed terminal, DONE and EOF at 0.651s while app stalled after first delta. New terminal-before-runtime-shutdown and 100ms active drain, HTTP1.0 regression PASS. Actual exact current binary Retry persisted 19 with two claims, closed receipt and cold reopen PASS. |
+| M2 | Reliable custody acknowledgments, 44px stacked controls, release focus and active drain implemented. Exact native synthetic verdicts: {'1440': {'PASS': 7}, '390': {'PASS': 7}}. No real external account, reviewed semantic input or egress acceptance. |
+| A1 | Host reduced-motion/visibility wiring retained, portal actual reduced-motion value0, enable-animations true; physical preference toggle and minimize not qualified. Actual compositor probe: {"binary_sha256":"4da6bb4f90b95e1894848eb230c81483b360ad4465c0bc4a7f0837986a6b7ed4","actual_wayland":true,"physical_minimize_restore":false,"system_preference_changed":false,"active":{"duration":3.0,"cpu_seconds":2.17,"rss_kib":296816,"threads":19},"paused":{"duration":3.0,"cpu_seconds":0.21,"rss_kib":296912,"threads":19},"actual_native_pause":true,"scope":"Actual compositor and app-local animation pause/resource samples; not physical OS setting toggle or minimize."} |
+| M3 / Gmail / I2 / Orbit | No dedicated test account binding or key in current environment; prior Gmail consent returned no grant, Groq Free plan confirmation retained but no verified actual route or cost, native Composio read/revoke and real persistent Orbit login unverified |
+| M4 / G1 | Prior exact 9bd0f1c independent Dot PASS (G1 core); Muse1 has not awarded second independent full verdict. Formal strict credit remains 0/10 |
+| G2 / G3 | Prior scoped actual loopback SIGKILL natural expiry unknown/no replay and structured AI builder approval/create PASS; routine-linked history and real login remain open |
+| Recovered originals | 26 inactive packages, 703 unique parts, 682 file hashes verified; 4832 mocked passes, 5 skipped |
+| SR106 | Original-preserving inactive overlay 307/307 mock tests |
+| Missing originals | SR108 14/36, parts15–36 missing; SR106/107/125/225/226/229 originals absent |
+| Production | `3c1153c` clean, unchanged |
 | Release | **HOLD** |
 
-The current source repairs connect the Rune host motion and visibility APIs, reduce idle avatar clock wakeups, reject reply-receipt replacement, correct safe Retry guidance, and finish on fully framed explicit successful terminal events. All focused and full software gates passed. Direct real local model benchmark and terminal-event proof are not substituted for a complete native transcript. Actual isolated native G1/G2/G3 fixtures exercise callbacks, dispatch, approval, worker loss and local creation rather than seeded running states. They do not authorize production accounts or external execution.
-
-Previous exact-pin Memory Markdown authoritative locked export 23/23 and Timeline/Goals control checks 15/15 remain retained, not new current-pin acceptance. Muse1 current retained-evidence review verifies build pin and gates; Dot's last full independent matrix remains 56e7f08. Current full dual independent acceptance not established: strict P0 0/10, no unsupported credits. See evidence/owner-mega-rev520/ for current gates, native receipts, hardware proof, failed probes, register/hash audit and remaining lane matrix.
+Research: exact installed Strata server framing compared to native receiver, Rune headless/event timer and native viewer queue reviewed. Custody acknowledgments are reliable rather than best-effort frame traffic. Active timer drains only while asynchronous work is present; idle timer canceled. Current repairs do not prove the exact original app stall cause unless the actual local model rerun succeeds. Official Composio account and revoke, Google desktop OAuth/PKCE, Groq Free quota/billing, and Playwright isolated authenticated state contracts reviewed; no credential, consent or billing guard bypass. Dedicated test identity and real authorization are external prerequisites, not simulated completions. See evidence/owner-mega-rev531/research/official-contracts.md and native-summary.json. Previous exact-pin positive runtime and defect evidence preserved under evidence/owner-mega-rev520/ and evidence/dot-qa/q9bd.eFCH/. Current independent all-lane dual acceptance not established. Planning register C29/P118/M102/D13, Batch10 2/10, strict P0 0/10.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
