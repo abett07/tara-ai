@@ -737,3 +737,9 @@ Exact local queue review and immutable transition receipt; see [[Reviewed Prefli
 Exact owner resume inventory, composite original/text SHA-256, new selection restoration, expiry/nonce and pinned draft protection; lead Library card and readiness148.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #78 — feat: reviewed immutable table and formula history restoration
+
+Exact immutable table/title/formula snapshots, current-only legacy migration, owner/chat nonce restoration as new version and atomic dashboard refresh stop; lead native Spaces card, readiness150, private nonce accessor corrected.
+
+Independent acceptance remains pending. Release HOLD.

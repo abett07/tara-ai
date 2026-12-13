@@ -336,6 +336,7 @@ pub struct State {
     pub selected_spaces: Vec<String>,
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
+    pub table_history: crate::table_store::HistoryPanel,
     pub documents: Vec<crate::document_store::Document>,
     pub grounded_report: crate::grounded_report::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
@@ -665,6 +666,7 @@ impl Default for State {
             selected_spaces: Vec::new(),
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
+            table_history: Default::default(),
             documents: Vec::new(),
             grounded_report: Default::default(),
             structured_copy: Default::default(),
@@ -1644,6 +1646,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
         self.local_routines.clear_replacement();
@@ -1804,7 +1807,111 @@ impl State {
         self.close_dialog();
         self.open_section(Section::Spaces);
     }
+    pub fn table_history_allowed(&self) -> bool {
+        self.live_allowed()
+            && self.section == Some(Section::Spaces)
+            && !self.current().archived
+            && self.table_edit.is_none()
+            && !self.storage_blocked
+    }
+    pub fn table_history_action(&mut self, action: crate::table_store::HistoryAction) {
+        use crate::table_store::HistoryAction::*;
+        if matches!(action, Close) {
+            self.table_history.clear();
+            return;
+        }
+        if !self.table_history_allowed() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let (expected_chat, expected) = match &action {
+            Inspect { chat, current }
+            | Review { chat, current, .. }
+            | Confirm { chat, current, .. } => (*chat, current),
+            Close => return,
+        };
+        if expected_chat != chat || expected.bot != bot || !self.tables.contains(expected) {
+            return;
+        }
+        let result = match action {
+            Inspect { current, .. } => self
+                .store
+                .as_ref()
+                .ok_or(rusqlite::Error::InvalidQuery)
+                .and_then(|st| {
+                    self.table_history
+                        .inspect(st.connection(), bot, chat, &current)
+                }),
+            Review {
+                current,
+                revision,
+                digest,
+                ..
+            } => {
+                let Ok(nonce) = crate::native_session_auth::nonce() else {
+                    return;
+                };
+                if !self
+                    .table_history
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(ch, t, _)| *ch == chat && *t == current)
+                {
+                    return;
+                }
+                self.store
+                    .as_ref()
+                    .ok_or(rusqlite::Error::InvalidQuery)
+                    .and_then(|st| {
+                        self.table_history.review(
+                            st.connection(),
+                            bot,
+                            chat,
+                            &current,
+                            revision,
+                            &digest,
+                            &nonce,
+                        )
+                    })
+            }
+            Confirm { current, nonce, .. } => {
+                if !self
+                    .table_history
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.matches_nonce(&nonce))
+                {
+                    return;
+                }
+                let Ok(review) = self.table_history.take_confirmation(chat, &current, &nonce)
+                else {
+                    return;
+                };
+                self.checkpoint();
+                if !self.backend_snapshot_ready() {
+                    return;
+                }
+                let r =
+                    self.store.as_mut().unwrap().intelligence_write(|tx| {
+                        crate::table_store::restore(tx, bot, chat, &review)
+                    });
+                self.refresh_tables();
+                r
+            }
+            Close => return,
+        };
+        self.table_notice = Some(
+            if result.is_ok() {
+                "Local table history action completed; no refresh or dispatch authorized."
+            } else {
+                "Table history action rejected; inspect exact current table again."
+            }
+            .into(),
+        );
+    }
     pub fn refresh_tables(&mut self) {
+        self.table_history.clear();
         self.structured_copy.receipts.clear();
         self.tables.clear();
         self.documents.clear();
@@ -2762,6 +2869,7 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.table_history.clear();
         self.file_export = Default::default();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -6226,6 +6334,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
         self.local_routines.clear_replacement();
@@ -6314,6 +6423,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
         self.local_routines.clear_replacement();
@@ -6531,6 +6641,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
         self.local_routines.clear_replacement();
@@ -6572,6 +6683,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.table_history.clear();
         self.preflight_policy_review = None;
         self.preflight_history = None;
         self.local_routines.clear_replacement();

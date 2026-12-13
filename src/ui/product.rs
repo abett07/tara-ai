@@ -3636,6 +3636,14 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     k,
                 ));
             }
+            body = body.child(crate::table_store::history_card(
+                &state.table_history,
+                table,
+                state.current().id,
+                state.table_history_allowed(),
+                k,
+                State::table_history_action,
+            ));
             if crate::reviewed_budget::eligible(table) {
                 let snap = table.clone();
                 body = body.child(
