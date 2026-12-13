@@ -47,3 +47,19 @@ consistency (all fields together, quantity in range, not future,
 observed not after firing). Adversarial tests cover each case.
 Evidence: `evidence/muse2-sr192-sr193-repair/`. Still Partial, counts
 unchanged, no live fetch/notify/purchase.
+
+## Dot remainder repair (base e6d0c26)
+
+Dot independent QA on 859edb9 (21 pass / 2 fail) found
+SR193-DOT-UNKNOWN-QTY-DEDUP and SR193-DOT-STALE-MAX. Prior event
+identity is now (`last_alert_at`, `last_alert_observed_at`) with
+quantity legitimately unknown (`None`), so repeating a valid
+unknown-quantity alert suppresses as duplicate, while partial
+malformed prior state (one time only, or quantity without a complete
+event, or zero/out-of-range quantity) still fails closed. Freshness
+and cooldown elapsed times use widened i128 subtraction, so an
+observation at `i64::MIN` evaluated at `i64::MAX` is stale even with
+`max_staleness_secs=i64::MAX`; exact-boundary freshness is preserved.
+Evidence: `evidence/muse2-sr192-sr193-dot-remainder/`. Still Partial,
+counts unchanged, no live fetch/notify/purchase, independent Dot
+rerun pending.

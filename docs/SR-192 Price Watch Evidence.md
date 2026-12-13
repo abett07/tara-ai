@@ -47,3 +47,17 @@ latest-timestamp observations instead of letting input order pick a
 price. Adversarial tests cover each case in both input orders.
 Evidence: `evidence/muse2-sr192-sr193-repair/`. Still Partial, counts
 unchanged, no live fetch/notify/purchase.
+
+## Dot remainder repair (base e6d0c26)
+
+Dot independent QA on 859edb9 (23 pass / 1 fail) found
+SR192-DOT-COOLDOWN-MAX: at `now=i64::MAX`, a non-improving price one
+second after the prior alert escaped a 30s cooldown because
+`retry_after` saturated to `i64::MAX` and `now < retry_after` was
+false. Cooldown suppression now compares actual elapsed time in
+widened i128 arithmetic; the saturated `retry_after` is display only.
+Exact-boundary release and the strictly-lower-price cooldown bypass
+are preserved and tested at the max clock. Evidence:
+`evidence/muse2-sr192-sr193-dot-remainder/`. Still Partial, counts
+unchanged, no live fetch/notify/purchase, independent Dot rerun
+pending.

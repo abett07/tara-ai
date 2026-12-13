@@ -100,6 +100,8 @@ pub struct Observation {
 }
 
 /// Prior alert bookkeeping supplied by the caller for dedup/cooldown.
+/// `last_alert_at` + `last_alert_observed_at` identify the prior event;
+/// `last_alert_quantity` may be `None` for an unknown-quantity alert.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AlertState {
     pub last_alert_at: Option<i64>,
@@ -182,14 +184,22 @@ pub fn evaluate(
     {
         return Decision::Invalid("quantity exceeds maximum");
     }
-    match (
-        state.last_alert_at,
-        state.last_alert_quantity,
-        state.last_alert_observed_at,
-    ) {
-        (None, None, None) => {}
-        (Some(last_at), Some(last_qty), Some(last_obs)) => {
-            if last_qty == 0 || last_qty > MAX_QUANTITY {
+    // Prior event identity is (last_alert_at, last_alert_observed_at);
+    // quantity is a fact about that event and may legitimately be
+    // unknown (`None`) when the alert fired on an unknown-quantity
+    // observation. Partial identity (only one time, or a quantity with
+    // no complete event) is malformed and fails closed.
+    match (state.last_alert_at, state.last_alert_observed_at) {
+        (None, None) => {
+            if state.last_alert_quantity.is_some() {
+                return Decision::Invalid("last alert quantity without a prior alert event");
+            }
+        }
+        (Some(last_at), Some(last_obs)) => {
+            if state
+                .last_alert_quantity
+                .is_some_and(|q| q == 0 || q > MAX_QUANTITY)
+            {
                 return Decision::Invalid("last alert quantity is invalid");
             }
             if last_at > now || last_obs > now {
@@ -201,7 +211,7 @@ pub fn evaluate(
         }
         _ => {
             return Decision::Invalid(
-                "last alert time, quantity and observed time must be supplied together",
+                "last alert time and observed time must be supplied together",
             );
         }
     }
@@ -226,7 +236,10 @@ pub fn evaluate(
             observed_at: latest.observed_at,
         };
     }
-    if now.saturating_sub(latest.observed_at) > watch.max_staleness_secs {
+    // Widened arithmetic: saturating subtraction would cap a true
+    // elapsed span beyond i64::MAX at the bound itself and fake
+    // freshness when max_staleness_secs is i64::MAX.
+    if (now as i128) - (latest.observed_at as i128) > (watch.max_staleness_secs as i128) {
         return Decision::UnknownStale {
             observed_at: latest.observed_at,
         };
@@ -275,7 +288,8 @@ pub fn evaluate(
             (Some(q), Some(prev)) => q > prev,
             _ => false,
         };
-        if now.saturating_sub(last_at) < watch.cooldown_secs && !quantity_increased {
+        if (now as i128) - (last_at as i128) < (watch.cooldown_secs as i128) && !quantity_increased
+        {
             return Decision::SuppressedCooldown {
                 observed_at: latest.observed_at,
             };
@@ -718,11 +732,14 @@ mod tests {
     #[test]
     fn invalid_prior_state_fails_closed() {
         let input = [obs(Availability::InStock { quantity: Some(5) }, NOW - 60)];
+        // Unknown quantity with a complete event identity is valid
+        // (see dot_unknown_quantity_prior_event_dedups_and_partials_reject);
+        // partial identity remains invalid.
         for state in [
             AlertState {
                 last_alert_at: Some(NOW - 30),
-                last_alert_quantity: None,
-                last_alert_observed_at: Some(NOW - 60),
+                last_alert_quantity: Some(5),
+                last_alert_observed_at: None,
             },
             AlertState {
                 last_alert_at: Some(NOW - 30),
@@ -782,5 +799,138 @@ mod tests {
             ),
             Decision::Alert { .. }
         ));
+    }
+
+    #[test]
+    fn dot_unknown_quantity_prior_event_dedups_and_partials_reject() {
+        // SR193-DOT-UNKNOWN-QTY-DEDUP: quantity None is a valid prior
+        // event identity (alert time + observed time), not absent state.
+        let unknown = obs(Availability::InStock { quantity: None }, NOW);
+        assert_eq!(
+            evaluate(&watch(), &[unknown], &AlertState::default(), NOW),
+            Decision::Alert {
+                reason: AlertReason::Available,
+                quantity: None,
+                observed_at: NOW,
+            }
+        );
+        let prior = AlertState {
+            last_alert_at: Some(NOW),
+            last_alert_quantity: None,
+            last_alert_observed_at: Some(NOW),
+        };
+        assert_eq!(
+            evaluate(&watch(), &[unknown], &prior, NOW + 10),
+            Decision::SuppressedDuplicate { observed_at: NOW }
+        );
+        // A later unknown-quantity event after cooldown alerts again.
+        let old_prior = AlertState {
+            last_alert_at: Some(NOW - 7_200),
+            last_alert_quantity: None,
+            last_alert_observed_at: Some(NOW - 7_200),
+        };
+        assert!(matches!(
+            evaluate(&watch(), &[unknown], &old_prior, NOW),
+            Decision::Alert { quantity: None, .. }
+        ));
+        // Partial malformed prior state still fails closed.
+        for partial in [
+            AlertState {
+                last_alert_at: Some(NOW),
+                last_alert_quantity: None,
+                last_alert_observed_at: None,
+            },
+            AlertState {
+                last_alert_at: None,
+                last_alert_quantity: None,
+                last_alert_observed_at: Some(NOW),
+            },
+            AlertState {
+                last_alert_at: None,
+                last_alert_quantity: Some(2),
+                last_alert_observed_at: None,
+            },
+            AlertState {
+                last_alert_at: Some(NOW),
+                last_alert_quantity: Some(2),
+                last_alert_observed_at: None,
+            },
+            AlertState {
+                last_alert_at: None,
+                last_alert_quantity: Some(2),
+                last_alert_observed_at: Some(NOW),
+            },
+            AlertState {
+                last_alert_at: Some(NOW),
+                last_alert_quantity: Some(0),
+                last_alert_observed_at: Some(NOW),
+            },
+        ] {
+            assert!(
+                matches!(
+                    evaluate(&watch(), &[unknown], &partial, NOW),
+                    Decision::Invalid(_)
+                ),
+                "partial state must reject: {partial:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dot_staleness_elapsed_widened_beyond_max_bound() {
+        // SR193-DOT-STALE-MAX: true elapsed (MAX - MIN) exceeds even a
+        // maximum staleness bound; saturation must not fake freshness.
+        let mut w = watch();
+        w.max_staleness_secs = i64::MAX;
+        assert_eq!(
+            evaluate(
+                &w,
+                &[obs(Availability::InStock { quantity: Some(1) }, i64::MIN)],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::UnknownStale {
+                observed_at: i64::MIN
+            }
+        );
+        // Exact boundary at the maximum bound stays fresh.
+        assert!(matches!(
+            evaluate(
+                &w,
+                &[obs(Availability::InStock { quantity: Some(1) }, 0)],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::Alert { .. }
+        ));
+        // Ordinary exact boundary at the max clock stays fresh; +1 stale.
+        let mut w = watch();
+        w.max_staleness_secs = 60;
+        assert!(matches!(
+            evaluate(
+                &w,
+                &[obs(
+                    Availability::InStock { quantity: Some(1) },
+                    i64::MAX - 60
+                )],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::Alert { .. }
+        ));
+        assert_eq!(
+            evaluate(
+                &w,
+                &[obs(
+                    Availability::InStock { quantity: Some(1) },
+                    i64::MAX - 61
+                )],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::UnknownStale {
+                observed_at: i64::MAX - 61
+            }
+        );
     }
 }
