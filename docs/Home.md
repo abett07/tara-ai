@@ -278,3 +278,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Structured Artifact Exports]] — C70-A / #50 exact generated local exports.
 
 - [[Template Revision and Origin Integrity]] — bounded validated template history and origin.
+
+- [[Reviewed Saved Job Visibility]] — exact local unsave/restore review.

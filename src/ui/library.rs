@@ -116,6 +116,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(move |s: &mut State| {
                             s.library_media = media;
+                            s.job_visibility_review = None;
                             s.file_export = Default::default();
                             s.library_selected = None;
                             s.library_remove_confirm = None;
@@ -369,6 +370,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                 })
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut State| {
+                    s.job_visibility_review = None;
                     s.matching_jobs_only = !s.matching_jobs_only;
                     s.record_offset = 0;
                 })
@@ -383,6 +385,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                 })
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut State| {
+                    s.job_visibility_review = None;
                     s.show_unsaved_jobs = !s.show_unsaved_jobs;
                     s.record_offset = 0;
                 })
@@ -519,8 +522,14 @@ pub fn page(s: &State, k: &Kit) -> El {
                     .child(detail(&match_text,k))
                     .child(Button::new(if s.job_shortlist.selected.iter().any(|v|v.record.id==r.id){"Remove from shortlist"}else{"Select for shortlist"}).disabled(visibility.hidden).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.toggle_shortlist(&shortlist_record,visibility)).build(k).key(format!("job-shortlist-{}",r.id)))
                     .child(if let Some(d)=&r.description{col().gap(4.).child(detail(if r.description_excerpt{"Source description excerpt"}else{"Source plain-text description"},k)).child(text(d).font(k.ty.small).color(k.c.text_base).wrap_anywhere())}else{col()})
-                    .child(Button::new(if visibility.hidden{"Restore saved job"}else{"Unsave job"}).variant(ButtonVariant::Outline)
-                        .on_press(move |s:&mut State|s.set_job_visibility(bot,&visibility_record,visibility,!visibility.hidden)).build(k).key(format!("job-visibility-{}",r.id)))
+                    .child(Button::new(if visibility.hidden{"Review restore saved job"}else{"Review unsave job"}).variant(ButtonVariant::Outline)
+                        .on_press(move |s:&mut State|s.review_job_visibility(bot,&visibility_record,visibility,!visibility.hidden)).build(k).key(format!("job-visibility-{}",r.id)))
+                    .child(if let Some((review,token,_))=s.job_visibility_review.as_ref().filter(|(v,_,_)|v.record==**r&&v.chat==s.current().id&&v.before==visibility){
+                        let token=token.clone();
+                        col().gap(4.).child(detail(&format!("{} exact saved listing #{} · source run #{} · visibility r{} · {}. Source observations and pinned drafts retained. No employer contact or source re-fetch.",if review.hidden{"Unsave"}else{"Restore"},r.id,r.run,review.before.revision,r.title),k))
+                            .child(Button::new("Confirm reviewed visibility change").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_job_visibility(&token)).build(k).key(format!("job-visibility-confirm-{}",r.id)))
+                            .child(Button::new("Discard visibility review").on_press(|s:&mut State|s.job_visibility_review=None).build(k))
+                    }else{col()})
                     .child(Button::new(if exists { "Draft already tracked" } else { "Prepare application draft" })
                         .disabled(visibility.hidden || exists || versions.is_none())
                         .variant(ButtonVariant::Outline)

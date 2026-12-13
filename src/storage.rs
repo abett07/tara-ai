@@ -1101,18 +1101,6 @@ impl Store {
     ) -> rusqlite::Result<std::collections::HashMap<i64, crate::job_saved::Visibility>> {
         crate::job_saved::list(&self.0, bot)
     }
-    pub fn set_job_visibility(
-        &mut self,
-        bot: i64,
-        record: &crate::records::Record,
-        expected: crate::job_saved::Visibility,
-        hidden: bool,
-    ) -> rusqlite::Result<()> {
-        if !self.2 {
-            return Err(rusqlite::Error::InvalidQuery);
-        }
-        self.intelligence_write(|tx| crate::job_saved::set(tx, bot, record, expected, hidden))
-    }
     pub fn job_snapshot(&self, bot: i64) -> rusqlite::Result<crate::job_store::Snapshot> {
         crate::job_store::snapshot(&self.0, bot)
     }

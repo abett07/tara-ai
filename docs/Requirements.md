@@ -502,3 +502,5 @@ SR-052/234–235/238/240–241 gain partial registered desktop launcher restrict
 SR-053/060/091/134–137/234 gain partial reviewed generated artifact/table export evidence. No generic filesystem access, real picker acceptance or status-count change.
 
 SR-023/030–031/247–248 gain partial template revision/origin consistency evidence. No authority transfer or status-count change.
+
+SR-214/242 and JB12/14/33 gain partial reviewed visibility-change evidence; no employer contact or status-count change.

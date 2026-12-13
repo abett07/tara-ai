@@ -152,6 +152,7 @@ pub struct State {
     pub source_records: Vec<crate::records::Record>,
     pub job_shortlist: crate::job_shortlist::Panel,
     pub job_visibility: std::collections::HashMap<i64, crate::job_saved::Visibility>,
+    pub job_visibility_review: Option<(crate::job_saved::Review, String, Instant)>,
     pub show_unsaved_jobs: bool,
     pub matching_jobs_only: bool,
     pub job_location_filter: TextEdit,
@@ -480,6 +481,7 @@ impl Default for State {
             source_records: Vec::new(),
             job_shortlist: Default::default(),
             job_visibility: Default::default(),
+            job_visibility_review: None,
             show_unsaved_jobs: false,
             matching_jobs_only: false,
             job_location_filter: TextEdit::default(),
@@ -3121,6 +3123,7 @@ impl State {
         self.job_cancel_confirm = None;
         self.job_recovery = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.job_removal = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
@@ -3135,6 +3138,7 @@ impl State {
     }
     pub fn refresh_library(&mut self) {
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.refresh_external_job_reviews();
         self.ats_reviews.clear();
         self.ats_preview = None;
@@ -3369,29 +3373,74 @@ impl State {
             "Could not select this resume. Choose an available, nonempty local text file.".into()
         });
     }
-    pub fn set_job_visibility(
+    pub fn review_job_visibility(
         &mut self,
         bot: i64,
         record: &crate::records::Record,
         expected: crate::job_saved::Visibility,
         hidden: bool,
     ) {
-        if !self.job_write_ready(bot) {
+        self.job_visibility_review = None;
+        if self.current().archived || !self.job_write_ready(bot) {
+            return;
+        }
+        match crate::job_saved::preview(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            self.current().id,
+            record,
+            expected,
+            hidden,
+        ) {
+            Ok(r) => {
+                if let Ok(token) = crate::native_session_auth::nonce() {
+                    self.job_visibility_review =
+                        Some((r, token, Instant::now() + Duration::from_secs(300)));
+                }
+            }
+            Err(_) => {
+                self.job_notice =
+                    Some("Saved job observation or visibility changed; review again.".into())
+            }
+        }
+    }
+    pub fn confirm_job_visibility(&mut self, token: &str) {
+        if !self
+            .job_visibility_review
+            .as_ref()
+            .is_some_and(|(_, t, _)| t == token)
+        {
+            return;
+        }
+        let Some((r, _, until)) = self.job_visibility_review.take() else {
+            return;
+        };
+        if self.current().archived
+            || self.current().id != r.chat
+            || Instant::now() >= until
+            || !self.job_write_ready(r.record.bot)
+        {
             return;
         }
         let result = self
             .store
             .as_mut()
             .unwrap()
-            .set_job_visibility(bot, record, expected, hidden);
+            .intelligence_write(|tx| crate::job_saved::confirm(tx, r.record.bot, r.chat, &r));
         self.refresh_library();
+        if result.is_ok() {
+            self.job_shortlist
+                .selected
+                .retain(|v| v.record.id != r.record.id);
+            self.job_shortlist.review = None;
+        }
         self.job_notice = Some(
             if result.is_err() {
-                "Saved job changed; reopen and try again."
-            } else if hidden {
-                "Job unsaved. Source history and existing drafts retained."
+                "Saved job changed; review again."
+            } else if r.hidden {
+                "Job unsaved. Source history and pinned drafts retained."
             } else {
-                "Job restored to saved listings."
+                "Job restored to saved listings. No source re-fetch."
             }
             .into(),
         );
@@ -3581,12 +3630,14 @@ impl State {
         self.job_field_edit = None;
         self.job_recovery = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.refresh_library();
         self.job_notice=Some(if result.is_ok(){"Reviewed local records removed. Files, run history, backups and external copies are not erased."}else{"Deletion rejected: dependency or exact reviewed records changed."}.into());
     }
     pub fn review_job_recovery(&mut self, bot: i64, draft: &crate::job_store::Draft) {
         self.job_recovery = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.job_removal = None;
         if !self.job_write_ready(bot) || self.current().archived {
             return;
@@ -3632,6 +3683,7 @@ impl State {
         self.job_cancel_confirm = None;
         self.job_recovery = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.job_removal = None;
         if result.is_ok() {
             self.job_field_edit = None;
@@ -5944,6 +5996,7 @@ impl State {
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -6012,6 +6065,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.job_visibility_review = None;
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
@@ -6275,6 +6329,7 @@ impl State {
         self.job_cancel_confirm = None;
         self.job_recovery = None;
         self.job_evidence = None;
+        self.job_visibility_review = None;
         self.job_removal = None;
         self.library_entries.clear();
         self.library_selected = None;

@@ -631,3 +631,7 @@ Owner-directed Codex heavy feature: exact serialized snapshot and separate desti
 ## Queue #47 — agent template revision and origin integrity
 
 Complete canonical revision chain and exact shared ancestor link validation; edited descendants retain origin and corrupted inventory blocks saved template operations. See [[Template Revision and Origin Integrity]].
+
+## Queue #48 — reviewed saved-job visibility
+
+Separate exact source/visibility review and confirmation, both-transition revision fence, retained source and pinned drafts. See [[Reviewed Saved Job Visibility]].

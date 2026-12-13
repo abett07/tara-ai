@@ -20,18 +20,71 @@ pub fn list(
     c: &Connection,
     bot: i64,
 ) -> rusqlite::Result<std::collections::HashMap<i64, Visibility>> {
-    let mut q=c.prepare("SELECT v.record_id,v.hidden,v.revision FROM job_saved_visibility v JOIN source_records r ON r.id=v.record_id AND r.bot_id=v.bot_id WHERE v.bot_id=?")?;
-    q.query_map([bot], |r| {
+    let mut q=c.prepare("SELECT v.record_id,v.hidden,v.revision,r.bot_id,v.bot_id FROM job_saved_visibility v LEFT JOIN source_records r ON r.id=v.record_id WHERE v.bot_id=? OR r.bot_id=?")?;
+    q.query_map(params![bot, bot], |r| {
+        let id: i64 = r.get(0)?;
+        let hidden: i64 = r.get(1)?;
+        let revision: i64 = r.get(2)?;
+        if id <= 0
+            || !(0..=1).contains(&hidden)
+            || revision <= 0
+            || r.get::<_, Option<i64>>(3)? != Some(bot)
+            || r.get::<_, i64>(4)? != bot
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         Ok((
-            r.get(0)?,
+            id,
             Visibility {
-                hidden: r.get(1)?,
-                revision: r.get(2)?,
+                hidden: hidden == 1,
+                revision,
             },
         ))
     })?
     .collect()
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub chat: i64,
+    pub record: Record,
+    pub before: Visibility,
+    pub hidden: bool,
+}
+pub fn preview(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    record: &Record,
+    before: Visibility,
+    hidden: bool,
+) -> rusqlite::Result<Review> {
+    if record.bot != bot
+        || !crate::runs::owner_exists(c, bot, chat)?
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || before.hidden == hidden
+        || list(c, bot)?.get(&record.id).copied().unwrap_or_default() != before
+        || !records::list(c, bot)?.contains(record)
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(Review {
+        chat,
+        record: record.clone(),
+        before,
+        hidden,
+    })
+}
+pub fn confirm(tx: &Transaction<'_>, bot: i64, chat: i64, review: &Review) -> rusqlite::Result<()> {
+    if preview(tx, bot, chat, &review.record, review.before, review.hidden)? != *review {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    set(tx, bot, &review.record, review.before, review.hidden)
+}
+
 pub fn set(
     tx: &Transaction<'_>,
     bot: i64,
@@ -53,9 +106,9 @@ pub fn set(
         .revision
         .checked_add(1)
         .ok_or(rusqlite::Error::InvalidQuery)?;
-    tx.execute("INSERT INTO job_saved_visibility(record_id,bot_id,hidden,revision) VALUES(?,?,?,?)
+    if tx.execute("INSERT INTO job_saved_visibility(record_id,bot_id,hidden,revision) VALUES(?,?,?,?)
     ON CONFLICT(record_id) DO UPDATE SET hidden=excluded.hidden,revision=excluded.revision WHERE bot_id=excluded.bot_id",
-    params![record.id,bot,hidden,revision])?;
+    params![record.id,bot,hidden,revision])?!=1{return Err(rusqlite::Error::InvalidQuery);}
     Ok(())
 }
 pub fn visible(c: &Connection, bot: i64, id: i64) -> rusqlite::Result<bool> {

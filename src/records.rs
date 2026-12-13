@@ -798,6 +798,114 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_job_visibility_exact_scope_observation_and_replay() {
+        use crate::{job_saved as v, job_store as j};
+        let (path, mut state) = fixture("job-visibility-review");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let chat = state.current().id;
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let record = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; j::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        store.save_candidate(None, facts).unwrap();
+        let version = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap().id;
+        store.prepare_job(0, &record, version, resume).unwrap();
+        let draft = store.job_snapshot(0).unwrap().drafts.remove(0);
+        assert!(
+            v::preview(
+                store.connection(),
+                1,
+                chat,
+                &record,
+                v::Visibility::default(),
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            v::preview(
+                store.connection(),
+                0,
+                chat + 1,
+                &record,
+                v::Visibility::default(),
+                true
+            )
+            .is_err()
+        );
+        state.open_library();
+        state.review_job_visibility(0, &record, v::Visibility::default(), true);
+        let (old, token, _) = state.job_visibility_review.clone().unwrap();
+        assert!(v::visible(state.store.as_ref().unwrap().connection(), 0, record.id).unwrap());
+        state.confirm_job_visibility("wrong");
+        assert!(state.job_visibility_review.is_some());
+        state.job_visibility_review.as_mut().unwrap().2 = std::time::Instant::now();
+        state.confirm_job_visibility(&token);
+        assert!(state.job_visibility_review.is_none());
+        state.review_job_visibility(0, &record, v::Visibility::default(), true);
+        let token = state.job_visibility_review.as_ref().unwrap().1.clone();
+        state.show_chat();
+        state.open_library();
+        state.confirm_job_visibility(&token);
+        assert!(v::visible(state.store.as_ref().unwrap().connection(), 0, record.id).unwrap());
+        state.review_job_visibility(0, &record, v::Visibility::default(), true);
+        let token = state.job_visibility_review.as_ref().unwrap().1.clone();
+        state.confirm_job_visibility(&token);
+        let store = state.store.as_mut().unwrap();
+        assert!(!v::visible(store.connection(), 0, record.id).unwrap());
+        assert_eq!(store.job_snapshot(0).unwrap().drafts, [draft.clone()]);
+        assert_eq!(store.source_records(0).unwrap(), [record.clone()]);
+        let current = v::list(store.connection(), 0).unwrap()[&record.id];
+        let restore = v::preview(store.connection(), 0, chat, &record, current, false).unwrap();
+        store
+            .intelligence_write(|tx| v::confirm(tx, 0, chat, &restore))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| v::confirm(tx, 0, chat, &old))
+                .is_err()
+        );
+        let before = v::list(store.connection(), 0).unwrap()[&record.id];
+        let pending = v::preview(store.connection(), 0, chat, &record, before, true).unwrap();
+        store.connection().execute("UPDATE source_observations SET title='Changed fixture observation' WHERE record_id=?",[record.id]).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| v::confirm(tx, 0, chat, &pending))
+                .is_err()
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE source_observations SET title=? WHERE record_id=?",
+                rusqlite::params![record.title, record.id],
+            )
+            .unwrap();
+        drop(state);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.as_ref().unwrap();
+        assert!(v::visible(store.connection(), 0, record.id).unwrap());
+        assert_eq!(store.job_snapshot(0).unwrap().drafts, [draft]);
+        assert_eq!(store.source_records(0).unwrap(), [record]);
+        assert_eq!(store.runs().unwrap().len(), 1);
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(resume_path).unwrap();
+    }
+    #[test]
     fn job_data_rights_exact_review_and_dependency_fences() {
         use crate::job_store::{self as j, RemovalKind as K};
         let (path, mut state) = fixture("job-rights");
