@@ -183,6 +183,7 @@ pub struct State {
     pub connector_policy: Option<crate::connector_policy::Policy>,
     pub connector_policy_review: Option<crate::connector_policy::Policy>,
     pub connector_policy_notice: Option<String>,
+    pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
     pub operation_policies: Vec<crate::connector_policy::OperationPolicy>,
@@ -487,6 +488,7 @@ impl Default for State {
             connector_policy: None,
             connector_policy_review: None,
             connector_policy_notice: None,
+            connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
             operation_policies: Vec::new(),
@@ -1560,6 +1562,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
@@ -3757,6 +3760,68 @@ impl State {
             .as_ref()
             .and_then(|s| s.local_mcp_policy(self.active_bot_id()).ok());
     }
+    pub fn review_connector_read_restriction(
+        &mut self,
+        expected: &crate::connector_backend::Inventory,
+    ) {
+        self.connector_read_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || expected.grant.owner != self.active_bot_id()
+            || !expected.grant.active
+        {
+            return;
+        }
+        if self.store.as_ref().is_some_and(|s| {
+            crate::connector_backend::inventory(
+                s.connection(),
+                self.active_bot_id(),
+                &expected.grant,
+            )
+            .as_ref()
+                == Ok(expected)
+        }) {
+            self.connector_read_policy_review = Some((
+                self.current().id,
+                expected.clone(),
+                Instant::now() + Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn confirm_connector_read_restriction(&mut self) {
+        let Some((chat, expected, until)) = self.connector_read_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != expected.grant.owner
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::connector_backend::toggle_read_restriction(
+                tx,
+                expected.grant.owner,
+                chat,
+                &expected,
+            )
+        });
+        self.connector_policy_notice = Some(match result {
+            Ok((q, r)) => format!(
+                "Local read restriction updated. {q} queued reads cancelled, {r} dispatched reads held unknown. No OAuth scope changed; no remote effect recalled."
+            ),
+            Err(_) => "Grant or read history changed; review again.".into(),
+        });
+        self.refresh_gmail();
+    }
     pub fn review_operation_policy(&mut self, expected: crate::connector_policy::OperationPolicy) {
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
@@ -5512,6 +5577,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
@@ -5564,6 +5630,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
@@ -5745,6 +5812,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
@@ -5756,6 +5824,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;

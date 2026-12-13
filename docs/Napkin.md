@@ -142,3 +142,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A save-dialog selection is not an export approval. Recheck source digest and destination directory identity; use descriptor-relative exclusive creation and no-follow path traversal. Never claim rollback if a newly created file may be incomplete.
 
 - Commit a refresh attempt before token-endpoint I/O. Pending and unknown both deny new reads even if the local token looks valid; remote exchange and local vault save are not transactional with SQLite.
+
+- A local registered grant and historical completed read are not present connectivity. Local eligibility changes must invalidate old read reviews, preserve unknown refresh quarantine and never claim remote effects were recalled.

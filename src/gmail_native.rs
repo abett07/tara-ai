@@ -680,7 +680,10 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 .store
                 .as_ref()
                 .and_then(|store| c::refresh_state(store.connection(), grant).ok());
-            let blocked = state.is_none_or(c::RefreshState::blocked);
+            let blocked = state.is_none_or(c::RefreshState::blocked)
+                || s.store
+                    .as_ref()
+                    .is_none_or(|store| c::read_blocked(store.connection(), grant).unwrap_or(true));
             card = card.child(
                 text(
                     state

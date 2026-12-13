@@ -61,6 +61,7 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     // Logical references survive the legacy connector-table rebuild. No
     // token, credential hash, response body or secret is retained.
     c.execute_batch("CREATE TABLE IF NOT EXISTS connector_refresh_attempts(read_id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL,owner INTEGER NOT NULL,grant_revision INTEGER NOT NULL,started INTEGER NOT NULL,deadline INTEGER NOT NULL,status TEXT NOT NULL CHECK(status IN('pending','completed','unknown')),finished INTEGER); CREATE INDEX IF NOT EXISTS connector_refresh_grant ON connector_refresh_attempts(grant_id,status);")?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_read_restrictions(grant_id INTEGER PRIMARY KEY,blocked INTEGER NOT NULL CHECK(blocked IN(0,1)));")?;
     Ok(())
 }
 fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
@@ -396,8 +397,88 @@ impl RefreshState {
         }
     }
 }
+/// Local eligibility restriction only. The existing grant revision is the
+/// fence across both directions; no OAuth scope or approval is added.
+pub fn read_blocked(c: &Connection, g: &Grant) -> rusqlite::Result<bool> {
+    if get(c, g.owner, g.id)? != *g {
+        return Err(invalid());
+    }
+    let v: Option<i64> = c
+        .query_row(
+            "SELECT blocked FROM connector_read_restrictions WHERE grant_id=?",
+            [g.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match v {
+        None | Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(invalid()),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inventory {
+    pub grant: Grant,
+    pub provider: String,
+    pub scope: String,
+    pub blocked: bool,
+    pub refresh: RefreshState,
+    pub queued: i64,
+    pub running: i64,
+    pub completed: i64,
+    pub unknown: i64,
+}
+pub fn inventory(c: &Connection, owner: i64, g: &Grant) -> rusqlite::Result<Inventory> {
+    if g.owner != owner || get(c, owner, g.id)? != *g {
+        return Err(invalid());
+    }
+    let (provider, scope): (String, String) = c
+        .query_row(
+            "SELECT provider,scope FROM connector_authorizations WHERE grant_id=?",
+            [g.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_else(|| ("github".into(), String::new()));
+    if !matches!(
+        (provider.as_str(), scope.as_str()),
+        ("github", "")
+            | ("gmail", crate::gmail_oauth::SCOPE)
+            | ("calendar", crate::calendar_read_plan::SCOPE)
+    ) {
+        return Err(invalid());
+    }
+    let (queued,running,completed,unknown)=c.query_row("SELECT count(CASE WHEN status IN('proposed','approved') THEN 1 END),count(CASE WHEN status='running' THEN 1 END),count(CASE WHEN status='completed' THEN 1 END),count(CASE WHEN status='unknown' THEN 1 END) FROM connector_read_reviews WHERE grant_id=? AND bot_id=?",params![g.id,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    Ok(Inventory {
+        grant: g.clone(),
+        provider,
+        scope,
+        blocked: read_blocked(c, g)?,
+        refresh: refresh_state(c, g)?,
+        queued,
+        running,
+        completed,
+        unknown,
+    })
+}
+pub fn toggle_read_restriction(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    expected: &Inventory,
+) -> rusqlite::Result<(usize, usize)> {
+    let g = &expected.grant;
+    if !g.active||inventory(tx,owner,g)?!=*expected||!tx.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+    let next = g.revision.checked_add(1).ok_or_else(invalid)?;
+    tx.execute("INSERT INTO connector_read_restrictions VALUES(?,?) ON CONFLICT(grant_id) DO UPDATE SET blocked=excluded.blocked",params![g.id,!expected.blocked])?;
+    if tx.execute("UPDATE connector_sessions SET revision=? WHERE id=? AND bot_id=? AND revision=? AND status='active'",params![next,g.id,owner,g.revision])?!=1{return Err(invalid());}
+    let queued=tx.execute("UPDATE connector_read_reviews SET status='cancelled' WHERE grant_id=? AND bot_id=? AND status IN('proposed','approved')",params![g.id,owner])?;
+    let running=tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL,result=NULL WHERE grant_id=? AND bot_id=? AND status='running'",params![g.id,owner])?;
+    tx.execute("UPDATE connector_refresh_attempts SET status='unknown',finished=? WHERE grant_id=? AND owner=? AND status='pending'",params![crate::runs::unix_now(),g.id,owner])?;
+    Ok((queued, running))
+}
 fn require_clear(c: &Connection, g: &Grant) -> rusqlite::Result<()> {
-    if refresh_state(c, g)?.blocked() {
+    if read_blocked(c, g)? || refresh_state(c, g)?.blocked() {
         Err(invalid())
     } else {
         Ok(())
@@ -966,6 +1047,175 @@ mod gmail_tests {
         assert!(!get(store.connection(), 0, g.id).unwrap().active);
         assert!(get(store.connection(), 0, c.id).unwrap().active);
         drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn grant_read_restriction_fences_queue_claim_refresh_and_reopen() {
+        use crate::{app::State, gmail_oauth::Session, storage::Store};
+        let path = std::env::temp_dir().join(format!(
+            "tara-grant-policy-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let session = Session::synthetic();
+        let calendar = Session::synthetic_calendar();
+        let store = s.store.as_mut().unwrap();
+        let g = store
+            .intelligence_write(|tx| register_gmail(tx, bot, &session))
+            .unwrap();
+        let c = store
+            .intelligence_write(|tx| register_calendar(tx, bot, &calendar))
+            .unwrap();
+        let old = inventory(store.connection(), bot, &g).unwrap();
+        assert_eq!(old.provider, "gmail");
+        assert!(!old.blocked);
+        assert!(inventory(store.connection(), bot + 1, &g).is_err());
+        let r = preview(store.connection(), bot, &g).unwrap();
+        let id = store.propose_connector_read(bot, &r).unwrap();
+        let queued = store.propose_connector_read(bot, &r).unwrap();
+        store.approve_connector_read(bot, queued, &r).unwrap();
+        let claim = store
+            .intelligence_write(|tx| {
+                approve(tx, bot, id, &r)?;
+                claim_gmail(tx, bot, id, &r, &session)
+            })
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat, &old))
+                .is_err()
+        );
+        let snap = inventory(store.connection(), bot, &g).unwrap();
+        assert_eq!((snap.queued, snap.running), (1, 1));
+        assert!(
+            store
+                .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat + 1, &snap))
+                .is_err()
+        );
+        assert_eq!(
+            store
+                .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat, &snap))
+                .unwrap(),
+            (1, 1)
+        );
+        let current = get(store.connection(), bot, g.id).unwrap();
+        assert_eq!(current.revision, g.revision + 1);
+        assert!(current.active);
+        assert_eq!(current.binding, g.binding);
+        assert_eq!(
+            store.connector_read_result(bot, id).unwrap().status,
+            "unknown"
+        );
+        assert_eq!(
+            store.connector_read_result(bot, queued).unwrap().status,
+            "cancelled"
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| finish(
+                    tx,
+                    bot,
+                    id,
+                    &r,
+                    &claim,
+                    &Ok("synthetic late".into())
+                ))
+                .is_err()
+        );
+        let blocked = preview(store.connection(), bot, &current).unwrap();
+        assert!(store.propose_connector_read(bot, &blocked).is_err());
+        assert!(
+            store
+                .intelligence_write(|tx| approve(tx, bot, queued, &blocked))
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| claim_gmail(tx, bot, queued, &blocked, &session))
+                .is_err()
+        );
+        let cal_review =
+            preview_calendar(store.connection(), bot, &c, "2027-01-01", "2027-01-03").unwrap();
+        let cal_id = store.propose_connector_read(bot, &cal_review).unwrap();
+        assert!(!read_blocked(store.connection(), &c).unwrap());
+        assert_eq!(
+            store.connector_read_result(bot, cal_id).unwrap().status,
+            "proposed"
+        );
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let store = s.store.as_mut().unwrap();
+        let current = get(store.connection(), bot, g.id).unwrap();
+        let snap = inventory(store.connection(), bot, &current).unwrap();
+        assert!(snap.blocked);
+        assert_eq!(snap.unknown, 1);
+        store
+            .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat, &snap))
+            .unwrap();
+        let current = get(store.connection(), bot, g.id).unwrap();
+        let r = preview(store.connection(), bot, &current).unwrap();
+        assert!(!read_blocked(store.connection(), &current).unwrap());
+        assert!(store.approve_connector_read(bot, queued, &r).is_err());
+        let id = store.propose_connector_read(bot, &r).unwrap();
+        let claim = store
+            .intelligence_write(|tx| {
+                approve(tx, bot, id, &r)?;
+                let claim = claim_gmail(tx, bot, id, &r, &session)?;
+                begin_refresh(tx, bot, id, &r, &claim)?;
+                Ok(claim)
+            })
+            .unwrap();
+        let snap = inventory(store.connection(), bot, &current).unwrap();
+        store
+            .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat, &snap))
+            .unwrap();
+        let current = get(store.connection(), bot, g.id).unwrap();
+        let snap = inventory(store.connection(), bot, &current).unwrap();
+        assert_eq!(snap.refresh, RefreshState::Unknown);
+        store
+            .intelligence_write(|tx| toggle_read_restriction(tx, bot, chat, &snap))
+            .unwrap();
+        let current = get(store.connection(), bot, g.id).unwrap();
+        assert!(!read_blocked(store.connection(), &current).unwrap());
+        assert_eq!(
+            refresh_state(store.connection(), &current).unwrap(),
+            RefreshState::Unknown
+        );
+        assert!(
+            store
+                .propose_connector_read(bot, &preview(store.connection(), bot, &current).unwrap())
+                .is_err()
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| finish_with_refresh(
+                    tx,
+                    bot,
+                    id,
+                    &r,
+                    &claim,
+                    &Ok("synthetic late".into()),
+                    true
+                ))
+                .is_err()
+        );
+        let review = preview_revoke(
+            store.connection(),
+            bot,
+            chat,
+            &current,
+            crate::runs::unix_now(),
+        )
+        .unwrap();
+        store
+            .intelligence_write(|tx| {
+                revoke_reviewed(tx, bot, chat, &review, crate::runs::unix_now())
+            })
+            .unwrap();
+        assert!(!get(store.connection(), bot, g.id).unwrap().active);
+        drop(s);
         std::fs::remove_file(path).unwrap();
     }
     #[test]

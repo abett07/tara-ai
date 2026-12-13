@@ -212,3 +212,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Multi-source Evidence Briefs]] — exact individually selected source excerpts and ordered provenance.
 
 - [[Reviewed Local Content Plans]] — exact dated planning rows and reviewed document-revision links.
+
+- [[Build-first Queue rev41]] — next five connector and domain increments.
+- [[Connector Grant Read Restrictions]] — local grant inventory and revision-fenced read restriction.

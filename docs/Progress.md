@@ -487,3 +487,11 @@ One to four distinct owned approved completed sources, exact separate excerpts, 
 ## Queue #20 — reviewed local content plans
 
 Existing Spaces tables support exact reviewed dates, channel, responsible role, planning status and optional saved document revision/digest linkage. Bounded local projection, stale link and edited table disclosure, no publishing or task assignment. See [[Reviewed Local Content Plans]].
+
+## Build-first queue rev41 reconciliation
+
+Next five: connector grant inventory/read restriction; synthetic Drive/Sheets projection; reviewed data cleaning; budget variance; local prospect/outreach preparation. All source IDs retained, no reclassification. See [[Build-first Queue rev41]].
+
+## Queue #21 — connector grant read restrictions
+
+Owner-scoped grant inventory with explicit historical evidence labels; exact reviewed local block/restore invalidates queued read reviews and holds dispatched outcomes unknown. Renewal quarantine preserved; no OAuth scope or credential change. See [[Connector Grant Read Restrictions]].

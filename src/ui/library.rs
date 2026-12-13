@@ -1122,18 +1122,22 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .radius(22.)
                 .fill(k.c.layer_01)
                 .children([false, true].into_iter().map(|connected| {
-                    Button::new(if connected { "Connected" } else { "Available" })
-                        .pressed(s.connector_connected == connected)
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.connector_connected = connected)
-                        .build(k)
-                        .key(if connected {
-                            "connectors-connected"
-                        } else {
-                            "connectors-available"
-                        })
-                        .grow(1.)
-                        .radius(18.)
+                    Button::new(if connected {
+                        "Registered grants"
+                    } else {
+                        "Available"
+                    })
+                    .pressed(s.connector_connected == connected)
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| s.connector_connected = connected)
+                    .build(k)
+                    .key(if connected {
+                        "connectors-connected"
+                    } else {
+                        "connectors-available"
+                    })
+                    .grow(1.)
+                    .radius(18.)
                 })),
         );
     if s.live_allowed() {
@@ -1256,7 +1260,99 @@ pub fn connectors(s: &State, k: &Kit) -> El {
     }
     // A configured provider is not proof of a verified external connection.
     if s.connector_connected {
-        body=body.child(detail("No external connector sessions verified. AI inference settings are managed separately.",k));
+        body=body.child(detail("Local registered grant history for the selected agent. Registration and historical receipts do not prove current provider connectivity. AI inference is separate.",k));
+        let inventory = s.store.as_ref().and_then(|store| {
+            store
+                .connector_grants(s.active_bot_id())
+                .ok()
+                .and_then(|grants| {
+                    grants
+                        .iter()
+                        .map(|g| {
+                            crate::connector_backend::inventory(
+                                store.connection(),
+                                s.active_bot_id(),
+                                g,
+                            )
+                        })
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .ok()
+                })
+        });
+        if let Some(rows) = inventory {
+            if rows.is_empty() {
+                body = body.child(detail("No registered grants for this agent.", k));
+            }
+            for v in rows.iter().filter(|v| {
+                query.is_empty()
+                    || format!("{} {}", v.provider, v.scope)
+                        .to_lowercase()
+                        .contains(&query)
+            }) {
+                let id = v.grant.id;
+                let snap = v.clone();
+                body = body
+                    .child(
+                        text(format!(
+                            "{} · grant #{} r{}",
+                            v.provider, id, v.grant.revision
+                        ))
+                        .font(k.ty.ui_medium),
+                    )
+                    .child(detail(
+                        &format!(
+                            "{} · scope: {} · {}",
+                            if !v.grant.active {
+                                "Locally revoked"
+                            } else if v.blocked {
+                                "Local reads restricted"
+                            } else {
+                                "Registered; not verified live"
+                            },
+                            if v.scope.is_empty() {
+                                "No OAuth scopes"
+                            } else {
+                                &v.scope
+                            },
+                            v.refresh.label()
+                        ),
+                        k,
+                    ))
+                    .child(detail(
+                        &format!(
+                            "{} queued · {} running · {} completed · {} unknown historical reads",
+                            v.queued, v.running, v.completed, v.unknown
+                        ),
+                        k,
+                    ));
+                if v.grant.active {
+                    body = body.child(
+                        Button::new(if v.blocked {
+                            "Review restoring read eligibility"
+                        } else {
+                            "Review blocking grant reads"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.review_connector_read_restriction(&snap))
+                        .build(k)
+                        .key(format!("grant-read-policy-{id}")),
+                    );
+                    if s.connector_read_policy_review
+                        .as_ref()
+                        .is_some_and(|(chat, r, _)| *chat == s.current().id && r == v)
+                    {
+                        body=body.child(detail("Both transitions invalidate old read reviews and hold dispatched outcomes unknown. No scope change, token deletion or remote revocation. Restoration never restores approval or clears refresh quarantine.",k))
+                            .child(Button::new("Apply reviewed read restriction").variant(ButtonVariant::Submit).on_press(State::confirm_connector_read_restriction).build(k).key("grant-read-policy-confirm"))
+                            .child(Button::new("Discard grant review").on_press(|s:&mut State|s.connector_read_policy_review=None).build(k));
+                    }
+                }
+            }
+        } else {
+            body = body.child(detail(
+                "Grant inventory unavailable; no connection claim.",
+                k,
+            ));
+        }
     } else {
         if query.is_empty() || "github public repository metadata".contains(&query) {
             body=body.child(col().w_full().gap(7.).padding(12.).radius(14.).fill(k.c.layer_01)
