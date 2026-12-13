@@ -2923,18 +2923,16 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 {
                     body = body.child(p(
                         &format!(
-                            "Created from reviewed source run(s) {} · {}",
+                            "Created from reviewed source run(s) {} · {} · original snapshot {} · source approvals/results {}. No external claim verification.",
                             receipt
                                 .sources
                                 .iter()
                                 .map(|id| format!("#{id}"))
                                 .collect::<Vec<_>>()
                                 .join(", "),
-                            if receipt.original && receipt.sources_intact {
-                                "original reviewed document; stored source digests match"
-                            } else {
-                                "edited or source unavailable/changed; current content not source-verified"
-                            }
+                            if receipt.original {"original reviewed document"} else {"edited since review; current content not source-verified"},
+                            if receipt.retained_original {"matches receipt"} else {"unavailable (not verified)"},
+                            if receipt.sources_intact {"match recorded evidence"} else {"unavailable or changed"}
                         ),
                         k,
                     ));

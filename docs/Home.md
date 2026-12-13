@@ -399,3 +399,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev174]] — grounded evidence brief review integrity
 - [[Grounded Evidence Brief Review Integrity]] — exact confirmation and atomic multi-source receipt
+
+- [[Build-first Queue rev177]] — grounded evidence provenance
+- [[Grounded Evidence Brief Provenance]] — retained original and approved source integrity

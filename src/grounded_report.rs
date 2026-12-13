@@ -7,7 +7,7 @@ use crate::{
     workspace::Section,
 };
 use rune::TextEdit;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::time::{Duration, Instant};
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
@@ -252,32 +252,92 @@ pub struct Receipt {
     pub sources: Vec<i64>,
     pub original: bool,
     pub sources_intact: bool,
+    pub retained_original: bool,
+}
+// Receipt fields must match the exact retained original, not an edited current
+// document. The original is inert evidence, never a fresh retrieval or approval.
+fn original_selections(
+    doc: &Document,
+    links: &[(i64, String)],
+) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let n = links.len();
+    if !(1..=4).contains(&n) || !(doc.blocks.len() == 2 + 4 * n || doc.blocks.len() == 4 + 4 * n) {
+        return Err(invalid());
+    }
+    let mut out = vec![];
+    for (i, (id, digest)) in links.iter().enumerate() {
+        let b = &doc.blocks[2 + 4 * i..6 + 4 * i];
+        if b[0].kind != BlockKind::Heading
+            || b[0].text != format!("Selected source {}", i + 1)
+            || b[1].kind != BlockKind::Paragraph
+            || b[2].kind != BlockKind::Heading
+            || b[2].text != format!("Exact selected excerpt {}", i + 1)
+            || b[3].kind != BlockKind::Paragraph
+            || !valid_text(&b[3].text, 2000, false)
+        {
+            return Err(invalid());
+        }
+        let lines = b[1].text.lines().collect::<Vec<_>>();
+        if lines.len() != 3 || lines[2] != format!("Result SHA-256: {digest}") {
+            return Err(invalid());
+        }
+        let url = lines[0].strip_prefix("URL: ").ok_or_else(invalid)?;
+        let completed = lines[1]
+            .strip_prefix(&format!(
+                "Reviewed retrieval run #{id} · completion recorded "
+            ))
+            .and_then(|v| v.strip_suffix(" UTC"))
+            .ok_or_else(invalid)?;
+        if !valid_text(url, 1024, false)
+            || !valid_text(completed, 80, false)
+            || out.iter().any(|(u, _, _)| u == url)
+        {
+            return Err(invalid());
+        }
+        out.push((url.to_owned(), completed.to_owned(), b[3].text.clone()));
+    }
+    Ok(out)
 }
 pub fn receipts(
     c: &Connection,
     bot: i64,
     records: &[structured_store::Record],
 ) -> rusqlite::Result<Vec<Receipt>> {
-    let mut q=c.prepare("SELECT artifact_id,source_run,content_digest,source_count,source_digest FROM local_grounded_report_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
+    use crate::reviewed_local_report::{digest_valid, retained_document};
+    if structured_store::list(c, bot)? != records {
+        return Err(invalid());
+    }
+    let mut q=c.prepare("SELECT r.artifact_id,r.bot_id,r.source_run,r.content_digest,r.source_count,r.source_digest FROM local_grounded_report_receipts r LEFT JOIN local_structured_artifacts a ON a.id=r.artifact_id WHERE r.bot_id=?1 OR a.bot_id=?1 ORDER BY r.artifact_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, usize>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, usize>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.len() > 32 {
         return Err(invalid());
     }
-    let mut result = Vec::new();
-    for (artifact, source, digest, count, first_digest) in rows {
-        let Some(r) = records.iter().find(|r| r.id == artifact && r.bot == bot) else {
-            continue;
-        };
+    let mut result = vec![];
+    for (artifact, owner, source, digest, count, first_digest) in rows {
+        let r = records
+            .iter()
+            .find(|r| r.id == artifact && r.bot == bot)
+            .ok_or_else(invalid)?;
+        if artifact <= 0
+            || owner != bot
+            || source <= 0
+            || !digest_valid(&digest)
+            || !digest_valid(&first_digest)
+            || !(1..=4).contains(&count)
+        {
+            return Err(invalid());
+        }
         let mut q=c.prepare("SELECT ordinal,source_run,source_digest FROM local_grounded_report_sources WHERE artifact_id=? ORDER BY ordinal LIMIT 4")?;
         let extra = q
             .query_map([artifact], |row| {
@@ -288,36 +348,76 @@ pub fn receipts(
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if !(1..=4).contains(&count) || extra.len() + 1 != count {
+        if extra.len() + 1 != count {
             return Err(invalid());
         }
-        let intact = |id: i64, digest: &str| -> bool {
-            runs::find(c, id).is_ok_and(|v| {
-                v.is_some_and(|run| {
-                    run.bot == bot
-                        && body(&run).is_some()
-                        && run
-                            .result
-                            .as_ref()
-                            .is_some_and(|t| crate::library::digest(t.as_bytes()) == digest)
-                })
-            })
-        };
-        let mut sources_intact = intact(source, &first_digest);
-        let mut sources = vec![source];
-        for (i, (ordinal, id, source_digest)) in extra.into_iter().enumerate() {
-            if i >= 3 || ordinal != i as i64 + 2 || sources.contains(&id) {
+        let mut links = vec![(source, first_digest)];
+        for (i, (ordinal, id, hash)) in extra.into_iter().enumerate() {
+            if ordinal != i as i64 + 2
+                || id <= 0
+                || !digest_valid(&hash)
+                || links.iter().any(|(old, _)| *old == id)
+            {
                 return Err(invalid());
             }
-            sources_intact &= intact(id, &source_digest);
-            sources.push(id);
+            links.push((id, hash));
+        }
+        let retained_original = retained_document(c, bot, records, artifact, 1, &digest)?;
+        let selections = if retained_original {
+            let raw:String=c.query_row("SELECT content FROM local_structured_versions WHERE artifact_id=? AND bot_id=? AND revision=1",params![artifact,bot],|r|r.get(0))?;
+            let Content::Document(doc) = Content::parse(&raw).map_err(|_| invalid())? else {
+                return Err(invalid());
+            };
+            Some(original_selections(&doc, &links)?)
+        } else {
+            None
+        };
+        let mut sources_intact = true;
+        let mut chat = None;
+        let mut urls = std::collections::BTreeSet::new();
+        for (i, (id, hash)) in links.iter().enumerate() {
+            let Some(run) = runs::find(c, *id)? else {
+                sources_intact = false;
+                continue;
+            };
+            if run.bot != bot
+                || run.chat <= 0
+                || chat.is_some_and(|old| old != run.chat)
+                || !urls.insert(run.payload.clone())
+            {
+                return Err(invalid());
+            }
+            chat = Some(run.chat);
+            let chat_owner: Option<i64> = c
+                .query_row("SELECT bot_id FROM chats WHERE id=?", [run.chat], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if chat_owner.is_some_and(|o| o != bot) {
+                return Err(invalid());
+            }
+            let completed:Option<String>=c.query_row("SELECT recorded_at FROM agent_run_events WHERE run_id=? AND event='completed' ORDER BY seq DESC LIMIT 1",[id],|r|r.get(0)).optional()?;
+            let matches_selection = selections.as_ref().is_none_or(|v| {
+                let (url, time, excerpt) = &v[i];
+                run.payload == *url
+                    && completed.as_ref() == Some(time)
+                    && body(&run).is_some_and(|b| b.contains(excerpt))
+            });
+            sources_intact &= body(&run).is_some()
+                && runs::approval_matches(c, &run)?
+                && completed.as_ref().is_some_and(|t| valid_text(t, 80, false))
+                && run
+                    .result
+                    .as_ref()
+                    .is_some_and(|t| crate::library::digest(t.as_bytes()) == *hash)
+                && matches_selection;
         }
         result.push(Receipt {
             artifact,
-            sources,
+            sources: links.into_iter().map(|(id, _)| id).collect(),
             sources_intact,
-            original: r.revision == 1
-                && crate::library::digest(r.content.encode().as_bytes()) == digest,
+            original: retained_original && r.revision == 1,
+            retained_original,
         });
     }
     Ok(result)
@@ -768,6 +868,46 @@ mod tests {
             .unwrap();
         s.refresh_tables();
         assert!(!s.grounded_report.receipts[0].original);
+        assert!(
+            s.grounded_report.receipts[0].retained_original
+                && s.grounded_report.receipts[0].sources_intact
+        );
+        let con = s.store.as_ref().unwrap().connection();
+        let docs = structured_store::list(con, bot).unwrap();
+        let original_hash = crate::library::digest(artifact.content.encode().as_bytes());
+        let source_hash = crate::library::digest(source.result.as_ref().unwrap().as_bytes());
+        con.execute(
+            "UPDATE local_grounded_report_receipts SET source_digest=? WHERE artifact_id=?",
+            params!["a".repeat(64), artifact.id],
+        )
+        .unwrap();
+        assert!(receipts(con, bot, &docs).is_err());
+        con.execute("UPDATE local_grounded_report_receipts SET source_digest=?,bot_id=? WHERE artifact_id=?",params![source_hash,bot+1,artifact.id]).unwrap();
+        assert!(receipts(con, bot, &docs).is_err());
+        con.execute("UPDATE local_grounded_report_receipts SET bot_id=?,content_digest=? WHERE artifact_id=?",params![bot,"b".repeat(64),artifact.id]).unwrap();
+        assert!(receipts(con, bot, &docs).is_err());
+        con.execute(
+            "UPDATE local_grounded_report_receipts SET content_digest=? WHERE artifact_id=?",
+            params![original_hash, artifact.id],
+        )
+        .unwrap();
+        // Existing approval must still match, even when the source bytes survive.
+        con.execute(
+            "DELETE FROM agent_run_approvals WHERE run_id=?",
+            [source.id],
+        )
+        .unwrap();
+        let v = receipts(con, bot, &docs).unwrap().remove(0);
+        assert!(v.retained_original && !v.original && !v.sources_intact);
+        con.execute_batch("DROP TRIGGER structured_versions_no_delete")
+            .unwrap();
+        con.execute(
+            "DELETE FROM local_structured_versions WHERE artifact_id=? AND revision=1",
+            [artifact.id],
+        )
+        .unwrap();
+        let v = receipts(con, bot, &docs).unwrap().remove(0);
+        assert!(!v.retained_original && !v.original && !v.sources_intact);
         assert_eq!(s.store.as_ref().unwrap().runs().unwrap().len(), 1);
         drop(s);
         std::fs::remove_file(path).unwrap();

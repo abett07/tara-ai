@@ -969,3 +969,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Single-use native confirmation binds exact source selection and reviewed excerpts; savepoint rolls back document, history, primary receipt and all additional receipts even if caller commits. Expanded synthetic regressions for stale and replayed confirmations and partial-source receipt failure. No retrieval, inference or new authority; source classifications unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #120 — grounded evidence brief historical provenance
+
+Exact retained original document and ordered source receipt binding, stored result and approval integrity, completion metadata and selected excerpt checks. Current edits and unavailable legacy history remain distinct; fail closed on detected receipt corruption. No retrieval, external verification, authority or classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
