@@ -1608,6 +1608,47 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
         body = body.child(crate::native_custom_safety::card(s, k));
         body = body.child(crate::native_independent_review::card(s, k));
+        let mut composio = col().key("composio-fixture-catalog").w_full().gap(8.);
+        composio = composio.child(detail("Composio · synthetic direct-tool catalog", k));
+        match crate::composio_adapter::fixture_catalog() {
+            Ok(catalog) => {
+                for toolkit in crate::composio_adapter::Toolkit::all() {
+                    let tools = catalog.for_toolkit(toolkit).collect::<Vec<_>>();
+                    let reads = tools
+                        .iter()
+                        .filter(|t| t.access() == crate::composio_adapter::Access::Read)
+                        .count();
+                    composio = composio.child(detail(
+                        &format!(
+                            "{} · {} fixture tool(s) · {} read / {} write · discovery only",
+                            toolkit.label(),
+                            tools.len(),
+                            reads,
+                            tools.len() - reads
+                        ),
+                        k,
+                    ));
+                }
+                composio = composio.child(detail(
+                    &format!(
+                        "Fixture catalog digest {}…{} · {} tools. No network call, credential, grant or tool result.",
+                        &catalog.digest()[..8],
+                        &catalog.digest()[catalog.digest().len() - 8..],
+                        catalog.tools().len()
+                    ),
+                    k,
+                ));
+            }
+            Err(_) => {
+                composio =
+                    composio.child(detail("Fixture catalog unavailable; no Composio claim.", k));
+            }
+        }
+        composio = composio.child(detail(
+            "Live Composio is disabled. This is a synthetic allowlist and schema subset, not verified upstream discovery. Local MCP proposals use the shared durable run queue and exact individual approvals; writes need explicit write approval. No credential, live account, remote transport, subscription or paid fallback is enabled.",
+            k,
+        ));
+        body = body.child(composio);
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
             let chat = s.current().id;
             body = body
