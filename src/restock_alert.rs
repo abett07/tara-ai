@@ -153,6 +153,11 @@ pub enum Decision {
     },
     Expired,
     Invalid(&'static str),
+    /// Same-timestamp observations contradict each other; fail closed
+    /// rather than letting input order invent a restock transition.
+    ConflictingObservations {
+        observed_at: i64,
+    },
 }
 
 /// Evaluate `watch` against supplied `observations` at `now` (unix
@@ -177,6 +182,29 @@ pub fn evaluate(
     {
         return Decision::Invalid("quantity exceeds maximum");
     }
+    match (
+        state.last_alert_at,
+        state.last_alert_quantity,
+        state.last_alert_observed_at,
+    ) {
+        (None, None, None) => {}
+        (Some(last_at), Some(last_qty), Some(last_obs)) => {
+            if last_qty == 0 || last_qty > MAX_QUANTITY {
+                return Decision::Invalid("last alert quantity is invalid");
+            }
+            if last_at > now || last_obs > now {
+                return Decision::Invalid("last alert state is in the future");
+            }
+            if last_obs > last_at {
+                return Decision::Invalid("last alert observed after it fired");
+            }
+        }
+        _ => {
+            return Decision::Invalid(
+                "last alert time, quantity and observed time must be supplied together",
+            );
+        }
+    }
     if watch.expires_at.is_some_and(|exp| now >= exp) {
         return Decision::Expired;
     }
@@ -189,6 +217,15 @@ pub fn evaluate(
     }
     usable.sort_by_key(|o| o.observed_at);
     let latest = usable[usable.len() - 1];
+    if usable
+        .iter()
+        .filter(|o| o.observed_at == latest.observed_at)
+        .any(|o| o.availability != latest.availability)
+    {
+        return Decision::ConflictingObservations {
+            observed_at: latest.observed_at,
+        };
+    }
     if now.saturating_sub(latest.observed_at) > watch.max_staleness_secs {
         return Decision::UnknownStale {
             observed_at: latest.observed_at,
@@ -247,15 +284,34 @@ pub fn evaluate(
     let reason = match latest.availability {
         Availability::LowStock { .. } => AlertReason::LowStockAvailable,
         _ => {
-            let prior_out = usable[..usable.len() - 1]
+            // Only strictly earlier facts can prove a transition, and
+            // the most recent strictly-earlier non-Unknown timestamp
+            // group must agree with itself.
+            let prior: Vec<&&Observation> = usable
                 .iter()
-                .rev()
-                .find(|o| o.availability != Availability::Unknown)
-                .is_some_and(|o| o.availability == Availability::OutOfStock);
-            if prior_out {
-                AlertReason::Restocked
-            } else {
-                AlertReason::Available
+                .filter(|o| {
+                    o.observed_at < latest.observed_at && o.availability != Availability::Unknown
+                })
+                .collect();
+            match prior.iter().map(|o| o.observed_at).max() {
+                None => AlertReason::Available,
+                Some(prior_at) => {
+                    let group: Vec<Availability> = prior
+                        .iter()
+                        .filter(|o| o.observed_at == prior_at)
+                        .map(|o| o.availability)
+                        .collect();
+                    if group.iter().any(|a| *a != group[0]) {
+                        return Decision::ConflictingObservations {
+                            observed_at: prior_at,
+                        };
+                    }
+                    if group[0] == Availability::OutOfStock {
+                        AlertReason::Restocked
+                    } else {
+                        AlertReason::Available
+                    }
+                }
             }
         }
     };
@@ -587,6 +643,144 @@ mod tests {
                 reason: AlertReason::Available,
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn conflicting_same_time_fails_closed_both_orders() {
+        let a = obs(Availability::OutOfStock, NOW - 10);
+        let b = obs(Availability::InStock { quantity: Some(2) }, NOW - 10);
+        for input in [[a, b], [b, a]] {
+            assert_eq!(
+                evaluate(&watch(), &input, &AlertState::default(), NOW),
+                Decision::ConflictingObservations {
+                    observed_at: NOW - 10
+                }
+            );
+        }
+        // Identical duplicates agree and still alert (Available, since
+        // no strictly earlier out-of-stock fact exists).
+        assert!(matches!(
+            evaluate(&watch(), &[b, b], &AlertState::default(), NOW),
+            Decision::Alert {
+                reason: AlertReason::Available,
+                ..
+            }
+        ));
+        // Differing quantities at one timestamp also conflict.
+        let c = obs(Availability::InStock { quantity: Some(5) }, NOW - 10);
+        assert!(matches!(
+            evaluate(&watch(), &[b, c], &AlertState::default(), NOW),
+            Decision::ConflictingObservations { .. }
+        ));
+    }
+
+    #[test]
+    fn conflicting_prior_group_cannot_prove_restock() {
+        let d = evaluate(
+            &watch(),
+            &[
+                obs(Availability::OutOfStock, NOW - 600),
+                obs(Availability::InStock { quantity: Some(3) }, NOW - 600),
+                obs(Availability::InStock { quantity: Some(5) }, NOW - 60),
+            ],
+            &AlertState::default(),
+            NOW,
+        );
+        assert_eq!(
+            d,
+            Decision::ConflictingObservations {
+                observed_at: NOW - 600
+            }
+        );
+        // A later agreeing strictly-earlier group supersedes an older
+        // conflict: out-of-stock at -300 proves the restock.
+        let d = evaluate(
+            &watch(),
+            &[
+                obs(Availability::OutOfStock, NOW - 600),
+                obs(Availability::InStock { quantity: Some(3) }, NOW - 600),
+                obs(Availability::OutOfStock, NOW - 300),
+                obs(Availability::InStock { quantity: Some(5) }, NOW - 60),
+            ],
+            &AlertState::default(),
+            NOW,
+        );
+        assert!(matches!(
+            d,
+            Decision::Alert {
+                reason: AlertReason::Restocked,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn invalid_prior_state_fails_closed() {
+        let input = [obs(Availability::InStock { quantity: Some(5) }, NOW - 60)];
+        for state in [
+            AlertState {
+                last_alert_at: Some(NOW - 30),
+                last_alert_quantity: None,
+                last_alert_observed_at: Some(NOW - 60),
+            },
+            AlertState {
+                last_alert_at: Some(NOW - 30),
+                last_alert_quantity: Some(0),
+                last_alert_observed_at: Some(NOW - 60),
+            },
+            AlertState {
+                last_alert_at: Some(NOW - 30),
+                last_alert_quantity: Some(MAX_QUANTITY + 1),
+                last_alert_observed_at: Some(NOW - 60),
+            },
+            AlertState {
+                last_alert_at: Some(NOW + 30),
+                last_alert_quantity: Some(5),
+                last_alert_observed_at: Some(NOW - 60),
+            },
+            AlertState {
+                last_alert_at: Some(NOW - 90),
+                last_alert_quantity: Some(5),
+                last_alert_observed_at: Some(NOW - 60),
+            },
+        ] {
+            assert!(
+                matches!(
+                    evaluate(&watch(), &input, &state, NOW),
+                    Decision::Invalid(_)
+                ),
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extreme_timestamps_never_panic() {
+        let mut w = watch();
+        w.max_staleness_secs = 60;
+        assert_eq!(
+            evaluate(
+                &w,
+                &[obs(Availability::InStock { quantity: Some(2) }, i64::MIN)],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::UnknownStale {
+                observed_at: i64::MIN
+            }
+        );
+        assert!(matches!(
+            evaluate(
+                &w,
+                &[obs(
+                    Availability::InStock { quantity: Some(2) },
+                    i64::MAX - 10
+                )],
+                &AlertState::default(),
+                i64::MAX,
+            ),
+            Decision::Alert { .. }
         ));
     }
 }

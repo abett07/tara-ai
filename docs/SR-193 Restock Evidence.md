@@ -34,3 +34,16 @@ release HOLD.
 
 `evidence/muse2-sr193-restock-alert/` — report.md, fail-first.log,
 check.log, focused.log, full.log, commit.txt.
+
+## Boundary repair (rev330, base ca4ffa9)
+
+Independent boundary harness found 28 pass / 3 fail across SR-192+SR-193.
+This repair, on top of cherry-picked 29737a7, rejects contradictory
+same-timestamp availability facts in either input order instead of
+inventing an order-dependent restock; only strictly earlier agreeing
+facts prove a `Restocked` transition, and a conflicting most-recent
+prior group fails closed; prior alert state is validated for
+consistency (all fields together, quantity in range, not future,
+observed not after firing). Adversarial tests cover each case.
+Evidence: `evidence/muse2-sr192-sr193-repair/`. Still Partial, counts
+unchanged, no live fetch/notify/purchase.

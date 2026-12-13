@@ -29,16 +29,25 @@ pub struct Money {
 
 impl Money {
     pub fn new(minor: i64, currency: &[u8; 3]) -> Result<Self, &'static str> {
-        if minor <= 0 {
-            return Err("amount must be positive");
-        }
-        if !currency.iter().all(|b| b.is_ascii_uppercase()) {
-            return Err("currency must be three uppercase ASCII letters");
-        }
-        Ok(Self {
+        let money = Self {
             minor,
             currency: *currency,
-        })
+        };
+        if !money.is_valid() {
+            return Err(if minor <= 0 {
+                "amount must be positive"
+            } else {
+                "currency must be three uppercase ASCII letters"
+            });
+        }
+        Ok(money)
+    }
+
+    /// Fields are public for supplied-fact construction, so validity is
+    /// re-checked at every evaluation boundary: a directly constructed
+    /// negative/zero amount or malformed currency is never trusted.
+    pub fn is_valid(&self) -> bool {
+        self.minor > 0 && self.currency.iter().all(|b| b.is_ascii_uppercase())
     }
 }
 
@@ -63,6 +72,11 @@ impl PriceWatch {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.label.is_empty() || self.label.len() > MAX_LABEL_BYTES {
             return Err("label must be 1..=128 bytes");
+        }
+        if self.target.is_some_and(|m| !m.is_valid())
+            || self.baseline.is_some_and(|m| !m.is_valid())
+        {
+            return Err("target/baseline amount must be positive with uppercase currency");
         }
         if self.target.is_none() && self.drop_basis_points.is_none() {
             return Err("watch needs a target price and/or a drop threshold");
@@ -147,6 +161,13 @@ pub enum Decision {
     InvalidWatch(&'static str),
     /// More than `MAX_OBSERVATIONS` observations were supplied.
     TooManyObservations,
+    /// A supplied observation carries an invalid public amount.
+    InvalidObservation(&'static str),
+    /// Prior alert state is invalid or internally contradictory.
+    InvalidState(&'static str),
+    /// Latest-timestamp observations contradict each other; fail closed
+    /// rather than letting input order pick a price.
+    ConflictingObservations { observed_at: i64 },
 }
 
 /// Drop from `baseline` to `price` in basis points, floored, using
@@ -155,7 +176,7 @@ fn drop_bp(baseline: Money, price: Money) -> Option<u32> {
     if price.minor >= baseline.minor {
         return None;
     }
-    let diff = (baseline.minor - price.minor) as i128;
+    let diff = baseline.minor as i128 - price.minor as i128;
     let bp = diff * 10_000 / baseline.minor as i128;
     u32::try_from(bp).ok()
 }
@@ -179,6 +200,31 @@ pub fn evaluate(
     if observations.len() > MAX_OBSERVATIONS {
         return Decision::TooManyObservations;
     }
+    if observations.iter().any(|o| !o.price.is_valid()) {
+        return Decision::InvalidObservation(
+            "observation amount must be positive with uppercase currency",
+        );
+    }
+    match (state.last_alert_at, state.last_alert_price) {
+        (None, None) => {}
+        (Some(last_at), Some(last_price)) => {
+            if !last_price.is_valid() {
+                return Decision::InvalidState("last alert amount is invalid");
+            }
+            if watch
+                .currency()
+                .is_some_and(|cur| last_price.currency != cur)
+            {
+                return Decision::InvalidState("last alert currency differs from watch");
+            }
+            if last_at > now {
+                return Decision::InvalidState("last alert time is in the future");
+            }
+        }
+        _ => {
+            return Decision::InvalidState("last alert time and price must be supplied together");
+        }
+    }
     if let Some(exp) = watch.expires_at {
         if now >= exp {
             return Decision::Expired;
@@ -191,7 +237,17 @@ pub fn evaluate(
     let Some(latest) = latest else {
         return Decision::UnknownNoObservation;
     };
-    if now - latest.observed_at > watch.max_staleness_secs {
+    if observations
+        .iter()
+        .filter(|o| o.observed_at == latest.observed_at)
+        .any(|o| o.price != latest.price)
+    {
+        return Decision::ConflictingObservations {
+            observed_at: latest.observed_at,
+        };
+    }
+    // Widened arithmetic: extreme supplied timestamps must not overflow.
+    if now as i128 - latest.observed_at as i128 > watch.max_staleness_secs as i128 {
         return Decision::UnknownStale {
             observed_at: latest.observed_at,
         };
@@ -460,6 +516,136 @@ mod tests {
             d,
             Decision::Alert {
                 reason: AlertReason::TargetAndDropReached,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn invalid_public_amounts_fail_closed() {
+        // Directly constructed (bypassing Money::new) negative price.
+        let bad_obs = Observation {
+            price: Money {
+                minor: -1,
+                currency: *b"USD",
+            },
+            observed_at: 100,
+        };
+        assert!(matches!(
+            evaluate(&watch(), &[bad_obs], &AlertState::default(), 100),
+            Decision::InvalidObservation(_)
+        ));
+        // Invalid target / baseline in the watch itself.
+        let mut w = watch();
+        w.target = Some(Money {
+            minor: 0,
+            currency: *b"USD",
+        });
+        assert!(matches!(
+            evaluate(&w, &[obs(100, 100)], &AlertState::default(), 200),
+            Decision::InvalidWatch(_)
+        ));
+        let mut w = watch();
+        w.baseline = Some(Money {
+            minor: -5,
+            currency: *b"USD",
+        });
+        assert!(matches!(
+            evaluate(&w, &[obs(100, 100)], &AlertState::default(), 200),
+            Decision::InvalidWatch(_)
+        ));
+        let mut w = watch();
+        w.target = Some(Money {
+            minor: 100,
+            currency: *b"usd",
+        });
+        assert!(matches!(
+            evaluate(&w, &[obs(100, 100)], &AlertState::default(), 200),
+            Decision::InvalidWatch(_)
+        ));
+    }
+
+    #[test]
+    fn invalid_prior_state_fails_closed() {
+        let deal = [obs(7_500, 100)];
+        for state in [
+            AlertState {
+                last_alert_at: Some(0),
+                last_alert_price: Some(Money {
+                    minor: -1,
+                    currency: *b"USD",
+                }),
+            },
+            AlertState {
+                last_alert_at: None,
+                last_alert_price: Some(usd(7_500)),
+            },
+            AlertState {
+                last_alert_at: Some(0),
+                last_alert_price: None,
+            },
+            AlertState {
+                last_alert_at: Some(999_999),
+                last_alert_price: Some(usd(7_500)),
+            },
+            AlertState {
+                last_alert_at: Some(0),
+                last_alert_price: Some(Money::new(7_500, b"EUR").unwrap()),
+            },
+        ] {
+            assert!(
+                matches!(
+                    evaluate(&watch(), &deal, &state, 200),
+                    Decision::InvalidState(_)
+                ),
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicting_latest_observations_fail_closed_both_orders() {
+        let a = obs(7_500, 100);
+        let b = obs(9_500, 100);
+        for input in [[a, b], [b, a]] {
+            assert_eq!(
+                evaluate(&watch(), &input, &AlertState::default(), 200),
+                Decision::ConflictingObservations { observed_at: 100 }
+            );
+        }
+        // Identical duplicates at the latest timestamp still alert.
+        assert!(matches!(
+            evaluate(&watch(), &[a, a], &AlertState::default(), 200),
+            Decision::Alert { .. }
+        ));
+    }
+
+    #[test]
+    fn extreme_timestamps_never_panic() {
+        let mut w = watch();
+        w.max_staleness_secs = 60;
+        let old = obs(7_500, i64::MIN);
+        assert_eq!(
+            evaluate(&w, &[old], &AlertState::default(), i64::MAX),
+            Decision::UnknownStale {
+                observed_at: i64::MIN
+            }
+        );
+        // Fresh at the extreme end of the range still evaluates.
+        let fresh = obs(7_500, i64::MAX - 10);
+        assert!(matches!(
+            evaluate(&w, &[fresh], &AlertState::default(), i64::MAX),
+            Decision::Alert { .. }
+        ));
+        // Cooldown retry_after saturates instead of overflowing.
+        let state = AlertState {
+            last_alert_at: Some(i64::MAX - 10),
+            last_alert_price: Some(usd(7_000)),
+        };
+        assert!(matches!(
+            evaluate(&watch(), &[obs(7_500, i64::MAX - 5)], &state, i64::MAX - 5),
+            Decision::SuppressedCooldown {
+                retry_after: i64::MAX,
                 ..
             }
         ));

@@ -33,3 +33,17 @@ verified by this module. Requirement counts unchanged; release HOLD.
 
 `evidence/muse2-sr192-price-watch/` — report.md, fail-first.log,
 check.log, focused.log, full.log, commit.txt.
+
+## Boundary repair (rev330, base ca4ffa9)
+
+Independent boundary harness found 28 pass / 3 fail across SR-192+SR-193.
+This repair, on top of cherry-picked 105fe11, fails closed on directly
+constructed invalid public `Money` amounts (negative/zero/malformed
+currency) in target, baseline, observations and prior alert state;
+validates prior state consistency (time+price together, not future,
+currency matches watch); uses widened i128 timestamp arithmetic so
+extreme supplied timestamps cannot overflow; and rejects contradictory
+latest-timestamp observations instead of letting input order pick a
+price. Adversarial tests cover each case in both input orders.
+Evidence: `evidence/muse2-sr192-sr193-repair/`. Still Partial, counts
+unchanged, no live fetch/notify/purchase.
