@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `14204eb` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `09020d7` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–96 integrated; independent acceptance pending |
-| Rust full regression | **963 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#96) | **27 passed** |
+| Implementation queue | #1–98 integrated; independent acceptance pending |
+| Rust full regression | **965 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#98) | **14 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev127.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev137.md).
 
 ## Implemented capabilities and boundaries
 
@@ -35,7 +35,7 @@ The following are integrated capabilities with varying levels of local, syntheti
 | Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing and reviewed permanent milestone-trigger and synthetic fixture source stops, briefing and dashboard refresh lifecycle, reviewed local deadline inbox and generic desktop alert policy/claim history. Scheduling does not confer approval for external actions. |
 | Connectors | Trusted loopback MCP with exact endpoint/tool restrictions; Gmail metadata and Calendar read-only lifecycle/history with bounded receipt checks; synthetic Drive/Sheets projection. No general write permission, automatic cloud sync or broad live connector parity. |
 | Artifacts and dashboards | Reviewed local Library copy removal/dependency receipts, plain-document revision history/restoration, local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, reviewed layout and configuration restoration, and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
-| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries, campaign performance and exact-source sales performance using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
+| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries, campaign performance, exact-source sales performance, customer-response preparation and order/return observations using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
 | Permissions and security | Default-deny registered operations, exact one-use approvals, immediate workspace pause and reviewed resume receipts, selected-agent operation/resource restrictions, reviewed local preflight policy transitions and durable queue evidence. These are not an OS sandbox or independent security-agent attestation. |
 | Computer/browser | Synthetic fixture session leases/history and isolated HTTP/TLS mediator prototypes with deny tests. Real external browser/OS isolation, enforcing profile acceptance, public egress and credential custody remain blocked. |
 
@@ -76,12 +76,14 @@ Selected agent instructions and authorized context are data for the configured p
 | #94 | Reviewed local deadline inbox lifecycle | `b5bae97` | 958/958 |
 | #95 | Reviewed desktop alert policy and delivery history | `872a64d` | 961/961 |
 | #96 | Reviewed source-side template provenance retirement | `14204eb` | 963/963 |
+| #97 | Reviewed local customer-response preparation | `9c72147` | 964/964 |
+| #98 | Reviewed local order and return observations | `09020d7` | 965/965 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-The [build-first queue](docs/Build-first%20Queue%20rev127.md) records six assignments. Codex quota prevented the five initial deliveries; the lead completed #91–96 sequentially with locked offline all-target checks, focused tests and full regressions. Goal-item restoration preserves completion state; no completion trigger is fired. Reviewed deadline dismissal frees active capacity while retaining occurrence identity and delivery evidence. Generic desktop alert policy/claim receipts do not prove display or human receipt. Template provenance retirement is a source-side historical label, not a recall or grant revocation. Retention limits, current-only legacy baselines and independent native/security/installed-worker acceptance remain. No external authority or live connection is established.
+The [build-first queue](docs/Build-first%20Queue%20rev137.md) records lead assignments #97–98. Customer-response preparation uses supplied excerpts, draft and unresolved questions; order/return observations use exact supplied source blocks and an explicit as-of date. Both save inert local documents through scoped reviewed source-bound receipts. No customer verification, sending, CRM integration, tracking, refunds or return initiation. Independent native/security and installed-worker acceptance, receipt retention and physical erasure remain open. Original requirement counts remain unchanged.
 
 ## Evidence and release gates
 
