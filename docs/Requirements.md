@@ -542,3 +542,5 @@ SR-149/209–211 gain partial supplied local itinerary evidence. No requirement-
 SR-165/166/181/187 gain partial supplied campaign performance analysis evidence. No requirement-count change.
 
 SR-214/242/087 and JB04/05/06/14/33 gain partial candidate version review/restore evidence. No requirement-count change.
+
+SR-022/027–029/087/234/241 gain partial permanent team-batch stop evidence. No requirement-count change.

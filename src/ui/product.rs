@@ -1308,7 +1308,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             let worker = b.clone();
             let enable = b.worker_until.is_none();
             body=body.child(p("Supervised mode replaces foreground auto mode: exact batch, 24-hour expiry; proposal creation only. Pause/revision changes or terminal errors stop progression.",k))
-                .child(Button::new(if enable{"Enable supervised progression (24h)"}else{"Disable supervised progression"}).variant(ButtonVariant::Outline).disabled(b.chat!=state.current().id||!state.live_allowed()).on_press(move|s:&mut State|s.set_team_worker(&worker,enable)).build(k).key(format!("team-worker-{}",b.id)));
+                .child(Button::new(if enable{"Enable supervised progression (24h)"}else{"Disable supervised progression"}).variant(ButtonVariant::Outline).disabled(b.stopped||b.chat!=state.current().id||!state.live_allowed()).on_press(move|s:&mut State|s.set_team_worker(&worker,enable)).build(k).key(format!("team-worker-{}",b.id)));
             for a in &b.retryable {
                 let snap = b.clone();
                 let attempt = a.clone();
@@ -1342,7 +1342,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             let auto_snapshot = b.clone();
             let enabled = !b.auto_queue;
             body=body.child(Button::new(if b.auto_queue{"Pause automatic proposal progression"}else{"Enable automatic proposal progression"}).variant(ButtonVariant::Outline)
-                .disabled(b.chat!=state.current().id||!state.live_allowed())
+                .disabled(b.stopped||b.chat!=state.current().id||!state.live_allowed())
                 .on_press(move|s:&mut State|s.set_team_auto(&auto_snapshot,enabled)).build(k).key(format!("team-auto-{}",b.id)))
                 .child(p(if b.auto_queue{"Automatic mode: ready handoffs are queued for review while the app is running. Errors and uncertain outcomes pause the batch."}else{"Manual mode: queue each set of ready tasks yourself."},k));
             let snapshot = b.clone();
@@ -1353,7 +1353,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 ))
                 .variant(ButtonVariant::Outline)
                 .disabled(
-                    b.ready.ready_ids.is_empty()
+                    b.stopped
+                        || b.ready.ready_ids.is_empty()
                         || b.chat != state.current().id
                         || !state.live_allowed(),
                 )
@@ -1362,6 +1363,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .key(format!("team-queue-{}", b.id)),
             );
         }
+        body = body.child(crate::team_batches::card(state, k));
         body=body.child(sub("Reusable procedures",k)).child(p("Local, owner-reviewed workflow and skill references. Reuse copies text to chat; it does not execute or grant tools.",k));
         for proc in state
             .procedures

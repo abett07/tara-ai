@@ -322,3 +322,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Campaign Performance]] — #67.
 
 - [[Reviewed Candidate Revision History]] — C92-B / #69.
+
+- [[Reviewed Permanent Team Batch Stop]] — C92-A / #68.

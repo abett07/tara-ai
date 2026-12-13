@@ -287,6 +287,7 @@ pub struct State {
     pub coordinator_requests: Vec<crate::coordinator::Request>,
     pub coordinator_handoffs: Vec<crate::coordinator::Handoff>,
     pub specialist_task: TextEdit,
+    pub batch_stop: crate::team_batches::Panel,
     pub team_batches: Vec<crate::team_batches::Batch>,
     pub team_assists: Vec<crate::team_ai::Request>,
     pub team_spec: TextEdit,
@@ -618,6 +619,7 @@ impl Default for State {
             coordinator_requests: Vec::new(),
             coordinator_handoffs: Vec::new(),
             specialist_task: TextEdit::default(),
+            batch_stop: Default::default(),
             team_batches: Vec::new(),
             team_assists: Vec::new(),
             team_spec: TextEdit::default(),
@@ -1665,6 +1667,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
+        self.batch_stop = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6243,6 +6246,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
+        self.batch_stop = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6324,6 +6328,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
+        self.batch_stop = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6533,6 +6538,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
+        self.batch_stop = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6571,6 +6577,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.candidate_history = Default::default();
+        self.batch_stop = Default::default();
         self.local_report.clear_draft();
         self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
@@ -6887,6 +6894,7 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.batch_stop = Default::default();
         self.candidate_history = Default::default();
         self.profile_fixture.history_scope = None;
         self.intelligence.grant_inventory_scope = None;

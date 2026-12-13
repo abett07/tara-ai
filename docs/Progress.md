@@ -711,3 +711,7 @@ Supplied dated metrics, checked ratios, missing-data labels and durable local re
 ## C92-B / #69 — candidate revision history
 
 Explicit historical inspection and append-only restoration, pinned inputs unchanged; see [[Reviewed Candidate Revision History]].
+
+## C92-A / #68 — reviewed permanent batch stop
+
+Exact local stop, future queue fences and independent child preservation; see [[Reviewed Permanent Team Batch Stop]].
