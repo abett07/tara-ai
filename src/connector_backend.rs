@@ -803,6 +803,23 @@ pub struct ReadResult {
     pub status: String,
     pub public_projection: Option<String>,
 }
+/// Historical local metadata only; no binding, account identifier, claim or
+/// response content leaves this projection. Only the displayed page is checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryRow {
+    pub id: i64,
+    pub revision: i64,
+    pub capability: String,
+    pub status: String,
+    pub deadline: Option<u64>,
+    pub outcome: &'static str,
+    pub page: Option<(u64, bool)>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History {
+    pub total: usize,
+    pub rows: Vec<HistoryRow>,
+}
 impl crate::storage::Store {
     pub fn recover_connector_reads(&mut self, owner: i64) -> rusqlite::Result<usize> {
         let now = crate::runs::unix_now();
@@ -858,6 +875,78 @@ impl crate::storage::Store {
             status,
             public_projection: result,
         })
+    }
+
+    pub fn connector_read_history(
+        &self,
+        owner: i64,
+        chat: i64,
+        g: &Grant,
+        now: u64,
+    ) -> rusqlite::Result<History> {
+        let c = self.connection();
+        if now==0||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+        let _ = inventory(c, owner, g)?;
+        let total: usize = c.query_row(
+            "SELECT count(*) FROM connector_read_reviews WHERE grant_id=?",
+            [g.id],
+            |r| r.get(0),
+        )?;
+        let mut q=c.prepare("SELECT id,preview,deadline FROM connector_read_reviews WHERE grant_id=? AND bot_id=? ORDER BY id DESC LIMIT 32")?;
+        let selected = q
+            .query_map(params![g.id, owner], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<u64>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if total > 1000 || selected.len() != total.min(32) {
+            return Err(invalid());
+        }
+        let mut rows = Vec::new();
+        for (id, raw, deadline) in selected {
+            let review = historical_review(c, owner, g.id, &raw)?;
+            let result = self.connector_read_result(owner, id)?;
+            let mut page = None;
+            let outcome = match result.status.as_str() {
+                "completed" => {
+                    if matches!(
+                        review.capability.as_str(),
+                        "calendar.events.read" | "gmail.inbox-metadata.read"
+                    ) {
+                        let v: serde_json::Value = serde_json::from_str(
+                            result.public_projection.as_deref().ok_or_else(invalid)?,
+                        )
+                        .map_err(|_| invalid())?;
+                        page = Some((
+                            v["count"].as_u64().ok_or_else(invalid)?,
+                            v["more"].as_bool().ok_or_else(invalid)?,
+                        ));
+                    }
+                    "Stored completion projection validated; historical only"
+                }
+                "running" if deadline.is_some_and(|d| d > now) => {
+                    "Recorded running; outcome unconfirmed"
+                }
+                "running" => "Expired or missing deadline; outcome unknown",
+                "unknown" => "Outcome unknown; no replay inferred",
+                "cancelled" => "Locally cancelled",
+                "proposed" | "approved" => "Recorded decision; not current dispatch authority",
+                _ => return Err(invalid()),
+            };
+            rows.push(HistoryRow {
+                id,
+                revision: review.grant.revision,
+                capability: review.capability,
+                status: result.status,
+                deadline,
+                outcome,
+                page,
+            });
+        }
+        Ok(History { total, rows })
     }
 
     pub fn register_connector(&mut self, owner: i64, session: &Session) -> rusqlite::Result<Grant> {
@@ -1022,6 +1111,83 @@ mod tests {
         assert_eq!(
             store.connector_read_result(0, id).unwrap().status,
             "completed"
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn connector_read_history_metadata_scope_and_historical_validation() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-connector-history-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let session = Session::synthetic();
+        let g = store.register_connector(0, &session).unwrap();
+        let r = store.connector_preview(0, &g).unwrap();
+        let id = store.propose_connector_read(0, &r).unwrap();
+        store.approve_connector_read(0, id, &r).unwrap();
+        let token = store
+            .intelligence_write(|tx| claim(tx, 0, id, &r, &session))
+            .unwrap();
+        assert_eq!(
+            store
+                .connector_read_history(0, chat, &g, crate::runs::unix_now())
+                .unwrap()
+                .rows[0]
+                .outcome,
+            "Recorded running; outcome unconfirmed"
+        );
+        store
+            .intelligence_write(|tx| {
+                finish(
+                    tx,
+                    0,
+                    id,
+                    &r,
+                    &token,
+                    &Ok(r#"{"id":1,"login":"PRIVATE-SYNTHETIC"}"#.into()),
+                )
+            })
+            .unwrap();
+        let h = store
+            .connector_read_history(0, chat, &g, crate::runs::unix_now())
+            .unwrap();
+        assert_eq!(h.total, 1);
+        assert_eq!(h.rows[0].status, "completed");
+        assert!(!format!("{h:?}").contains("PRIVATE-SYNTHETIC"));
+        assert!(!format!("{h:?}").contains(&g.binding));
+        assert!(
+            store
+                .connector_read_history(0, chat + 1, &g, crate::runs::unix_now())
+                .is_err()
+        );
+        store.revoke_connector(0, &g).unwrap();
+        assert!(
+            store
+                .connector_read_history(0, chat, &g, crate::runs::unix_now())
+                .is_err()
+        );
+        let revoked = store.connector_grants(0).unwrap().remove(0);
+        assert_eq!(
+            store
+                .connector_read_history(0, chat, &revoked, crate::runs::unix_now())
+                .unwrap(),
+            h
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET result='{}' WHERE id=?",
+                [id],
+            )
+            .unwrap();
+        assert!(
+            store
+                .connector_read_history(0, chat, &revoked, crate::runs::unix_now())
+                .is_err()
         );
         drop(store);
         std::fs::remove_file(path).unwrap();

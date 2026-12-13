@@ -1735,6 +1735,67 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                         ),
                         k,
                     ));
+                let grant = v.grant.clone();
+                body = body.child(
+                    Button::new("Inspect local read history")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.inspect_connector_history(&grant))
+                        .build(k)
+                        .key(format!("grant-history-{id}")),
+                );
+                if s.connector_history_scope
+                    .as_ref()
+                    .is_some_and(|(chat, g)| *chat == s.current().id && *g == v.grant)
+                {
+                    body=body.child(detail("Agent-wide local history; only latest 32 validated rows. Historical review/status and receipt shape, not current connectivity. No credentials, account identity or raw responses.",k));
+                    match s.store.as_ref().map(|store| {
+                        store.connector_read_history(
+                            s.active_bot_id(),
+                            s.current().id,
+                            &v.grant,
+                            crate::runs::unix_now(),
+                        )
+                    }) {
+                        Some(Ok(h)) => {
+                            body = body.child(detail(
+                                &format!("{} recorded reads; {} shown", h.total, h.rows.len()),
+                                k,
+                            ));
+                            for r in h.rows {
+                                body = body.child(detail(
+                                    &format!(
+                                        "Read #{} · grant r{} · {} · {} · {}{} · deadline {}",
+                                        r.id,
+                                        r.revision,
+                                        r.capability,
+                                        r.status,
+                                        r.outcome,
+                                        r.page
+                                            .map(|(n, more)| format!(
+                                                " · {n} projected rows; more={more}"
+                                            ))
+                                            .unwrap_or_default(),
+                                        r.deadline
+                                            .map(|v| format!("UTC epoch {v}"))
+                                            .unwrap_or_else(|| "not recorded".into())
+                                    ),
+                                    k,
+                                ));
+                            }
+                        }
+                        _ => {
+                            body = body.child(detail(
+                                "Read history unavailable; scope or evidence inconsistent.",
+                                k,
+                            ))
+                        }
+                    }
+                    body = body.child(
+                        Button::new("Close read history")
+                            .on_press(|s: &mut State| s.connector_history_scope = None)
+                            .build(k),
+                    );
+                }
                 if v.grant.active {
                     body = body.child(
                         Button::new(if v.blocked {

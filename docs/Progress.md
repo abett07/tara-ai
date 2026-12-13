@@ -687,3 +687,7 @@ Scoped bounded local action history, completion consistency digest and explicit 
 ## Queue #62 — synthetic event receipt integrity
 
 Canonical event and exact route binding, fail-closed approval/claim; see [[Synthetic Event Receipt Integrity]].
+
+## Queue #63 — connector read history
+
+Selected local grant history and validated bounded metadata; see [[Connector Read History]].

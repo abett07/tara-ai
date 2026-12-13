@@ -530,3 +530,5 @@ SR-006–008/024–025/243 gain partial local explicit grant inventory evidence.
 SR-040/048–050/087/240–241 gain partial synthetic computer-session history evidence; no live browser authority or requirement-count change.
 
 SR-065–069/087/234/241 gain partial synthetic event evidence integrity. No requirement-count change.
+
+SR-074–076/087/119/124/239 gain partial local connector history evidence. No requirement-count change.

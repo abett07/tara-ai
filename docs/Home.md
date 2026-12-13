@@ -309,3 +309,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev87]] — #62–66.
 - [[Synthetic Event Receipt Integrity]] — #62 exact route evidence.
+
+- [[Connector Read History]] — #63 metadata-only grant history.

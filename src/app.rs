@@ -188,6 +188,7 @@ pub struct State {
     pub connector_policy: Option<crate::connector_policy::Policy>,
     pub connector_policy_review: Option<crate::connector_policy::Policy>,
     pub connector_policy_notice: Option<String>,
+    pub connector_history_scope: Option<(i64, crate::connector_backend::Grant)>,
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
@@ -517,6 +518,7 @@ impl Default for State {
             connector_policy: None,
             connector_policy_review: None,
             connector_policy_notice: None,
+            connector_history_scope: None,
             connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
@@ -1645,6 +1647,7 @@ impl State {
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
@@ -4071,10 +4074,21 @@ impl State {
             .as_ref()
             .and_then(|s| s.local_mcp_policy(self.active_bot_id()).ok());
     }
+    pub fn inspect_connector_history(&mut self, g: &crate::connector_backend::Grant) {
+        self.connector_history_scope = None;
+        if self.section == Some(Section::Connectors)
+            && self.live_allowed()
+            && !self.current().archived
+            && g.owner == self.active_bot_id()
+        {
+            self.connector_history_scope = Some((self.current().id, g.clone()));
+        }
+    }
     pub fn review_connector_read_restriction(
         &mut self,
         expected: &crate::connector_backend::Inventory,
     ) {
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
@@ -4515,6 +4529,7 @@ impl State {
         self.refresh_runs();
     }
     pub fn open_connectors(&mut self) {
+        self.connector_history_scope = None;
         self.refresh_connector_policy();
         self.connector_policy_review = None;
         self.operation_policy_review = None;
@@ -6195,6 +6210,7 @@ impl State {
         self.job_evidence = None;
         self.job_visibility_review = None;
         self.stop_gmail_local();
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
@@ -6273,6 +6289,7 @@ impl State {
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
@@ -6479,6 +6496,7 @@ impl State {
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.stop_gmail_local();
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
@@ -6514,6 +6532,7 @@ impl State {
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
         self.stop_gmail_local();
+        self.connector_history_scope = None;
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
