@@ -85,7 +85,13 @@ pub fn review(
         dashboard_store::source(w, &tables)
     }
     .cloned();
-    if !stop && source.is_none() {
+    if !stop
+        && source.as_ref().is_none_or(|t| {
+            dashboard_store::interactive_report::selection(c, w)
+                .and_then(|s| dashboard_store::interactive_report::compatible(&s, t))
+                .is_err()
+        })
+    {
         return Err(invalid());
     }
     Ok(Review {
@@ -344,6 +350,10 @@ pub fn configure(
     }
     let tables = table_store::list(tx, bot)?;
     let t = dashboard_store::source(w, &tables).ok_or_else(invalid)?;
+    dashboard_store::interactive_report::compatible(
+        &dashboard_store::interactive_report::selection(tx, w)?,
+        t,
+    )?;
     let due = now.checked_add(interval).ok_or_else(invalid)?;
     tx.execute("INSERT INTO local_dashboard_refresh VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(widget_id) DO UPDATE SET bot_id=excluded.bot_id,chat_id=excluded.chat_id,widget_revision=excluded.widget_revision,source_id=excluded.source_id,column_name=excluded.column_name,interval_secs=excluded.interval_secs,next_due=excluded.next_due,active=1",params![w.id,bot,chat,w.revision,w.source,t.data.columns[w.config.column],interval,due])?;
     tx.execute(
@@ -367,6 +377,19 @@ pub fn has_due(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<bool> {
         && list(c, bot)?.iter().any(|p| p.active && p.next_due <= now))
 }
 pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
+    tx.execute_batch("SAVEPOINT dashboard_refresh_tick")?;
+    match tick_inner(tx, bot, now) {
+        Ok(changed) => {
+            tx.execute_batch("RELEASE dashboard_refresh_tick")?;
+            Ok(changed)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO dashboard_refresh_tick; RELEASE dashboard_refresh_tick")?;
+            Err(e)
+        }
+    }
+}
+fn tick_inner(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
     if crate::dispatch_pause::get(tx)?.paused {
         return Ok(false);
     }
@@ -384,10 +407,16 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> 
         .iter()
         .find(|w| w.id == p.widget && w.revision == p.widget_revision && w.source == p.source);
     let t = tables.iter().find(|t| t.id == p.source);
+    let selected = w
+        .map(|w| dashboard_store::interactive_report::selection(tx, w))
+        .transpose()?;
     let pair = w.zip(t).filter(|(w, t)| {
         t.data.columns.get(w.config.column) == Some(&p.column_name)
             && t.revision >= w.source_revision
             && dashboard_store::columns_match(&w.config, t)
+            && selected
+                .as_ref()
+                .is_some_and(|s| dashboard_store::interactive_report::compatible(s, t).is_ok())
     });
     if !owner(tx, bot, p.chat)? {
         receipt(

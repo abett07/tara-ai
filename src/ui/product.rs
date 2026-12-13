@@ -2224,6 +2224,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 s.file_export = Default::default();
                 s.grocery.clear();
                 s.recipe_plan.clear();
+                s.interactive_report.clear();
                 s.space_filter = i;
             })
             .build(k)
@@ -3408,6 +3409,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 );
             }
             use crate::dashboard_store::{Aggregate, Kind, Size};
+            if let Some(n) = &state.interactive_report.notice {
+                body = body.child(p(n, k));
+            }
             body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. Edit and save to refresh, or explicitly review a local refresh schedule. No external service.",k));
             if let Some((old, source)) = state
                 .dashboard_edit
@@ -3608,8 +3612,18 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     } else {
                         format!("#{}", rect.id)
                     };
-                    let summary = if let Some(t) = crate::dashboard_store::source(w, &state.tables)
+                    let summary = if let Some(r) = state.interactive_report.rows.iter().find(|r| {
+                        r.projection.widget == *w && r.projection.selection != Default::default()
+                    }) {
+                        format!("{} selected rows", r.projection.matched)
+                    } else if !state
+                        .interactive_report
+                        .rows
+                        .iter()
+                        .any(|r| r.projection.widget == *w)
                     {
+                        "Unavailable".into()
+                    } else if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
                         match w.config.kind {
                             Kind::Table => crate::dashboard_store::selected_rows(w, t)
                                 .map(|r| format!("{} rows", r.len()))
@@ -3741,154 +3755,169 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                         ),
                         k,
                     ));
-                if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
-                    let limit = match w.config.size {
-                        Size::S => 3,
-                        Size::M => 6,
-                        Size::L => 12,
-                    };
-                    let c = w.config.column;
-                    let selected = crate::dashboard_store::selected_rows(w, t).unwrap_or_default();
-                    if let Some(f) = &w.config.filter {
-                        card = card.child(p(
-                            &format!(
-                                "Filter: {} = {:?} · {} / {} rows",
-                                f.column,
-                                f.equals,
-                                selected.len(),
-                                t.data.rows.len()
-                            ),
-                            k,
-                        ));
-                    }
-                    match w.config.kind {
-                        Kind::Table => {
+                if state.interactive_report.rows.iter().any(|r| {
+                    r.projection.widget == *w && r.projection.selection == Default::default()
+                }) {
+                    if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
+                        let limit = match w.config.size {
+                            Size::S => 3,
+                            Size::M => 6,
+                            Size::L => 12,
+                        };
+                        let c = w.config.column;
+                        let selected =
+                            crate::dashboard_store::selected_rows(w, t).unwrap_or_default();
+                        if let Some(f) = &w.config.filter {
                             card = card.child(p(
-                                &format!("{} rows · {}", selected.len(), t.data.columns[c]),
+                                &format!(
+                                    "Filter: {} = {:?} · {} / {} rows",
+                                    f.column,
+                                    f.equals,
+                                    selected.len(),
+                                    t.data.rows.len()
+                                ),
                                 k,
                             ));
-                            for (_, r) in selected.iter().take(limit) {
-                                card = card.child(
-                                    text(&r[c])
-                                        .font(k.ty.small)
-                                        .color(k.c.text_base)
-                                        .wrap_anywhere(),
-                                );
-                            }
                         }
-                        Kind::Metric | Kind::Bar => {
-                            match crate::dashboard_store::numeric_summary(w, t) {
-                                Ok(v) => {
-                                    let metric = w
-                                        .config
-                                        .aggregate
-                                        .value(&v)
-                                        .map(|n| n.to_string())
-                                        .unwrap_or("Unavailable".into());
-                                    card = card
-                                        .child(sub(
-                                            &format!("{}: {metric}", w.config.aggregate.label()),
-                                            k,
-                                        ))
-                                        .child(p(
-                                            &format!(
-                                                "{} · numeric {} · blank {} · text {}",
-                                                t.data.columns[c], v.numeric, v.missing, v.text
-                                            ),
-                                            k,
-                                        ));
-                                    if w.config.kind == Kind::Bar {
-                                        match crate::dashboard_store::bar_preview(w, t, limit) {
-                                            Ok(preview) => {
-                                                card=card.child(p("Signed bars · zero at center · common scale across selected rows",k));
-                                                for r in preview.rows {
-                                                    if let Some(n) = r.value {
-                                                        let extent =
-                                                            (n.abs() / preview.scale) as f32 * 80.;
-                                                        card = card
-                                                            .child(p(
-                                                                &format!("{}: {n}", r.label),
-                                                                k,
-                                                            ))
-                                                            .child(
-                                                                row()
-                                                                    .center_y()
-                                                                    .gap(2.)
-                                                                    .child(
-                                                                        row()
-                                                                            .w(80.)
-                                                                            .justify_end()
-                                                                            .child(
-                                                                            el().w(if n < 0. {
+                        match w.config.kind {
+                            Kind::Table => {
+                                card = card.child(p(
+                                    &format!("{} rows · {}", selected.len(), t.data.columns[c]),
+                                    k,
+                                ));
+                                for (_, r) in selected.iter().take(limit) {
+                                    card = card.child(
+                                        text(&r[c])
+                                            .font(k.ty.small)
+                                            .color(k.c.text_base)
+                                            .wrap_anywhere(),
+                                    );
+                                }
+                            }
+                            Kind::Metric | Kind::Bar => {
+                                match crate::dashboard_store::numeric_summary(w, t) {
+                                    Ok(v) => {
+                                        let metric = w
+                                            .config
+                                            .aggregate
+                                            .value(&v)
+                                            .map(|n| n.to_string())
+                                            .unwrap_or("Unavailable".into());
+                                        card = card
+                                            .child(sub(
+                                                &format!(
+                                                    "{}: {metric}",
+                                                    w.config.aggregate.label()
+                                                ),
+                                                k,
+                                            ))
+                                            .child(p(
+                                                &format!(
+                                                    "{} · numeric {} · blank {} · text {}",
+                                                    t.data.columns[c], v.numeric, v.missing, v.text
+                                                ),
+                                                k,
+                                            ));
+                                        if w.config.kind == Kind::Bar {
+                                            match crate::dashboard_store::bar_preview(w, t, limit) {
+                                                Ok(preview) => {
+                                                    card=card.child(p("Signed bars · zero at center · common scale across selected rows",k));
+                                                    for r in preview.rows {
+                                                        if let Some(n) = r.value {
+                                                            let extent = (n.abs() / preview.scale)
+                                                                as f32
+                                                                * 80.;
+                                                            card = card
+                                                                .child(p(
+                                                                    &format!("{}: {n}", r.label),
+                                                                    k,
+                                                                ))
+                                                                .child(
+                                                                    row()
+                                                                        .center_y()
+                                                                        .gap(2.)
+                                                                        .child(
+                                                                            row()
+                                                                                .w(80.)
+                                                                                .justify_end()
+                                                                                .child(
+                                                                                    el().w(
+                                                                                        if n < 0. {
+                                                                                            extent
+                                                                                        } else {
+                                                                                            0.
+                                                                                        },
+                                                                                    )
+                                                                                    .h(9.)
+                                                                                    .fill(
+                                                                                        k.c.danger
+                                                                                            .fg,
+                                                                                    ),
+                                                                                ),
+                                                                        )
+                                                                        .child(
+                                                                            el().w(1.).h(15.).fill(
+                                                                                k.c.text_muted,
+                                                                            ),
+                                                                        )
+                                                                        .child(
+                                                                            el().w(if n > 0. {
                                                                                 extent
                                                                             } else {
                                                                                 0.
                                                                             })
                                                                             .h(9.)
-                                                                            .fill(k.c.danger.fg),
+                                                                            .fill(k.c.bg_accent),
                                                                         ),
-                                                                    )
-                                                                    .child(
-                                                                        el().w(1.)
-                                                                            .h(15.)
-                                                                            .fill(k.c.text_muted),
-                                                                    )
-                                                                    .child(
-                                                                        el().w(if n > 0. {
-                                                                            extent
-                                                                        } else {
-                                                                            0.
-                                                                        })
-                                                                        .h(9.)
-                                                                        .fill(k.c.bg_accent),
-                                                                    ),
-                                                            );
-                                                    } else {
+                                                                );
+                                                        } else {
+                                                            card = card.child(p(
+                                                                &format!(
+                                                                    "{}: no numeric value",
+                                                                    r.label
+                                                                ),
+                                                                k,
+                                                            ));
+                                                        }
+                                                    }
+                                                    if preview.omitted > 0 {
                                                         card = card.child(p(
                                                             &format!(
-                                                                "{}: no numeric value",
-                                                                r.label
+                                                                "{} more selected rows",
+                                                                preview.omitted
                                                             ),
                                                             k,
                                                         ));
                                                     }
                                                 }
-                                                if preview.omitted > 0 {
-                                                    card = card.child(p(
-                                                        &format!(
-                                                            "{} more selected rows",
-                                                            preview.omitted
-                                                        ),
-                                                        k,
-                                                    ));
-                                                }
+                                                Err(e) => card = card.child(p(e, k)),
                                             }
-                                            Err(e) => card = card.child(p(e, k)),
                                         }
                                     }
+                                    Err(e) => card = card.child(p(e, k)),
                                 }
-                                Err(e) => card = card.child(p(e, k)),
                             }
+                            Kind::Tracker => match crate::dashboard_store::filtered_tracker(w, t) {
+                                Ok(v) => {
+                                    card = card.child(p(
+                                        &format!(
+                                            "{} done / {} · {} in progress · {} blocked · {} todo",
+                                            v.done, v.total, v.in_progress, v.blocked, v.todo
+                                        ),
+                                        k,
+                                    ));
+                                    if let Some(n) = v.done_percent {
+                                        card = card.child(p(&format!("{n}% complete"), k));
+                                    }
+                                }
+                                Err(e) => card = card.child(p(&e, k)),
+                            },
                         }
-                        Kind::Tracker => match crate::dashboard_store::filtered_tracker(w, t) {
-                            Ok(v) => {
-                                card = card.child(p(
-                                    &format!(
-                                        "{} done / {} · {} in progress · {} blocked · {} todo",
-                                        v.done, v.total, v.in_progress, v.blocked, v.todo
-                                    ),
-                                    k,
-                                ));
-                                if let Some(n) = v.done_percent {
-                                    card = card.child(p(&format!("{n}% complete"), k));
-                                }
-                            }
-                            Err(e) => card = card.child(p(&e, k)),
-                        },
+                    } else {
+                        card=card.child(p("Source revision changed or is unavailable. No current values displayed until reviewed refresh.",k));
                     }
-                } else {
-                    card=card.child(p("Source revision changed or is unavailable. No current values displayed until reviewed refresh.",k));
                 }
+                card = card.child(crate::native_dashboard_report::card(state, k, w));
                 if let Some(t) = state
                     .tables
                     .iter()
@@ -3922,6 +3951,17 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                 if let Some((b, c, current, rows)) = &state.dashboard_config_history {
                     if *b == bot && *c == chat && current == w && !state.current().archived {
                         for v in rows {
+                            let selection = state.store.as_ref().and_then(|db| {
+                                crate::dashboard_store::interactive_report::selection(
+                                    db.connection(),
+                                    &v.widget,
+                                )
+                                .ok()
+                            });
+                            card = card.child(p(
+                                &format!("Historical report filters: {:?}", selection),
+                                k,
+                            ));
                             card=card.child(p(&format!("r{} · source #{} r{} · SHA-256 {} · legacy baseline {} · restored from {:?}",v.widget.revision,v.widget.source,v.widget.source_revision,v.digest,v.legacy_baseline,v.restored_from),k)).child(text(format!("{:?}",v.widget.config)).font(k.ty.small).wrap_anywhere());
                             if v.widget.revision < w.revision {
                                 let current = w.clone();
@@ -3942,6 +3982,13 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                         if let Some((b, c, r, nonce)) = &state.dashboard_config_restore {
                             if *b == bot && *c == chat && r.current() == w {
                                 let nonce = nonce.clone();
+                                card = card.child(p(
+                                    &format!(
+                                        "Restore selected report filters: {:?}",
+                                        r.selected_report()
+                                    ),
+                                    k,
+                                ));
                                 card=card.child(p(&format!("Restore exact r{} as a NEW revision. Source #{} r{} must remain exact and compatible; old refresh authorization disabled. Five-minute review, no dispatch.",r.selected().widget.revision,r.selected().widget.source,r.selected().widget.source_revision),k)).child(Button::new("Confirm configuration restoration").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_dashboard_config_restore(&nonce)).build(k).key(format!("dashboard-config-confirm-{id}")));
                             }
                         }

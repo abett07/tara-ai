@@ -991,6 +991,135 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr141_native_report_filter_refresh_reopen_export() {
+        use crate::{
+            artifact_table::ArtifactTable, reviewed_file_export::GeneratedSource, storage::Store,
+            workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr141-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let (bot, chat) = (state.active_bot_id(), state.current().id);
+        let data = ArtifactTable {
+            columns: vec!["Amount".into(), "Label".into()],
+            rows: vec![
+                vec!["-2".into(), "negative".into()],
+                vec!["0".into(), "zero".into()],
+                vec!["5".into(), "positive".into()],
+                vec!["".into(), "unknown".into()],
+            ],
+        };
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_table(bot, chat, None, "Synthetic amounts", &data, None)
+            .unwrap();
+        state.open_section(Section::Spaces);
+        state.space_filter = 0;
+        let table = state.tables[0].clone();
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, &format!("dashboard-add-{}", table.id));
+        activate(&mut r, "dashboard-kind-Metric");
+        activate(&mut r, "dashboard-save");
+        assert_eq!(
+            r.state.interactive_report.rows.len(),
+            1,
+            "{:?}",
+            r.state.table_notice
+        );
+        let first = r.state.interactive_report.rows[0].clone();
+        assert_eq!(first.projection.matched, 4);
+        let id = first.projection.widget.id;
+        activate(&mut r, &format!("interactive-report-edit-{id}"));
+        r.state.interactive_report.input.replace_text(r#"{"filters":[{"column":"Amount","predicate":{"NumberRange":{"minimum":0,"maximum":null}}}],"columns":["Label","Amount"]}"#);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "interactive-report-review");
+        activate(&mut r, "interactive-report-save");
+        let saved = r.state.interactive_report.rows[0].clone();
+        assert_eq!(saved.projection.matched, 2);
+        assert_eq!(saved.projection.summary.as_ref().unwrap().sum, Some(5.0));
+        assert_eq!(saved.projection.rows[0].cells, ["zero", "0"]);
+        assert_eq!(saved.projection.widget.revision, 2);
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.interactive_report.rows[0], saved);
+        let mut foreign = saved.clone();
+        foreign.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::DashboardReport(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::DashboardReport(first), "json")
+                .is_none()
+        );
+        let mut changed = data.clone();
+        changed.rows[2][0] = "9".into();
+        r.state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_table(bot, chat, Some(&table), "Synthetic amounts", &changed, None)
+            .unwrap();
+        r.state.refresh_tables();
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.state.interactive_report.rows.is_empty());
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::DashboardReport(saved), "json")
+                .is_none()
+        );
+        activate(&mut r, &format!("dashboard-edit-{id}"));
+        activate(&mut r, "dashboard-save");
+        let updated = r.state.interactive_report.rows[0].clone();
+        assert_eq!(updated.projection.matched, 2);
+        assert_eq!(updated.projection.summary.as_ref().unwrap().sum, Some(9.0));
+        assert_eq!(updated.projection.widget.source_revision, 2);
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::DashboardReport(updated.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr141.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read(&dest).unwrap(), updated.bytes);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

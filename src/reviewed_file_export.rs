@@ -317,13 +317,14 @@ pub fn button(source: Source, k: &rune_kit::Kit) -> rune::El {
 }
 
 /// Saved source identity includes the full revision, content and table formulas.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum GeneratedSource {
     Structured(crate::structured_store::Record),
     Table(crate::table_store::Table),
     Grocery(crate::native_grocery_cart::Saved),
     RecipePlan(crate::native_recipe_plan::Saved),
     Fitness(crate::native_fitness_goal::Saved),
+    DashboardReport(crate::native_dashboard_report::Saved),
 }
 impl GeneratedSource {
     fn bot(&self) -> i64 {
@@ -333,6 +334,7 @@ impl GeneratedSource {
             Self::Grocery(r) => r.record.bot,
             Self::RecipePlan(r) => r.record.bot,
             Self::Fitness(r) => r.bot,
+            Self::DashboardReport(r) => r.bot,
         }
     }
     fn title(&self) -> &str {
@@ -342,6 +344,7 @@ impl GeneratedSource {
             Self::Grocery(r) => &r.title,
             Self::RecipePlan(r) => &r.title,
             Self::Fitness(r) => r.title(),
+            Self::DashboardReport(r) => &r.projection.widget.config.title,
         }
     }
     fn description(&self) -> String {
@@ -357,6 +360,10 @@ impl GeneratedSource {
                 self.title()
             ),
             Self::Table(t) => format!("Table #{} · revision {} · {}", t.id, t.revision, t.title),
+            Self::DashboardReport(r) => format!(
+                "Selected dashboard report #{} r{}",
+                r.projection.widget.id, r.projection.widget.revision
+            ),
             Self::Fitness(r) => format!(
                 "Private fitness goal #{} r{} · plan r{}",
                 r.goal.id, r.goal.revision, r.value.revision
@@ -379,6 +386,7 @@ impl GeneratedSource {
             Self::Grocery(r) => Ok(crate::native_grocery_cart::exact_saved(c, r)),
             Self::RecipePlan(r) => Ok(crate::native_recipe_plan::exact_saved(c, r)),
             Self::Fitness(r) => Ok(crate::native_fitness_goal::exact_saved(c, r)),
+            Self::DashboardReport(r) => Ok(crate::native_dashboard_report::exact_saved(c, r)),
         };
         if matches.unwrap_or(false) {
             Ok(())
@@ -404,6 +412,7 @@ impl GeneratedSource {
             (Self::Grocery(r), "json") => Ok(r.export.as_bytes().to_vec()),
             (Self::RecipePlan(r), "json") => Ok(r.export.as_bytes().to_vec()),
             (Self::Fitness(r), f) => r.export(f),
+            (Self::DashboardReport(r), "json") => Ok(r.bytes.clone()),
             (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
             (Self::Table(t), "docx") => crate::office_export::table_report(t),
             (Self::Table(t), "pdf") => crate::local_pdf::table(t),
@@ -424,6 +433,7 @@ impl GeneratedSource {
                         Self::Grocery(_) => "grocery",
                         Self::RecipePlan(_) => "recipe-plan",
                         Self::Fitness(_) => "fitness",
+                        Self::DashboardReport(_) => "dashboard-report",
                     },
                     extension
                 )
@@ -493,6 +503,7 @@ impl State {
             && self.current().id == chat
             && !matches!(source,GeneratedSource::Grocery(r) if r.record.chat!=chat)
             && !matches!(source,GeneratedSource::RecipePlan(r) if r.record.chat!=chat)
+            && !matches!(source,GeneratedSource::DashboardReport(r) if r.chat!=chat)
             && !self.current().archived
             && self.space_filter == filter
             && filter < 2
@@ -728,7 +739,8 @@ mod tests {
             GeneratedSource::Table(_) => "csv",
             GeneratedSource::Grocery(_)
             | GeneratedSource::RecipePlan(_)
-            | GeneratedSource::Fitness(_) => "json",
+            | GeneratedSource::Fitness(_)
+            | GeneratedSource::DashboardReport(_) => "json",
         };
         let token = s.begin_generated_export(source.clone(), format).unwrap();
         s.review_generated_destination(&token, path);
@@ -750,7 +762,9 @@ mod tests {
                     }
                 },
                 GeneratedSource::Table(_) => &["csv", "xlsx", "docx"][..],
-                GeneratedSource::Grocery(_) | GeneratedSource::RecipePlan(_) => &["json"][..],
+                GeneratedSource::Grocery(_)
+                | GeneratedSource::RecipePlan(_)
+                | GeneratedSource::DashboardReport(_) => &["json"][..],
                 GeneratedSource::Fitness(_) => &["json", "csv"][..],
             };
             for format in formats {
@@ -772,6 +786,7 @@ mod tests {
                         GeneratedSource::Grocery(r) => r.record.revision + 200,
                         GeneratedSource::RecipePlan(r) => r.record.revision + 300,
                         GeneratedSource::Fitness(r) => r.value.revision + 400,
+                        GeneratedSource::DashboardReport(r) => r.projection.widget.revision + 500,
                     },
                     format
                 ));
@@ -1084,7 +1099,8 @@ mod tests {
                 GeneratedSource::Table(_) => "csv",
                 GeneratedSource::Grocery(_)
                 | GeneratedSource::RecipePlan(_)
-                | GeneratedSource::Fitness(_) => "json",
+                | GeneratedSource::Fitness(_)
+                | GeneratedSource::DashboardReport(_) => "json",
             };
             let token = s.begin_generated_export(source.clone(), format).unwrap();
             // Synthetic renderer result: no subprocess or installed PDF dependencies.

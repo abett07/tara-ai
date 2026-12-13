@@ -1011,3 +1011,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 SR-207 typed private goal plan, exact source observation, checked progress and local save/reopen/export. Native headless lifecycle and independent JSON/CSV parser pass, no inferred completion/grant, goal deletion cleanup. Physical native QA/OS picker, optional Space linking and stale-scope recovery remain open; Muse verdict required.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #122 — native interactive dashboard report selections
+
+Batch A1 SR-141 typed report filters, selected rows/summary, immutable configuration revisions and reviewed source refresh/export. Native headless create/filter/save/reopen/refresh/export and independent JSON inspection PASS. Initial check/fixture errors corrected and retained. Physical UI/OS picker and broader chart acceptance open; Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

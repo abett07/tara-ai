@@ -5,6 +5,9 @@ use crate::{
 };
 use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
+
+#[path = "dashboard_interactive_report.rs"]
+pub mod interactive_report;
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
@@ -98,7 +101,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,
     revision INTEGER NOT NULL CHECK(revision>0),source_id INTEGER NOT NULL REFERENCES local_table_artifacts(id),
     source_revision INTEGER NOT NULL CHECK(source_revision>0),config TEXT NOT NULL CHECK(length(config)<=2048));")?;
-        migrate_versions(tx)
+        migrate_versions(tx)?;
+        interactive_report::migrate(tx)
     })
 }
 // Lead integration: readiness must include these three tables and seven triggers.
@@ -323,6 +327,8 @@ pub struct RestoreReview {
     current: Widget,
     selected: Version,
     source: Table,
+    current_report: interactive_report::Selection,
+    selected_report: interactive_report::Selection,
     nonce: String,
     until: std::time::Instant,
     epoch: i64,
@@ -337,6 +343,9 @@ impl RestoreReview {
     }
     pub fn selected(&self) -> &Version {
         &self.selected
+    }
+    pub fn selected_report(&self) -> &interactive_report::Selection {
+        &self.selected_report
     }
 }
 fn review_epoch(c: &Connection) -> rusqlite::Result<i64> {
@@ -385,7 +394,12 @@ pub fn preview_restore(
     let source = source(&selected.widget, &tables)
         .ok_or_else(invalid)?
         .clone();
+    let current_report = interactive_report::selection(c, current)?;
+    let selected_report = interactive_report::selection(c, &selected.widget)?;
+    interactive_report::compatible(&selected_report, &source)?;
     Ok(RestoreReview {
+        current_report,
+        selected_report,
         chat,
         current: current.clone(),
         selected,
@@ -423,17 +437,22 @@ pub fn restore(
         &review.selected.digest,
         nonce,
     )?;
-    if fresh.selected != review.selected || fresh.source != review.source {
+    if fresh.selected != review.selected
+        || fresh.source != review.source
+        || fresh.current_report != review.current_report
+        || fresh.selected_report != review.selected_report
+    {
         return Err(invalid());
     }
     atomic(tx, "dashboard_restore", || {
-        save_inner(
+        save_with_selection_inner(
             tx,
             bot,
             chat,
             Some(&review.current),
             &review.source,
             &review.selected.widget.config,
+            Some(&review.selected_report),
         )?;
         tx.execute(
             "INSERT INTO local_dashboard_restores VALUES(?,?,?,?,?,?,?)",
@@ -546,7 +565,23 @@ fn save_inner(
     source: &Table,
     config: &Config,
 ) -> rusqlite::Result<()> {
+    save_with_selection_inner(tx, bot, chat, expected, source, config, None)
+}
+fn save_with_selection_inner(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    expected: Option<&Widget>,
+    source: &Table,
+    config: &Config,
+    selection: Option<&interactive_report::Selection>,
+) -> rusqlite::Result<()> {
     if !crate::runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
         || source.bot != bot
         || !table_store::list(tx, bot)?.contains(source)
         || !columns_match(config, source)
@@ -613,6 +648,7 @@ fn save_inner(
         .find(|w| w.id == id)
         .ok_or_else(invalid)?;
     capture(tx, &current, expected.is_none(), false)?;
+    interactive_report::advance(tx, expected, &current, source, selection)?;
     Ok(())
 }
 pub fn duplicate(
@@ -644,7 +680,8 @@ fn duplicate_inner(
         end -= 1;
     }
     config.title = format!("{} copy", config.title[..end].trim_end());
-    save(tx, bot, chat, None, source, &config)?;
+    let selection = interactive_report::selection(tx, expected)?;
+    save_with_selection_inner(tx, bot, chat, None, source, &config, Some(&selection))?;
     let id = list(tx, bot)?
         .iter()
         .find(|w| !widgets.iter().any(|old| old.id == w.id))
@@ -1349,7 +1386,7 @@ mod tests {
     #[test]
     fn metric_aggregation_and_signed_bars_are_exact_and_revision_pinned() {
         let mut c = Connection::open_in_memory().unwrap();
-        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
         let tx = c.transaction().unwrap();
         table_store::migrate(&tx).unwrap();
         migrate(&tx).unwrap();

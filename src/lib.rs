@@ -298,6 +298,7 @@ mod habit_tracker_template;
 mod inventory_tracker_template;
 mod meal_grocery;
 mod meal_planner_template;
+mod native_dashboard_report;
 mod native_fitness_goal;
 mod native_grocery_cart;
 mod native_recipe_plan;
