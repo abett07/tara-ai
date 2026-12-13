@@ -444,3 +444,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-209 Travel Research Evidence]] — reviewed travel source research
 
 - [[SR-236 Independent Review Evidence]] — independent-review requirement and denial fence
+
+- [[SR-029 Specialist Execution Evidence]] — exact shared specialist claims and receipts

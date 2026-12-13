@@ -1089,3 +1089,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 C3 SR-236 separate typed independent reviewer requirement, exact request/outcome and approval fence; native review/revoke/deny/reopen PASS, synthetic lifecycle only, no trusted independently executing reviewer or installed worker acceptance. Retain P. Counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #135 — shared specialist claim and receipt integration
+
+SR-029 bounded exact shared dispatcher claim/finalize/cancel and immutable receipts, synthetic independent-recipient claims only. Focused/full regression repairs preserve migration, recipient separation and explicit fresh retry lineage for known failures. Actual overlapping provider work and installed-worker acceptance remain outstanding; SR-029 remains P. Dot planning C27/P120/M102/D13 and distinct desk rows C22/P139/M93/D8 are not reconciled to the newer Muse ledger.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

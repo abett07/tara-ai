@@ -750,6 +750,10 @@ pub(crate) fn recover_expired_in(tx: &Transaction<'_>, at: u64) -> rusqlite::Res
         event(tx, *id, "unknown")?;
         crate::plans::terminal(tx, *id, Status::OutcomeUnknown)?;
     }
+    crate::team_batches::specialist_execution::recover_expired(
+        tx,
+        i64::try_from(at).map_err(|_| rusqlite::Error::InvalidQuery)?,
+    )?;
     Ok(expired)
 }
 /// A second slot is for independently approved reasoning by a different
@@ -815,6 +819,16 @@ pub fn execute_with_capacity(
         }
         Err(e) => return Err(e),
     };
+    use crate::team_batches::specialist_execution as specialist;
+    if !specialist::permits_shared_claim(&tx, &run, capacity)? {
+        tx.commit()?;
+        return Ok(if expired.is_empty() {
+            Execution::Idle
+        } else {
+            Execution::Changed
+        });
+    }
+    let specialist_target = specialist::target(&tx, id)?;
     if !approval_matches(&tx, &run)? {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Approval receipt missing or mismatched. Review a new proposal.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
@@ -862,6 +876,21 @@ pub fn execute_with_capacity(
             event(&tx, id, "cancelled")?;
             crate::plans::terminal(&tx, id, Status::Cancelled)?;
         } else {
+            let specialist_review = if let Some((owner, batch)) = specialist_target {
+                match specialist::prepare_claim(&tx, owner, batch, id) {
+                    Ok(r) => Some(r),
+                    Err(rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows) => {
+                        tx.execute("UPDATE agent_runs SET status='cancelled',error='Specialist task or exact one-use admission is no longer eligible; fresh reviewed task required.' WHERE id=?",[id])?;
+                        event(&tx, id, "cancelled")?;
+                        crate::plans::terminal(&tx, id, Status::Cancelled)?;
+                        tx.commit()?;
+                        return Ok(Execution::Changed);
+                    }
+                    Err(e) => return Err(e),
+                }
+            } else {
+                None
+            };
             let claim: String =
                 tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
             let lease = at
@@ -869,6 +898,15 @@ pub fn execute_with_capacity(
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             tx.execute("UPDATE agent_runs SET status='running',claim=?,lease_until=? WHERE id=? AND status='approved'",params![claim,lease,id])?;
             crate::backend_worker::attach_claim(&tx, id, &claim, at)?;
+            if let Some(review) = specialist_review {
+                specialist::record_claim(
+                    &tx,
+                    review,
+                    &claim,
+                    i64::try_from(at).map_err(|_| rusqlite::Error::InvalidQuery)?,
+                )?;
+            }
+
             event(&tx, id, "running")?;
             let claimed = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.commit()?;
@@ -933,6 +971,21 @@ pub fn finish_reason_observed(
 ) -> rusqlite::Result<bool> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let pending = find(&tx, id)?;
+    use crate::team_batches::specialist_execution as specialist;
+    let specialist_claim = specialist::has_claim(&tx, id)?;
+    let specialist_target = specialist::target(&tx, id)?;
+    let specialist_lost = if specialist_claim {
+        !specialist::completion_allowed(
+            &tx,
+            id,
+            claim,
+            i64::try_from(at).map_err(|_| rusqlite::Error::InvalidQuery)?,
+        )
+        .unwrap_or(false)
+    } else {
+        specialist_target.is_some()
+    };
+
     let source_lost = match pending.as_ref() {
         Some(r) => {
             !crate::memory_skill::can_dispatch(&tx, r)?
@@ -948,7 +1001,7 @@ pub fn finish_reason_observed(
             .as_ref()
             .is_ok_and(|text| crate::search::reserved_result_marker(text));
     let (status, result, error) = match outcome {
-        _ if uncertain || source_lost => (
+        _ if uncertain || source_lost || specialist_lost => (
             "unknown",
             None,
             Some("Execution outcome is uncertain; review before new work."),
@@ -973,6 +1026,14 @@ pub fn finish_reason_observed(
     }
     let updated=tx.execute("UPDATE agent_runs SET status=?,result=?,error=?,claim=NULL,lease_until=NULL WHERE id=? AND operation IN ('reason','open_website','fetch_website','open_app','mcp_list','mcp_call') AND status='running' AND claim=? AND lease_until>?",params![status,result,error,id,claim,at])?;
     if updated == 1 {
+        if specialist_claim {
+            specialist::record_terminal(
+                &tx,
+                id,
+                claim,
+                i64::try_from(at).map_err(|_| rusqlite::Error::InvalidQuery)?,
+            )?;
+        }
         event(&tx, id, status)?;
         if status == "completed"
             && let Some(run) = find(&tx, id)?
@@ -1011,6 +1072,7 @@ mod tests {
             migrate_tools(&t).unwrap();
             crate::backend_worker::migrate(&t).unwrap();
             crate::coordinator::migrate(&t).unwrap();
+            crate::team_batches::migrate(&t).unwrap();
             crate::search::migrate(&t).unwrap();
             t.commit().unwrap();
         }
@@ -2233,6 +2295,8 @@ mod intelligence_tests {
             .unwrap();
         let t = c.transaction().unwrap();
         migrate_tools(&t).unwrap();
+        crate::coordinator::migrate(&t).unwrap();
+        crate::team_batches::migrate(&t).unwrap();
         t.commit().unwrap();
         let after: Vec<u8> = c
             .query_row(

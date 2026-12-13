@@ -201,7 +201,9 @@ impl Store {
         let custom_safety_ready = crate::custom_safety_rule_store::ready(&self.0)?;
         let independent_review_ready =
             crate::security_preflight::independent_action_review::ready(&self.0)?;
+        let specialist_ready = crate::team_batches::specialist_execution::ready(&self.0)?;
         if version == 11
+            && specialist_ready
             && custom_safety_ready
             && independent_review_ready
             && domain_v2_ready
@@ -2878,7 +2880,7 @@ mod intelligence_tests {
         state.checkpoint();
         drop(state);
         let db = Connection::open(&path).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE local_output_occurrences;DROP TABLE local_output_routines;DROP TABLE coordinator_failed_attempts;DROP TABLE coordinator_worker_policies;DROP TABLE memory_skill_runs;DROP TABLE memory_skill_sources;DROP TABLE project_status_grants;DROP TABLE benchmark_execution_observations;DROP TABLE deadline_monitor_policies;DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE zoned_schedule_rules;ALTER TABLE calendar_occurrence_metadata DROP COLUMN named_label;ALTER TABLE local_scheduled_briefings DROP COLUMN named_label;").unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF; DROP TRIGGER specialist_claim_no_replace; DROP TABLE specialist_execution_receipts;DROP TABLE specialist_execution_claims;DROP TABLE local_output_occurrences;DROP TABLE local_output_routines;DROP TABLE coordinator_failed_attempts;DROP TABLE coordinator_worker_policies;DROP TABLE memory_skill_runs;DROP TABLE memory_skill_sources;DROP TABLE project_status_grants;DROP TABLE benchmark_execution_observations;DROP TABLE deadline_monitor_policies;DROP TABLE backend_worker_reconciliations;DROP TABLE backend_worker_events;DROP TABLE backend_worker_leases;DROP TABLE controlled_benchmark_reviews;DROP TABLE controlled_benchmark_pairs;DROP TABLE controlled_benchmarks;DROP TABLE ats_reviewed_manifests;DROP TABLE connector_read_reviews;DROP TABLE connector_sessions;DROP TABLE agent_project_dependencies;DROP TABLE local_ats_actions;DROP TABLE local_ats_transfers;DROP TABLE zoned_schedule_rules;ALTER TABLE calendar_occurrence_metadata DROP COLUMN named_label;ALTER TABLE local_scheduled_briefings DROP COLUMN named_label;").unwrap();
         drop(db);
         let s = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(

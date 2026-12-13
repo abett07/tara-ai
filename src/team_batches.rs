@@ -1,4 +1,6 @@
 //! Explicit owner-authored dependency batches. Readiness only creates proposals.
+#[path = "specialist_execution.rs"]
+pub mod specialist_execution;
 use crate::{
     runs::{self, Operation, Status},
     team_dependencies as graph,
@@ -28,7 +30,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     CREATE TRIGGER IF NOT EXISTS coordinator_batch_stops_no_update BEFORE UPDATE ON coordinator_batch_stops
       BEGIN SELECT RAISE(ABORT,'permanent batch stop'); END;
     CREATE TRIGGER IF NOT EXISTS coordinator_batch_stops_no_delete BEFORE DELETE ON coordinator_batch_stops
-      BEGIN SELECT RAISE(ABORT,'permanent batch stop'); END;")
+      BEGIN SELECT RAISE(ABORT,'permanent batch stop'); END;")?;
+    specialist_execution::migrate(tx)
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1054,6 +1057,23 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
             ))
             .font(k.ty.ui_medium),
         );
+        out=out.child(text("Shared specialist admission: up to two independently approved Reason claims for distinct agents. Unknown/cancelled outcomes stay quarantined; no automatic replay. Historical receipts do not prove live execution.").font(k.ty.small).wrap_anywhere());
+        if let Some(c) = s.store.as_ref().map(|v| v.connection()) {
+            match specialist_execution::receipts(c, b.bot, b.id) {
+                Ok(receipts) => {
+                    for r in receipts {
+                        out=out.child(text(format!("Task {} · specialist #{} / chat #{} · run #{} · {} at UTC epoch {}",r.task,r.bot,r.chat,r.run,r.kind,r.recorded_at)).font(k.ty.small).wrap_anywhere().key(format!("specialist-receipt-{}-{}",r.run,r.kind)));
+                    }
+                }
+                Err(_) => {
+                    out = out.child(
+                        text("Specialist receipt inventory unavailable.")
+                            .font(k.ty.small)
+                            .wrap_anywhere(),
+                    )
+                }
+            }
+        }
         if let Some(receipt) = &b.stop_receipt {
             out=out.child(text(format!("Stopped at UTC epoch {} · receipt {} · snapshot {}. Historical linked statuses at confirmation; independent recipient runs may have progressed since.",receipt.stopped_at,receipt.nonce,receipt.snapshot_digest)).font(k.ty.small).wrap_anywhere());
             for link in &receipt.links {
@@ -1179,6 +1199,480 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
 }
 #[cfg(test)]
 mod tests {
+    /// Disposable actual-schema/approval fixture. Provider dispatch is never run;
+    /// tests below simulate the lead's shared claim/finalize transaction hooks.
+    fn specialist_fixture() -> (std::path::PathBuf, crate::storage::Store, i64, Vec<i64>) {
+        use super::*;
+        let (path, mut store, chat) = stop_fixture();
+        for (bot, target_chat) in [(2_i64, 998_i64), (3, 997)] {
+            for (table, source) in [("bots", 1), ("chats", 999)] {
+                let c = store.connection();
+                let columns: Vec<String> = {
+                    let mut q = c.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+                    q.query_map([], |r| r.get(1))
+                        .unwrap()
+                        .collect::<rusqlite::Result<_>>()
+                        .unwrap()
+                };
+                let values = columns
+                    .iter()
+                    .map(|v| match v.as_str() {
+                        "id" => if table == "bots" { bot } else { target_chat }.to_string(),
+                        "bot_id" if table == "chats" => bot.to_string(),
+                        _ => v.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                c.execute(
+                    &format!(
+                        "INSERT INTO {table}({}) SELECT {values} FROM {table} WHERE id=?",
+                        columns.join(",")
+                    ),
+                    [source],
+                )
+                .unwrap();
+            }
+        }
+        // Owner-authored fixture plan, before any task has been reviewed/queued.
+        store.connection().execute("UPDATE coordinator_batches SET spec=?", [r#"[{"id":1,"bot":1,"chat":999,"dependencies":[],"task":"One"},{"id":2,"bot":2,"chat":998,"dependencies":[],"task":"Two"},{"id":3,"bot":3,"chat":997,"dependencies":[],"task":"Three"},{"id":4,"bot":1,"chat":999,"dependencies":[1],"task":"Four"}]"#]).unwrap();
+        let b = store.team_batches(0).unwrap().remove(0);
+        store.propose_ready_tasks(0, &b).unwrap();
+        let parents = store.runs().unwrap();
+        for p in parents {
+            store.decide_run(0, &p, runs::Decision::Approve).unwrap();
+            assert!(matches!(
+                store.execute_run().unwrap(),
+                runs::Execution::Changed
+            ));
+        }
+        let mut children = Vec::new();
+        for payload in ["One", "Two", "Three"] {
+            let r = store
+                .runs()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.payload == payload)
+                .unwrap();
+            store
+                .decide_run(r.bot, &r, runs::Decision::Approve)
+                .unwrap();
+            children.push(r.id);
+        }
+        (path, store, chat, children)
+    }
+
+    fn specialist_claim(
+        store: &mut crate::storage::Store,
+        batch: i64,
+        run: i64,
+        now: i64,
+    ) -> rusqlite::Result<String> {
+        use super::specialist_execution as s;
+        let token = format!("{run:032x}");
+        store.intelligence_write(|tx| {
+            let review = s::prepare_claim(tx, 0, batch, run)?;
+            // Synthetic substitution for the lead-owned shared claim update.
+            // Normal shared context/quota enforcement is an integration gate.
+            tx.execute("UPDATE agent_runs SET status='running',claim=?,lease_until=? WHERE id=? AND status='approved'", rusqlite::params![token,now+60,run])?;
+            s::record_claim(tx, review, &token, now)?;
+            Ok(())
+        })?;
+        Ok(token)
+    }
+
+    #[test]
+    fn sr029_shared_dispatch_two_claims_and_receipts_without_transport() {
+        use super::specialist_execution as s;
+        use crate::runs::{Execution, Status};
+        let (path, mut store, chat, mut children) = specialist_fixture();
+        children.sort_unstable();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let Execution::Reason {
+            run: first,
+            claim: a,
+        } = store.execute_parallel_run().unwrap()
+        else {
+            panic!("first exact claim")
+        };
+        let Execution::Reason {
+            run: second,
+            claim: b,
+        } = store.execute_parallel_run().unwrap()
+        else {
+            panic!("second exact claim")
+        };
+        assert_ne!(first.bot, second.bot);
+        assert_eq!(first.id, children[0]);
+        assert_eq!(second.id, children[1]);
+        assert!(matches!(
+            store.execute_parallel_run().unwrap(),
+            Execution::Idle
+        ));
+        let receipts = s::receipts(store.connection(), 0, batch).unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert!(receipts.iter().all(|r| r.kind == "claimed"));
+        assert_eq!(
+            receipts[0].claim_digest,
+            crate::library::digest(a.as_bytes())
+        );
+        // Synthetic completions through the real shared finalizer; no provider or live work.
+        assert!(
+            store
+                .finish_run(first.id, &a, &Ok("Synthetic specialist one".into()), false)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .finish_run(first.id, &a, &Ok("Replay".into()), false)
+                .unwrap()
+        );
+        let Execution::Reason {
+            run: third,
+            claim: c,
+        } = store.execute_parallel_run().unwrap()
+        else {
+            panic!("third claim after first completed")
+        };
+        assert_eq!(third.id, children[2]);
+        assert!(store.cancel_worker(second.bot, second.id).unwrap());
+        assert!(
+            !store
+                .finish_run(second.id, &b, &Ok("Late synthetic result".into()), false)
+                .unwrap()
+        );
+        assert!(matches!(
+            store.execute_parallel_run().unwrap(),
+            Execution::Changed | Execution::Idle
+        ));
+        assert!(
+            store
+                .finish_run(
+                    third.id,
+                    &c,
+                    &Ok("Synthetic specialist three".into()),
+                    false
+                )
+                .unwrap()
+        );
+        let receipts = s::receipts(store.connection(), 0, batch).unwrap();
+        assert!(
+            receipts
+                .iter()
+                .any(|r| r.run == second.id && r.kind == "cancel_requested")
+        );
+        assert!(
+            receipts
+                .iter()
+                .any(|r| r.run == second.id && r.kind == "unknown")
+        );
+        assert_eq!(
+            store
+                .runs()
+                .unwrap()
+                .iter()
+                .find(|r| r.id == second.id)
+                .unwrap()
+                .status,
+            Status::OutcomeUnknown
+        );
+        assert!(s::receipts(store.connection(), 1, batch).is_err());
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::write(
+                std::path::PathBuf::from(e).join("sr029-specialist-fixture-receipts.json"),
+                serde_json::to_vec(&receipts).unwrap(),
+            )
+            .unwrap();
+        }
+        drop(store);
+        let store = crate::storage::Store::open(&path).unwrap();
+        assert_eq!(s::receipts(store.connection(), 0, batch).unwrap(), receipts);
+        assert_eq!(store.team_batches(0).unwrap()[0].chat, chat);
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn specialist_two_distinct_claims_bound_capacity_and_exact_receipts() {
+        use super::specialist_execution as s;
+        let (path, mut store, _, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = crate::runs::unix_now() as i64;
+        let first = specialist_claim(&mut store, batch, children[0], now).unwrap();
+        let mut candidate = crate::runs::find(store.connection(), children[1])
+            .unwrap()
+            .unwrap();
+        assert!(s::permits_shared_claim(store.connection(), &candidate, 2).unwrap());
+        assert!(!s::permits_shared_claim(store.connection(), &candidate, 1).unwrap());
+        assert!(s::permits_shared_claim(store.connection(), &candidate, 3).is_err());
+        // This restriction applies to non-team candidates and tools as well.
+        candidate.bot = 1;
+        assert!(!s::permits_shared_claim(store.connection(), &candidate, 2).unwrap());
+        candidate.bot = 2;
+        candidate.operation = crate::runs::Operation::McpCall;
+        assert!(!s::permits_shared_claim(store.connection(), &candidate, 2).unwrap());
+        specialist_claim(&mut store, batch, children[1], now).unwrap();
+        assert!(specialist_claim(&mut store, batch, children[2], now).is_err());
+        assert!(specialist_claim(&mut store, batch, children[0], now).is_err());
+        assert_eq!(
+            s::target(store.connection(), children[0]).unwrap(),
+            Some((0, batch))
+        );
+        assert!(s::receipts(store.connection(), 1, batch).is_err());
+        let receipts = s::receipts(store.connection(), 0, batch).unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(
+            receipts[0].claim_digest,
+            crate::library::digest(first.as_bytes())
+        );
+        assert_eq!(
+            (
+                receipts[0].batch,
+                receipts[0].task,
+                receipts[0].bot,
+                receipts[0].chat
+            ),
+            (batch, 1, 1, 999)
+        );
+        assert_eq!(receipts[0].kind, "claimed");
+        assert!(
+            store
+                .connection()
+                .execute("DELETE FROM specialist_execution_receipts", [])
+                .is_err()
+        );
+        assert!(
+            store
+                .connection()
+                .execute("UPDATE specialist_execution_claims SET task_id=99", [])
+                .is_err()
+        );
+        assert!(store.connection().execute("INSERT OR REPLACE INTO specialist_execution_receipts SELECT * FROM specialist_execution_receipts LIMIT 1", []).is_err());
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn specialist_cancel_restart_unknown_never_retries_or_releases_capacity() {
+        use super::specialist_execution as s;
+        let (path, mut store, _, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = crate::runs::unix_now() as i64;
+        let token = specialist_claim(&mut store, batch, children[0], now).unwrap();
+        store
+            .intelligence_write(|tx| {
+                assert!(s::request_cancel(tx, 1, batch, children[0], &token, now).is_err());
+                assert!(s::request_cancel(tx, 0, batch, children[0], "wrong", now).is_err());
+                assert!(s::completion_allowed(tx, children[0], &token, now)?);
+                s::request_cancel(tx, 0, batch, children[0], &token, now)?;
+                assert!(!s::completion_allowed(tx, children[0], &token, now)?);
+                assert!(s::request_cancel(tx, 0, batch, children[0], &token, now).is_err());
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        store
+            .intelligence_write(|tx| {
+                assert_eq!(s::recover_expired(tx, now + 61)?, 1);
+                assert_eq!(s::recover_expired(tx, now + 62)?, 0);
+                assert!(s::record_terminal(tx, children[0], &token, now + 62).is_err());
+                Ok(())
+            })
+            .unwrap();
+        // Simulate the shared expiry recovery. Its unknown must still occupy
+        // this contract's slot, even after the shared running count drops.
+        store
+            .connection()
+            .execute(
+                "UPDATE agent_runs SET status='unknown',claim=NULL,lease_until=NULL WHERE id=?",
+                [children[0]],
+            )
+            .unwrap();
+        assert!(specialist_claim(&mut store, batch, children[0], now + 62).is_err());
+        specialist_claim(&mut store, batch, children[1], now + 62).unwrap();
+        assert!(specialist_claim(&mut store, batch, children[2], now + 62).is_err());
+        let receipts = s::receipts(store.connection(), 0, batch).unwrap();
+        assert_eq!(
+            receipts
+                .iter()
+                .filter(|r| r.run == children[0])
+                .map(|r| r.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["claimed", "cancel_requested", "unknown"]
+        );
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn specialist_dependency_requires_completed_recipient_and_one_use_terminal() {
+        use super::*;
+        use specialist_execution as s;
+        let (path, mut store, chat, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = runs::unix_now() as i64;
+        // Eager dependency proposal is deliberately hostile fixture input:
+        // an independently approved handoff is still not dependency readiness.
+        let parent = store
+            .intelligence_write(|tx| {
+                let p =
+                    runs::insert_proposal(tx, 0, chat, Operation::Delegate, "1/999 Four", None)?;
+                tx.execute(
+                    "INSERT INTO coordinator_batch_runs VALUES(?,?,?)",
+                    params![batch, 4, p.id],
+                )?;
+                Ok(p)
+            })
+            .unwrap();
+        store
+            .decide_run(0, &parent, runs::Decision::Approve)
+            .unwrap();
+        // Other children are approved first; keep them awaiting while the local
+        // delegation executes, then restore their actual existing approvals.
+        store
+            .connection()
+            .execute(
+                "UPDATE agent_runs SET status='awaiting' WHERE operation='reason'",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            runs::Execution::Changed
+        ));
+        store.connection().execute("UPDATE agent_runs SET status='approved' WHERE operation='reason' AND id!= (SELECT max(id) FROM agent_runs)", []).unwrap();
+        let child = store
+            .runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.payload == "Four")
+            .unwrap();
+        store
+            .decide_run(1, &child, runs::Decision::Approve)
+            .unwrap();
+        assert!(specialist_claim(&mut store, batch, child.id, now).is_err());
+        for status in ["failed", "unknown", "denied", "cancelled"] {
+            store
+                .connection()
+                .execute(
+                    "UPDATE agent_runs SET status=? WHERE id=?",
+                    params![status, children[0]],
+                )
+                .unwrap();
+            assert!(specialist_claim(&mut store, batch, child.id, now).is_err());
+        }
+        store
+            .connection()
+            .execute(
+                "UPDATE agent_runs SET status='approved' WHERE id=?",
+                [children[0]],
+            )
+            .unwrap();
+        let token = specialist_claim(&mut store, batch, children[0], now).unwrap();
+        let historical = s::receipts(store.connection(), 0, batch).unwrap();
+        store.intelligence_write(|tx| {
+            assert!(s::completion_allowed(tx, children[0], &token, now)?);
+            tx.execute("UPDATE agent_runs SET status='completed',result='synthetic complete',claim=NULL,lease_until=NULL WHERE id=?", [children[0]])?;
+            let r = s::record_terminal(tx, children[0], &token, now)?;
+            assert_eq!(r.kind,"completed");
+            assert!(s::record_terminal(tx, children[0], &token, now).is_err());
+            Ok(())
+        }).unwrap();
+        assert_eq!(
+            s::receipts(store.connection(), 0, batch).unwrap()[0],
+            historical[0]
+        );
+        specialist_claim(&mut store, batch, child.id, now).unwrap();
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn specialist_claim_revalidates_plan_pause_and_stored_approval() {
+        use super::specialist_execution as s;
+        let (path, mut store, _, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = crate::runs::unix_now() as i64;
+        for field in ["plan", "pause", "approval"] {
+            assert!(store.intelligence_write(|tx| {
+                let review = s::prepare_claim(tx, 0, batch, children[0])?;
+                tx.execute("UPDATE agent_runs SET status='running',claim=?,lease_until=? WHERE id=?", rusqlite::params!["a".repeat(32),now+60,children[0]])?;
+                match field {
+                    "plan" => { tx.execute("UPDATE coordinator_batches SET spec=spec||' ' WHERE id=?", [batch])?; },
+                    "pause" => { tx.execute("UPDATE workspace_dispatch_pause SET revision=revision+2 WHERE id=1", [])?; },
+                    _ => { tx.execute("DELETE FROM agent_run_approvals WHERE run_id=?", [children[0]])?; },
+                }
+                s::record_claim(tx, review, &"a".repeat(32), now)?;
+                Ok(())
+            }).is_err()); // full mutation rolls back with the rejected claim
+        }
+        assert!(
+            s::receipts(store.connection(), 0, batch)
+                .unwrap()
+                .is_empty()
+        );
+        specialist_claim(&mut store, batch, children[0], now).unwrap();
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn specialist_known_failure_releases_slot_but_never_reuses_task_admission() {
+        use super::specialist_execution as s;
+        let (path, mut store, _, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = crate::runs::unix_now() as i64;
+        let token = specialist_claim(&mut store, batch, children[0], now).unwrap();
+        specialist_claim(&mut store, batch, children[1], now).unwrap();
+        store.intelligence_write(|tx| {
+            assert!(s::completion_allowed(tx, children[0], &token, now)?);
+            tx.execute("UPDATE agent_runs SET status='failed',error='synthetic known failure',claim=NULL,lease_until=NULL WHERE id=?", [children[0]])?;
+            assert!(s::record_terminal(tx,children[0],"wrong",now).is_err());
+            assert_eq!(s::record_terminal(tx,children[0],&token,now)?.kind,"failed");
+            Ok(())
+        }).unwrap();
+        specialist_claim(&mut store, batch, children[2], now).unwrap();
+        assert!(specialist_claim(&mut store, batch, children[0], now).is_err());
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn specialist_pause_cycle_invalidates_completion_and_expiry_still_records_unknown() {
+        use super::specialist_execution as s;
+        let (path, mut store, _, children) = specialist_fixture();
+        let batch = store.team_batches(0).unwrap()[0].id;
+        let now = crate::runs::unix_now() as i64;
+        let token = specialist_claim(&mut store, batch, children[0], now).unwrap();
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE workspace_dispatch_pause SET revision=revision+2 WHERE id=1",
+                    [],
+                )?;
+                assert!(!s::completion_allowed(tx, children[0], &token, now)?);
+                tx.execute(
+                    "UPDATE workspace_dispatch_pause SET paused=1 WHERE id=1",
+                    [],
+                )?;
+                assert_eq!(s::recover_expired(tx, now + 61)?, 1);
+                assert_eq!(s::recover_expired(tx, now + 62)?, 0);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            s::receipts(store.connection(), 0, batch)
+                .unwrap()
+                .last()
+                .unwrap()
+                .kind,
+            "unknown"
+        );
+        drop(store);
+        let _ = std::fs::remove_file(path);
+    }
+
     fn stop_fixture() -> (std::path::PathBuf, crate::storage::Store, i64) {
         use crate::{app::State, storage::Store};
         let path = std::env::temp_dir().join(format!(

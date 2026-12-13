@@ -145,6 +145,16 @@ pub fn request_cancel(
         params![now, run, now, owner],
     )?;
     if n == 1 {
+        use crate::team_batches::specialist_execution as specialist;
+        if specialist::has_claim(&tx, run)? {
+            let (batch_owner, batch) = specialist::target(&tx, run)?.ok_or_else(invalid)?;
+            let claim: String = tx.query_row(
+                "SELECT run_claim FROM backend_worker_leases WHERE run_id=?",
+                [run],
+                |r| r.get(0),
+            )?;
+            specialist::request_cancel(&tx, batch_owner, batch, run, &claim, now)?;
+        }
         tx.execute(
             "INSERT INTO backend_worker_events(run_id,event,at) VALUES(?,'cancel_requested',?)",
             params![run, now],
@@ -207,9 +217,14 @@ pub fn finish(
 mod tests {
     use super::*;
     fn db() -> Connection {
-        let c = Connection::open_in_memory().unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,bot_id INTEGER,status TEXT,claim TEXT,lease_until INTEGER);").unwrap();
         migrate(&c).unwrap();
+        {
+            let tx = c.transaction().unwrap();
+            crate::team_batches::migrate(&tx).unwrap();
+            tx.commit().unwrap();
+        }
         for n in 1..=4 {
             c.execute(
                 "INSERT INTO agent_runs VALUES(?,?,'running',?,500)",
