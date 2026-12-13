@@ -818,7 +818,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             }
                         }
                         crate::team_ai::Input::Synthesize
-                        | crate::team_ai::Input::SynthesizeBatch { .. } => {}
+                        | crate::team_ai::Input::SynthesizeBatch { .. }
+                        | crate::team_ai::Input::GroupReply { .. } => {}
                     }
                 }
             }

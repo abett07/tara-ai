@@ -404,3 +404,5 @@ SR-234/235/238/239/241: registered tool proposal restrictions implemented and de
 SR-033 gains developer-tested local directory hide/unhide evidence; no deletion or change to execution authority. See [[Agent Directory Visibility]]. No status-count change.
 
 SR-031 gains durable agent-owned reviewed template library/revision history evidence; external sharing/permission setup still separate. See [[Durable Agent Template Library]]. No status-count change.
+
+SR-026–030/247–248 gain partial local two-agent discussion/shared-context evidence only; no multi-user/tenant or full group membership parity. See [[Reviewed Group Discussions]]. No status-count change.

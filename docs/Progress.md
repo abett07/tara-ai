@@ -399,3 +399,7 @@ Hide/unhide noncurrent agents via the native Bots directory, persist visibility 
 ## Queue #2b — durable template library
 
 Native Agent Builder stores bounded immutable reviewed local template revisions. Exact base revision fencing, save-as-new and owner-scoped reopen; no execution grants. See [[Durable Agent Template Library]].
+
+## Queue #3 — reviewed group discussion
+
+Two-agent scoped local discussion, exact excerpt review, separate recipient Reason proposal, no private transcript transfer or automatic reply sharing. Revocation fences queued replies. See [[Reviewed Group Discussions]].

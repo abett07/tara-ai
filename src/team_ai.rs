@@ -12,12 +12,27 @@ fn invalid() -> rusqlite::Error {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Input {
-    Select { task: String },
-    AgentTemplate { task: String },
-    Plan { task: String },
+    Select {
+        task: String,
+    },
+    AgentTemplate {
+        task: String,
+    },
+    GroupReply {
+        group: i64,
+        revision: i64,
+        message: i64,
+    },
+    Plan {
+        task: String,
+    },
     Synthesize,
-    SynthesizeBatch { batch: i64 },
-    ExtractSkill { source: i64 },
+    SynthesizeBatch {
+        batch: i64,
+    },
+    ExtractSkill {
+        source: i64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
@@ -66,6 +81,14 @@ fn candidates(tx: &Transaction<'_>, bot: i64) -> rusqlite::Result<Vec<Candidate>
 }
 fn prompt(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusqlite::Result<String> {
     let (instructions, data) = match input {
+        Input::GroupReply {
+            group,
+            revision,
+            message,
+        } => (
+            "Write a concise discussion reply based only on the explicitly shared excerpt. Do not infer private facts, execute actions or send anything. The user must separately review and share any reply.",
+            crate::group_discussion::reply_prompt(tx, bot, chat, *group, *revision, *message)?,
+        ),
         Input::AgentTemplate { task } => {
             if task.is_empty()
                 || task.trim() != task
@@ -178,7 +201,7 @@ pub fn request(tx: &Transaction<'_>, bot: i64, chat: i64, input: &Input) -> rusq
     let text = prompt(tx, bot, chat, input)?;
     let r = if matches!(
         input,
-        Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. }
+        Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. } | Input::GroupReply { .. }
     ) {
         runs::insert_isolated_reason(tx, bot, chat, &text)?
     } else {
@@ -200,6 +223,12 @@ fn bound(tx: &Transaction<'_>, r: &Run) -> rusqlite::Result<Input> {
         .optional()?
         .ok_or_else(invalid)?;
     let input = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    if let Input::GroupReply { group, message, .. } = &input {
+        if !crate::group_discussion::reply_linked(tx, r, *group, *message)? {
+            return Err(invalid());
+        }
+    }
+
     if r.operation != Operation::Reason
         || r.payload != prompt(tx, r.bot, r.chat, &input)?
         || !runs::owner_exists(tx, r.bot, r.chat)?
@@ -222,7 +251,7 @@ pub(crate) fn isolated_batch(c: &Connection, r: &Run) -> rusqlite::Result<bool> 
     match raw {
         Some(v) => Ok(matches!(
             serde_json::from_str::<Input>(&v).map_err(|_| invalid())?,
-            Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. }
+            Input::SynthesizeBatch { .. } | Input::AgentTemplate { .. } | Input::GroupReply { .. }
         )),
         None => Ok(false),
     }

@@ -171,3 +171,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Agent Directory Visibility]] — reversible local directory filtering.
 
 - [[Durable Agent Template Library]] — reviewed local template revision history.
+
+- [[Reviewed Group Discussions]] — explicitly shared two-agent discussion and reviewed recipient reply proposals.

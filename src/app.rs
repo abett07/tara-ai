@@ -63,6 +63,7 @@ pub enum Dialog {
     CreateBot,
     AgentBuilder,
     AgentBuilderReview,
+    GroupDiscussions,
     BotDetails,
     BotComputer,
     BotRoutine,
@@ -190,6 +191,7 @@ pub struct State {
     pub workspace_input: TextEdit,
     pub profile: crate::profile::Profile,
     pub bots: Vec<crate::profile::Bot>,
+    pub discussions: crate::group_discussion::Panel,
     pub bot_search: TextEdit,
     pub show_hidden_bots: bool,
     pub catalog_query: TextEdit,
@@ -478,6 +480,7 @@ impl Default for State {
             workspace_input: TextEdit::default(),
             profile: crate::profile::Profile::default(),
             bots: vec![crate::profile::Bot::new(0, "T.A.R.A".into(), String::new())],
+            discussions: Default::default(),
             bot_search: TextEdit::default(),
             show_hidden_bots: false,
             catalog_query: TextEdit::default(),
@@ -5828,6 +5831,11 @@ impl State {
     }
     pub fn close_dialog(&mut self) {
         self.clear_memory_skill();
+        if self.dialog == Dialog::GroupDiscussions {
+            self.discussions = Default::default();
+            self.dialog = Dialog::Bots;
+            return;
+        }
         if matches!(
             self.dialog,
             Dialog::AgentBuilder | Dialog::AgentBuilderReview
