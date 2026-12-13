@@ -3656,6 +3656,50 @@ mod intelligence_native_tests {
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
     #[test]
+    fn bot_details_touch_targets_at_least_44() {
+        use rune::accesskit::Toggled;
+        fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| if width { b.x1 - b.x0 } else { b.y1 - b.y0 })
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        fn toggled_of(r: &Runtime<State>, label: &str) -> Option<Toggled> {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.toggled())
+                .next()
+        }
+        let mut s = State::default();
+        s.bot_details();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for label in ["Bot settings", "Edit", "Open chat", "Activity", "Library"] {
+            assert!(
+                extent_of(&r, label, false) >= 44.0,
+                "{label} height {}",
+                extent_of(&r, label, false)
+            );
+        }
+        assert!(
+            extent_of(&r, "Bot settings", true) >= 44.0,
+            "Bot settings width {}",
+            extent_of(&r, "Bot settings", true)
+        );
+        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::True));
+        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::False));
+        click(&mut r, "bot-tab-1");
+        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::True));
+        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
+    }
+    #[test]
     fn memory_markdown_preview_toggles_exact_record() {
         let s = State::from_store(Store::memory().unwrap()).unwrap();
         let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
