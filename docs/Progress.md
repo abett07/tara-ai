@@ -447,3 +447,7 @@ Next five in delivery order: extra local tool preflight; expanded reviewed team 
 ## Queue #11 — local security preflight
 
 Optional exact selected-agent preflight restriction for registered tool proposals, separate approval, current payload/scope/pause revalidation, expiring receipt and cancellation/revocation on policy change. See [[Local Security Preflight]].
+
+## Queue #12 — expanded discussion membership
+
+Up to eight named local agents, owner-reviewed membership change, exact audience per message, no earlier history for additions, separate recipient reply proposals and queued-reply revocation on revision change. See [[Expanded Discussion Membership]].

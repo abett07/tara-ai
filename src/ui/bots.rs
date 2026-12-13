@@ -731,8 +731,15 @@ pub fn discussions(s: &State, k: &Kit) -> El {
             .map(|b| b.profile.name.clone())
             .unwrap_or_else(|| format!("Agent #{id}"))
     };
+    let audience = |g: &crate::group_discussion::Group| {
+        g.members
+            .iter()
+            .map(|(b, c)| format!("{} · chat #{}", name(*b), c))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut body=col().gap(12.).child(header("Group discussions",k))
-        .child(p("Two named agents share only explicitly reviewed messages. Replies become separate proposals in the recipient chat; no private history is copied or reply automatically shared.",k))
+        .child(p("Up to eight named agents share only explicitly reviewed messages with the audience at the time of sharing. Replies become separate proposals in the recipient chat; no private history is copied or reply automatically shared.",k))
         .child(p(d.notice.unwrap_or(""),k));
     if let Some(r) = &d.review {
         let label = match &r.change {
@@ -740,19 +747,33 @@ pub fn discussions(s: &State, k: &Kit) -> El {
                 format!("Create discussion with {} · chat #{}", name(*bot), chat)
             }
             Change::Share(g, body, source) => format!(
-                "Share to discussion #{} with {} and {}. Source: {}. Exact text:\n{}",
+                "Share to discussion #{} r{} with {}. Source: {}. Exact text:\n{}",
                 g.id,
-                name(g.owner),
-                name(g.member),
+                g.revision,
+                audience(g),
                 source
                     .as_ref()
                     .map(|r| format!("run #{}", r.id))
                     .unwrap_or("User-authored".into()),
                 body
             ),
-            Change::Reply(g, m) => format!(
-                "Prepare separate recipient Reason proposal in discussion #{} for message #{}:\n{}",
-                g.id, m.id, m.body
+            Change::Reply(g, m, b, c) => format!(
+                "Prepare separate Reason proposal for {} · chat #{} · discussion #{} r{} · message #{}:\n{}",
+                name(*b),
+                c,
+                g.id,
+                g.revision,
+                m.id,
+                m.body
+            ),
+            Change::Member(g, b, c, add) => format!(
+                "{} {} · chat #{} in discussion #{} r{}. Current members: {}. No earlier history is shared with new members. All queued replies are cancelled/revoked.",
+                if *add { "Add" } else { "Remove" },
+                name(*b),
+                c,
+                g.id,
+                g.revision,
+                audience(g)
             ),
             Change::Revoke(g) => format!(
                 "Revoke discussion #{}; recipient access and queued replies stop. History retained; already-dispatched effects cannot be recalled.",
@@ -782,10 +803,9 @@ pub fn discussions(s: &State, k: &Kit) -> El {
         let snap = g.clone();
         body = body.child(
             Button::new(format!(
-                "#{} · {} + {} · {}",
+                "#{} · {} · {}",
                 g.id,
-                name(g.owner),
-                name(g.member),
+                audience(g),
                 if g.active { "Open" } else { "Revoked" }
             ))
             .variant(ButtonVariant::Outline)
@@ -809,19 +829,73 @@ pub fn discussions(s: &State, k: &Kit) -> El {
                 k,
             ));
             if g.active && (m.bot, m.chat) == (s.active_bot_id(), s.current().id) {
-                let group = g.clone();
-                let msg = m.clone();
-                body = body.child(
-                    Button::new("Review recipient reply proposal")
-                        .on_press(move |s: &mut State| {
-                            s.review_discussion(Change::Reply(group.clone(), msg.clone()))
-                        })
-                        .build(k)
-                        .key(format!("discussion-reply-{}", m.id)),
-                );
+                for &(b, c) in &g.members {
+                    if b == m.bot || !m.audience.contains(&(b, c)) {
+                        continue;
+                    }
+                    let group = g.clone();
+                    let msg = m.clone();
+                    body = body.child(
+                        Button::new(format!("Review reply from {} · chat #{}", name(b), c))
+                            .on_press(move |s: &mut State| {
+                                s.review_discussion(Change::Reply(group.clone(), msg.clone(), b, c))
+                            })
+                            .build(k)
+                            .key(format!("discussion-reply-{}-{b}", m.id)),
+                    );
+                }
             }
         }
         if g.active {
+            body = body.child(p(
+                &format!("Current membership r{}: {}", g.revision, audience(g)),
+                k,
+            ));
+            if (g.owner, g.owner_chat) == (s.active_bot_id(), s.current().id) {
+                for &(b, c) in &g.members {
+                    if b == g.owner {
+                        continue;
+                    }
+                    let snap = g.clone();
+                    body = body.child(
+                        Button::new(format!("Review remove {}", name(b)))
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.review_discussion(Change::Member(snap.clone(), b, c, false))
+                            })
+                            .build(k)
+                            .key(format!("discussion-remove-{b}")),
+                    );
+                }
+                for bot in s
+                    .bots
+                    .iter()
+                    .filter(|b| !b.hidden && !g.members.iter().any(|(id, _)| *id == b.id))
+                {
+                    if let Some(chat) = s
+                        .conversations
+                        .iter()
+                        .rev()
+                        .find(|c| c.bot_id == bot.id && !c.archived)
+                    {
+                        let snap = g.clone();
+                        let b = bot.id;
+                        let c = chat.id;
+                        body = body.child(
+                            Button::new(format!(
+                                "Review add {} · {}",
+                                bot.profile.name, chat.title
+                            ))
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| {
+                                s.review_discussion(Change::Member(snap.clone(), b, c, true))
+                            })
+                            .build(k)
+                            .key(format!("discussion-add-{b}")),
+                        );
+                    }
+                }
+            }
             body=body.child(title("Share an exact excerpt",k))
                 .child(p("Choose an approved completed Reason result below or write your own text. Only the selected text is shared.",k))
                 .child(Button::new("User-authored message").on_press(|s:&mut State|{s.discussions.source=None;s.discussions.body.replace_text("");}).build(k));
@@ -870,9 +944,7 @@ pub fn discussions(s: &State, k: &Kit) -> El {
                         .build(k)
                         .key("discussion-share"),
                 );
-            if (g.owner, g.owner_chat) == (s.active_bot_id(), s.current().id)
-                || (g.member, g.member_chat) == (s.active_bot_id(), s.current().id)
-            {
+            if g.contains(s.active_bot_id(), s.current().id) {
                 let snap = g.clone();
                 body = body.child(
                     Button::new("Review revocation")

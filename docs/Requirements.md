@@ -424,3 +424,5 @@ SR-140–144/153 gain partial local dashboard filter and move/resize control evi
 SR-126–139/154–168 gain a first bounded local evidence-brief increment; no full domain or research parity, no status-count change. See [[Grounded Evidence Briefs]].
 
 SR-234/235/238 gain additional local deterministic tool preflight evidence; SR-236/237 independent auto-review/security-agent functionality remains open. No status-count change.
+
+SR-026/027/028/247/248 gain partial local multi-agent membership and audience-scoping evidence. No tenant permissions, parallel automatic execution or ownership transfer. No status-count change.

@@ -193,3 +193,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev31]] — next five local implementation increments and retained gates.
 - [[Local Security Preflight]] — optional exact tool preflight restriction.
+
+- [[Expanded Discussion Membership]] — reviewed multi-agent discussion membership and immutable message audiences.
