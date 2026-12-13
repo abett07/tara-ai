@@ -306,6 +306,7 @@ mod inventory_tracker_template;
 mod living_report;
 mod meal_grocery;
 mod meal_planner_template;
+mod native_dashboard_arrangement;
 mod native_dashboard_report;
 mod native_fitness_goal;
 mod native_grocery_cart;
@@ -360,6 +361,7 @@ mod structured_store;
 
 mod dashboard_layout_edit;
 mod dashboard_layout_store;
+mod dashboard_pixel_rect;
 
 mod calendar_plan;
 mod local_time_offset;

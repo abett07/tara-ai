@@ -1,0 +1,5 @@
+# SR-144 — Creating personalized dashboard interfaces
+
+Codex B2 implements whole-arrangement review for existing widget configurations and logical rectangles, with exact inventory, atomic ordering and configuration updates, A1 selected-report fences and responsive pixel geometry. Lead exposes the native review, responsive display and exact reviewed JSON export. Source links, report selection and approval boundaries remain intact. Narrow layouts stack without modifying persisted logical rectangles. No external sources or executable custom UI. Independent acceptance pending.
+
+Lead gate: focused 90/90, full 1096/1096 (7 opt-in skipped), locked offline all-target check and formatting pass. Disposable native headless workflow creates two cards, reviews a complete swap and title update, verifies responsive stack order, saves and reopens, rejects stale/foreign exports and confirms reviewed JSON. Independent parser confirms exact reordered rectangles, config and selected report identities/row counts. Initial module registration compilation failure corrected and retained. Physical viewport and file-picker acceptance and independent Muse verdict remain pending.

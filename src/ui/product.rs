@@ -2228,6 +2228,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 s.itinerary.clear();
                 s.learning_plan.clear();
                 s.living_report.clear();
+                s.arrangement.clear();
                 s.space_filter = i;
             })
             .build(k)
@@ -3592,78 +3593,90 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .filter(|l| l.bot == state.active_bot_id())
             {
                 body=body.child(sub("Two-dimensional layout",k)).child(p("12 columns × 60 rows. Select a card rectangle to move/resize. Compact live values use saved rectangles; full card details and controls remain below.",k));
-                let unit = if handheld { 22.0 } else { 40.0 };
-                let rows = layout
-                    .rects
-                    .iter()
-                    .map(|r| r.row + r.height)
-                    .max()
-                    .unwrap_or(1)
-                    .max(3);
-                let mut canvas = el()
-                    .size(unit * 12., unit * rows as f32)
-                    .fill(k.c.layer_02)
-                    .radius(6.);
-                for rect in &layout.rects {
-                    let snap = *rect;
-                    let Some(w) = state.dashboard_widgets.iter().find(|w| w.id == rect.id) else {
-                        continue;
-                    };
-                    let title = if rect.width >= 3 {
-                        w.config
-                            .title
-                            .chars()
-                            .take(rect.width * 4)
-                            .collect::<String>()
-                    } else {
-                        format!("#{}", rect.id)
-                    };
-                    let summary = if let Some(r) = state.interactive_report.rows.iter().find(|r| {
-                        r.projection.widget == *w && r.projection.selection != Default::default()
-                    }) {
-                        format!("{} selected rows", r.projection.matched)
-                    } else if !state
-                        .interactive_report
-                        .rows
-                        .iter()
-                        .any(|r| r.projection.widget == *w)
-                    {
-                        "Unavailable".into()
-                    } else if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
-                        match w.config.kind {
-                            Kind::Table => crate::dashboard_store::selected_rows(w, t)
-                                .map(|r| format!("{} rows", r.len()))
-                                .unwrap_or("Unavailable".into()),
-                            Kind::Tracker => crate::dashboard_store::filtered_tracker(w, t)
-                                .map(|v| format!("{}/{} done", v.done, v.total))
-                                .unwrap_or("Invalid".into()),
-                            Kind::Metric | Kind::Bar => {
-                                crate::dashboard_store::numeric_summary(w, t)
-                                    .ok()
-                                    .and_then(|v| w.config.aggregate.value(&v))
-                                    .map(|n| format!("{} {n:.3}", w.config.aggregate.label()))
-                                    .unwrap_or("No numeric value".into())
+                body = body.child(crate::native_dashboard_arrangement::card(state, k));
+                let pixels = crate::dashboard_pixel_rect::responsive_rects(
+                    60,
+                    crate::dashboard_pixel_rect::PixelGrid {
+                        width: if handheld { 264.0 } else { 480.0 },
+                        row_height: 64.0,
+                        gap: 4.0,
+                    },
+                    &layout.rects,
+                );
+                if let Ok(pixels) = pixels {
+                    let mut canvas = el()
+                        .size(pixels.width as f32, pixels.height.max(64.) as f32)
+                        .fill(k.c.layer_02)
+                        .radius(6.);
+                    for px in &pixels.rects {
+                        let Some(rect) = layout.rects.iter().find(|r| r.id == px.id) else {
+                            continue;
+                        };
+                        let snap = *rect;
+                        let Some(w) = state.dashboard_widgets.iter().find(|w| w.id == rect.id)
+                        else {
+                            continue;
+                        };
+                        let title = if rect.width >= 3 {
+                            w.config
+                                .title
+                                .chars()
+                                .take(rect.width * 4)
+                                .collect::<String>()
+                        } else {
+                            format!("#{}", rect.id)
+                        };
+                        let summary = if let Some(r) =
+                            state.interactive_report.rows.iter().find(|r| {
+                                r.projection.widget == *w
+                                    && r.projection.selection != Default::default()
+                            }) {
+                            format!("{} selected rows", r.projection.matched)
+                        } else if !state
+                            .interactive_report
+                            .rows
+                            .iter()
+                            .any(|r| r.projection.widget == *w)
+                        {
+                            "Unavailable".into()
+                        } else if let Some(t) = crate::dashboard_store::source(w, &state.tables) {
+                            match w.config.kind {
+                                Kind::Table => crate::dashboard_store::selected_rows(w, t)
+                                    .map(|r| format!("{} rows", r.len()))
+                                    .unwrap_or("Unavailable".into()),
+                                Kind::Tracker => crate::dashboard_store::filtered_tracker(w, t)
+                                    .map(|v| format!("{}/{} done", v.done, v.total))
+                                    .unwrap_or("Invalid".into()),
+                                Kind::Metric | Kind::Bar => {
+                                    crate::dashboard_store::numeric_summary(w, t)
+                                        .ok()
+                                        .and_then(|v| w.config.aggregate.value(&v))
+                                        .map(|n| format!("{} {n:.3}", w.config.aggregate.label()))
+                                        .unwrap_or("No numeric value".into())
+                                }
                             }
-                        }
-                    } else {
-                        "Stale source".into()
-                    };
-                    let label = if rect.height >= 2 && rect.width >= 3 {
-                        format!("{title}\n{summary}")
-                    } else {
-                        title
-                    };
-                    canvas = canvas.child(
-                        Button::new(label)
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |s: &mut State| s.begin_dashboard_rect(snap))
-                            .build(k)
-                            .key(format!("layout-rect-{}", rect.id))
-                            .size(unit * rect.width as f32, unit * rect.height as f32)
-                            .absolute(unit * rect.column as f32, unit * rect.row as f32),
-                    );
+                        } else {
+                            "Stale source".into()
+                        };
+                        let label = if rect.height >= 2 && rect.width >= 3 {
+                            format!("{title}\n{summary}")
+                        } else {
+                            title
+                        };
+                        canvas = canvas.child(
+                            Button::new(label)
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.begin_dashboard_rect(snap))
+                                .build(k)
+                                .key(format!("layout-rect-{}", rect.id))
+                                .size(px.width as f32, px.height as f32)
+                                .absolute(px.x as f32, px.y as f32),
+                        );
+                    }
+                    body = body.child(canvas.key("dashboard-layout-canvas"));
+                } else {
+                    body = body.child(p("Responsive dashboard geometry unavailable.", k));
                 }
-                body = body.child(canvas.key("dashboard-layout-canvas"));
                 if let Some(layout) = &state.dashboard_layout {
                     let chat = state.current().id;
                     let snap = layout.clone();

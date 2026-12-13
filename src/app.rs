@@ -411,6 +411,7 @@ pub struct State {
     pub itinerary: crate::native_itinerary::Panel,
     pub learning_plan: crate::native_learning_plan::Panel,
     pub living_report: crate::native_living_report::Panel,
+    pub arrangement: crate::native_dashboard_arrangement::Panel,
     pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
@@ -796,6 +797,7 @@ impl Default for State {
             itinerary: Default::default(),
             learning_plan: Default::default(),
             living_report: Default::default(),
+            arrangement: Default::default(),
             structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
@@ -1789,6 +1791,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -2308,6 +2311,7 @@ impl State {
             }
         }
         self.refresh_interactive_reports();
+        self.refresh_arrangement();
     }
     pub fn clear_pitch_brief(&mut self) {
         self.pitch_scope = None;
@@ -3104,6 +3108,7 @@ impl State {
         }
     }
     pub fn clear_layout_history(&mut self) {
+        self.arrangement.clear();
         self.layout_history = None;
         self.layout_restore = None;
     }
@@ -3446,6 +3451,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -7815,6 +7821,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7936,6 +7943,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8187,6 +8195,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8260,6 +8269,7 @@ impl State {
         self.itinerary.clear();
         self.learning_plan.clear();
         self.living_report.clear();
+        self.arrangement.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();

@@ -430,3 +430,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Owner Scope Deferrals rev204]] — six owner-excluded source requirements and active counts
 
 - [[SR-142 Living Page Evidence]] — exact local living report revisions
+
+- [[SR-144 Dashboard Arrangement Evidence]] — whole-dashboard personalization

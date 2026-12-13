@@ -1661,6 +1661,129 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr144_native_whole_dashboard_arrangement_reopen_export() {
+        use crate::{
+            artifact_table::ArtifactTable, reviewed_file_export::GeneratedSource, storage::Store,
+            workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr144-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let (bot, chat) = (state.active_bot_id(), state.current().id);
+        let data = ArtifactTable {
+            columns: vec!["Amount".into()],
+            rows: vec![vec!["0".into()], vec!["5".into()]],
+        };
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_table(bot, chat, None, "Synthetic source", &data, None)
+            .unwrap();
+        state.open_section(Section::Spaces);
+        let table = state.tables[0].clone();
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        for _ in 0..2 {
+            activate(&mut r, &format!("dashboard-add-{}", table.id));
+            activate(&mut r, "dashboard-save");
+        }
+        assert_eq!(r.state.dashboard_widgets.len(), 2);
+        let first = r.state.arrangement.saved.clone().unwrap();
+        activate(&mut r, "arrangement-new");
+        let mut d: serde_json::Value =
+            serde_json::from_str(&r.state.arrangement.input.text).unwrap();
+        let rects = d["rects"].as_array_mut().unwrap();
+        let id0 = rects[0]["id"].clone();
+        let id1 = rects[1]["id"].clone();
+        rects[0] = serde_json::json!({"id":id0,"row":3,"column":0,"width":6,"height":3});
+        rects[1] = serde_json::json!({"id":id1,"row":0,"column":0,"width":6,"height":3});
+        d["choices"][0]["config"]["title"] = serde_json::json!("Personalized synthetic card");
+        r.state.arrangement.input.replace_text(&d.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "arrangement-review");
+        activate(&mut r, "arrangement-save");
+        let saved = r.state.arrangement.saved.clone().unwrap();
+        assert!(
+            saved.layout.revision > first.layout.revision,
+            "{:?}",
+            r.state.arrangement.notice
+        );
+        assert_eq!(saved.layout.rects[0].id, id1.as_i64().unwrap());
+        assert_eq!(r.state.dashboard_widgets[0].id, id1.as_i64().unwrap());
+        assert!(
+            r.state
+                .dashboard_widgets
+                .iter()
+                .any(|w| w.config.title == "Personalized synthetic card")
+        );
+        let narrow = crate::dashboard_pixel_rect::responsive_rects(
+            60,
+            crate::dashboard_pixel_rect::PixelGrid {
+                width: 200.,
+                row_height: 64.,
+                gap: 4.,
+            },
+            &saved.layout.rects,
+        )
+        .unwrap();
+        assert!(narrow.stacked);
+        assert_eq!(narrow.rects[0].id, id1.as_i64().unwrap());
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.arrangement.saved.as_ref(), Some(&saved));
+        let mut foreign = saved.clone();
+        foreign.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Arrangement(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Arrangement(first), "json")
+                .is_none()
+        );
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::Arrangement(saved.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr144.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read(&dest).unwrap(), saved.bytes);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

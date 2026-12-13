@@ -504,6 +504,188 @@ fn valid_nonce(n: &str) -> bool {
         && n.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+
+/// An exact choice for an existing widget. Source identity and A1 typed report
+/// selection cannot be changed through personalization; use their own reviews.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetChoice {
+    pub id: i64,
+    pub config: crate::dashboard_store::Config,
+}
+
+/// Process-local, five-minute, single-use review. Deliberately not serializable:
+/// reopen requires a fresh review of current sources, selection and geometry.
+#[derive(Clone, Debug)]
+pub struct ArrangementReview {
+    chat: i64,
+    before: Layout,
+    after: Vec<WidgetRect>,
+    choices: Vec<WidgetChoice>,
+    widgets: Vec<Widget>,
+    reports: Vec<crate::dashboard_store::interactive_report::Projection>,
+    nonce: String,
+    epoch: i64,
+    until: std::time::Instant,
+    spent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl ArrangementReview {
+    pub fn before(&self) -> &Layout {
+        &self.before
+    }
+    /// Canonical visual order; also becomes the full-card reading order on save.
+    pub fn rectangles(&self) -> &[WidgetRect] {
+        &self.after
+    }
+    pub fn choices(&self) -> &[WidgetChoice] {
+        &self.choices
+    }
+    pub fn widgets(&self) -> &[Widget] {
+        &self.widgets
+    }
+    /// Selected reports only, with the same source fences as A1 open/export.
+    pub fn reports(&self) -> &[crate::dashboard_store::interactive_report::Projection] {
+        &self.reports
+    }
+}
+
+/// Lead hooks: State owns Option<ArrangementReview>, clears it on scope/editor/
+/// source/history changes, takes it before confirm and binds a fresh random nonce
+/// into the callback. Display before/after rectangles and every exact config;
+/// widget kind, S/M/L content size and rectangle size are separate choices.
+/// Render reports() for current values (never unfiltered fallback). Use
+/// dashboard_pixel_rect::responsive_rects for viewport-only reflow. No migration
+/// is needed. Lead adds thin Store wrappers: preview reads self.0; confirm checks
+/// self.2 then uses intelligence_write, matching edit_dashboard_layout.
+pub fn preview_arrangement(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Layout,
+    rects: &[WidgetRect],
+    choices: &[WidgetChoice],
+    nonce: &str,
+) -> rusqlite::Result<ArrangementReview> {
+    scope(c, bot, chat)?;
+    let widgets = crate::dashboard_store::list(c, bot)?;
+    if !valid_nonce(nonce)
+        || expected.bot != bot
+        || choices.len() != widgets.len()
+        || get(c, bot, &widgets)? != *expected
+    {
+        return Err(invalid());
+    }
+    let after = crate::dashboard_layout_edit::replace_layout(60, &expected.rects, rects)
+        .map_err(|_| invalid())?;
+    let mut choices = choices.to_vec();
+    choices.sort_by_key(|v| v.id);
+    let mut ids = after.iter().map(|r| r.id).collect::<Vec<_>>();
+    ids.sort_unstable();
+    if choices.iter().map(|v| v.id).collect::<Vec<_>>() != ids {
+        return Err(invalid());
+    }
+    let tables = crate::table_store::list(c, bot)?;
+    let mut reports = Vec::new();
+    for w in &widgets {
+        let config = &choices
+            .iter()
+            .find(|v| v.id == w.id)
+            .ok_or_else(invalid)?
+            .config;
+        let candidate = Widget {
+            config: config.clone(),
+            ..w.clone()
+        };
+        if !valid_identity(&Identity {
+            id: w.id,
+            source: w.source,
+            config: config.clone(),
+        }) || crate::dashboard_store::source(&candidate, &tables).is_none()
+        {
+            return Err(invalid());
+        }
+        reports.push(crate::dashboard_store::interactive_report::open(
+            c, bot, chat, w, 200,
+        )?);
+    }
+    if after == expected.rects
+        && widgets
+            .iter()
+            .all(|w| choices.iter().any(|v| v.id == w.id && v.config == w.config))
+        && widgets.iter().map(|w| w.id).collect::<Vec<_>>()
+            == after.iter().map(|r| r.id).collect::<Vec<_>>()
+    {
+        return Err(invalid());
+    }
+    Ok(ArrangementReview {
+        chat,
+        before: expected.clone(),
+        after,
+        choices,
+        widgets,
+        reports,
+        nonce: nonce.into(),
+        epoch: epoch(c)?,
+        until: std::time::Instant::now() + std::time::Duration::from_secs(300),
+        spent: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    })
+}
+
+/// Save all rectangles/configs/order or none, even if the caller commits after an
+/// error. Existing widget saves retain typed selections and disable the affected
+/// refresh policy. Geometry-only saves leave widget revisions/policies intact.
+/// No source refresh, creation, deletion, provider or tool authority is granted.
+pub fn confirm_arrangement(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    review: &ArrangementReview,
+    nonce: &str,
+) -> rusqlite::Result<()> {
+    if review.spent.swap(true, std::sync::atomic::Ordering::SeqCst)
+        || review.chat != chat
+        || review.before.bot != bot
+        || review.nonce != nonce
+        || std::time::Instant::now() >= review.until
+        || epoch(tx)? != review.epoch
+    {
+        return Err(invalid());
+    }
+    let fresh = preview_arrangement(
+        tx,
+        bot,
+        chat,
+        &review.before,
+        &review.after,
+        &review.choices,
+        nonce,
+    )?;
+    if fresh.widgets != review.widgets || fresh.reports != review.reports {
+        return Err(invalid());
+    }
+    atomic(tx, || {
+        let tables = crate::table_store::list(tx, bot)?;
+        for choice in &review.choices {
+            let w = review
+                .widgets
+                .iter()
+                .find(|w| w.id == choice.id)
+                .ok_or_else(invalid)?;
+            if w.config != choice.config {
+                let source = crate::dashboard_store::source(w, &tables).ok_or_else(invalid)?;
+                crate::dashboard_store::save(tx, bot, chat, Some(w), source, &choice.config)?;
+            }
+        }
+        put(tx, &review.before, &review.after, false)?;
+        let ids = review.after.iter().map(|r| r.id).collect::<Vec<_>>();
+        tx.execute("INSERT INTO dashboard_card_order VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET ids=excluded.ids",
+            params![bot, serde_json::to_string(&ids).map_err(|_| invalid())?])?;
+        for w in crate::dashboard_store::list(tx, bot)? {
+            crate::dashboard_history::event(tx, bot, w.id, w.revision, "moved")?;
+        }
+        Ok(())
+    })
+}
 fn epoch(c: &Connection) -> rusqlite::Result<i64> {
     let n: i64 = c.query_row(
         "SELECT revision FROM local_dashboard_refresh_epoch WHERE id=1",
@@ -1254,5 +1436,317 @@ mod tests {
         assert_eq!(count(&tx), n);
         tx.commit().unwrap();
         assert_eq!(current(&c), layout);
+    }
+
+    fn arrangement(c: &mut Connection) -> ArrangementReview {
+        let tx = c.transaction().unwrap();
+        let w = cards::list(&tx, 0).unwrap().remove(0);
+        cards::duplicate(&tx, 0, 10, &w).unwrap();
+        tx.commit().unwrap();
+        let layout = current(c);
+        let mut rects = layout.rects.clone();
+        // Swap occupied rectangles in one review, with no transient collision.
+        let id = rects[0].id;
+        rects[0].id = rects[1].id;
+        rects[1].id = id;
+        let mut choices = cards::list(c, 0)
+            .unwrap()
+            .iter()
+            .map(|w| WidgetChoice {
+                id: w.id,
+                config: w.config.clone(),
+            })
+            .collect::<Vec<_>>();
+        choices[0].config.title = "My selected table".into();
+        choices[0].config.kind = cards::Kind::Table;
+        choices[0].config.size = cards::Size::L;
+        preview_arrangement(c, 0, 10, &layout, &rects, &choices, NONCE).unwrap()
+    }
+
+    #[test]
+    fn arrangement_swaps_sizes_choices_and_reading_order_with_one_history_revision() {
+        let mut c = fixture();
+        let r = arrangement(&mut c);
+        let before = cards::list(&c, 0).unwrap();
+        let n = count(&c);
+        let tx = c.transaction().unwrap();
+        confirm_arrangement(&tx, 0, 10, &r, NONCE).unwrap();
+        let after = cards::list(&tx, 0).unwrap();
+        assert_eq!(
+            after.iter().map(|w| w.id).collect::<Vec<_>>(),
+            r.after.iter().map(|r| r.id).collect::<Vec<_>>()
+        );
+        assert_eq!(current(&tx).revision, r.before.revision + 1);
+        assert_eq!(current(&tx).rects, r.after);
+        assert_eq!(count(&tx), n + 1);
+        for w in &after {
+            let old = before.iter().find(|v| v.id == w.id).unwrap();
+            assert_eq!(
+                w.config,
+                r.choices.iter().find(|v| v.id == w.id).unwrap().config
+            );
+            assert_eq!(
+                (w.source, w.source_revision),
+                (old.source, old.source_revision)
+            );
+        }
+        assert_eq!(
+            history(&tx, 0, 10, &current(&tx)).unwrap()[0].identities,
+            identities(&tx, 0).unwrap()
+        );
+        tx.commit().unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(confirm_arrangement(&tx, 0, 10, &r.clone(), NONCE).is_err());
+    }
+
+    #[test]
+    fn arrangement_rejects_missing_foreign_duplicate_overlap_and_out_of_range() {
+        let mut c = fixture();
+        let r = arrangement(&mut c);
+        let old = current(&c);
+        for mode in 0..6 {
+            let mut rects = r.after.clone();
+            let mut choices = r.choices.clone();
+            match mode {
+                0 => {
+                    rects.pop();
+                }
+                1 => {
+                    choices.pop();
+                }
+                2 => {
+                    choices[0].id = 99999;
+                }
+                3 => {
+                    choices[0].id = choices[1].id;
+                }
+                4 => {
+                    rects[1] = WidgetRect {
+                        id: rects[1].id,
+                        ..rects[0]
+                    };
+                }
+                _ => {
+                    rects[0].row = usize::MAX;
+                }
+            }
+            assert!(preview_arrangement(&c, 0, 10, &old, &rects, &choices, NONCE).is_err());
+            assert_eq!(current(&c), old);
+        }
+    }
+
+    #[test]
+    fn arrangement_stale_source_scope_epoch_expiry_and_nonce_spend_all_clones() {
+        for mode in 0..8 {
+            let mut c = fixture();
+            let mut r = arrangement(&mut c);
+            match mode {
+                0 => move_again(&mut c),
+                1 => {
+                    c.execute(
+                        "UPDATE local_dashboard_refresh_epoch SET revision=revision+1",
+                        [],
+                    )
+                    .unwrap();
+                }
+                2 => {
+                    let tx = c.transaction().unwrap();
+                    let t = crate::table_store::list(&tx, 0).unwrap().remove(0);
+                    // Even identical visible data at a new revision requires its own refresh.
+                    crate::table_store::save(&tx, 0, 10, Some(&t), "Revised", &t.data).unwrap();
+                    tx.commit().unwrap();
+                }
+                3 => {
+                    r.until = std::time::Instant::now();
+                }
+                4 => {
+                    c.execute("INSERT INTO archived_conversations VALUES(10)", [])
+                        .unwrap();
+                }
+                _ => {}
+            }
+            let old = current(&c);
+            let widgets = cards::list(&c, 0).unwrap();
+            let tx = c.transaction().unwrap();
+            assert!(
+                confirm_arrangement(
+                    &tx,
+                    if mode == 5 { 1 } else { 0 },
+                    if mode == 6 { 12 } else { 10 },
+                    &r,
+                    if mode == 7 { "bad" } else { NONCE }
+                )
+                .is_err()
+            );
+            assert!(confirm_arrangement(&tx, 0, 10, &r.clone(), NONCE).is_err());
+            assert_eq!(current(&tx), old);
+            assert_eq!(cards::list(&tx, 0).unwrap(), widgets);
+        }
+    }
+
+    #[test]
+    fn arrangement_preserves_a1_selection_and_old_export_is_stale_after_config_change() {
+        use cards::interactive_report as report;
+        let mut c = fixture();
+        let w = cards::list(&c, 0).unwrap().remove(0);
+        let selected = report::Selection {
+            columns: vec!["Value".into()],
+            filters: vec![report::ColumnFilter {
+                column: "Value".into(),
+                predicate: report::Predicate::Present,
+            }],
+        };
+        let review = report::preview_selection(&c, 0, 10, &w, &selected, 200, NONCE).unwrap();
+        let tx = c.transaction().unwrap();
+        report::confirm_selection(&tx, 0, 10, &review, NONCE).unwrap();
+        tx.commit().unwrap();
+        let r = arrangement(&mut c);
+        let old_reports = r.reports.clone();
+        let tx = c.transaction().unwrap();
+        confirm_arrangement(&tx, 0, 10, &r, NONCE).unwrap();
+        for w in cards::list(&tx, 0).unwrap() {
+            let p = report::open(&tx, 0, 10, &w, 200).unwrap();
+            assert_eq!(p.selection, selected);
+            assert_eq!(
+                p.rows,
+                old_reports
+                    .iter()
+                    .find(|p| p.widget.id == w.id)
+                    .unwrap()
+                    .rows
+            );
+            report::export(&tx, 0, 10, &p).unwrap();
+        }
+        let changed = old_reports
+            .iter()
+            .find(|p| {
+                r.choices
+                    .iter()
+                    .any(|v| v.id == p.widget.id && v.config != p.widget.config)
+            })
+            .unwrap();
+        assert!(report::export(&tx, 0, 10, changed).is_err());
+    }
+
+    #[test]
+    fn arrangement_event_failure_rolls_back_configs_order_geometry_history_and_selection() {
+        let mut c = fixture();
+        let w = cards::list(&c, 0).unwrap().remove(0);
+        c.execute(
+            "INSERT INTO local_dashboard_refresh VALUES(?,0,10,?,?,'Value',300,1000,1)",
+            params![w.id, w.revision, w.source],
+        )
+        .unwrap();
+        let r = arrangement(&mut c);
+        let before = cards::list(&c, 0).unwrap();
+        let policies = crate::dashboard_refresh::list(&c, 0).unwrap();
+        let n = count(&c);
+        let histories = before
+            .iter()
+            .map(|w| cards::interactive_report::history(&c, 0, 10, w).unwrap())
+            .collect::<Vec<_>>();
+        c.execute_batch("CREATE TRIGGER fail_arrangement BEFORE INSERT ON dashboard_change_events WHEN NEW.action='moved' BEGIN SELECT RAISE(ABORT,'synthetic late failure'); END;").unwrap();
+        let tx = c.transaction().unwrap();
+        let error = confirm_arrangement(&tx, 0, 10, &r, NONCE).unwrap_err();
+        assert!(error.to_string().contains("synthetic late failure"));
+        assert_eq!(current(&tx), r.before);
+        assert_eq!(cards::list(&tx, 0).unwrap(), before);
+        assert_eq!(crate::dashboard_refresh::list(&tx, 0).unwrap(), policies);
+        assert_eq!(count(&tx), n);
+        for (w, h) in before.iter().zip(histories) {
+            assert_eq!(
+                cards::interactive_report::history(&tx, 0, 10, w).unwrap(),
+                h
+            );
+        }
+        tx.commit().unwrap();
+        assert_eq!(current(&c), r.before);
+    }
+
+    #[test]
+    fn arrangement_reopen_uses_existing_persisted_formats_and_fresh_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-arrangement-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut c = seed(Connection::open(&path).unwrap());
+        let r = arrangement(&mut c);
+        let tx = c.transaction().unwrap();
+        confirm_arrangement(&tx, 0, 10, &r, NONCE).unwrap();
+        tx.commit().unwrap();
+        let expected = current(&c);
+        let widgets = cards::list(&c, 0).unwrap();
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        let tx = c.transaction().unwrap();
+        cards::migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(current(&c), expected);
+        assert_eq!(cards::list(&c, 0).unwrap(), widgets);
+        assert!(preview_arrangement(&c, 0, 10, &r.before, &r.after, &r.choices, NONCE).is_err());
+        assert_eq!(
+            serde_json::from_str::<Layout>(&serde_json::to_string(&expected).unwrap()).unwrap(),
+            expected
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn arrangement_missing_widget_or_changed_configuration_cannot_apply_old_review() {
+        for remove in [false, true] {
+            let mut c = fixture();
+            let r = arrangement(&mut c);
+            let tx = c.transaction().unwrap();
+            let w = cards::list(&tx, 0).unwrap().remove(0);
+            if remove {
+                cards::remove(&tx, 0, 10, &w).unwrap();
+            } else {
+                let table = table_store::list(&tx, 0).unwrap().remove(0);
+                let mut config = w.config.clone();
+                config.title = "New independent choice".into();
+                cards::save(&tx, 0, 10, Some(&w), &table, &config).unwrap();
+            }
+            let old = current(&tx);
+            let widgets = cards::list(&tx, 0).unwrap();
+            assert!(confirm_arrangement(&tx, 0, 10, &r, NONCE).is_err());
+            assert_eq!(current(&tx), old);
+            assert_eq!(cards::list(&tx, 0).unwrap(), widgets);
+            tx.commit().unwrap();
+        }
+    }
+
+    #[test]
+    fn geometry_only_arrangement_keeps_widget_revisions_selection_and_refresh_policy() {
+        let mut c = fixture();
+        let w = cards::list(&c, 0).unwrap().remove(0);
+        c.execute(
+            "INSERT INTO local_dashboard_refresh VALUES(?,0,10,?,?,'Value',300,1000,1)",
+            params![w.id, w.revision, w.source],
+        )
+        .unwrap();
+        let before = current(&c);
+        let mut rects = before.rects.clone();
+        rects[0].width = 5;
+        rects[0].height = 4;
+        let choices = [WidgetChoice {
+            id: w.id,
+            config: w.config.clone(),
+        }];
+        let r = preview_arrangement(&c, 0, 10, &before, &rects, &choices, NONCE).unwrap();
+        let policies = crate::dashboard_refresh::list(&c, 0).unwrap();
+        let report = cards::interactive_report::open(&c, 0, 10, &w, 200).unwrap();
+        let tx = c.transaction().unwrap();
+        confirm_arrangement(&tx, 0, 10, &r, NONCE).unwrap();
+        assert_eq!(cards::list(&tx, 0).unwrap(), vec![w]);
+        assert_eq!(crate::dashboard_refresh::list(&tx, 0).unwrap(), policies);
+        assert_eq!(
+            cards::interactive_report::open(&tx, 0, 10, &report.widget, 200).unwrap(),
+            report
+        );
     }
 }

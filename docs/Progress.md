@@ -1047,3 +1047,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 B1 SR-142 local typed editable living pages, exact current source verification, reviewed refresh and immutable history. Native headless lifecycle and independent JSON inspection PASS; all 12 delivered tests enabled. B1–B5 all delivered, exact file/rustfmt audit PASS. Physical UI and Muse verdict pending; C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #128 — native whole-dashboard personalization and responsive arrangement
+
+B2 SR-144 reviewed complete arrangement/configuration, atomic order, responsive viewport stack and exact selected-report export. Native headless create/edit/save/reopen/export and independent parser PASS; physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
