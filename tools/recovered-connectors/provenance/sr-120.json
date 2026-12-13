@@ -1,0 +1,344 @@
+{
+  "requirement": "120",
+  "name": "Outlook",
+  "parts": [
+    {
+      "part": 1,
+      "line": 668,
+      "message_sha256": "a1e85c47d1f0af1d3a42ba1bd925afad0e038b16efccfdecd7d98ff247cb6f3b"
+    },
+    {
+      "part": 2,
+      "line": 669,
+      "message_sha256": "675f0723b413dbd6f82e3b6fbbeaba0df87a9fe14e4fc43412c60d0bbbc112a9"
+    },
+    {
+      "part": 3,
+      "line": 670,
+      "message_sha256": "6dd5d6334ad0d10f5b0b6ba5bc8c2d30d51610e766ab98c9aeae0b16ccc0d5f6"
+    },
+    {
+      "part": 4,
+      "line": 671,
+      "message_sha256": "f120ff54ef298284b83489886fc0d467a80bc0245ed221a4e83ade1a5aba2340"
+    },
+    {
+      "part": 5,
+      "line": 672,
+      "message_sha256": "0ce84f15dbf4a62b721124083249ecc96760877f624e73eb0e1a0d7cba78b95f"
+    },
+    {
+      "part": 6,
+      "line": 673,
+      "message_sha256": "cc667959f5f114f5758257d1d1fa4d8eb112ca131ce5d0b2c1d7c410a9fe92d4"
+    },
+    {
+      "part": 7,
+      "line": 674,
+      "message_sha256": "5ec28ea2a19d3ed3773c26af522d2a7a5c5af88b2e2e7d7a0639872ecc1a6a74"
+    },
+    {
+      "part": 8,
+      "line": 675,
+      "message_sha256": "cc38387f5674332f9eb05853aace3acd0aa4f0db058720163859345c15056f5a"
+    },
+    {
+      "part": 9,
+      "line": 676,
+      "message_sha256": "f29f71d0472bab3fb390ed39b55e0a576f4eb57439a82d5eba6663423fcd70f3"
+    },
+    {
+      "part": 10,
+      "line": 677,
+      "message_sha256": "04ed092e338477ee10074c636803d9ba88c931023938ad19f7ebd4bda93a0b17"
+    },
+    {
+      "part": 11,
+      "line": 678,
+      "message_sha256": "96b71dbef03e476f4d352745b17e21b50f9d7bc53897903e318bf3d73a5d7375"
+    },
+    {
+      "part": 12,
+      "line": 679,
+      "message_sha256": "73566060fafc4343217b45222e5c2404d63b3c568e8dc629c152c41f6a30092c"
+    },
+    {
+      "part": 13,
+      "line": 680,
+      "message_sha256": "c1c194578681abe29b84c0cd1a59de9ba68897c8537c9c7a31ba84349c268e4a"
+    },
+    {
+      "part": 14,
+      "line": 681,
+      "message_sha256": "8b1f638b7a361cffbdc10e3647e2383b9017acd89700e45dfe8e9b5d6fd3dd67"
+    },
+    {
+      "part": 15,
+      "line": 682,
+      "message_sha256": "86da2b6621992c3376b7d55edb6f0bbcb7c26640e7273a5883cf5531f574cc33"
+    },
+    {
+      "part": 16,
+      "line": 683,
+      "message_sha256": "7f82366fbd81cfd6b8504238817831f88581d16b777072b37a0ab9d66b157e1d"
+    },
+    {
+      "part": 17,
+      "line": 684,
+      "message_sha256": "2d938dce15c4d8b65aa9a7120e9bc6ed7d354402a8cdbb07e492c6ef38da02fa"
+    },
+    {
+      "part": 18,
+      "line": 685,
+      "message_sha256": "0d5b617fe85b82536ef220fa3f321466257025e35cb8761481dd2aa477bd3dae"
+    },
+    {
+      "part": 19,
+      "line": 686,
+      "message_sha256": "3525c735e15dfd49ac23d6c2e729905e33c8827ade887c0390f81af4b3c3f67a"
+    },
+    {
+      "part": 20,
+      "line": 687,
+      "message_sha256": "2f215efc8f4c445a87e1543f57ff30a04ee6902446bd201c486a325e10657b9c"
+    },
+    {
+      "part": 21,
+      "line": 688,
+      "message_sha256": "c182053c96803651ff1eafdfc6cd5d42063690a9bf2e8a2ad44462e47f9ccda4"
+    },
+    {
+      "part": 22,
+      "line": 689,
+      "message_sha256": "011420beb24ea9df0b3b7e934c1f09bb2463f4aa66429893591a13acc40edfa4"
+    },
+    {
+      "part": 23,
+      "line": 690,
+      "message_sha256": "91bac5b7b555ac224ade5deac7aae4d8ca4f0d9374bac56cb94bed889b402b74"
+    },
+    {
+      "part": 24,
+      "line": 691,
+      "message_sha256": "ae51abe7866931f83b1a45f04c1ebe67f2a02f599ffff28cdd60d49f3b4c0513"
+    },
+    {
+      "part": 25,
+      "line": 692,
+      "message_sha256": "696a73e163df7a56a435def7d94815db27702474d16e09d9c9834c806525f903"
+    },
+    {
+      "part": 26,
+      "line": 693,
+      "message_sha256": "1510ade497b0a39ae9d78d120e1d8a93d13509027f7adb659407d6e6bbf0752b"
+    },
+    {
+      "part": 27,
+      "line": 694,
+      "message_sha256": "1ca96dd7db1c6bf37288bce95bcb35d36375b867f39cc3a8a3e2f30af0d52e74"
+    },
+    {
+      "part": 28,
+      "line": 695,
+      "message_sha256": "080b8fb7852c0618d27d65960c01f0c410966d7a59885c7b1f547ac279e7ba4a"
+    },
+    {
+      "part": 29,
+      "line": 696,
+      "message_sha256": "4f0f9afa3382fd9fc677009d81b8d4b6a6efef92808e33ea1a0b32c6a070712e"
+    },
+    {
+      "part": 30,
+      "line": 697,
+      "message_sha256": "45eb2d89cd0e2a90027e5efe633ac4aa11bb1a8047aa6b2385502d481c9e230f"
+    },
+    {
+      "part": 31,
+      "line": 698,
+      "message_sha256": "6a6307ac0cd973e7275af0241a018ef257af470360b62671644a2dc1ff316cd5"
+    },
+    {
+      "part": 32,
+      "line": 699,
+      "message_sha256": "343772f5770fc6f2219dbd7cd1b3c7a21c448334ed3a7e67db13d50ab6ff5ab6"
+    },
+    {
+      "part": 33,
+      "line": 700,
+      "message_sha256": "a420a093ba47b5982816fe8dc1735bb7175b000b0333f607b6e4c1df9a8da4e9"
+    },
+    {
+      "part": 34,
+      "line": 701,
+      "message_sha256": "00265dd6442d840c710a11b952b495fa403b6fe0d041e63f7ec105117809afa8"
+    },
+    {
+      "part": 35,
+      "line": 702,
+      "message_sha256": "4a85e80e3cc6a79c31e7d58a5bf0ddee26dc458416447d55656d8d22f7bf50c1"
+    },
+    {
+      "part": 36,
+      "line": 703,
+      "message_sha256": "40097636d8d907038b6d5a009a868c56e453720526f5499e30195cc37f35d57c"
+    },
+    {
+      "part": 37,
+      "line": 704,
+      "message_sha256": "f1888947efb5e2a5ee1837376940368a1356dabcf06fe41f496e8c19255d21b2"
+    },
+    {
+      "part": 38,
+      "line": 705,
+      "message_sha256": "ef69c0602bdff8fba7d42ad89c48ee0357843a0bc2b56e8d12679c1175a64fb2"
+    },
+    {
+      "part": 39,
+      "line": 706,
+      "message_sha256": "4aaba8884beb1ae3e1a44a16f3007b4445375f5554bc6710ef7ecf2d27c6d042"
+    },
+    {
+      "part": 40,
+      "line": 707,
+      "message_sha256": "4ed8452f3232ae0c60ac22e4dfd34b9eaef94416292caf83625d4aa8a8447c4a"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 328,
+      "sha256": "ff912f0b135818f6f3ef58ca3ad1ff61275a86fb82a014c9d2c05e86cc98b08f"
+    },
+    "README.md": {
+      "bytes": 9754,
+      "sha256": "74445e2b286b09e92c41b1f652edd71bd301d26bde55efa0e9184f76cdb00336"
+    },
+    "tara_outlook/__init__.py": {
+      "bytes": 1720,
+      "sha256": "b43e624a0991cebe82f814a4fb993de476a81186a328a5aa9399a1c25210b757"
+    },
+    "tara_outlook/errors.py": {
+      "bytes": 2549,
+      "sha256": "80f254bfd13b13eec2e2ba5e0be29e0bd05574e2276f338da8b5163a4c8b1ede"
+    },
+    "tara_outlook/redact.py": {
+      "bytes": 1909,
+      "sha256": "582d4aa05ac3b4f660a1ce6c5ebdff95af371d9ff71045b3242f40f01b15584d"
+    },
+    "tara_outlook/content.py": {
+      "bytes": 6123,
+      "sha256": "280749bcf221405db0bfdaac4802490ed3e1349fa37b31c90522a0ae18259ce4"
+    },
+    "tara_outlook/tz.py": {
+      "bytes": 5675,
+      "sha256": "899d32836e1d65c695684d89946a399be956ad5c069f085b4d34c2d038845d97"
+    },
+    "tara_outlook/query.py": {
+      "bytes": 5899,
+      "sha256": "fb013948c419b6833dac58f27990adb02da65fd85b23855696bd352595aefe44"
+    },
+    "tara_outlook/scopes.py": {
+      "bytes": 4160,
+      "sha256": "e895738f2630add4b285964ed3cc922f2ad17f40474754013d285c6479be410b"
+    },
+    "tara_outlook/config.py": {
+      "bytes": 7174,
+      "sha256": "3e7d3b25b1d8e495fc6fae911f5134275844371087ec2abce596eae75a135c56"
+    },
+    "tara_outlook/drafts.py": {
+      "bytes": 4294,
+      "sha256": "12c2d21e9795ef62f3fcbfe332d2bded03dc61ef154a4334209f69f353363f34"
+    },
+    "tara_outlook/core.py": {
+      "bytes": 3639,
+      "sha256": "ef242ab3042fd7b909b59de61c1a7806295f2dfb8f157b79d5c0341328d7c5ce"
+    },
+    "tara_outlook/http.py": {
+      "bytes": 15078,
+      "sha256": "bd8b877c908bef8d0f2f40f98df4bc960367aa2082753683452370a6fd0304f1"
+    },
+    "tara_outlook/common.py": {
+      "bytes": 5946,
+      "sha256": "177b4672aa60d4088d8c596f0320f977de5187e3ef2a2d6c70d056620ec9c8c1"
+    },
+    "tara_outlook/base.py": {
+      "bytes": 897,
+      "sha256": "a29a4ee11fe277dd18627b0fb185b3e39c81db98d0bfd8f09e75925251763771"
+    },
+    "tara_outlook/mail_tools.py": {
+      "bytes": 15073,
+      "sha256": "f29242f6bee0e37814e63aa2b6c7b9f2b049ceb861ba1895aedf53a39941ba97"
+    },
+    "tara_outlook/calendar_tools.py": {
+      "bytes": 13877,
+      "sha256": "a2b878d356d4941c24f60c5bc58202c4111d7b10d001b271b94ddcbb57ce8176"
+    },
+    "tara_outlook/apply.py": {
+      "bytes": 7562,
+      "sha256": "28b58510b46e60305b43e1eb21272da301a72f3492e84696a120a63602c415ba"
+    },
+    "tara_outlook/registry.py": {
+      "bytes": 11213,
+      "sha256": "a5658fb7fd03922b739bcc5541389d97341269d1f0a160193c9a32670d0d9a11"
+    },
+    "tests/helpers.py": {
+      "bytes": 4654,
+      "sha256": "e4b38ad005e638e868360c8563c5593ffd7b6cd9698fbc670a77203da893738a"
+    },
+    "tests/test_query.py": {
+      "bytes": 5072,
+      "sha256": "01253e4d96ef256f2eb3b630b944de7bcca6ec26ffcad42970de6b6fa3132fa1"
+    },
+    "tests/test_content.py": {
+      "bytes": 4406,
+      "sha256": "d6f0bfd4204b6a5ae8a2d7dcad4faf03bcc62dbc95da42c4ab7e4873b8020064"
+    },
+    "tests/test_tz.py": {
+      "bytes": 3275,
+      "sha256": "03f9a823e0bf7ba767c550f373648517eff96014dd52c328cb3538f63768e5cb"
+    },
+    "tests/test_config_redact.py": {
+      "bytes": 7244,
+      "sha256": "6b9c6161fc902d8db25cbda96c03338114cc94d52a4dd954b2f033f257873677"
+    },
+    "tests/test_http.py": {
+      "bytes": 12036,
+      "sha256": "a2c40a7ccc511fb2b7901d85dab9067391f63ba78c78a852f5baab0866b274b4"
+    },
+    "tests/test_mail_read.py": {
+      "bytes": 11210,
+      "sha256": "82f94f812dc7bd1e7e93875f8e781a74ad2478751e9d2cf0d97735f0f220f8b4"
+    },
+    "tests/test_attachments.py": {
+      "bytes": 6934,
+      "sha256": "a322f7cb36bc66882ca91c578841d5d3bdafe9d336493de5d6c6e9b725595bc9"
+    },
+    "tests/test_mail_write.py": {
+      "bytes": 19320,
+      "sha256": "b1464ac48475fd037234d97d2e9fd30dfadbd77e5dc081b8fb42ff3225fccd2a"
+    },
+    "tests/test_calendar_read.py": {
+      "bytes": 9459,
+      "sha256": "798a5b8c100e8f90629b6c3fcfb21a3f4a27f38e3ac1d8b4e8866a93c4f57d06"
+    },
+    "tests/test_calendar_write.py": {
+      "bytes": 13729,
+      "sha256": "d8a749ebdcd397dff477ddfa68014df21cdb68f72595ea24d26a51cb7df22108"
+    },
+    "tests/test_registry_safety.py": {
+      "bytes": 11604,
+      "sha256": "9f6200f1a1bf7599f096cbe1db5d95b3614efa3aba09c8bd61f00960bf6d1cb7"
+    },
+    "tests/test_e2e_misc.py": {
+      "bytes": 3830,
+      "sha256": "70c7595cd4125fbedfdeccb9fcfab34d4413eecfc065c951324f8eb7c45279f1"
+    },
+    "tests/__init__.py": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": [
+    "tests/__init__.py"
+  ]
+}

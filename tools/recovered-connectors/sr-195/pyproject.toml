@@ -1,0 +1,9 @@
+[project]
+name = "tara-checkout"
+version = "0.1.0"
+description = "T.A.R.A. SR-195 (assumed scope): approval-gated checkout gate - order drafts, price re-verification, spend limits, idempotency, local order log, receipts (stdlib only, injectable PaymentProvider, off by default)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_checkout"]

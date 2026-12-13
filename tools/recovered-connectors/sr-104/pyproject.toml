@@ -1,0 +1,9 @@
+[project]
+name = "tara-whatsapp"
+version = "0.1.0"
+description = "T.A.R.A. SR-104 (assumed scope): WhatsApp Business Cloud API connector (webhook receive, local SQLite store, approval-gated draft sends, opt-out handling; stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_whatsapp"]

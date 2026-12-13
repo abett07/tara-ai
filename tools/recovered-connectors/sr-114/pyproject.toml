@@ -1,0 +1,9 @@
+[project]
+name = "tara-meetings"
+version = "0.1.0"
+description = "T.A.R.A. SR-114 (assumed scope): local meeting notes from transcripts - parse, chunk, summarise, search, export (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_meetings"]

@@ -1,0 +1,244 @@
+{
+  "requirement": "223",
+  "name": "Canva",
+  "parts": [
+    {
+      "part": 1,
+      "line": 548,
+      "message_sha256": "fe09336b867dfab41e005fd7c63f75314a6c2daaec580424dc1ad2a70b68092c"
+    },
+    {
+      "part": 2,
+      "line": 550,
+      "message_sha256": "b1a61f7700e43767751e4dc5aa6ebcad71f30248b47c6a0f95af6e3a1a754ce7"
+    },
+    {
+      "part": 3,
+      "line": 553,
+      "message_sha256": "83465ae4d55fa821ad5385e1b682d10dacc66dfcd7077aae2a3054f89c9fdfa8"
+    },
+    {
+      "part": 4,
+      "line": 556,
+      "message_sha256": "bb8adad5d1d89b03c0a2a51bdd4259fc603d0b20cc065bce067aa68118dad735"
+    },
+    {
+      "part": 5,
+      "line": 558,
+      "message_sha256": "f57afdf0341e8518c7a7a8c31785b4f7c076bde3231b5f48e3fd3009dfeae00d"
+    },
+    {
+      "part": 6,
+      "line": 561,
+      "message_sha256": "d72bf2b624a83bcacf92f065bbfe77bc04c8bd030367db0325e17f3237c274ed"
+    },
+    {
+      "part": 7,
+      "line": 564,
+      "message_sha256": "ee1e06736047e2ba4e5abf4d662a85abe69c83f0d80dcef60b0e53b99acb5989"
+    },
+    {
+      "part": 8,
+      "line": 567,
+      "message_sha256": "2848219a186434d32728b8c8650ea3a150b2f9007e2e34d28cf1b714821867ae"
+    },
+    {
+      "part": 9,
+      "line": 570,
+      "message_sha256": "291f1b78df3317ecce2d45d345ea9660dd58e7b5a579cc9ab9a77cbc2eb992a0"
+    },
+    {
+      "part": 10,
+      "line": 573,
+      "message_sha256": "b75784cf9105f54af149e9c5cb3e23f8244fc5b3d9dba41d54b861f5c037f023"
+    },
+    {
+      "part": 11,
+      "line": 575,
+      "message_sha256": "2326f21e98d201dedb9cadde04440ab341bfdb246df8e7e1b2b56f094fed6d25"
+    },
+    {
+      "part": 12,
+      "line": 576,
+      "message_sha256": "3a8548cd882e4f5334e9149d08aef23568b40996e5f4a34ca1585db2974c6384"
+    },
+    {
+      "part": 13,
+      "line": 579,
+      "message_sha256": "190ab8d5200678eeaebee69264853e1a46595994589de743eae2e75db8c1fdc9"
+    },
+    {
+      "part": 14,
+      "line": 582,
+      "message_sha256": "337770d78b98fe662c7e5165c53913912d6842343009ed6e05bed55117908e43"
+    },
+    {
+      "part": 15,
+      "line": 586,
+      "message_sha256": "5a349cfa18784e7290dfe3302291213b36d60d48aebf30d0db4ab5e78ed3d056"
+    },
+    {
+      "part": 16,
+      "line": 589,
+      "message_sha256": "08637794de2d8053f5391d5c0e0446899e81ae3f37afbc63437d41b0eea5d640"
+    },
+    {
+      "part": 17,
+      "line": 592,
+      "message_sha256": "b966ca873dbe9788eed33f561b7ab05883a6c97448e275b13d01aefd2e864c95"
+    },
+    {
+      "part": 18,
+      "line": 595,
+      "message_sha256": "ae197e7a5fa052e3cc1eaebfdd35b9f901e3049b4375eef24bf3791a344fb9ff"
+    },
+    {
+      "part": 19,
+      "line": 597,
+      "message_sha256": "364899571904c702ae22505b184eb8ab3b4062d9c2d203fc3e3056930798ff3b"
+    },
+    {
+      "part": 20,
+      "line": 600,
+      "message_sha256": "0b70517ef4ff79d8612711309720c8b2fca610e29204c7084d642314ae6196df"
+    },
+    {
+      "part": 21,
+      "line": 603,
+      "message_sha256": "67c6d4e26892f1862bae473c72a70bf068f83ad68688143c506d1bdee37b3b91"
+    },
+    {
+      "part": 22,
+      "line": 606,
+      "message_sha256": "6425e3c8c30cf9896549d80dd5481340800a76053699fd52289b0405111f2faa"
+    },
+    {
+      "part": 23,
+      "line": 609,
+      "message_sha256": "836574b2e1b606fbb5497c672004c62a662107f245e3b1f86c04b29416642c87"
+    },
+    {
+      "part": 24,
+      "line": 613,
+      "message_sha256": "6bf8c75f402a08508dd59c468e256dfa3a8d3d718da46a05b1b638d20c56218f"
+    },
+    {
+      "part": 25,
+      "line": 616,
+      "message_sha256": "9919aefdcac01bc7951433ad4f2c2ccf3bf2e608f46bd04e6fc8dd231b545755"
+    },
+    {
+      "part": 26,
+      "line": 619,
+      "message_sha256": "e5a5f84013e725cad51f62b48e6d1cc3c3b19203f4bb477bb80b7421d4644a37"
+    },
+    {
+      "part": 27,
+      "line": 623,
+      "message_sha256": "b3abd2360e2007d7b5461c772605aa00fcc524d5ab2f72d42fb46892eea1a5f6"
+    },
+    {
+      "part": 28,
+      "line": 625,
+      "message_sha256": "d9cededed75846b0143065432e1b5a8df3c4fa0cd13b74926a2ce59cd8b364f7"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 309,
+      "sha256": "954003c0735503ba0cc210db10557dcef3ccbabedc49708fd46660d04e3c7e33"
+    },
+    "README.md": {
+      "bytes": 9038,
+      "sha256": "e718d03b22968306f95366f1a3dd2c2e89181cbdb662e81761f11f1a7533d172"
+    },
+    "tara_canva/__init__.py": {
+      "bytes": 1072,
+      "sha256": "09e039831a76d892bf87a035b22e591e6dd86f2049cda1820e13755a8c59acef"
+    },
+    "tara_canva/errors.py": {
+      "bytes": 1584,
+      "sha256": "00eda04bddf8eff664584cd534ba0b4b915e83b4fcbb656c6af5eb24befa2cb2"
+    },
+    "tara_canva/redact.py": {
+      "bytes": 1852,
+      "sha256": "a0a7600ab4522889edc3a3c675187a771a757294f3ceb9bbee024525f38b99f6"
+    },
+    "tara_canva/config.py": {
+      "bytes": 4011,
+      "sha256": "8c681b7babc1117f01dde2059255bdb6842fcbe9337493ab89ea564e67d69b79"
+    },
+    "tara_canva/oauth.py": {
+      "bytes": 8763,
+      "sha256": "0facbc3e0acee7b6c79eebcc82cab797facb8d01204632213692558d7253b202"
+    },
+    "tara_canva/http.py": {
+      "bytes": 10345,
+      "sha256": "337c93a8e6caf7482da1425f976ebf23b03dafe8688c87dd4497d5653cbf6a7b"
+    },
+    "tara_canva/content.py": {
+      "bytes": 6711,
+      "sha256": "6f941b2974d639442d66227bd5e577ab3a523d54de3cc1bbafe3c94f4f30909d"
+    },
+    "tara_canva/drafts.py": {
+      "bytes": 3383,
+      "sha256": "0bddc91c827eb17f394a7091f1e4803d5dc471c19003e7a730cffe21dcbc0183"
+    },
+    "tara_canva/jobs.py": {
+      "bytes": 4929,
+      "sha256": "5f1f18c2bb22838e5d404a87787077644f4a76c5813325b39b2051085fad241d"
+    },
+    "tara_canva/tools.py": {
+      "bytes": 17266,
+      "sha256": "e792cb1327536d7ecee2ba47d3795e6690bd53ace167b8d12c5472f7e34f8c1a"
+    },
+    "tara_canva/registry.py": {
+      "bytes": 6548,
+      "sha256": "7214eed79701c256efb4d9fa515778a596983fc1a51de6299c7f0c9528f6486f"
+    },
+    "tests/helpers.py": {
+      "bytes": 3242,
+      "sha256": "2abeab4884721ad858602155ea4f543a02fd1981c76b4613b0c3c9c75042d95f"
+    },
+    "tests/test_oauth.py": {
+      "bytes": 9871,
+      "sha256": "f27b10bbb7e3e2d2a43ca78d0dda8cacb18c8daa21787dec54adcdce59fbce78"
+    },
+    "tests/test_http.py": {
+      "bytes": 10750,
+      "sha256": "00cebdd92288e1e8807fd24b86441d64f14538f429e61780e1fe84613a4daa9e"
+    },
+    "tests/test_content.py": {
+      "bytes": 6541,
+      "sha256": "78e300649470fe42e05a7e970665de9049f5e30e901b08497a29f070bfffe31a"
+    },
+    "tests/test_jobs.py": {
+      "bytes": 7646,
+      "sha256": "2b4afa3d8153b5803a6d8cba1aedeada11c6544b583a5ef9dbd86151f574e7f0"
+    },
+    "tests/test_tools_read.py": {
+      "bytes": 7896,
+      "sha256": "51f79a1636d3bf17ce3b473fd6f4c0fcfdb3cb4d8910c799e1a378bd95ca19dd"
+    },
+    "tests/test_export.py": {
+      "bytes": 8205,
+      "sha256": "aa99f12d102f418f50cf649006840ffa7a836458d84bd64f133afe7130a08dc7"
+    },
+    "tests/test_tools_write.py": {
+      "bytes": 21368,
+      "sha256": "92cb22eee53d23a812a91e51ec576ff3fa256531308c40becb22708033743ce6"
+    },
+    "tests/test_registry_safety.py": {
+      "bytes": 11289,
+      "sha256": "d27f9b9b89e84fa84038a21c22e4ce30a856fb400051fc7cb96f5cd6615252a6"
+    },
+    "tests/__init__.py": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": [
+    "tests/__init__.py"
+  ]
+}

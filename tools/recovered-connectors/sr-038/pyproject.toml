@@ -1,0 +1,12 @@
+[project]
+name = "tara-cloud"
+version = "0.1.0"
+description = "T.A.R.A. SR-038 (assumed scope): privacy-first client-side encrypted sync/backup across the user's devices over Tailscale, pluggable self-hosted backends, deployment packaging helpers (stdlib core)"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+aesgcm = ["cryptography>=42"]
+
+[tool.setuptools]
+packages = ["tara_cloud"]

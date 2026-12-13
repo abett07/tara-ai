@@ -1,0 +1,9 @@
+[project]
+name = "tara-shopping"
+version = "0.1.0"
+description = "T.A.R.A. SR-189 (assumed scope): read-only shopping research - schema.org/JSON-LD extraction, offer comparison, local price history, cited summaries (stdlib only, no purchasing)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_shopping"]

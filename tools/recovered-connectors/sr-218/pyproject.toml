@@ -1,0 +1,9 @@
+[project]
+name = "tara-sheets"
+version = "0.1.0"
+description = "T.A.R.A. SR-218 (assumed scope): Google Sheets API v4 connector - read-first, writes only as approval-gated local drafts with diff preview (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_sheets"]

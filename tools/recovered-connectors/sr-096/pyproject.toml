@@ -1,0 +1,9 @@
+[project]
+name = "tara-voice"
+version = "0.1.0"
+description = "T.A.R.A. SR-096 (assumed scope): local-only voice pipeline - VAD, STT, TTS adapters, approval-gated actions (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_voice"]

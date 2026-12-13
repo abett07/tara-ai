@@ -1,0 +1,9 @@
+[project]
+name = "tara-onedrive"
+version = "0.1.0"
+description = "T.A.R.A. SR-219 (assumed scope): opt-in, privacy-first OneDrive / SharePoint document-library connector over Microsoft Graph v1.0 (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_onedrive"]

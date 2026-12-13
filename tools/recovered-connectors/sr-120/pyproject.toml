@@ -1,0 +1,9 @@
+[project]
+name = "tara-outlook"
+version = "0.1.0"
+description = "T.A.R.A. SR-120 (assumed scope): opt-in, privacy-first Outlook mail + calendar connector over Microsoft Graph v1.0 with delegated OAuth via a token provider (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_outlook"]

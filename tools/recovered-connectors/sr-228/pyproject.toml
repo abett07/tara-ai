@@ -1,0 +1,9 @@
+[project]
+name = "tara-granola"
+version = "0.1.0"
+description = "T.A.R.A. SR-228 (assumed scope): read-only import of the user's Granola meeting notes (export files, local cache, API stub) with search, action items and approval-gated hand-off drafts (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_granola"]

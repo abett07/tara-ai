@@ -1,0 +1,9 @@
+[project]
+name = "tara-tasks"
+version = "0.1.0"
+description = "T.A.R.A. SR-222 (assumed scope): read-first Asana + Linear task connector, provider-neutral model, approval-gated local drafts for writes (stdlib core)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_tasks"]

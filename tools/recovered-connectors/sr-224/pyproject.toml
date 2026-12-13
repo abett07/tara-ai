@@ -1,0 +1,9 @@
+[project]
+name = "tara-salesforce"
+version = "0.1.0"
+description = "T.A.R.A. SR-224 (assumed scope): read-first Salesforce REST connector, OAuth 2.0 web-server flow + PKCE, safe SOQL builder, approval-gated local-draft writes (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_salesforce"]

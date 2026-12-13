@@ -1,0 +1,234 @@
+{
+  "requirement": "189",
+  "name": "Shopping",
+  "parts": [
+    {
+      "part": 1,
+      "line": 196,
+      "message_sha256": "3d74f5510c2ebf15be5e61f7695f2b6edfda37d599fe0a4895081b04e8c0aaa3"
+    },
+    {
+      "part": 2,
+      "line": 197,
+      "message_sha256": "01bd10c50e506bf4b77433361cd8d30dcf845ff31580d45f32debc56d8c0264b"
+    },
+    {
+      "part": 3,
+      "line": 199,
+      "message_sha256": "487d10df76b87f3f505deaaabac371ca3ba2519bf7663cb885960784b0c68c00"
+    },
+    {
+      "part": 4,
+      "line": 201,
+      "message_sha256": "856ecdf1977ba355cd8cbcd6da7eaaccfa0092979547ce785e110e3e3d162c78"
+    },
+    {
+      "part": 5,
+      "line": 202,
+      "message_sha256": "d03ea1200130fd754a14fb60ae825d0255b5162db99f22e381885afb37b96f1b"
+    },
+    {
+      "part": 6,
+      "line": 203,
+      "message_sha256": "fadeb4a925d6f32b91541505c17d121a520341c72b44d3971eb6ae729db92658"
+    },
+    {
+      "part": 7,
+      "line": 204,
+      "message_sha256": "cb1be84a6b0449c79e9cdabfb8a4c2d454357795f887e4227a9a496421cf52d9"
+    },
+    {
+      "part": 8,
+      "line": 205,
+      "message_sha256": "d6f3d47b67beda650f59211ec9b2b192043e88c90beb7e5681927fd56e42fb70"
+    },
+    {
+      "part": 9,
+      "line": 206,
+      "message_sha256": "eb94446571b91ea2f4fa1805b9d311e668336f4450530d2fb966d82502fb8cc7"
+    },
+    {
+      "part": 10,
+      "line": 207,
+      "message_sha256": "28928fcbbacd437f8ffb6aa3ca2609f3761ba013321bd5a1a60de6ca0ac74f7b"
+    },
+    {
+      "part": 11,
+      "line": 208,
+      "message_sha256": "b7d3735d1171132bb315cfe2cdf7601bc00b9b42182c34c914962af8ccac2ba3"
+    },
+    {
+      "part": 12,
+      "line": 209,
+      "message_sha256": "71af2ec5978f0d87bede55691f5f897bf3013d84d6e4442ffd8ba910a70ff3bb"
+    },
+    {
+      "part": 13,
+      "line": 210,
+      "message_sha256": "5fd3d2aff4cadc71f30bc29ec16d3ec40a88e058c4c31625ef2515f7888ae350"
+    },
+    {
+      "part": 14,
+      "line": 211,
+      "message_sha256": "23a174963603b1b47b86ac3fd598b48c2c0f9ef7a809c87f53f4c570f2d0012d"
+    },
+    {
+      "part": 15,
+      "line": 213,
+      "message_sha256": "5ebe452d0fc85ae0c92c965cf0afe0bd79dcbadb04a8925cba5d24d15613aa06"
+    },
+    {
+      "part": 16,
+      "line": 215,
+      "message_sha256": "61ac001521dc145eab4080aa7020788b23eded641c15d409fac712391e8b2997"
+    },
+    {
+      "part": 17,
+      "line": 217,
+      "message_sha256": "502ea4245f82048888e140994ab14dca1c90d081774c113ad8233e1cbe267fbc"
+    },
+    {
+      "part": 18,
+      "line": 219,
+      "message_sha256": "84fb9d1a24881fdb60ce02b815a9a3ce538a7f52b3930955429770c273d8c1e1"
+    },
+    {
+      "part": 19,
+      "line": 221,
+      "message_sha256": "79cea886d1ed43969f7b4449742fc91fec58722e8bb30a87ac65cd62385ef739"
+    },
+    {
+      "part": 20,
+      "line": 225,
+      "message_sha256": "9f5354e71edbedc62900f58f4467938a6ed202787d6be00dc856077465ed9486"
+    },
+    {
+      "part": 21,
+      "line": 227,
+      "message_sha256": "9128edcffc54dcfd938c6577596cca91a2626294eb2275ad36709a65ab40c544"
+    },
+    {
+      "part": 22,
+      "line": 230,
+      "message_sha256": "7f6d11d79d87d1dc515a5b2b684da1251ec7995af13fb1320df4378b0f779362"
+    },
+    {
+      "part": 23,
+      "line": 232,
+      "message_sha256": "a9ce9f429edb55f60d1a155285cc2e2d37df024d2e5a1532cc0ad72c361e08fd"
+    },
+    {
+      "part": 24,
+      "line": 234,
+      "message_sha256": "177b813dd9ca7dd2abd80f4eb2ddaeb9957cf8562ef919ade32b3a3f894be47b"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 337,
+      "sha256": "4d8cf07f6e905186dea0c96b12788578d1e18e8f1c0fac788bb50c94551da887"
+    },
+    "README.md": {
+      "bytes": 4317,
+      "sha256": "4719e4c91ed970fd7cd30dfb79e004ca5a9b5579e10a8172ff18686d24c011ea"
+    },
+    "tara_shopping/__init__.py": {
+      "bytes": 704,
+      "sha256": "911d9219cedb517d55118f8910b1f2fdb6409396d272319572f1a61afcc5e4e8"
+    },
+    "tara_shopping/errors.py": {
+      "bytes": 1365,
+      "sha256": "e9a69ed70a1a149eb17f4a30cff6192ffbf56cc12b11047f513277f728e80f6e"
+    },
+    "tara_shopping/redact.py": {
+      "bytes": 1825,
+      "sha256": "4ccb1353e294fabac801524ea4df8124f70ea7f6f8dba5a4297ecff90fea141b"
+    },
+    "tara_shopping/sanitize.py": {
+      "bytes": 1198,
+      "sha256": "16701874d22b8fe65962ea00671cabeccc9a4f7e833e01c8cbeafa4184553067"
+    },
+    "tara_shopping/models.py": {
+      "bytes": 4838,
+      "sha256": "ec4f98f9db644d2b73471ce4d123d9dfb96c85427439e6b502f70504890fbb33"
+    },
+    "tara_shopping/config.py": {
+      "bytes": 4480,
+      "sha256": "d82bd4c3441daff737bbb19d8fa3cced5a73b69f6e94111d5c3b93b164d0e648"
+    },
+    "tara_shopping/urls.py": {
+      "bytes": 2550,
+      "sha256": "a5f617986a1dcd8a1241c56af9c9debe80a292b36ee487f10499736e256f6d89"
+    },
+    "tara_shopping/http.py": {
+      "bytes": 9866,
+      "sha256": "ed1c03b9c1bb6056745aadf124fa5cdc4bc7a9c39501f1b19542571d79ec436c"
+    },
+    "tara_shopping/extract.py": {
+      "bytes": 9177,
+      "sha256": "df71fc1a426a98e9847b3adc0c4fe4c35eec8484869d202bd3cf85298935a462"
+    },
+    "tara_shopping/adapters.py": {
+      "bytes": 2741,
+      "sha256": "f7814cfd4d48c73e8388667a55be75f82a5905f2069b8347e5c76708e3c0b367"
+    },
+    "tara_shopping/compare.py": {
+      "bytes": 2732,
+      "sha256": "a40b76c7be36e5ce0ec7916cafe7b2f17c50f844613a3086d29c95c922f0ac62"
+    },
+    "tara_shopping/history.py": {
+      "bytes": 7489,
+      "sha256": "4405f145d368474dbfef9e771118c827703bda2edbfe180311b5e23aeceb349f"
+    },
+    "tara_shopping/summary.py": {
+      "bytes": 3716,
+      "sha256": "b16068a83b651735ce03e776e63e23b204feac2040e2e54cb9ce7b02667932e6"
+    },
+    "tara_shopping/tools.py": {
+      "bytes": 9803,
+      "sha256": "8b3748a6914a150814420c052e3d8834cbf29cb93ada3f1a409ae7386806deb3"
+    },
+    "tara_shopping/registry.py": {
+      "bytes": 3984,
+      "sha256": "1d4345057a8f74678f9ff1ce20a451497c0036c2bd4486dc4ef42faf525b5a84"
+    },
+    "tests/__init__.py": {
+      "bytes": 52,
+      "sha256": "8d159fccac7848c6de3384db2f2d7f01115a8ee901665145eebc86133598ae0f"
+    },
+    "tests/helpers.py": {
+      "bytes": 2917,
+      "sha256": "ed9766baface65787ab39a981353eaf0f7e7ba2b7325abff64905ea8c3b3284a"
+    },
+    "tests/test_models.py": {
+      "bytes": 4474,
+      "sha256": "2cc34968c9f142bec47c79833d94c0ab72441aa19c999eb57d6dc6d666aa7d0a"
+    },
+    "tests/test_config_urls.py": {
+      "bytes": 6297,
+      "sha256": "e54c0fde4961ccd737481de508c820693f03f4ac2d8039db978f1ac6a3c86e62"
+    },
+    "tests/test_extract.py": {
+      "bytes": 8242,
+      "sha256": "5c2af98295fedb609f0a02eb203dc36518e7a6dc94998e198885ff2c7bbb6612"
+    },
+    "tests/test_http.py": {
+      "bytes": 12227,
+      "sha256": "2d7c6e4ea4001df2c664bdb35affbb22b5fad81011899514c9fea4a857af4c5e"
+    },
+    "tests/test_history_compare.py": {
+      "bytes": 11182,
+      "sha256": "6c9b7ac1c74746e7f67986c33e17f8100cbe32aa78b6cc575c4dbadbae7ff94e"
+    },
+    "tests/test_tools.py": {
+      "bytes": 13229,
+      "sha256": "2e96a9e7652f59dc295232d9c9f380b6bd2a9d8d2fcb9447256e5cfcf137be1e"
+    },
+    "tests/test_registry_safety.py": {
+      "bytes": 5125,
+      "sha256": "02de72bfeab2da8f3f66930335af8de8015d9cb8ffb2c9788b33885d90c76e4b"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": []
+}

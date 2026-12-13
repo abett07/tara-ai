@@ -1,0 +1,9 @@
+[project]
+name = "tara-push"
+version = "0.1.0"
+description = "T.A.R.A. SR-086 (assumed scope): privacy-first push notifications to the user's phone via self-hosted ntfy / UnifiedPush (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_push"]

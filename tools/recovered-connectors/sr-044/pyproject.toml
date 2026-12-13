@@ -1,0 +1,9 @@
+[project]
+name = "tara-browser"
+version = "0.1.0"
+description = "T.A.R.A. SR-044 (assumed scope): real-browser automation via Chrome DevTools Protocol (stdlib websocket) with allow-list, draft+approval for state changes, sensitive-field refusal and untrusted-content wrapping"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_browser"]

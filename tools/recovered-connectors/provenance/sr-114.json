@@ -1,0 +1,261 @@
+{
+  "requirement": "114",
+  "name": "Meeting Notes",
+  "parts": [
+    {
+      "part": 1,
+      "line": 280,
+      "message_sha256": "1621cd6ed4e48123145a3d91dd4ff4a79b03ddb1c498e8a2ea6e115e00bbacad"
+    },
+    {
+      "part": 2,
+      "line": 285,
+      "message_sha256": "108a64bb7316e523876e77cccaf06a65a3ed49b1ead743bf68889ddba85186fe"
+    },
+    {
+      "part": 3,
+      "line": 290,
+      "message_sha256": "e20a262a8e8a83495d10f5ca7c140a6fc34e1e58892ca6c4daec058a226cbb3b"
+    },
+    {
+      "part": 4,
+      "line": 294,
+      "message_sha256": "c2cd602340ee3e8f7f10c743084e7dc2cf4318a671643a78035d01511f800f83"
+    },
+    {
+      "part": 5,
+      "line": 298,
+      "message_sha256": "6814f44135aba4928ae25386809cc9cf2d1c8aeadbe7d10f19272c5245cb7b4d"
+    },
+    {
+      "part": 6,
+      "line": 301,
+      "message_sha256": "af6f63ba999ce2b49a6a0475dfb3e628b99ec294a1bb20d57fb7d7436004a076"
+    },
+    {
+      "part": 7,
+      "line": 303,
+      "message_sha256": "09dd4b5da965ce24493b73e9c58a19bbf5378bda108f154ebf97a907b95c5076"
+    },
+    {
+      "part": 8,
+      "line": 308,
+      "message_sha256": "cbfe937634f890a10ac5d0197701446d92e7e538a6327ef8e771768b1bf17468"
+    },
+    {
+      "part": 9,
+      "line": 313,
+      "message_sha256": "3159cbbd10f952ec209ee3d7e168c34d28a824eb3a71b6eaa28ce24d9e273fa2"
+    },
+    {
+      "part": 10,
+      "line": 317,
+      "message_sha256": "499ee0bc24aa3ce5d2f10a6e240175322e82e539e17038407cf621270f7ed896"
+    },
+    {
+      "part": 11,
+      "line": 320,
+      "message_sha256": "79e25197d6e917a0f6f82f651ab7df52888bdba3f49d1bcd85e816e1c7cd1351"
+    },
+    {
+      "part": 12,
+      "line": 322,
+      "message_sha256": "e1d961b8342ee805c36d30db5732e1f9e50164bcb164c4e318c9e389cb6a43d9"
+    },
+    {
+      "part": 13,
+      "line": 324,
+      "message_sha256": "31ff83098f59f9c184d81368d277cb1f5857344bae75471237c4b5571b361027"
+    },
+    {
+      "part": 14,
+      "line": 330,
+      "message_sha256": "717cbd328d4d787d4f394f443f8a0c9a972badd413c374b206eacc6cd5f3044a"
+    },
+    {
+      "part": 15,
+      "line": 331,
+      "message_sha256": "30904f9dedffb412fc6d6944fee8d34cf62ca1c8a999a78d9f4629e0bb02a20a"
+    },
+    {
+      "part": 16,
+      "line": 332,
+      "message_sha256": "cdf0e51945e5b205a6cc774e8e40412c92bf7ab0e42c6171cea9cad7b3037d08"
+    },
+    {
+      "part": 17,
+      "line": 333,
+      "message_sha256": "e7d8938b18b0becdce60ae30f44ab045d1da206711e4d6154d88a2fcb784f96a"
+    },
+    {
+      "part": 18,
+      "line": 334,
+      "message_sha256": "8cf6be362937cd029763dd610f4c5cdb7c81bef3e6b5d969cc4ce2f4589259be"
+    },
+    {
+      "part": 19,
+      "line": 335,
+      "message_sha256": "5eef43f1a641e0468494485c3f69e67f72193b21558127cf9709cacb690b2d72"
+    },
+    {
+      "part": 20,
+      "line": 336,
+      "message_sha256": "832623e1035bc2dc34e7a6dec49a5b24078db4fa19d3e817bc6b90bc256df33e"
+    },
+    {
+      "part": 21,
+      "line": 337,
+      "message_sha256": "f1318852fc469f5338a4956a44b55efbb0c6e45c5d5e611d9e235a99b0e3072a"
+    },
+    {
+      "part": 22,
+      "line": 338,
+      "message_sha256": "e26b4fe6bfc82fbe1f11aa3a23e695b611c87397e72257ed39607bc45deb4e08"
+    },
+    {
+      "part": 23,
+      "line": 339,
+      "message_sha256": "ec1b036c433a61e94f6e9b636fe681947dcdd9eae4a789eeb1e3aab1ffb3ee65"
+    },
+    {
+      "part": 24,
+      "line": 340,
+      "message_sha256": "b95bddff144a7f29cc3fc97853e3ce1280aa04af746bc3d84dcad86f724f1772"
+    },
+    {
+      "part": 25,
+      "line": 341,
+      "message_sha256": "969318d41005075c650aa50a13ffb9adb3ff4bfa4d2dfcf3aa0deff1aadbe269"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 285,
+      "sha256": "3f33ab3d51f102fc94540b9b30d1d2f98717e7ae6150a1f24d14778e329e99e8"
+    },
+    "README.md": {
+      "bytes": 7682,
+      "sha256": "b73d837e6c4a12576ef130b5e986007adbc3a55b8233d095bfe99ba44d57d646"
+    },
+    "tara_meetings/__init__.py": {
+      "bytes": 1529,
+      "sha256": "a185f903de5dfb24b6a5522a0bea5a9f97bb0ab9eb1cb6a869e0587ad83eb8d1"
+    },
+    "tara_meetings/errors.py": {
+      "bytes": 1179,
+      "sha256": "e8d387b6d44c890726dee848b24282140904a8772f53cede5813652ea9064099"
+    },
+    "tara_meetings/redact.py": {
+      "bytes": 1523,
+      "sha256": "dbb29ab9594123517d5c1bb7b680121b84e019a75a4c361170c52242d3523812"
+    },
+    "tara_meetings/text.py": {
+      "bytes": 2921,
+      "sha256": "552c83296e947e6375a6d0127c9a2eedd0dbd3f59f6a92bf09de8139d2baba3c"
+    },
+    "tara_meetings/config.py": {
+      "bytes": 3222,
+      "sha256": "4f4404f26e5c338be219eae74967a2c066eb0a37c42497eac490815f0cec73c3"
+    },
+    "tara_meetings/parse.py": {
+      "bytes": 5793,
+      "sha256": "4582abebba26f444d0539dae5907f18bbfffdfc60b4553cdbb126eefe38248ec"
+    },
+    "tara_meetings/chunk.py": {
+      "bytes": 2357,
+      "sha256": "595908a827b913c11390de31c0c0e198f8ba886ccd769e04913654f5b2f164e5"
+    },
+    "tara_meetings/summarize.py": {
+      "bytes": 9546,
+      "sha256": "59452d42a0daee6a6b795b78d05bc8aae58429e8055a4ebe7b4d2d30476f36cc"
+    },
+    "tara_meetings/store.py": {
+      "bytes": 7372,
+      "sha256": "b549997578c08200b3fc0b30a4529c8663b3813016bd11ecd0c3e2f38673c806"
+    },
+    "tara_meetings/consent.py": {
+      "bytes": 1117,
+      "sha256": "26051eb774cce6c40697e99b4f42aa977de7786e3805fe63b0828bbb83030610"
+    },
+    "tara_meetings/adapters.py": {
+      "bytes": 2771,
+      "sha256": "92b0f4ae2bdf5155be7b48455eeb10931a47e2c0ce04f99203bec59524ed37db"
+    },
+    "tara_meetings/export.py": {
+      "bytes": 3761,
+      "sha256": "2d0d4094f98a28d7497ac83d317dcaf2030d989c17e986295bd6e05aca6a7b2d"
+    },
+    "tara_meetings/drafts.py": {
+      "bytes": 3315,
+      "sha256": "c3398450fd758c77b0fa0e0505253f2c5a1d7fed7666b9edab3fe1cdf172051b"
+    },
+    "tara_meetings/share.py": {
+      "bytes": 4561,
+      "sha256": "7d43101c9de72ac94e13314c30e5097500868dfda53593572fcab825c1108d72"
+    },
+    "tara_meetings/service.py": {
+      "bytes": 9873,
+      "sha256": "b3910889a6935f58288d5ea6546909b41c8b9ba62220fe85dfc3c6abeec73bbc"
+    },
+    "tara_meetings/registry.py": {
+      "bytes": 5774,
+      "sha256": "b7596237ce07da0dd35f8090a0fa0243d8da70f40bc7e0255a2791d57534b117"
+    },
+    "tests/helpers.py": {
+      "bytes": 2721,
+      "sha256": "c24c9c6bca6a3dd532d9c1566533e3064e6cc5fd3047fd42221731e30f79c031"
+    },
+    "tests/test_adapters.py": {
+      "bytes": 2375,
+      "sha256": "e592d59498693324a7831f958c87114716f7d89572116ed41b9090ee07ed145b"
+    },
+    "tests/test_chunk.py": {
+      "bytes": 2899,
+      "sha256": "2b9fd33fa9b2fda61398b4c597632152bf8d19c37f3084368cfa35ec3497dfd6"
+    },
+    "tests/test_config.py": {
+      "bytes": 1606,
+      "sha256": "2a9310971368e49a4a8906d868073471d87805667d74c0ac9728b4e10bebb934"
+    },
+    "tests/test_export.py": {
+      "bytes": 6176,
+      "sha256": "54d84c349c4c1ecdaedcbec5d3e16b306415630d0554bc2ba9ad286afd6290f9"
+    },
+    "tests/test_parse.py": {
+      "bytes": 5997,
+      "sha256": "aeaf28dab5d48c3c3f25d3714410bc7eec9502cab3647bf9f291f582268b3163"
+    },
+    "tests/test_registry.py": {
+      "bytes": 5855,
+      "sha256": "04d00e27993e613055d2481461738dfd88d3df482b30682885f4b1f0cf41c67f"
+    },
+    "tests/test_service.py": {
+      "bytes": 15477,
+      "sha256": "035dc5c5b5b4a1ec72fe4ffbc9b78600cbd822d6e5778548441d509c5228ffe6"
+    },
+    "tests/test_share.py": {
+      "bytes": 10264,
+      "sha256": "114a78a74bd43b4acac2fb221a5f734b0500f59c188d6c2b9cb64faf405dc516"
+    },
+    "tests/test_store.py": {
+      "bytes": 5571,
+      "sha256": "47eecd79a24dccb241df4fc3bd683383a937a1604d086675205d1c1295a96e97"
+    },
+    "tests/test_summarize.py": {
+      "bytes": 8208,
+      "sha256": "ed7c958ab6e021287ec1329e0a6c8b7e763b2d94e9e5545840d0517edb924f94"
+    },
+    "tests/test_text.py": {
+      "bytes": 3488,
+      "sha256": "7fd4ff1c1c15e2df590a7cc737e12f250e3fdec73ec7a6a3d1f7df37d51ae291"
+    },
+    "tests/__init__.py": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "sender_hash_manifest_verified": true,
+  "sender_instructed_empty_files": [
+    "tests/__init__.py"
+  ]
+}

@@ -1,0 +1,230 @@
+{
+  "requirement": "228",
+  "name": "Granola",
+  "parts": [
+    {
+      "part": 1,
+      "line": 447,
+      "message_sha256": "fc0f89c4f018b317df7915e7364a33f21b486f4460786f6812f7acb475cc202e"
+    },
+    {
+      "part": 2,
+      "line": 460,
+      "message_sha256": "6f74c5b3722d62ead457703dd9d0dd062c50ee72de34168e9f4e521388fe3aec"
+    },
+    {
+      "part": 3,
+      "line": 462,
+      "message_sha256": "b8c835687e25a1ee451d90c789a85c0ffee0d0166ed3c7b288b23438e9cff19a"
+    },
+    {
+      "part": 4,
+      "line": 465,
+      "message_sha256": "f3689777302e0dbee53007b8a5ed5fbb1e8cde8646c159b12d4fbce8096312bc"
+    },
+    {
+      "part": 5,
+      "line": 467,
+      "message_sha256": "28e10ead07a60173bc80e3d68bbc48d8aa54a9aa6aba3d2bbc4544adffe04a68"
+    },
+    {
+      "part": 6,
+      "line": 469,
+      "message_sha256": "346b502390f5f10ea6e6871a0a316b6a2eeb5c581edfc1d7fbe6446d0fe1bc2a"
+    },
+    {
+      "part": 7,
+      "line": 471,
+      "message_sha256": "c58529b4a34ef31617027bc315872d2f7a9e03aa1ab19224d0d948c0e12836eb"
+    },
+    {
+      "part": 8,
+      "line": 473,
+      "message_sha256": "618aeaa54ce03f1961cd51d38ada09b82dacb5b7d165641b0a84ae4c1661bc4b"
+    },
+    {
+      "part": 9,
+      "line": 475,
+      "message_sha256": "2da228dcc2111c3005332fbe496d8c75861bfa14dfc5e9d9f70b3122b82f1a61"
+    },
+    {
+      "part": 10,
+      "line": 476,
+      "message_sha256": "30f668b9b7714f870ad3090a45b27cf555227f6cfe3e6b34caa76f39ceee3038"
+    },
+    {
+      "part": 11,
+      "line": 477,
+      "message_sha256": "1810d1ba43488ee61b5da4d14bb19ba66aebf227100b56817200dcd106378655"
+    },
+    {
+      "part": 12,
+      "line": 478,
+      "message_sha256": "e533821d9ad55d67363542b1abd100d91b3232d78a658f43c1196e09ed184904"
+    },
+    {
+      "part": 13,
+      "line": 480,
+      "message_sha256": "1e2cef98511c6c7158e14bd68376dc6011dbadce261492e37d63c065cca504b1"
+    },
+    {
+      "part": 14,
+      "line": 481,
+      "message_sha256": "a06441750d6e697c019443f76d8f3b55c1789b278bfb15b0f722858e45522beb"
+    },
+    {
+      "part": 15,
+      "line": 482,
+      "message_sha256": "9b8b43eb38d19f3096f3503ab434c61c7ed7154f48f717a49bb24a1d9c0250f9"
+    },
+    {
+      "part": 16,
+      "line": 484,
+      "message_sha256": "53fd01b28634fb9398e0b09b3fa22e5eaa7c66d7cfe027baf2f6b4b4c46e89e5"
+    },
+    {
+      "part": 17,
+      "line": 486,
+      "message_sha256": "745a0917e572ef3dfe3e133ab9d7fdfb40c3faba38c47455a04c6ece2c99af5b"
+    },
+    {
+      "part": 18,
+      "line": 488,
+      "message_sha256": "bd2a571219e04d1a711cc2df37cfb7d7d687836682f61e13ec8d3eb26c6a221d"
+    },
+    {
+      "part": 19,
+      "line": 490,
+      "message_sha256": "4267378aaa6a3c1c491ad858cc9b8031dda335ee3ef5920ab491ed365e14d6b8"
+    },
+    {
+      "part": 20,
+      "line": 492,
+      "message_sha256": "6f49efb9cc01ad77460c72898097cbea1755c4e9213f6b17d52927082237e9eb"
+    },
+    {
+      "part": 21,
+      "line": 499,
+      "message_sha256": "08f8482e18a233dbab05a987c5f1a92cc407a23378ef317b3d81381b6245e074"
+    },
+    {
+      "part": 22,
+      "line": 503,
+      "message_sha256": "90b630faea2c35019ec4959235537eb4a831627b850eac29aea03e1ee74be63b"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 356,
+      "sha256": "401ad473b700ac1b64d10b426a0d392fda2d186388a2375168a0d1560c3a7201"
+    },
+    "README.md": {
+      "bytes": 6970,
+      "sha256": "d2917e0746303815b06cb7b7aca94e593daf58fcfdd54ba66a0330a479310609"
+    },
+    "tara_granola/__init__.py": {
+      "bytes": 1713,
+      "sha256": "2a3c6f3072770c368403f392a4d1f98bc415f07dc1bbb5ebbc9a1a8b2f3cfcbc"
+    },
+    "tara_granola/errors.py": {
+      "bytes": 1221,
+      "sha256": "51dd4c6d74f24aa4d7dee4d8b889afaaacd2e517aa363c39bca28350a4344a2c"
+    },
+    "tara_granola/redact.py": {
+      "bytes": 1525,
+      "sha256": "dbef3d2d6c73833ad5a1583a93d215c92e2a0be4d78b0fa4036260788625c875"
+    },
+    "tara_granola/text.py": {
+      "bytes": 2597,
+      "sha256": "f480e1b1244e09e86228ee1ecc78abe3170544b0c1fa75e9ff82ea196778027a"
+    },
+    "tara_granola/config.py": {
+      "bytes": 2546,
+      "sha256": "e2b40bdea8e678d6f3525c47e754a95030a3c261408a8e4876a1eff40aa6ca5b"
+    },
+    "tara_granola/consent.py": {
+      "bytes": 1134,
+      "sha256": "a4702249f4f502bf1366524fa5de79e58841e141d0d5c01fd4a9f14e0bd572c2"
+    },
+    "tara_granola/model.py": {
+      "bytes": 7174,
+      "sha256": "e309d3b39ee566f763dffb81dc28226e5e19d75666124c4392145d852a4133b3"
+    },
+    "tara_granola/parse.py": {
+      "bytes": 4869,
+      "sha256": "1857e40ade0ff9cc33aeffb50c652b0d13e23ccb13779b1daec08608122416fc"
+    },
+    "tara_granola/sources.py": {
+      "bytes": 7519,
+      "sha256": "6558a751244e663aaf204d26a6fe11a34afc8fea51214b3174ca49849d4510b6"
+    },
+    "tara_granola/actions.py": {
+      "bytes": 2751,
+      "sha256": "63a627dbbe7594528711433610ec963ea68e485ec6e821da64626c836ef6cc1d"
+    },
+    "tara_granola/store.py": {
+      "bytes": 3615,
+      "sha256": "c10da31351e5a3ea4b633b75ada58410a7b3fbc20a8021ab81b2cd56fb5d3904"
+    },
+    "tara_granola/drafts.py": {
+      "bytes": 3495,
+      "sha256": "d4c1f972d5a4a5857fd0ee53c2df8c06151734a6421d4458537d85bfbf8f41e9"
+    },
+    "tara_granola/handoff.py": {
+      "bytes": 4363,
+      "sha256": "ebefa8f6ab826da769130985fd50ca8bb12bbafeac3a17f60c28d48d18a3cc24"
+    },
+    "tara_granola/sr114.py": {
+      "bytes": 2181,
+      "sha256": "46a7484c0a3b9f19c552fcdd75378fa9723898dd3a4cfe99eb4cde42110f1987"
+    },
+    "tara_granola/service.py": {
+      "bytes": 5436,
+      "sha256": "b4808913de96372789f426b5956a90c7d4f43f983fbb6cea3b20f2e7b055ef9d"
+    },
+    "tara_granola/registry.py": {
+      "bytes": 5180,
+      "sha256": "ff2dc7c867e47fbf7d2451aa7fc63c19dc5709eef1c0eb4825a015a391045afc"
+    },
+    "tests/helpers.py": {
+      "bytes": 3786,
+      "sha256": "66d291a97d9221dec99d024479ca69001ffb74fdec0507c9a6600f12c6936a06"
+    },
+    "tests/test_text_redact.py": {
+      "bytes": 2236,
+      "sha256": "37e554f1dc3854cbe35259e6dbc0362f57e7201ebb566b986464531006d93af5"
+    },
+    "tests/test_config.py": {
+      "bytes": 1746,
+      "sha256": "947926802300a06286991f77cfff0511641c0428e08997b0141a89808a3d466d"
+    },
+    "tests/test_model_parse.py": {
+      "bytes": 7833,
+      "sha256": "fed7f87a98a505ca7941eef4677a70ab8b6373a5efe2c130a22aac97f8e4e5f1"
+    },
+    "tests/test_sources.py": {
+      "bytes": 7695,
+      "sha256": "1d5ba45fe51d48c42d396435f8184ba58e1555ad5ff014af65a703b37b53e7b9"
+    },
+    "tests/test_actions_store_drafts.py": {
+      "bytes": 8066,
+      "sha256": "decda2ac24a0924b63d346c3301efb767147e9d49c12b47f3c8f24bdde899b8d"
+    },
+    "tests/test_service.py": {
+      "bytes": 12388,
+      "sha256": "ab0fd03a4ab48495a919dad2dbc1124d81a60af77b97af41278af141e71cbd7f"
+    },
+    "tests/test_handoff_registry.py": {
+      "bytes": 12598,
+      "sha256": "ee42ffd6d9468e845117776ef71030f50c86d7c381f76995f9b19491c7aefb6c"
+    },
+    "tests/__init__.py": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": [
+    "tests/__init__.py"
+  ]
+}

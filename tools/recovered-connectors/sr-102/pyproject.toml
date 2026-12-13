@@ -1,0 +1,9 @@
+[project]
+name = "tara-imessage"
+version = "0.1.0"
+description = "T.A.R.A. SR-102 (assumed scope): iMessage via a Tailscale-only Mac relay (read-only chat.db snapshot, argv-based AppleScript send behind approval-gated drafts; stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_imessage"]

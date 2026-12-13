@@ -1,0 +1,262 @@
+{
+  "requirement": "044",
+  "name": "Browser",
+  "parts": [
+    {
+      "part": 1,
+      "line": 373,
+      "message_sha256": "82f78375eb09e48197f46886b19496fe70218debc0c4aac02813e7baeaadc557"
+    },
+    {
+      "part": 2,
+      "line": 374,
+      "message_sha256": "fdd87f64459d3626cedcaf3784cf5d1d6bded09353526db28a861932ea79a0c8"
+    },
+    {
+      "part": 3,
+      "line": 375,
+      "message_sha256": "9261871ee4648c4db99578afeb02509fecff7cd9267a7b83b21135f735059d5a"
+    },
+    {
+      "part": 4,
+      "line": 376,
+      "message_sha256": "0c9b43da9a79ae3395888f62b558166978c41147ecc3c925d3d7600f1d026ac2"
+    },
+    {
+      "part": 5,
+      "line": 377,
+      "message_sha256": "d9e569524e499c5af8872790e4538623310855851a1ec21d17bbc873e73f5ef1"
+    },
+    {
+      "part": 6,
+      "line": 378,
+      "message_sha256": "edc5216a0a9f9ab38f2667835031725932f32ced74783a63f30d2e8314055317"
+    },
+    {
+      "part": 7,
+      "line": 380,
+      "message_sha256": "7f3e29249de079cb95ac767d0605e1af7648ed42d25f17fcfd1a230775cdd796"
+    },
+    {
+      "part": 8,
+      "line": 382,
+      "message_sha256": "fdbe25e3568662e3247e1222cda62b7dcf38991b1b865d1c6935ee5a5c93873f"
+    },
+    {
+      "part": 9,
+      "line": 386,
+      "message_sha256": "fdf814e4ed003673690974a68ed6085c039fcf8daa5e2592f348d1f6690b404d"
+    },
+    {
+      "part": 10,
+      "line": 388,
+      "message_sha256": "f274480e97e8f3fa98758a0ca68210bc70eb8350c575f817261dce0818f05442"
+    },
+    {
+      "part": 11,
+      "line": 390,
+      "message_sha256": "fa64728c9dbdd4b90cd23333a7ada3a48e3de158a86d24e7d858b133f44bcfb7"
+    },
+    {
+      "part": 12,
+      "line": 392,
+      "message_sha256": "deca6d6cf3217cb713aa68e2935675217a4aa4991179533ffb87d91bed8cb263"
+    },
+    {
+      "part": 13,
+      "line": 395,
+      "message_sha256": "43ecfb9ee2459db887a34c1d1a05a42a6dc94330ba7361c7ee5e888ffd0ae9a2"
+    },
+    {
+      "part": 14,
+      "line": 397,
+      "message_sha256": "4952d60ad3687639c477141066ff3da7282dbce2598b09e29bef6a3025c59b0e"
+    },
+    {
+      "part": 15,
+      "line": 398,
+      "message_sha256": "22da081e76a283cfa077e4453f3d3e425c2d3ed3b6b6452f33d05c0df7be5e14"
+    },
+    {
+      "part": 16,
+      "line": 400,
+      "message_sha256": "62632ff70cc0235ebd901dd1d1145c926beefc94412a2673840213cb17754ed0"
+    },
+    {
+      "part": 17,
+      "line": 403,
+      "message_sha256": "e9749e9cf138c9f6ffd1ea4aed868351b2a574a3eae7998c1ecf287a2ee47eac"
+    },
+    {
+      "part": 18,
+      "line": 404,
+      "message_sha256": "65795ba7ec2cf7987646a234c53be9100f7725f52f136ca2c5c0fdcb23780d58"
+    },
+    {
+      "part": 19,
+      "line": 406,
+      "message_sha256": "9c42d210e03647faaca7ee518c4edb00b2c4900ac806afb5039d073bfe61ee47"
+    },
+    {
+      "part": 20,
+      "line": 407,
+      "message_sha256": "d1f9b6e7842421f0b938dad1cc3e6e31714f7dc293be6796c0ce1e3ca55f7ea8"
+    },
+    {
+      "part": 21,
+      "line": 409,
+      "message_sha256": "c38483a86b7deaeee4e821ac8df4052a9e1914a7f98284aaaea5a5b1a6c9309c"
+    },
+    {
+      "part": 22,
+      "line": 410,
+      "message_sha256": "601a74f5217047299ccb870f5058358b6bebce3034d066437b8a8dbb9dedc125"
+    },
+    {
+      "part": 23,
+      "line": 413,
+      "message_sha256": "24b5f0681d3e48338bb9b561c632ffdafe833d44456a1deeecf56d91b378be37"
+    },
+    {
+      "part": 24,
+      "line": 414,
+      "message_sha256": "44c0583787921104e24adbd1d35fa7a72c2c537c1b14b87e0d1c0a60f3f63a07"
+    },
+    {
+      "part": 25,
+      "line": 416,
+      "message_sha256": "c44389c1c81f85df57a40bd8877a51f934c3373aea283371de0d71b9924cc51b"
+    },
+    {
+      "part": 26,
+      "line": 418,
+      "message_sha256": "33fae44e75e068944422905b0ae456ff42dc9cd73716b49967c357d6b130f355"
+    },
+    {
+      "part": 27,
+      "line": 420,
+      "message_sha256": "b8b5ffff70ed8e090e48f7151831b538f224b493382ffd60a7bea260d37da8b3"
+    },
+    {
+      "part": 28,
+      "line": 421,
+      "message_sha256": "296165ca149fe04005664073dc924963ed7abc778a231b57acf0632c22b9f5ae"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 368,
+      "sha256": "ebffbf964c28ed695c6899111305d3dbfd497b4b52196158d122d692e94ab636"
+    },
+    "README.md": {
+      "bytes": 6354,
+      "sha256": "b96288aab4e60e5481eb3a34d1fe4c107d919d78017373cbd02747411f925c79"
+    },
+    "tara_browser/__init__.py": {
+      "bytes": 1210,
+      "sha256": "49ac503f90a8a8297c46f9ae8aa7b5a5ec85a8236a81468b438abf005e7306ec"
+    },
+    "tara_browser/errors.py": {
+      "bytes": 1842,
+      "sha256": "e6235e1565fb25faf5dbff7f3afd68e487f2e9c86e5a603c8b38b5ac1dd694b3"
+    },
+    "tara_browser/redact.py": {
+      "bytes": 2233,
+      "sha256": "0ebd83b3960e1c7652f0e5a2217b4787e406b3883785b4f6a13840386fe6b624"
+    },
+    "tara_browser/sanitize.py": {
+      "bytes": 2270,
+      "sha256": "70fee8bda16db3ef5041763588b60fdff0d5058cb7ee7d20204563f30b405358"
+    },
+    "tara_browser/config.py": {
+      "bytes": 3910,
+      "sha256": "089a6486cddb45c22363fbaade2af04f023e42764290a595b4651efbdfa8fb3b"
+    },
+    "tara_browser/urls.py": {
+      "bytes": 2973,
+      "sha256": "3d168ce43babbc157aec20e341efd9dd91ccd0e653f86631cd5d31ff9a0d0ce8"
+    },
+    "tara_browser/fields.py": {
+      "bytes": 3510,
+      "sha256": "f9d50057d4a7a9bb69ed9c67381994522a04f7e9cc0422c48b6c17ae556ace39"
+    },
+    "tara_browser/ws.py": {
+      "bytes": 7478,
+      "sha256": "9b0e946fc39fe52919e0b2c2f5954440fb410b6296f7835a6e5245268087e919"
+    },
+    "tara_browser/cdp.py": {
+      "bytes": 8300,
+      "sha256": "e5b25750234c269c6ccc8e7cc8f6d6f21bf8adecca5421776ffe48713057fc96"
+    },
+    "tara_browser/playwright_driver.py": {
+      "bytes": 2733,
+      "sha256": "4eb361158aa8907ba8e00dcc6a6a2d91a46faeed05d6292eb166bea2d8e92d0b"
+    },
+    "tara_browser/launcher.py": {
+      "bytes": 4597,
+      "sha256": "298afe1074990cdbb1fcd91c5b01c0bb54de84cf26c4ae762b6ca3fb52842772"
+    },
+    "tara_browser/ops.py": {
+      "bytes": 7273,
+      "sha256": "f4669590e16dc655f76c0d05bcf091c6129ccded15c672bc1e03afbc3588704c"
+    },
+    "tara_browser/drafts.py": {
+      "bytes": 3310,
+      "sha256": "cc9f9f3c3270e92856c227c6ed8c01763383d08f944ae88562a24d4f5daeabe6"
+    },
+    "tara_browser/tools.py": {
+      "bytes": 21106,
+      "sha256": "d2431dc3c9e2ed30f055b34ea8c9b9fe824053034a9461f1643b69a16ecbb0ba"
+    },
+    "tara_browser/registry.py": {
+      "bytes": 5117,
+      "sha256": "32a67640fcac746e70748e1c336751b9abbd3f66d98082a458c7bd68f52e3d37"
+    },
+    "tara_browser/session.py": {
+      "bytes": 1282,
+      "sha256": "5e680155440d4afcc5f64d8b97004efd8025f969d142eff43f6f3378e4559901"
+    },
+    "tests/__init__.py": {
+      "bytes": 91,
+      "sha256": "e3f8a6155c2cd0b0c5b1e6d532a74e8e693a3173413eb166cebd1bb02dce20f6"
+    },
+    "tests/helpers.py": {
+      "bytes": 7253,
+      "sha256": "4817c5c982c11b4583cf25b7b017ee7ea9c9ae0e83ae57f01bbe8e0589f9e890"
+    },
+    "tests/test_ws.py": {
+      "bytes": 4999,
+      "sha256": "d00892eb771eaea781827b68701a130e422e7273e5b5b4a934385a860e7d2627"
+    },
+    "tests/test_cdp.py": {
+      "bytes": 7714,
+      "sha256": "18552ea1ad197f4013b87493ffdec31441001d6e82e2fe6d43d93068197575f1"
+    },
+    "tests/test_policy.py": {
+      "bytes": 8894,
+      "sha256": "17e5bdb36e48ca37fc5cc2ba50e5aaed08de2ed0a49928719b405f60bcb42ee5"
+    },
+    "tests/test_tools_read.py": {
+      "bytes": 10096,
+      "sha256": "1ee4bc43fbc18c2c578b5935633ab3fd0e5b2cd023a65c64670d35eb2560729c"
+    },
+    "tests/test_tools_write.py": {
+      "bytes": 17726,
+      "sha256": "de110ff32687a855adceeeb128880558b065540fe5b0d1553682dab3b43e1bbd"
+    },
+    "tests/test_launcher_ops_drivers.py": {
+      "bytes": 13413,
+      "sha256": "eb2b5c66a28e58c6dc7b0db6907fe942cf63fe8a3c4203e4961c7b4fbcadfc90"
+    },
+    "tests/test_registry_safety.py": {
+      "bytes": 4426,
+      "sha256": "375b0f88bb88016592e0302a9994a6cb188b3bc80b1099e3068111437d9f8465"
+    },
+    "tests/test_e2e_optional.py": {
+      "bytes": 3184,
+      "sha256": "c24fcd7842ef6493ec64b13ba6ed0a9cb7fc4762af8754bd7df0d8c185889e4a"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": []
+}

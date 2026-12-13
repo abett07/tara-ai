@@ -1,0 +1,267 @@
+{
+  "requirement": "104",
+  "name": "WhatsApp",
+  "parts": [
+    {
+      "part": 1,
+      "line": 266,
+      "message_sha256": "ac6b00c6d0c5438f957e6200e8b05f5cbb1f3cfb842fce5adf6d07786f0084e3"
+    },
+    {
+      "part": 2,
+      "line": 267,
+      "message_sha256": "7e21bfe3aa60951ea54677f19cedad2408d8bec0a2cfad3690946ff8c620fe73"
+    },
+    {
+      "part": 3,
+      "line": 268,
+      "message_sha256": "3a5a4f58cf92228fbf437a31c4a6fbe6bd1a8b40e4b8edb02e1bc39775b7c9a1"
+    },
+    {
+      "part": 4,
+      "line": 269,
+      "message_sha256": "941100bf5d25c874dc9f1b7177a20b0626337feff716faff7a5fdebcb0f6cd2c"
+    },
+    {
+      "part": 5,
+      "line": 270,
+      "message_sha256": "4c209665f3725ec9464706fabbd43ac4ef2f4a2babda757a382537f63afaa978"
+    },
+    {
+      "part": 6,
+      "line": 271,
+      "message_sha256": "89a4442e2bb2a60c8264e8c72b916afa334a6aebbcf32a2fd531da1cc9d3ffff"
+    },
+    {
+      "part": 7,
+      "line": 272,
+      "message_sha256": "35fd54579d7cf1c5360cc681ef0cafdfa2e845af3ad27be5bc1e10e523f65f07"
+    },
+    {
+      "part": 8,
+      "line": 273,
+      "message_sha256": "c20d6357b0642393eef1fb92abb437a2ab40a18ed8f5931349eababf33f91531"
+    },
+    {
+      "part": 9,
+      "line": 274,
+      "message_sha256": "bbef6f61877312caf01a784f40571a515d08b594942e6fd2329d1b0302bf3673"
+    },
+    {
+      "part": 10,
+      "line": 276,
+      "message_sha256": "f49d52f90d1218f1dfcdada495306681d65615f81943f722e2b452a56c2d4589"
+    },
+    {
+      "part": 11,
+      "line": 277,
+      "message_sha256": "283651507eae30bc233b2c5e9b19990b2837b5910ec738f587813b3169c1ffe5"
+    },
+    {
+      "part": 12,
+      "line": 278,
+      "message_sha256": "f5d5d3fe0b5cdb2654ebe8f64070d89ecd6ff24e9158643b320c7cd9deb3240e"
+    },
+    {
+      "part": 13,
+      "line": 281,
+      "message_sha256": "47aa2979b458bb79348a1dbbdfb399a576a52f82faa9a95f8e214fd953a33ff4"
+    },
+    {
+      "part": 14,
+      "line": 282,
+      "message_sha256": "bf09c009131ad2fe90ee3eeed48a8d9bde81fed52bba547a1c07ffb3f894ba73"
+    },
+    {
+      "part": 15,
+      "line": 284,
+      "message_sha256": "b8f49082d835fa15e1345e0f3d9af9a77e5d5f778155bf5059de21524d615e7d"
+    },
+    {
+      "part": 16,
+      "line": 287,
+      "message_sha256": "5f6f79c33e8069f2fd28d6b0c4a12dc09dc28e297d3892d6b228e0be0a775430"
+    },
+    {
+      "part": 17,
+      "line": 288,
+      "message_sha256": "7b98d6dd5e399362035ca92502e023f8bd023978ecbdc100e262aad3db54fc62"
+    },
+    {
+      "part": 18,
+      "line": 291,
+      "message_sha256": "9e34c89b5154765161bcd9f15f6a031661ac3e3717d3e034642d7f68d2f0c4e1"
+    },
+    {
+      "part": 19,
+      "line": 293,
+      "message_sha256": "ef76b3250094b64c5fdb84d2b73e03fcf43666355efa295b51a2e4e79ad64b45"
+    },
+    {
+      "part": 20,
+      "line": 295,
+      "message_sha256": "4fb00d5c3048548a0601c3e7bc35a1c3ac6104c5e74b22ac514acc3de4c9f70b"
+    },
+    {
+      "part": 21,
+      "line": 299,
+      "message_sha256": "2e8934426217f0da71535723c910496bc66c4aa8841e5fcc491f3ac369e64b1c"
+    },
+    {
+      "part": 22,
+      "line": 305,
+      "message_sha256": "0b417c14bf80aea2664c49c9c35b054a0c16c6d4a5967a349b83e8dc395e77ad"
+    },
+    {
+      "part": 23,
+      "line": 307,
+      "message_sha256": "d03076914b9897bc62559f112b8f9e65854c134652036d296d6f53e63f45774e"
+    },
+    {
+      "part": 24,
+      "line": 310,
+      "message_sha256": "d1837acf7acc5e02825939f4c1e9e43a1e9bbe99ed24035191d4e0f7e69a6f68"
+    },
+    {
+      "part": 25,
+      "line": 311,
+      "message_sha256": "94968f3af66898ead9765928f4a746e5be9595780c11ebf965c5852130f09127"
+    },
+    {
+      "part": 26,
+      "line": 315,
+      "message_sha256": "798a3495cc48bc24d70e74243be4e59169aa8a5c3338083bebe0ad7d4c0e9cd0"
+    },
+    {
+      "part": 27,
+      "line": 318,
+      "message_sha256": "d2f6f876ffa8213a414cd2e9343ab4852fad8f2720239221818e118197f51870"
+    },
+    {
+      "part": 28,
+      "line": 323,
+      "message_sha256": "88422e6ef7e06fd383c5d3ade137ab6b317217772232f7830320245e20591e52"
+    },
+    {
+      "part": 29,
+      "line": 326,
+      "message_sha256": "2ac80d1c2acb182a175883d31cf192e8e22c0a12841eb7aff1b43f5d55961131"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 327,
+      "sha256": "395adfb6c838a86737add5cb797ec1ac1a792c8419f3869eecd10ee5dbe88079"
+    },
+    "README.md": {
+      "bytes": 6011,
+      "sha256": "138452eab3098a7cddb535f1f4314f102c68500af6d58348e8bdbafeae0f2377"
+    },
+    "tara_whatsapp/__init__.py": {
+      "bytes": 1152,
+      "sha256": "d51cf6d34179990f6054e291ab182a34aa864463d66cefbd60c52ed8f9503de9"
+    },
+    "tara_whatsapp/errors.py": {
+      "bytes": 1448,
+      "sha256": "ec828737ee7aaeeb693e51604e2c6e731fb1eb9f4c73be6a8895f7787c78fa98"
+    },
+    "tara_whatsapp/redact.py": {
+      "bytes": 2045,
+      "sha256": "952efae23ee28122e4cb2492fd91a33de55c2fd0d2af5517c002908391fb4ef0"
+    },
+    "tara_whatsapp/sanitize.py": {
+      "bytes": 1477,
+      "sha256": "9ce7edabb44fb2d7413a13839c992594641ed1ee1e4e660007cd00c8cfda2acb"
+    },
+    "tara_whatsapp/config.py": {
+      "bytes": 9239,
+      "sha256": "3d422a85f88e455c44382fb660720bfac0f2b4826b4e91c9276bbe14c46e14da"
+    },
+    "tara_whatsapp/ratelimit.py": {
+      "bytes": 1493,
+      "sha256": "5ffb4ece514ff65cc438992e0d4a00cdf4943e71db0410794c88e63213c8d84a"
+    },
+    "tara_whatsapp/drafts.py": {
+      "bytes": 3315,
+      "sha256": "ccbbc4b583934d0ec05fb834f60e324a8b1b176c0725425adf4e211a436fc2f2"
+    },
+    "tara_whatsapp/store.py": {
+      "bytes": 8464,
+      "sha256": "e7e69912da76eb88ef03362fbdefd4602e51a64d1d36d30f8bd9143dae9fc868"
+    },
+    "tara_whatsapp/webhook.py": {
+      "bytes": 11262,
+      "sha256": "15ba31208a8001b05b74a3e88a7c76d6c9a3465fa5b3d3e41d8eafff580595b9"
+    },
+    "tara_whatsapp/server.py": {
+      "bytes": 2661,
+      "sha256": "02b126f1b8ce3e72d0985900c73e4535b71f008ad827820ae60cfd84dc0b98bc"
+    },
+    "tara_whatsapp/graph.py": {
+      "bytes": 9100,
+      "sha256": "434aa4d1d5a434072b3b76d8700046feaf1d247f9fb47a49fcfb109b694d782d"
+    },
+    "tara_whatsapp/tools.py": {
+      "bytes": 16918,
+      "sha256": "372af6d63e056e01a56dbe1d6af91f39f168d859a5fa3c8d6dad4f295801a9ea"
+    },
+    "tara_whatsapp/registry.py": {
+      "bytes": 4935,
+      "sha256": "a42cf72cd763b6b1da8430fa9dac96ca14b30536993462c93f0d2bf75a617146"
+    },
+    "tests/__init__.py": {
+      "bytes": 95,
+      "sha256": "61992ee329fa7447a22041f3b249d6486f501f157cb97f9cb2041b6872dfd9b9"
+    },
+    "tests/helpers.py": {
+      "bytes": 3745,
+      "sha256": "e906c3972832883fc064dbdf538f78e6e6af98ddd3450ae100966dbc67aea089"
+    },
+    "tests/test_config.py": {
+      "bytes": 6670,
+      "sha256": "9fb904177aa74087b6534dee664c38128d0db174703eba347d31a2d3d2b9bc5a"
+    },
+    "tests/test_sanitize_redact.py": {
+      "bytes": 4280,
+      "sha256": "91ed7c511261a5546c9416ab249dc10ca1a8a2c08d1952061fd1ca3c64d34dfb"
+    },
+    "tests/test_store.py": {
+      "bytes": 6270,
+      "sha256": "22104741112a9a44f17fdc9d2b09f5ab7b8d10311f1df40ebc2f233ff726ac1c"
+    },
+    "tests/test_webhook.py": {
+      "bytes": 15861,
+      "sha256": "3950c1227ce56b3c15bb35157223b61fd96824098d1a53d1ddaf922dd30937b6"
+    },
+    "tests/test_graph.py": {
+      "bytes": 9273,
+      "sha256": "5621130c239c05189979d4dd3ef0ec273bd3540b3f37b74de1d764cd6b8d2c6b"
+    },
+    "tests/test_drafts.py": {
+      "bytes": 4096,
+      "sha256": "195acb0f31c5c73eefeafcaf9264fd209999f4de1dfbda2817c0c24a7baedd47"
+    },
+    "tests/test_tools_read.py": {
+      "bytes": 8848,
+      "sha256": "64ddab779d1bdfff5d62f82cc34d0bfed2c54759829acc7b4a429c9c0f67d89c"
+    },
+    "tests/test_tools_write.py": {
+      "bytes": 15460,
+      "sha256": "e3eb00bf0965e43f59fad5e595c28d327d5b32b078223e745120c5b5784aea77"
+    },
+    "tests/test_media.py": {
+      "bytes": 6503,
+      "sha256": "103dc4b32e69bcc8a3301ffc6ea337c0595dab68fdb4b9c2f211a998ea2e0956"
+    },
+    "tests/test_registry.py": {
+      "bytes": 3167,
+      "sha256": "151cec69dbd75bf5d3551b2032c006fd6aee049e65131201770ac68334d4b789"
+    },
+    "tests/test_server.py": {
+      "bytes": 4612,
+      "sha256": "a11f1b1b650e74ab5299785117068d1cd2ff809c31656848ca40016a1dae8a79"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": []
+}
