@@ -704,17 +704,23 @@ impl crate::app::State {
             && !self.current().archived
             && self.structured_edit.is_none()
     }
-    pub fn review_structured_restore(&mut self, revision: i64, digest: &str) {
-        self.structured_copy.restore_review = None;
+    pub fn review_structured_restore(
+        &mut self,
+        expected_chat: i64,
+        expected: &Record,
+        revision: i64,
+        digest: &str,
+    ) {
         if !self.structured_history_allowed() {
             return;
         }
         let Some((chat, current, _)) = self.structured_copy.history.as_ref() else {
             return;
         };
-        if *chat != self.current().id {
+        if *chat != self.current().id || *chat != expected_chat || current != expected {
             return;
         }
+        self.structured_copy.restore_review = None;
         let Ok(nonce) = crate::native_session_auth::nonce() else {
             return;
         };
@@ -897,10 +903,17 @@ pub fn history_card(state: &crate::app::State, current: &Record, k: &rune_kit::K
                 if v.revision < current.revision {
                     let revision = v.revision;
                     let digest = v.digest.clone();
+                    let expected = current.clone();
+                    let expected_chat = *chat;
                     card = card.child(
                         Button::new("Review restore to new revision")
                             .on_press(move |s: &mut crate::app::State| {
-                                s.review_structured_restore(revision, &digest)
+                                s.review_structured_restore(
+                                    expected_chat,
+                                    &expected,
+                                    revision,
+                                    &digest,
+                                )
                             })
                             .build(k)
                             .key(format!(
