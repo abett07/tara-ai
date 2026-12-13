@@ -407,6 +407,98 @@ pub fn recover(tx: &Transaction<'_>, bot: i64, expected: &Recovery) -> rusqlite:
     tx.execute("INSERT INTO job_field_reviews(draft_id,revision,fields,reviewed) VALUES(?,?,'[]',0) ON CONFLICT(draft_id) DO UPDATE SET revision=excluded.revision,fields='[]',reviewed=0",params![d.id,n])?;
     Ok(())
 }
+/// Reviewed logical deletion of unreferenced local preparation data only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemovalKind {
+    CandidateHistory,
+    ResumeSelections,
+    CancelledDraft(i64),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub kind: RemovalKind,
+    pub owner: i64,
+    pub rows: usize,
+    digest: String,
+}
+pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<Removal> {
+    if !c.query_row("SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)", [bot], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        return Err(invalid());
+    }
+    let (sql,blocked):( &str,bool)=match &kind{
+        RemovalKind::CandidateHistory=>(
+            "SELECT id,facts FROM job_candidate_versions ORDER BY id",
+            c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts) OR EXISTS(SELECT 1 FROM job_candidate_extractions) OR EXISTS(SELECT 1 FROM local_ats_transfers) OR EXISTS(SELECT 1 FROM agent_runs WHERE payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[],|r|r.get(0))?,
+        ),
+        RemovalKind::ResumeSelections=>(
+            "SELECT id,json_array(library_id,name,sha256) FROM job_resume_versions WHERE bot_id=?1 ORDER BY id",
+            c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts WHERE bot_id=?1) OR EXISTS(SELECT 1 FROM job_candidate_extractions e JOIN job_resume_versions r ON r.id=e.resume_version WHERE r.bot_id=?1) OR EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE bot_id=?1 AND payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[bot],|r|r.get(0))?,
+        ),
+        RemovalKind::CancelledDraft(id)=>{
+            let d=current_draft(c,bot,*id)?;
+            if d.status!=jobs::Status::Cancelled{return Err(invalid());}
+            let blocked=c.query_row("SELECT EXISTS(SELECT 1 FROM ats_reviewed_manifests WHERE draft_id=?1) OR EXISTS(SELECT 1 FROM external_job_reviews WHERE draft_id=?1) OR EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=?2)",params![id,bot],|r|r.get(0))?;
+            if blocked{return Err(invalid());}
+            let raw=c.query_row("SELECT json_array(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status) FROM job_application_drafts WHERE id=? AND bot_id=?",params![id,bot],|r|r.get::<_,String>(0))?;
+            let fields=c.query_row("SELECT json_array(revision,fields,reviewed) FROM job_field_reviews WHERE draft_id=?",[id],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default();
+            let mut q=c.prepare("SELECT json_array(field_revision,old_candidate,old_resume,old_source,old_status,new_candidate,new_resume,new_source) FROM job_preparation_revisions WHERE draft_id=? ORDER BY field_revision")?;
+            let history=q.query_map([id],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let digest=crate::library::digest(serde_json::to_vec(&(raw,fields,&history)).map_err(|_|invalid())?.as_slice());
+            return Ok(Removal{kind,owner:bot,rows:1,digest});
+        }
+    };
+    if blocked {
+        return Err(invalid());
+    }
+    let mut q = c.prepare(sql)?;
+    let map = |r: &rusqlite::Row<'_>| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?));
+    let rows = if matches!(kind, RemovalKind::CandidateHistory) {
+        q.query_map([], map)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        q.query_map([bot], map)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if rows.is_empty() || rows.len() > 200 {
+        return Err(invalid());
+    }
+    let digest =
+        crate::library::digest(serde_json::to_vec(&rows).map_err(|_| invalid())?.as_slice());
+    Ok(Removal {
+        kind,
+        owner: bot,
+        rows: rows.len(),
+        digest,
+    })
+}
+pub fn remove_reviewed(tx: &Transaction<'_>, bot: i64, expected: &Removal) -> rusqlite::Result<()> {
+    if expected.owner != bot || removal(tx, bot, expected.kind.clone())? != *expected {
+        return Err(invalid());
+    }
+    let deleted = match expected.kind {
+        RemovalKind::CandidateHistory => tx.execute("DELETE FROM job_candidate_versions", [])?,
+        RemovalKind::ResumeSelections => {
+            tx.execute("DELETE FROM job_resume_versions WHERE bot_id=?", [bot])?
+        }
+        RemovalKind::CancelledDraft(id) => {
+            tx.execute("DELETE FROM job_field_reviews WHERE draft_id=?", [id])?;
+            tx.execute(
+                "DELETE FROM job_preparation_revisions WHERE draft_id=?",
+                [id],
+            )?;
+            tx.execute(
+                "DELETE FROM job_application_drafts WHERE id=? AND bot_id=? AND status='cancelled'",
+                params![id, bot],
+            )?
+        }
+    };
+    if deleted != expected.rows {
+        return Err(invalid());
+    }
+    Ok(())
+}
 // Manual form preparation is deliberately distinct from detected ATS fields or
 // submission approval. A local review cannot dispatch any external operation.
 const MAX_FIELDS: usize = 32;

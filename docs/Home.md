@@ -175,3 +175,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Group Discussions]] — explicitly shared two-agent discussion and reviewed recipient reply proposals.
 
 - [[Local Job Recovery]] — local preparation lifecycle and reviewed reset.
+
+- [[Reviewed Job Data Rights]] — explicit bounded local preparation-data deletion.

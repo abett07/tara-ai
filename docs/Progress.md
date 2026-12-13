@@ -407,3 +407,7 @@ Two-agent scoped local discussion, exact excerpt review, separate recipient Reas
 ## Queue #4a — local job lifecycle/recovery
 
 Derived preparation status and reviewed stale/cancelled draft reset to exact current inputs; clear answers, preserve bounded metadata, no external attempt. See [[Local Job Recovery]].
+
+## Queue #4b — reviewed job data rights
+
+Exact reviewed local logical deletion of unreferenced profile history, agent resume selections and cancelled drafts. Dependencies block deletion; source, run history and file data retained. See [[Reviewed Job Data Rights]].

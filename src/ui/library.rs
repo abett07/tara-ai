@@ -637,6 +637,47 @@ fn job_panel(s: &State, k: &Kit) -> El {
     } else {
         panel=panel.child(detail("No resume selected for this agent. Import a text resume or extract PDF/DOCX, then choose Use as text resume.",k));
     }
+    if let Some((chat, r, _)) = &s.job_removal {
+        if *chat == s.current().id && r.owner == bot {
+            let label = match r.kind {
+                crate::job_store::RemovalKind::CandidateHistory => {
+                    "all shared workspace candidate profile revisions".to_owned()
+                }
+                crate::job_store::RemovalKind::ResumeSelections => {
+                    "all selected agent resume references (not files)".to_owned()
+                }
+                crate::job_store::RemovalKind::CancelledDraft(id) => {
+                    format!("cancelled local draft #{id}, its answers and preparation history")
+                }
+            };
+            panel=panel.child(detail(&format!("Permanently remove {} local record(s): {}. Referenced data blocks deletion. Files, run history, backups and external copies remain.",r.rows,label),k))
+                .child(Button::new("Confirm exact local deletion").variant(ButtonVariant::Outline).on_press(State::confirm_job_removal).build(k).key("job-removal-confirm"))
+                .child(Button::new("Keep records").on_press(|s:&mut State|s.job_removal=None).build(k));
+        }
+    } else {
+        if s.job_data.candidate.is_some() {
+            panel = panel.child(
+                Button::new("Review delete shared candidate profile history")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| {
+                        s.review_job_removal(bot, crate::job_store::RemovalKind::CandidateHistory)
+                    })
+                    .build(k)
+                    .key("job-delete-profile"),
+            );
+        }
+        if s.job_data.resume.is_some() {
+            panel = panel.child(
+                Button::new("Review delete agent resume selections")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| {
+                        s.review_job_removal(bot, crate::job_store::RemovalKind::ResumeSelections)
+                    })
+                    .build(k)
+                    .key("job-delete-resume-selections"),
+            );
+        }
+    }
     for draft in s.job_data.drafts.iter().filter(|d| d.bot == bot) {
         let mut card=col().gap(6.).padding(8.).radius(8.).fill(k.c.page)
             .child(text(&draft.title).font(k.ty.ui_medium).color(k.c.text_base).wrap())
@@ -790,6 +831,18 @@ fn job_panel(s: &State, k: &Kit) -> El {
                         .key(format!("job-cancel-{id}")),
                 );
             }
+        }
+        if draft.status == crate::jobs::Status::Cancelled && s.job_removal.is_none() {
+            let id = draft.id;
+            card = card.child(
+                Button::new("Review delete cancelled local draft")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| {
+                        s.review_job_removal(bot, crate::job_store::RemovalKind::CancelledDraft(id))
+                    })
+                    .build(k)
+                    .key(format!("job-delete-draft-{id}")),
+            );
         }
         panel = panel.child(card.key(format!("job-draft-{}", draft.id)));
     }

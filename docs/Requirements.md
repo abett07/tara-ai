@@ -408,3 +408,5 @@ SR-031 gains durable agent-owned reviewed template library/revision history evid
 SR-026–030/247–248 gain partial local two-agent discussion/shared-context evidence only; no multi-user/tenant or full group membership parity. See [[Reviewed Group Discussions]]. No status-count change.
 
 SR-214 gains local preparation recovery evidence only. No source status reclassification.
+
+SR-214/242 gain partial exact reviewed job-data deletion evidence; no status-count change.

@@ -798,6 +798,78 @@ mod tests {
     }
 
     #[test]
+    fn job_data_rights_exact_review_and_dependency_fences() {
+        use crate::job_store::{self as j, RemovalKind as K};
+        let (path, mut state) = fixture("job-rights");
+        let run = completed_fixture(
+            &mut state,
+            "/jobs lever demo",
+            &json!([{"id":"fixture","text":"Engineer","categories":{},"hostedUrl":"https://example.com/job"}]),
+        );
+        let store = state.store.as_mut().unwrap();
+        store.save_source(0, &run).unwrap();
+        let source = store.source_records(0).unwrap().remove(0);
+        let mut facts: [String; j::LABELS.len()] = Default::default();
+        facts[0] = "Synthetic Candidate".into();
+        store.save_candidate(None, facts.clone()).unwrap();
+        let first = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        let stale = j::removal(store.connection(), 0, K::CandidateHistory).unwrap();
+        facts[0] = "Updated Candidate".into();
+        store.save_candidate(Some(first), facts).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| j::remove_reviewed(tx, 0, &stale))
+                .is_err()
+        );
+        let version = store.job_snapshot(0).unwrap().candidate.unwrap().id;
+        let resume_path = path.with_extension("resume.txt");
+        std::fs::write(&resume_path, "Synthetic resume").unwrap();
+        store
+            .import_library(0, crate::library::read(&resume_path, false).unwrap())
+            .unwrap();
+        let file = store.library(0).unwrap()[0].id;
+        store.select_job_resume(0, file).unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        store.prepare_job(0, &source, version, resume.id).unwrap();
+        let d = store.job_snapshot(0).unwrap().drafts.remove(0);
+        assert!(j::removal(store.connection(), 0, K::CandidateHistory).is_err());
+        assert!(j::removal(store.connection(), 0, K::ResumeSelections).is_err());
+        assert!(j::removal(store.connection(), 0, K::CancelledDraft(d.id)).is_err());
+        store.cancel_job(0, &d).unwrap();
+        let r = j::removal(store.connection(), 0, K::CancelledDraft(d.id)).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| j::remove_reviewed(tx, 1, &r))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| j::remove_reviewed(tx, 0, &r))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| j::remove_reviewed(tx, 0, &r))
+                .is_err()
+        );
+        for kind in [K::ResumeSelections, K::CandidateHistory] {
+            let r = j::removal(store.connection(), 0, kind).unwrap();
+            store
+                .intelligence_write(|tx| j::remove_reviewed(tx, 0, &r))
+                .unwrap();
+        }
+        drop(state);
+        let state =
+            crate::app::State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let store = state.store.as_ref().unwrap();
+        let snap = store.job_snapshot(0).unwrap();
+        assert!(snap.candidate.is_none() && snap.resume.is_none() && snap.drafts.is_empty());
+        assert_eq!(store.library(0).unwrap()[0].id, file);
+        assert_eq!(store.source_records(0).unwrap()[0], source);
+        assert_eq!(store.runs().unwrap().len(), 1);
+        drop(state);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(resume_path).unwrap();
+    }
+    #[test]
     fn job_recovery_rebinds_exact_inputs_and_clears_prior_review() {
         use crate::job_store::{self as j, FieldAction as A};
         let (path, mut state) = fixture("job-recovery");

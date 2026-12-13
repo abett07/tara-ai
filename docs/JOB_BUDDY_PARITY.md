@@ -88,3 +88,5 @@ JB17 gains partial deterministic local profile suggestions for exact supported m
 JB16–20/JB22 gain native durable synthetic ATS manifest review from exact approved detection and original-byte proof, one-use local validation receipt (external_submission=false). No actual browser fill/upload or employer submission. See [[Computer Job and Intelligence Integration]].
 
 JB14/JB22/JB24 gain partial local reset and preparation-status evidence; no external retry or submission. See [[Local Job Recovery]].
+
+JB03/JB33 gain partial reviewed local logical deletion with reference fences; physical erasure, provider retention and referenced history remain open. See [[Reviewed Job Data Rights]].
