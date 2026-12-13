@@ -683,3 +683,7 @@ Metadata-only personal/agent scope, exact current eligibility/expiry/unavailable
 ## Queue #61 — synthetic computer-session evidence history
 
 Scoped bounded local action history, completion consistency digest and explicit legacy/unknown distinctions. See [[Synthetic Computer Session History]].
+
+## Queue #62 — synthetic event receipt integrity
+
+Canonical event and exact route binding, fail-closed approval/claim; see [[Synthetic Event Receipt Integrity]].

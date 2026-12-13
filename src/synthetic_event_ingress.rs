@@ -45,7 +45,7 @@ impl Kind {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS synthetic_event_sources(id INTEGER PRIMARY KEY AUTOINCREMENT,bot INTEGER NOT NULL,chat INTEGER NOT NULL,kind TEXT NOT NULL,key_digest TEXT NOT NULL CHECK(length(key_digest)=64),pause_revision INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),review_until INTEGER NOT NULL,UNIQUE(bot,chat,kind,review_until));
-    CREATE TABLE IF NOT EXISTS synthetic_event_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,source INTEGER NOT NULL REFERENCES synthetic_event_sources(id),delivery TEXT NOT NULL,issued INTEGER NOT NULL,received INTEGER NOT NULL,digest TEXT NOT NULL CHECK(length(digest)=64),run_id INTEGER UNIQUE REFERENCES agent_runs(id),UNIQUE(source,delivery));")
+    CREATE TABLE IF NOT EXISTS synthetic_event_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,source INTEGER NOT NULL REFERENCES synthetic_event_sources(id),delivery TEXT NOT NULL,issued INTEGER NOT NULL,received INTEGER NOT NULL,digest TEXT NOT NULL CHECK(length(digest)=64),run_id INTEGER UNIQUE REFERENCES agent_runs(id),UNIQUE(source,delivery)); CREATE TABLE IF NOT EXISTS synthetic_event_routes(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),receipt_id INTEGER NOT NULL UNIQUE REFERENCES synthetic_event_receipts(id),digest TEXT NOT NULL CHECK(length(digest)=64));")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -186,7 +186,7 @@ pub struct Receipt {
     digest: String,
     pub run: Option<i64>,
 }
-fn receipts(c: &Connection, s: &Source) -> rusqlite::Result<Vec<Receipt>> {
+fn raw_receipts(c: &Connection, s: &Source) -> rusqlite::Result<Vec<Receipt>> {
     let mut q=c.prepare("SELECT id,delivery,issued,received,digest,run_id FROM synthetic_event_receipts WHERE source=? ORDER BY id DESC LIMIT 11")?;
     let rows = q
         .query_map([s.id], |r| {
@@ -206,7 +206,84 @@ fn receipts(c: &Connection, s: &Source) -> rusqlite::Result<Vec<Receipt>> {
     }
     Ok(rows)
 }
-fn inventory(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<(Vec<Source>, Vec<Receipt>)> {
+fn envelope_bytes(s: &Source, delivery: &str, issued: u64) -> rusqlite::Result<Vec<u8>> {
+    serde_json::to_vec(&Envelope {
+        version: 1,
+        source: s.id,
+        kind: s.kind,
+        delivery: delivery.into(),
+        issued,
+    })
+    .map_err(|_| invalid())
+}
+fn route_digest(r: &Receipt, run: i64) -> rusqlite::Result<String> {
+    let s = &r.source;
+    Ok(crate::library::digest(
+        &serde_json::to_vec(&(
+            s.id,
+            s.bot,
+            s.chat,
+            s.kind,
+            s.pause,
+            s.created,
+            s.expires,
+            &s.key_digest,
+            r.id,
+            &r.delivery,
+            r.issued,
+            r.received,
+            &r.digest,
+            run,
+            s.kind.checklist(),
+        ))
+        .map_err(|_| invalid())?,
+    ))
+}
+fn receipts(c: &Connection, s: &Source) -> rusqlite::Result<Vec<Receipt>> {
+    if s.id <= 0
+        || s.bot < 0
+        || s.chat < 0
+        || s.pause <= 0
+        || s.created == 0
+        || s.created.checked_add(600) != Some(s.expires)
+        || s.key_digest.len() != 64
+        || !s
+            .key_digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(invalid());
+    }
+    let rows = raw_receipts(c, s)?;
+    for (i, r) in rows.iter().enumerate() {
+        if r.id <= 0
+            || !hex_id(&r.delivery)
+            || r.issued < s.created
+            || r.received >= s.expires
+            || r.received.checked_sub(r.issued).is_none_or(|n| n > 60)
+            || crate::library::digest(&envelope_bytes(s, &r.delivery, r.issued)?) != r.digest
+            || rows
+                .get(i + 1)
+                .is_some_and(|p| p.received.checked_add(2).is_none_or(|n| n > r.received))
+        {
+            return Err(invalid());
+        }
+        let binding: Option<(i64, String)> = c
+            .query_row(
+                "SELECT run_id,digest FROM synthetic_event_routes WHERE receipt_id=?",
+                [r.id],
+                |v| Ok((v.get(0)?, v.get(1)?)),
+            )
+            .optional()?;
+        if let Some((run, digest)) = binding {
+            if r.run != Some(run) || route_digest(r, run)? != digest {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(rows)
+}
+fn list_sources(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<Vec<Source>> {
     let mut q=c.prepare(&format!("SELECT {SOURCE_COLS} FROM synthetic_event_sources WHERE bot=? AND chat=? ORDER BY id DESC LIMIT 17"))?;
     let sources = q
         .query_map(params![bot, chat], source_row)?
@@ -214,6 +291,10 @@ fn inventory(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<(Vec<Sourc
     if sources.len() > 16 {
         return Err(invalid());
     }
+    Ok(sources)
+}
+fn inventory(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<(Vec<Source>, Vec<Receipt>)> {
+    let sources = list_sources(c, bot, chat)?;
     let mut rows = Vec::new();
     for s in &sources {
         rows.extend(receipts(c, s)?);
@@ -241,7 +322,8 @@ fn ingest(
     hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, &session.key), raw, tag)
         .map_err(|_| invalid())?;
     let e: Envelope = serde_json::from_slice(raw).map_err(|_| invalid())?;
-    if e.version != 1
+    if raw != envelope_bytes(&s, &e.delivery, e.issued)?.as_slice()
+        || e.version != 1
         || e.source != s.id
         || e.kind != s.kind
         || !hex_id(&e.delivery)
@@ -318,26 +400,52 @@ fn route(
     {
         return Err(invalid());
     }
+    tx.execute(
+        "INSERT INTO synthetic_event_routes VALUES(?,?,?)",
+        params![run.id, r.receipt.id, route_digest(&r.receipt, run.id)?],
+    )?;
     Ok(run)
 }
 pub fn can_dispatch(tx: &Transaction<'_>, run: &Run, now: u64) -> rusqlite::Result<bool> {
-    let id = tx
+    let linked: Option<(i64, i64)> = tx
         .query_row(
-            "SELECT source FROM synthetic_event_receipts WHERE run_id=?",
+            "SELECT id,source FROM synthetic_event_receipts WHERE run_id=?",
             [run.id],
-            |r| r.get::<_, i64>(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(id) = id else {
+    let bound: Option<i64> = tx
+        .query_row(
+            "SELECT receipt_id FROM synthetic_event_routes WHERE run_id=?",
+            [run.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if linked.is_none() && bound.is_none() {
         return Ok(true);
+    }
+    let Some((receipt, id)) = linked else {
+        return Ok(false);
     };
+    if bound != Some(receipt) {
+        return Ok(false);
+    }
     let s = source(tx, id)?;
-    Ok(s.bot == run.bot
+    let valid = match receipts(tx, &s) {
+        Ok(rows) => rows
+            .iter()
+            .any(|r| r.id == receipt && r.run == Some(run.id)),
+        Err(rusqlite::Error::InvalidQuery | rusqlite::Error::QueryReturnedNoRows) => false,
+        Err(e) => return Err(e),
+    };
+    Ok(valid
+        && s.bot == run.bot
         && s.chat == run.chat
         && run.operation == Operation::DraftChecklist
         && run.payload == s.kind.checklist()
         && eligible(tx, &s, now)?)
 }
+
 fn stop(tx: &Transaction<'_>, bot: i64, chat: i64, s: &Source) -> rusqlite::Result<()> {
     if s.bot != bot || s.chat != chat || !s.active || source(tx, s.id)? != *s {
         return Err(invalid());
@@ -346,10 +454,11 @@ fn stop(tx: &Transaction<'_>, bot: i64, chat: i64, s: &Source) -> rusqlite::Resu
         "UPDATE synthetic_event_sources SET active=0 WHERE id=? AND active=1",
         [s.id],
     )?;
-    for r in receipts(tx, s)? {
-        let Some(id) = r.run else {
-            continue;
-        };
+    let mut q=tx.prepare("SELECT run_id FROM synthetic_event_receipts WHERE source=? AND run_id IS NOT NULL UNION SELECT b.run_id FROM synthetic_event_routes b JOIN synthetic_event_receipts r ON r.id=b.receipt_id WHERE r.source=?")?;
+    let ids = q
+        .query_map(params![s.id, s.id], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in ids {
         let run = runs::find(tx, id)?.ok_or_else(invalid)?;
         if run.bot != bot
             || run.chat != chat
@@ -402,11 +511,30 @@ impl State {
         {
             p.route = None;
         }
-        (p.sources, p.receipts) = self
+        match self
             .store
             .as_ref()
-            .and_then(|s| inventory(s.connection(), bot, chat).ok())
-            .unwrap_or_default();
+            .map(|s| inventory(s.connection(), bot, chat))
+        {
+            Some(Ok((sources, receipts))) => {
+                p.sources = sources;
+                p.receipts = receipts;
+            }
+            Some(Err(_)) => {
+                p.receipts.clear();
+                p.route = None;
+                p.sources = self
+                    .store
+                    .as_ref()
+                    .and_then(|s| list_sources(s.connection(), bot, chat).ok())
+                    .unwrap_or_default();
+                p.notice="Synthetic event receipt evidence unavailable; no routing. Local stop remains separate.".into();
+            }
+            None => {
+                p.sources.clear();
+                p.receipts.clear();
+            }
+        }
     }
     fn event_fixture_ready(&mut self) -> bool {
         if !self.live_allowed() || self.current().archived {
@@ -626,7 +754,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 r.id,
                 r.source.id,
                 r.run
-                    .map(|id| format!("Proposal #{id}"))
+                    .map(|id| format!("Proposal #{id} (local historical link)"))
                     .unwrap_or("Recorded, not routed".into())
             ))
             .font(k.ty.small)
@@ -850,6 +978,61 @@ mod tests {
             store.execute_run().unwrap(),
             runs::Execution::Idle
         ));
+        drop(state);
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn synthetic_event_receipt_exact_digest_and_detached_route_fence() {
+        let (p, mut state, chat) = fixture();
+        let store = state.store.as_mut().unwrap();
+        let now = runs::unix_now();
+        let review =
+            preview_source(store.connection(), 0, chat, Kind::GithubPushFixture, now).unwrap();
+        let s = store
+            .intelligence_write(|tx| open_fixture(tx, &review, now))
+            .unwrap();
+        let (raw, tag) = signed(&s, now).unwrap();
+        let receipt = store
+            .intelligence_write(|tx| ingest(tx, &s, &raw, &tag, now))
+            .unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE synthetic_event_receipts SET digest=? WHERE id=?",
+                params!["0".repeat(64), receipt.id],
+            )
+            .unwrap();
+        assert!(inventory(store.connection(), 0, chat).is_err());
+        assert!(preview_route(store.connection(), 0, chat, &receipt, now).is_err());
+        store
+            .connection()
+            .execute(
+                "UPDATE synthetic_event_receipts SET digest=? WHERE id=?",
+                params![receipt.digest, receipt.id],
+            )
+            .unwrap();
+        let r = preview_route(store.connection(), 0, chat, &receipt, now).unwrap();
+        let run = store
+            .intelligence_write(|tx| route(tx, 0, chat, &r, now))
+            .unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE synthetic_event_receipts SET run_id=NULL WHERE id=?",
+                [receipt.id],
+            )
+            .unwrap();
+        assert!(inventory(store.connection(), 0, chat).is_err());
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            runs::Execution::Changed
+        ));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        store
+            .intelligence_write(|tx| stop(tx, 0, chat, &s.source))
+            .unwrap();
+        assert!(!source(store.connection(), s.source.id).unwrap().active);
         drop(state);
         std::fs::remove_file(p).unwrap();
     }
