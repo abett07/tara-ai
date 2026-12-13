@@ -16,23 +16,29 @@ fn invalid() -> rusqlite::Error {
 pub enum Kind {
     Meeting,
     Invoice,
+    Product,
 }
 impl Kind {
-    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice];
+    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice, Self::Product];
     pub fn label(self) -> &'static str {
         match self {
             Self::Meeting => "Meeting notes and action items",
             Self::Invoice => "Local invoice draft",
+            Self::Product => "Local product comparison",
         }
     }
     pub fn key(self) -> &'static str {
         match self {
             Self::Meeting => "meeting",
             Self::Invoice => "invoice",
+            Self::Product => "product",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Product => {
+                "JSON rows: name, group, currency, unit, price_minor (or null), specs (or null), quantity (or null), source_id, block_id, excerpt. Group/currency/unit must match for price comparison; quantity is preparation only. All observations user-supplied, not verified current prices."
+            }
             Self::Invoice => {
                 "JSON: invoice_ref, seller, customer, currency, issue_date, optional due_date, lines [{description,quantity,unit_minor}], optional tax_minor. Nonnegative integer minor units; positive integer quantity. Tax is unknown when omitted. No issuance or payment."
             }
@@ -43,6 +49,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Product => {
+                r#"[{"name":"Example option","group":"Example product","currency":"USD","unit":"each","price_minor":null,"specs":null,"quantity":null,"source_id":1,"block_id":1,"excerpt":"Exact excerpt"}]"#
+            }
             Self::Invoice => {
                 r#"{"invoice_ref":"Example-1","seller":"Example seller","customer":"Example customer","currency":"USD","issue_date":"2027-01-01","due_date":null,"lines":[{"description":"Example service","quantity":2,"unit_minor":1500}],"tax_minor":null}"#
             }
@@ -272,6 +281,122 @@ fn invoice(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<L
     paragraph(blocks, totals);
     Ok(vec![])
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProductObservation {
+    name: String,
+    group: String,
+    currency: String,
+    unit: String,
+    price_minor: Option<i64>,
+    specs: Option<String>,
+    quantity: Option<i64>,
+    source_id: i64,
+    block_id: i64,
+    excerpt: String,
+}
+fn product(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let rows: Vec<ProductObservation> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if rows.is_empty() || rows.len() > 20 {
+        return Err(invalid());
+    }
+    let mut groups: BTreeMap<(&str, &str, &str), Vec<i64>> = BTreeMap::new();
+    let mut cart: BTreeMap<&str, (i64, usize)> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut links = vec![];
+    paragraph(blocks,"LOCAL COMPARISON — user-supplied observations and exact source quotations, not independently verified. No live prices, availability, recommendations, checkout or reservation. Comparison groups are user labels, not verified product equivalence.".into());
+    for r in &rows {
+        if !valid(&r.name, 160, false)
+            || !valid(&r.group, 100, false)
+            || !currency(&r.currency)
+            || !valid(&r.unit, 64, false)
+            || r.price_minor.is_some_and(|p| p < 0)
+            || r.quantity.is_some_and(|q| q <= 0)
+            || r.specs.as_ref().is_some_and(|v| !valid(v, 1000, true))
+            || !seen.insert((&r.name, &r.group, &r.currency, &r.unit))
+        {
+            return Err(invalid());
+        }
+        let l = exact_excerpt(docs, r.source_id, r.block_id, &r.excerpt)?;
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        let values = groups.entry((&r.group, &r.currency, &r.unit)).or_default();
+        if let Some(p) = r.price_minor {
+            values.push(p);
+        }
+        let mut line = "Not selected".to_owned();
+        if let Some(q) = r.quantity {
+            let total = cart.entry(&r.currency).or_default();
+            if let Some(p) = r.price_minor {
+                let cost = q.checked_mul(p).ok_or_else(invalid)?;
+                total.0 = total.0.checked_add(cost).ok_or_else(invalid)?;
+                line = format!("Quantity {q}; estimated line subtotal {cost} minor units");
+            } else {
+                total.1 += 1;
+                line = format!("Quantity {q}; subtotal unknown");
+            }
+        }
+        paragraph(
+            blocks,
+            format!(
+                "Option: {}\nUser comparison group: {} · Currency: {} · Price unit: {}\nSupplied price minor units: {}\nSupplied specifications: {}\nLocal selection: {}\nSelected source: {} · block #{}\n{}",
+                r.name,
+                r.group,
+                r.currency,
+                r.unit,
+                r.price_minor
+                    .map(|n| n.to_string())
+                    .unwrap_or("Unknown".into()),
+                r.specs.as_deref().unwrap_or("Unknown"),
+                line,
+                reference(&l),
+                r.block_id,
+                r.excerpt
+            ),
+        );
+    }
+    for ((group, cur, unit), values) in groups {
+        let text = if values.len() >= 2 {
+            format!(
+                "Known observed range: {}–{} minor units ({} known prices)",
+                values.iter().min().unwrap(),
+                values.iter().max().unwrap(),
+                values.len()
+            )
+        } else {
+            "Insufficient known prices for a range".into()
+        };
+        paragraph(
+            blocks,
+            format!(
+                "Group {group} · {cur} · {unit}: {text}. Unknowns excluded; no cross-group comparison."
+            ),
+        );
+    }
+    if cart.is_empty() {
+        paragraph(blocks, "No local purchase quantities selected.".into());
+    }
+    for (cur, (known, missing)) in cart {
+        paragraph(
+            blocks,
+            format!(
+                "Local preparation subtotal · {cur}: known selected subtotal {known} minor units; {missing} selected line(s) unknown. Complete subtotal: {}. Taxes, shipping and fees not assessed; no order placed.",
+                if missing == 0 {
+                    known.to_string()
+                } else {
+                    "Unknown".into()
+                }
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -286,6 +411,7 @@ pub fn preview(
     let links = match kind {
         Kind::Meeting => meeting(&docs, raw, &mut blocks)?,
         Kind::Invoice => invoice(raw, &mut blocks)?,
+        Kind::Product => product(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -488,6 +614,100 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn product_exact_sources_unknown_and_comparable_groups() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-product-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let source = Content::Document(Document {
+            title: "Synthetic observations".into(),
+            blocks: vec![DocumentBlock {
+                id: 1,
+                kind: BlockKind::Paragraph,
+                text: "Example observed offer. Unselected notes.".into(),
+            }],
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mut rows = vec![];
+        for (name, cur, unit, price, qty) in [
+            ("A", "USD", "each", Some(100), Some(2)),
+            ("B", "USD", "each", Some(150), None),
+            ("C", "USD", "each", None, Some(1)),
+            ("D", "EUR", "each", Some(25), Some(1)),
+            ("E", "USD", "pack", Some(10), None),
+        ] {
+            rows.push(serde_json::json!({"name":name,"group":"Example","currency":cur,"unit":unit,"price_minor":price,"specs":null,"quantity":qty,"source_id":doc.id,"block_id":1,"excerpt":"Example observed offer."}));
+        }
+        let raw = serde_json::to_string(&rows).unwrap();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Product, "Example", &raw).unwrap();
+        let t = r.content.encode();
+        assert!(
+            t.contains("100–150 minor units")
+                && t.contains(
+                    "known selected subtotal 200 minor units; 1 selected line(s) unknown"
+                )
+                && t.contains("Complete subtotal: Unknown")
+                && t.contains("EUR: known selected subtotal 25")
+        );
+        assert!(!t.contains("Unselected notes") && !t.contains("10–150"));
+        for bad in [
+            raw.replace("Example observed offer.", "Invented quote"),
+            raw.replace("100", "9223372036854775807"),
+            raw.replace("100", "-1"),
+            raw.replace("\"quantity\":2", "\"quantity\":0"),
+            raw.replace("\"USD\"", "\"usd\""),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Product, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(preview(c, bot + 1, chat, Kind::Product, "Example", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Product);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        let mut revised = source.clone();
+        if let Content::Document(d) = &mut revised {
+            d.title = "Updated observation".into();
+        }
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&doc), &revised)
+            .unwrap();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 2);
+        assert_eq!(s.local_report.receipts[0].kind, "product");
+        assert_eq!(s.local_report.receipts[0].current, 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn invoice_checked_totals_missing_tax_and_review() {
         let path = std::env::temp_dir().join(format!(

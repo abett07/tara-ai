@@ -230,3 +230,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Meeting Reports]] — exact supplied notes and user action items.
 
 - [[Reviewed Local Invoice Drafts]] — exact local invoice arithmetic and separate review.
+
+- [[Reviewed Local Product Comparisons]] — source-linked supplied observations and local preparation list.

@@ -527,3 +527,7 @@ Exact owned document excerpts and separately supplied action items, reviewed loc
 ## Queue #28 — reviewed local invoice drafts
 
 Shared report panel projects unissued local invoice documents with checked integer minor-unit arithmetic and explicit supplied/unknown tax. No settlement or issuance. See [[Reviewed Local Invoice Drafts]].
+
+## Queue #29 — reviewed local product comparisons
+
+Shared report panel compares supplied observations within exact group/currency/unit labels, unknown price/spec disclosure and checked local selection subtotals. No live shopping or checkout. See [[Reviewed Local Product Comparisons]].
