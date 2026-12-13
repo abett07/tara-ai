@@ -3670,6 +3670,33 @@ mod intelligence_native_tests {
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
     #[test]
+    fn sidebar_touch_targets_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let mut r = super::boxed_test_runtime(
+            State::default(),
+            view,
+            (1440.0, 1050.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        for label in ["Main chat", "Garden club"] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} height {}",
+                height_of(&r, label)
+            );
+        }
+    }
+    #[test]
     fn memory_markdown_preview_toggles_exact_record() {
         let s = State::from_store(Store::memory().unwrap()).unwrap();
         let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));

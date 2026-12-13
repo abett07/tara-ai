@@ -229,7 +229,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .build(kit)
                     .key("main-chat")
                     .w_full()
-                    .h(36.0)
+                    .h(crate::theme::TOUCH_TARGET)
                     .radius(14.0)
                     .justify_start()
                     .fill(kit.c.layer_01),
@@ -260,7 +260,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .build(kit)
                     .key("channel-garden")
                     .w_full()
-                    .h(38.0)
+                    .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
             )
     } else {
