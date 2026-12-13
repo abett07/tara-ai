@@ -6,28 +6,28 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the integrated development code checkpoint is `2f59b63` on `integration/build-first`. Release remains HOLD.
+As of 2026-12-13 (CST), the integrated development code checkpoint is `066305e` on `integration/build-first`. Release remains HOLD.
 
 | Item | Verified status |
 |---|---|
-| Combined Rust library regression | **1345 passed**, 0 failed, 7 ignored, default test-thread stack |
+| Combined Rust library regression | **1346 passed**, 0 failed, 7 ignored, default test-thread stack |
 | Locked offline all-target check, formatting | PASS |
-| Node tests / native app build | 32/32 PASS; exact archive SHA-256 `942fa3257861da952d262bcdd7d3c591eda9cf76269fc7c231fa3f6ce1265b87` |
-| Expanded mailbox source intake | 18 additional packages (including SR-120 Outlook): 508 ordered parts, 484 delivered files and 12 sender-instructed empty test initializers; 496 paths, all hashes verified |
-| All recovered connector prototypes | 21 inactive packages, 572 ordered parts, 559 files; **3807 mock passes, 5 skipped** across all retained suites |
-| Frontend | Muse2 touch snapshot source-identical to efedc2d; new focused layout regression PASS. Six viewport/theme native touch retest: 45 PASS, 0 FAIL, 0 BLOCKED (initial 39 PASS / 6 BLOCKED from wrong return-navigation instrumentation; corrected Back control). Full reference parity not established |
-| I1 Strata | Actual installed local engine (0.1.77, server 0.1.78) answered synthetic arithmetic prompt with 19 in network-isolated loopback. Native exact-bound dispatch fails before transport (I1-DOT-BIND-01); no positive app inference |
-| I2 OmniRoute Free Auto | No verified local gateway, free inventory or paid-fallback guarantee. Existing admission deny retained |
-| M4 / G3 | Exact new pin scoped cold-rule QA 5 PASS, 0 FAIL, 0 BLOCKED; selected-agent local Orbit action QA 6 PASS, 0 FAIL, 0 BLOCKED. No authenticated persistent Orbit or full lane acceptance |
-| Dot and Muse1 | Independent source hashes 559/559 (Dot), new 496/496 (Muse1), full P0 0/10; no unsupported credits |
+| Node tests / native app build | 32/32 PASS; exact archive SHA-256 `27a241741aa3a75be7b96da854c282426c0993f457669ea0b699177a9ae1ab36` |
+| Recovered connector prototypes | 21 inactive packages, 572 ordered parts, 559 files; **3807 mock passes, 5 skipped** in combined isolated suites |
+| I1 Strata | I1-DOT-BIND-01 repaired without changing reserved admission; focused provider 12/12. Actual native app selected qwen4-35b-a3b-compact over isolated local Strata, answer 19 persisted across cold reopen, no replay/vault |
+| I2 OmniRoute Free Auto | No verified local gateway or real free inventory; reserved admission deny retained |
+| Frontend | Unique Muse2 4932026 memory-control heights; owner and independent Dot corrected native retests each 51/51 PASS across six viewport/theme combinations. Full reference Markdown and video parity not qualified |
+| Native provider guards | PASS mock, PASS omni-alias, PASS omni-port, PASS strata-mismatch |
+| Orbit | Prior approved local selected-agent note/restart scope retained; Synthetic authenticated Chromium fixture blocked: no usable Chromium sandbox; no unsafe fallback. No actual authenticated persistent Orbit session |
+| Dot / Muse1 | Strict full P0 acceptance remains 0/10; no unsupported new credit |
 | Production | `3c1153c` unchanged; no deployment |
 | Release | **HOLD** |
 
-All recovered packages remain source-only, not installed or registered in the native runtime. Sender hashes exist for SR-100, SR-096 and SR-114 only (82 verified); remaining provenance is ordered parts plus local file hashes, not sender authentication. The first SR-195 mock suite had one failure because the filesystem sandbox did not have a regular /etc/passwd; the same unmodified package passed 96/96 with a synthetic read-only passwd fixture. The expanded reproducible combined suite uses that fixture. No host credentials or real checkout, booking, browser, notification, audio or provider actions were exercised.
+Actual I1 inference uses installed Strata 0.1.77 and server 0.1.78, a disposable native app SQLite store and synthetic key in a dedicated network namespace with loopback only. Canonical endpoint key binding now uses the selected reviewed model instead of a placeholder, preserving all existing destination and reserved-model restrictions. Full model benchmark, physical resource acceptance and independent whole-lane acceptance are not established.
 
-Direct local Strata inference was isolated from external network routes, used a disposable synthetic key and no production database; the engine was stopped and GPU released. T.A.R.A.'s separate native destination validator constructs a placeholder model and rejects the exact Strata endpoint, independently reproduced by Dot. Fix required without weakening credential binding. No verified actual OmniRoute installation or free-route catalog was found. Live connector OAuth, native shared review/lease/receipt wiring, persistent authenticated Orbit, physical accessibility, full Markdown/editor, Timeline and resizable Library parity remain open.
+No OmniRoute executable/image/listener was verified. No paid route, external account, real OAuth consent or connector live action was enabled. All 21 recovered mailbox packages are retained inactive. Original sender provenance and the earlier SR-195 mock-test synthetic /etc/passwd fixture caveat remain in `tools/recovered-connectors/` and `evidence/owner-mega-rev446/`.
 
-The current code gate explicitly cleaned application artifacts before the locked rebuild; Cargo artifact metadata fresh=`False`, archived digest differs from the preceding UI binary. This binds the retained executable and observed native behavior, not an independent reproducible-build proof. See `evidence/owner-mega-rev446/` for precise gate results, I1 receipts, the original failed sandbox attempts, and independent QA boundaries. Prior M1/M2/M3/G1/G2/A1 scoped passes on 8c25472 remain retained under their exact original pin, not upgraded to full acceptance. Historical aggregate C29/P118/M102/D13, active249, Batch10 2/10, P0 0/10; 262 consecutive source IDs independently verified, no complete prior per-ID classification audit.
+The current code gate cleaned application package artifacts before rebuild (Cargo fresh=`False`). See `evidence/owner-mega-fix-rev458/` for exact native receipt, guard regression, screenshots, actual browser fixture outcome and remaining acceptance gates. The earlier full reference-parity defects and live/shared-authority gaps remain open. Prior independent scoped results on 8c25472 and 2f59b63 remain bound to their original binary hashes. Historical counts C29/P118/M102/D13; 262 consecutive IDs, 249 active; Batch10 2/10, P0 0/10. This is not a newly reconciled per-ID classification audit.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
