@@ -119,6 +119,12 @@ fn normalized_specs(offer: &Offer) -> Option<BTreeMap<String, String>> {
     }
     let mut map = BTreeMap::new();
     for spec in &offer.specs {
+        // Cap the raw supplied label before trimming: a megabyte of
+        // padding must not shrink into a valid 128-byte label, and
+        // must not be copied by trim/lowercase first.
+        if spec.key.len() > MAX_LABEL_BYTES || spec.value.len() > MAX_LABEL_BYTES {
+            return None;
+        }
         let key = spec.key.trim().to_ascii_lowercase();
         let value = spec.value.trim().to_string();
         if !label_valid(&key) || !label_valid(&value) {
@@ -145,8 +151,16 @@ pub fn compare(request: &ComparisonRequest, offers: &[Offer]) -> Result<Comparis
     if offers.is_empty() || offers.len() > MAX_OFFERS {
         return Err("offers must be 1..=256");
     }
+    // More required keys than an offer may carry specs is a
+    // structurally unsatisfiable request; reject before iterating.
+    if request.required_spec_keys.len() > MAX_SPECS {
+        return Err("required spec keys must not exceed 64");
+    }
     let mut required: Vec<String> = Vec::new();
     for key in &request.required_spec_keys {
+        if key.len() > MAX_LABEL_BYTES {
+            return Err("required spec keys must be unique non-empty labels");
+        }
         let key = key.trim().to_ascii_lowercase();
         if !label_valid(&key) || required.contains(&key) {
             return Err("required spec keys must be unique non-empty labels");
@@ -526,5 +540,57 @@ mod tests {
         let c2 = compare(&request(), &reversed).unwrap();
         assert_eq!(c1, c2);
         assert_eq!(c1.cheapest_id.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn dot_required_keys_bounded_by_max_specs() {
+        // SR190-DOT-REQUIRED-BOUND: 65 required keys can never be met by
+        // an offer capped at 64 specs; reject the request outright.
+        let mut q = request();
+        q.required_spec_keys = (0..MAX_SPECS + 1).map(|n| format!("key-{n}")).collect();
+        assert!(compare(&q, &[offer("a", 100, Some(0))]).is_err());
+        // Exactly MAX_SPECS required keys is a valid (if unsatisfiable
+        // for these offers) request: exclusion, not request error.
+        q.required_spec_keys = (0..MAX_SPECS).map(|n| format!("key-{n}")).collect();
+        let c = compare(&q, &[offer("a", 100, Some(0))]).unwrap();
+        assert_eq!(
+            c.excluded,
+            vec![("a".to_string(), Exclusion::MissingRequiredSpec)]
+        );
+    }
+
+    #[test]
+    fn dot_raw_spec_and_required_labels_bounded_before_trim() {
+        // SR190-DOT-RAW-LABEL-BOUND: a 1 MiB whitespace-padded value
+        // must not become a valid 128-byte label after trimming.
+        let mut padded = offer("padded", 100, Some(0));
+        padded.specs[0].value = format!("{}1L", " ".repeat(1 << 20));
+        let c = compare(&request(), &[padded, offer("b", 200, Some(0))]).unwrap();
+        assert_eq!(c.excluded, vec![("padded".to_string(), Exclusion::Invalid)]);
+        assert_eq!(c.ranked.len(), 1);
+        // Same for a padded spec key.
+        let mut padded_key = offer("padded-key", 100, Some(0));
+        padded_key.specs[0].key = format!("{}Capacity", " ".repeat(1 << 20));
+        let c = compare(&request(), &[padded_key]).unwrap();
+        assert_eq!(
+            c.excluded,
+            vec![("padded-key".to_string(), Exclusion::Invalid)]
+        );
+        // And for a padded required key in the request.
+        let mut q = request();
+        q.required_spec_keys = vec![format!("{}capacity", " ".repeat(1 << 20))];
+        assert!(compare(&q, &[offer("a", 100, Some(0))]).is_err());
+        // Exactly 128 raw bytes (padding included) remains valid.
+        let mut exact = offer("exact", 100, Some(0));
+        exact.specs[0].value = format!("{}1L", " ".repeat(MAX_LABEL_BYTES - 2));
+        assert_eq!(exact.specs[0].value.len(), MAX_LABEL_BYTES);
+        let c = compare(&request(), &[exact, offer("b", 200, Some(0))]).unwrap();
+        assert_eq!(c.ranked.len(), 2);
+        assert!(c.excluded.is_empty());
+        // 129 raw bytes is over the bound even though trimmed is short.
+        let mut over = offer("over", 100, Some(0));
+        over.specs[0].value = format!("{}1L", " ".repeat(MAX_LABEL_BYTES - 1));
+        let c = compare(&request(), &[over]).unwrap();
+        assert_eq!(c.excluded, vec![("over".to_string(), Exclusion::Invalid)]);
     }
 }
