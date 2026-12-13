@@ -39,6 +39,15 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             sha256 TEXT NOT NULL CHECK(length(sha256)=64),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );
+         CREATE TABLE IF NOT EXISTS job_resume_restores(
+            resume_version INTEGER PRIMARY KEY REFERENCES job_resume_versions(id),
+            base_version INTEGER NOT NULL REFERENCES job_resume_versions(id),
+            source_version INTEGER NOT NULL REFERENCES job_resume_versions(id),
+            owner INTEGER NOT NULL, chat INTEGER NOT NULL,
+            nonce TEXT NOT NULL UNIQUE,
+            base_digest TEXT NOT NULL, source_digest TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         );
          CREATE TABLE IF NOT EXISTS job_application_drafts(
             id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL,
             record_id INTEGER NOT NULL, source_run INTEGER NOT NULL,
@@ -438,7 +447,7 @@ pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<
             c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts) OR EXISTS(SELECT 1 FROM job_candidate_extractions) OR EXISTS(SELECT 1 FROM local_job_shortlist_receipts) OR EXISTS(SELECT 1 FROM local_ats_transfers) OR EXISTS(SELECT 1 FROM agent_runs WHERE payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[],|r|r.get(0))?,
         ),
         RemovalKind::ResumeSelections=>(
-            "SELECT id,json_array(library_id,name,sha256) FROM job_resume_versions WHERE bot_id=?1 ORDER BY id",
+            "SELECT id,json_array(library_id,name,sha256,created_at) FROM job_resume_versions WHERE bot_id=?1 ORDER BY id",
             c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts WHERE bot_id=?1) OR EXISTS(SELECT 1 FROM job_candidate_extractions e JOIN job_resume_versions r ON r.id=e.resume_version WHERE r.bot_id=?1) OR EXISTS(SELECT 1 FROM local_ats_transfers WHERE owner=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE bot_id=?1 AND payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[bot],|r|r.get(0))?,
         ),
         RemovalKind::CancelledDraft(id)=>{
@@ -474,7 +483,9 @@ pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<
         q.query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     } else {
-        Vec::new()
+        let mut q = c.prepare("SELECT json_array(resume_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest,created_at) FROM job_resume_restores WHERE owner=?1 OR resume_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?1) OR base_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?1) OR source_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?1) ORDER BY resume_version")?;
+        q.query_map([bot], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let digest = crate::library::digest(
         serde_json::to_vec(&(rows.clone(), lineage))
@@ -498,6 +509,7 @@ pub fn remove_reviewed(tx: &Transaction<'_>, bot: i64, expected: &Removal) -> ru
             tx.execute("DELETE FROM job_candidate_versions", [])?
         }
         RemovalKind::ResumeSelections => {
+            tx.execute("DELETE FROM job_resume_restores WHERE owner=? OR resume_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?) OR base_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?) OR source_version IN (SELECT id FROM job_resume_versions WHERE bot_id=?)", params![bot,bot,bot,bot])?;
             tx.execute("DELETE FROM job_resume_versions WHERE bot_id=?", [bot])?
         }
         RemovalKind::CancelledDraft(id) => {
@@ -951,6 +963,8 @@ pub struct Panel {
     pub scope: Option<(i64, i64)>,
     pub rows: Vec<CandidateMetadata>,
     pub review: Option<CandidateReview>,
+    /// Reuses existing scope/navigation resets; never persist pending reviews.
+    pub resume: ResumePanel,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateMetadata {
@@ -1104,6 +1118,7 @@ impl crate::app::State {
                     scope: Some((owner, chat)),
                     rows,
                     review: None,
+                    resume: ResumePanel::default(),
                 }
             }
             Err(_) => self.job_notice = Some("Candidate history unavailable or changed.".into()),
@@ -1387,5 +1402,642 @@ mod candidate_history_tests {
         drop(restarted);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(directory).unwrap();
+    }
+}
+
+/// Metadata only: no resume bodies, paths, extraction, exports or provider actions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResumeMetadata {
+    pub selection: Resume,
+    pub created: String,
+    pub restored_from: Option<i64>,
+    pub based_on: Option<i64>,
+    lineage_snapshot: String,
+}
+#[derive(Default)]
+pub struct ResumePanel {
+    pub scope: Option<(i64, i64)>,
+    pub rows: Vec<ResumeMetadata>,
+    pub review: Option<ResumeReview>,
+}
+/// Private snapshots prevent callers from changing the reviewed target or fence.
+#[derive(Clone, Debug)]
+pub struct ResumeReview {
+    owner: i64,
+    chat: i64,
+    current: ResumeMetadata,
+    source: ResumeMetadata,
+    nonce: String,
+    issued: std::time::Instant,
+}
+impl ResumeReview {
+    pub fn current(&self) -> &ResumeMetadata {
+        &self.current
+    }
+    pub fn source(&self) -> &ResumeMetadata {
+        &self.source
+    }
+    pub fn nonce(&self) -> &str {
+        &self.nonce
+    }
+    pub fn already_selected(&self) -> bool {
+        let a = &self.current.selection;
+        let b = &self.source.selection;
+        a.id == b.id || (a.library_id == b.library_id && a.name == b.name && a.sha256 == b.sha256)
+    }
+    pub fn valid(&self, c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<()> {
+        candidate_scope(c, owner, chat)?;
+        if self.owner != owner
+            || self.chat != chat
+            || self.issued.elapsed() >= std::time::Duration::from_secs(300)
+            || resume_row(c, owner)?.as_ref().map(|r| r.id) != Some(self.current.selection.id)
+            || resume_metadata(c, owner, self.current.selection.id)? != self.current
+            || resume_metadata(c, owner, self.source.selection.id)? != self.source
+            || !self.source.selection.available
+            || c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM job_resume_restores WHERE nonce=?)",
+                [&self.nonce],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+fn resume_metadata(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<ResumeMetadata> {
+    let mut row = c.query_row("SELECT v.id,v.bot_id,v.library_id,v.name,v.sha256,v.created_at,r.source_version,r.base_version,json_array(r.resume_version,r.base_version,r.source_version,r.owner,r.chat,r.nonce,r.base_digest,r.source_digest,r.created_at) FROM job_resume_versions v LEFT JOIN job_resume_restores r ON r.resume_version=v.id WHERE v.bot_id=? AND v.id=? AND length(CAST(v.name AS BLOB)) BETWEEN 1 AND 1024 AND length(v.sha256)=64 AND length(CAST(v.created_at AS BLOB))<=128 AND (r.resume_version IS NULL OR (r.owner=v.bot_id AND length(CAST(r.nonce AS BLOB))<=128 AND length(r.base_digest)=64 AND length(r.source_digest)=64 AND length(CAST(r.created_at AS BLOB))<=128))", params![owner,id], |r| Ok(ResumeMetadata {
+        selection: Resume {id:r.get(0)?,bot:r.get(1)?,library_id:r.get(2)?,name:r.get(3)?,sha256:r.get(4)?,available:false},
+        created:r.get(5)?, restored_from:r.get(6)?,based_on:r.get(7)?,lineage_snapshot:r.get(8)?,
+    }))?;
+    let s = &mut row.selection;
+    if s.id <= 0
+        || s.library_id <= 0
+        || !s.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        || s.name.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    s.available = if let Some((name, bytes)) = library_text(c, owner, s.library_id)? {
+        name == s.name
+            && std::str::from_utf8(&bytes).is_ok_and(|t| !t.trim().is_empty() && !t.contains('\0'))
+            && resume_hash(c, owner, s.library_id, &bytes).is_ok_and(|h| h == s.sha256)
+    } else {
+        false
+    };
+    Ok(row)
+}
+/// Exact owner only, newest first, bounded by the existing 200-version quota.
+/// Availability is present-time byte verification, never inferred from a name.
+pub fn resume_history(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+) -> rusqlite::Result<Vec<ResumeMetadata>> {
+    candidate_scope(c, owner, chat)?;
+    let mut q =
+        c.prepare("SELECT id FROM job_resume_versions WHERE bot_id=? ORDER BY id DESC LIMIT 200")?;
+    let ids = q
+        .query_map([owner], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.into_iter()
+        .map(|id| resume_metadata(c, owner, id))
+        .collect()
+}
+/// Explicit metadata preview. Unavailable history remains inspectable but cannot restore.
+pub fn inspect_resume(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    source: i64,
+) -> rusqlite::Result<ResumeReview> {
+    candidate_scope(c, owner, chat)?;
+    let current = resume_row(c, owner)?.ok_or_else(invalid)?;
+    Ok(ResumeReview {
+        owner,
+        chat,
+        current: resume_metadata(c, owner, current.id)?,
+        source: resume_metadata(c, owner, source)?,
+        nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
+        issued: std::time::Instant::now(),
+    })
+}
+/// Call inside the store's revision-checked write transaction. A new selection
+/// invalidates current-input checks, while all draft and ATS pins stay untouched.
+pub fn restore_resume(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    review: &ResumeReview,
+    nonce: &str,
+) -> rusqlite::Result<i64> {
+    review.valid(tx, owner, chat)?;
+    if nonce != review.nonce
+        || review.already_selected()
+        || tx.query_row(
+            "SELECT count(*) FROM job_resume_versions WHERE bot_id=?",
+            [owner],
+            |r| r.get::<_, i64>(0),
+        )? >= MAX_VERSIONS
+    {
+        return Err(invalid());
+    }
+    // A savepoint also prevents an orphan selection if a caller catches a SQL
+    // error and commits its outer transaction instead of rolling it back.
+    tx.execute_batch("SAVEPOINT resume_restore_append")?;
+    let result = (|| {
+        let s = &review.source.selection;
+        tx.execute(
+            "INSERT INTO job_resume_versions(bot_id,library_id,name,sha256) VALUES(?,?,?,?)",
+            params![owner, s.library_id, s.name, s.sha256],
+        )?;
+        let id = tx.last_insert_rowid();
+        let snapshot_digest = |m: &ResumeMetadata| -> rusqlite::Result<String> {
+            Ok(crate::library::digest(
+                serde_json::to_vec(&(
+                    m.selection.id,
+                    m.selection.bot,
+                    m.selection.library_id,
+                    &m.selection.name,
+                    &m.selection.sha256,
+                    &m.created,
+                    m.restored_from,
+                    m.based_on,
+                    &m.lineage_snapshot,
+                ))
+                .map_err(|_| invalid())?
+                .as_slice(),
+            ))
+        };
+        tx.execute("INSERT INTO job_resume_restores(resume_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest) VALUES(?,?,?,?,?,?,?,?)", params![id,review.current.selection.id,s.id,owner,chat,nonce,snapshot_digest(&review.current)?,snapshot_digest(&review.source)?])?;
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE resume_restore_append")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO resume_restore_append; RELEASE resume_restore_append")?;
+            Err(e)
+        }
+    }
+}
+impl crate::app::State {
+    pub fn open_resume_history(&mut self) {
+        self.candidate_history.resume = ResumePanel::default();
+        if !self.candidate_history_ready() {
+            return;
+        }
+        let scope = (self.active_bot_id(), self.current().id);
+        match resume_history(self.store.as_ref().unwrap().connection(), scope.0, scope.1) {
+            Ok(rows) => {
+                self.candidate_history.resume = ResumePanel {
+                    scope: Some(scope),
+                    rows,
+                    review: None,
+                }
+            }
+            Err(_) => {
+                self.job_notice = Some("Resume selection history unavailable or changed.".into())
+            }
+        }
+    }
+    pub fn inspect_resume_history(&mut self, source: i64) {
+        self.candidate_history.resume.review = None;
+        if !self.candidate_history_ready() {
+            return;
+        }
+        let scope = (self.active_bot_id(), self.current().id);
+        if self.candidate_history.resume.scope != Some(scope) {
+            return;
+        }
+        match inspect_resume(
+            self.store.as_ref().unwrap().connection(),
+            scope.0,
+            scope.1,
+            source,
+        ) {
+            Ok(r) => self.candidate_history.resume.review = Some(r),
+            Err(_) => {
+                self.job_notice = Some("Exact resume selection unavailable; inspect again.".into())
+            }
+        }
+    }
+    pub fn confirm_resume_restore(&mut self, nonce: &str) {
+        if !self
+            .candidate_history
+            .resume
+            .review
+            .as_ref()
+            .is_some_and(|r| r.nonce() == nonce)
+        {
+            return;
+        }
+        let Some(review) = self.candidate_history.resume.review.take() else {
+            return;
+        };
+        if !self.candidate_history_ready() {
+            return;
+        }
+        let owner = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| restore_resume(tx, owner, chat, &review, nonce));
+        self.candidate_history.resume = ResumePanel::default();
+        self.refresh_library();
+        self.job_notice = Some(if result.is_ok() {
+            "Historical resume restored as a NEW selection. Existing drafts and evidence retain their pinned inputs; review recovery separately. No extraction or external action."
+        } else { "Restore rejected: exact file, scope, current selection, expiry, capacity or one-use review changed. Inspect again." }.into());
+    }
+}
+/// Lead UI hook: mount in the existing Library preparation card with
+/// `.child(crate::job_store::resume_history_card(s, k))`. No separate workspace.
+pub fn resume_history_card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
+    use crate::app::State;
+    use rune::{col, text};
+    use rune_kit::{Button, ButtonVariant};
+    let detail = |v: String| {
+        text(v)
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap_anywhere()
+    };
+    let mut card = col()
+        .key("resume-history-card")
+        .w_full()
+        .min_w(0.)
+        .gap(8.)
+        .child(
+            Button::new("Inspect resume selection history")
+                .variant(ButtonVariant::Outline)
+                .disabled(s.current().archived || s.job_edit.is_some())
+                .on_press(State::open_resume_history)
+                .build(k)
+                .key("resume-history-open"),
+        );
+    let p = &s.candidate_history.resume;
+    let owner = s.active_bot_id();
+    let chat = s.current().id;
+    if p.scope != Some((owner, chat)) || s.current().archived {
+        return card;
+    }
+    card = card.child(detail("Exact owner selection metadata · newest first · at most 200. File bytes are never shown or recreated. Restore requires separate confirmation within five minutes.".into()));
+    for m in &p.rows {
+        let r = &m.selection;
+        let id = r.id;
+        card = card.child(detail(format!("Selection #{id} · {} · {} · Library #{} · {}\nComposite/text SHA-256: {}\nPresent file at inspection: {} · Restore source {:?} · Base {:?}",if s.job_data.resume.as_ref().is_some_and(|current| current.id == id && current.bot == owner) {"current"} else {"historical"},m.created,r.library_id,r.name,r.sha256,if r.available {"available"} else {"unavailable or changed"},m.restored_from,m.based_on)))
+            .child(Button::new(format!("Preview exact resume selection #{id}")).on_press(move |s: &mut State| s.inspect_resume_history(id)).build(k).key(format!("resume-history-{id}")));
+    }
+    if let Some(r) = &p.review {
+        let valid = s
+            .store
+            .as_ref()
+            .is_some_and(|store| r.valid(store.connection(), owner, chat).is_ok());
+        // Preview includes both exact snapshots even when bytes are unavailable.
+        card = card.child(detail(format!("Reviewed owner #{owner} / chat #{chat} · Current selection #{} → historical #{}\nCurrent Library #{} · {} · {}\nSelected Library #{} · {} · {}\n{}",r.current.selection.id,r.source.selection.id,r.current.selection.library_id,r.current.selection.name,r.current.selection.sha256,r.source.selection.library_id,r.source.selection.name,r.source.selection.sha256,if r.already_selected() {"Already selected; no new version."} else if valid {"Confirm creates a NEW selection; pinned drafts remain historical."} else {"Unavailable, expired or changed. Inspect again; restoration is disabled."})));
+        let nonce = r.nonce.clone();
+        card = card.child(
+            Button::new("Confirm restore as NEW resume selection")
+                .disabled(!valid || r.already_selected())
+                .on_press(move |s: &mut State| s.confirm_resume_restore(&nonce))
+                .build(k)
+                .key("resume-history-confirm"),
+        );
+    }
+    card.child(
+        Button::new("Close resume history")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State| s.candidate_history.resume = ResumePanel::default())
+            .build(k)
+            .key("resume-history-close"),
+    )
+}
+
+#[cfg(test)]
+mod resume_history_tests {
+    use super::*;
+    fn fixture() -> Connection {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(1),(2);
+            CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO chats VALUES(10,1),(11,1),(20,2);
+            CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);
+            CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,bot_id INTEGER,payload TEXT,status TEXT);
+            CREATE TABLE local_job_shortlist_receipts(id INTEGER PRIMARY KEY);
+            CREATE TABLE source_observations(record_id INTEGER,run_id INTEGER,PRIMARY KEY(record_id,run_id));").unwrap();
+        let tx = c.transaction().unwrap();
+        crate::library::migrate(&tx).unwrap();
+        migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        crate::local_ats::migrate(&c).unwrap();
+        crate::ats_backend::migrate(&c).unwrap();
+        // Same names deliberately: identity and bytes, never name lookup.
+        c.execute("INSERT INTO local_library(id,bot_id,name,kind,body,width,height) VALUES(1,1,'Resume','text',?,0,0)", [b"Old synthetic text".as_slice()]).unwrap();
+        c.execute("INSERT INTO local_library(id,bot_id,name,kind,body,width,height) VALUES(2,1,'Resume','text',?,0,0)", [b"Current synthetic text".as_slice()]).unwrap();
+        c.execute("INSERT INTO local_library(id,bot_id,name,kind,body,width,height) VALUES(3,2,'Resume','text',?,0,0)", [b"Old synthetic text".as_slice()]).unwrap();
+        let bytes = b"synthetic original, no actual PDF";
+        c.execute(
+            "INSERT INTO library_original_documents VALUES(1,'Resume.pdf',?,?,?)",
+            params![
+                bytes.as_slice(),
+                crate::library::digest(bytes),
+                crate::library::digest(b"Old synthetic text")
+            ],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        select_resume(&tx, 1, 1).unwrap();
+        select_resume(&tx, 1, 2).unwrap();
+        select_resume(&tx, 2, 3).unwrap();
+        tx.commit().unwrap();
+        c
+    }
+    fn restore(c: &mut Connection, r: &ResumeReview) -> rusqlite::Result<i64> {
+        let tx = c.transaction()?;
+        let id = restore_resume(&tx, 1, 10, r, r.nonce())?;
+        tx.commit()?;
+        Ok(id)
+    }
+    fn count(c: &Connection) -> i64 {
+        c.query_row(
+            "SELECT count(*) FROM job_resume_versions WHERE bot_id=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+    fn original(c: &Connection) -> String {
+        c.query_row("SELECT json_array(library_id,name,hex(body),sha256,text_sha256) FROM library_original_documents WHERE library_id=1",[],|r|r.get(0)).unwrap()
+    }
+    #[test]
+    fn exact_original_restore_appends_lineage_preserves_files_and_pinned_draft() {
+        let mut c = fixture();
+        c.execute_batch("INSERT INTO job_candidate_versions(facts) VALUES('[\"Synthetic\",\"\",\"\",\"\",\"\",\"\",\"\"]');
+            INSERT INTO source_observations VALUES(1,1);
+            INSERT INTO job_application_drafts(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status) VALUES(1,1,1,1,1,2,'synthetic','Synthetic','synthetic','queued');
+            INSERT INTO job_field_reviews VALUES(1,1,'[]',0);").unwrap();
+        let before = current_draft(&c, 1, 1).unwrap();
+        let bytes_before = original(&c);
+        let rows = resume_history(&c, 1, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].selection.id, 2);
+        assert!(rows.iter().all(|r| r.selection.available));
+        assert_eq!(
+            rows[1].selection.sha256,
+            crate::library::digest(
+                format!(
+                    "original:{};text:{}",
+                    crate::library::digest(b"synthetic original, no actual PDF"),
+                    crate::library::digest(b"Old synthetic text")
+                )
+                .as_bytes()
+            )
+        );
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        let id = restore(&mut c, &r).unwrap();
+        let current = resume_row(&c, 1).unwrap().unwrap();
+        assert_eq!(current.id, id);
+        assert_eq!(current.library_id, 1);
+        assert_eq!(current.sha256, r.source.selection.sha256);
+        assert!(current.available);
+        assert_eq!(original(&c), bytes_before);
+        assert_eq!(current_draft(&c, 1, 1).unwrap(), before);
+        assert_ne!(before.resume_version, current.id);
+        let lineage:(i64,i64,i64,i64,i64,String,String) = c.query_row("SELECT resume_version,base_version,source_version,owner,chat,base_digest,source_digest FROM job_resume_restores",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).unwrap();
+        assert_eq!(
+            (lineage.0, lineage.1, lineage.2, lineage.3, lineage.4),
+            (id, 2, 1, 1, 10)
+        );
+        assert_eq!((lineage.5.len(), lineage.6.len()), (64, 64));
+        assert!(restore(&mut c, &r).is_err());
+        assert!(removal(&c, 1, RemovalKind::ResumeSelections).is_err());
+        assert_eq!(resume_history(&c, 1, 10).unwrap()[0].restored_from, Some(1));
+    }
+    #[test]
+    fn missing_tampered_original_or_text_and_same_name_replacement_never_restore() {
+        for sql in [
+            "DELETE FROM local_library WHERE id=1",
+            "UPDATE local_library SET body=x'6368616e676564' WHERE id=1",
+            "UPDATE local_library SET name='Renamed' WHERE id=1",
+            "UPDATE library_original_documents SET body=x'6368616e676564' WHERE library_id=1",
+            "UPDATE library_original_documents SET sha256=printf('%064d',0) WHERE library_id=1",
+            "DELETE FROM library_original_documents WHERE library_id=1",
+        ] {
+            let mut c = fixture();
+            let r = inspect_resume(&c, 1, 10, 1).unwrap();
+            c.execute_batch(sql).unwrap();
+            assert!(restore(&mut c, &r).is_err(), "{sql}");
+            let rows = resume_history(&c, 1, 10).unwrap();
+            assert!(!rows[1].selection.available, "{sql}");
+            let fresh = inspect_resume(&c, 1, 10, 1).unwrap();
+            assert!(restore(&mut c, &fresh).is_err());
+            assert_eq!(count(&c), 2);
+        }
+    }
+    #[test]
+    fn plain_text_restore_and_restore_away_from_unavailable_current() {
+        let mut c = fixture();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        restore(&mut c, &r).unwrap();
+        let text = inspect_resume(&c, 1, 10, 2).unwrap();
+        assert_eq!(
+            text.source.selection.sha256,
+            crate::library::digest(b"Current synthetic text")
+        );
+        restore(&mut c, &text).unwrap();
+        c.execute("DELETE FROM local_library WHERE id=2", [])
+            .unwrap();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        assert!(!r.current.selection.available);
+        assert!(r.source.selection.available);
+        restore(&mut c, &r).unwrap();
+        assert_eq!(resume_row(&c, 1).unwrap().unwrap().library_id, 1);
+    }
+    #[test]
+    fn restored_lineage_tamper_and_invalid_metadata_reject_review() {
+        for sql in [
+            "UPDATE job_resume_restores SET nonce='changed'",
+            "UPDATE job_resume_restores SET chat=11",
+            "UPDATE job_resume_restores SET source_digest=printf('%064d',0)",
+            "UPDATE job_resume_restores SET created_at='changed'",
+            "DELETE FROM job_resume_restores",
+        ] {
+            let mut c = fixture();
+            let r = inspect_resume(&c, 1, 10, 1).unwrap();
+            restore(&mut c, &r).unwrap();
+            let r = inspect_resume(&c, 1, 10, 2).unwrap();
+            c.execute_batch(sql).unwrap();
+            assert!(restore(&mut c, &r).is_err(), "{sql}");
+            assert_eq!(count(&c), 3);
+        }
+        let c = fixture();
+        c.execute(
+            "UPDATE job_resume_versions SET name=printf('%01025d',0) WHERE id=1",
+            [],
+        )
+        .unwrap();
+        assert!(resume_history(&c, 1, 10).is_err());
+        assert!(inspect_resume(&c, 1, 10, 1).is_err());
+    }
+    #[test]
+    fn stale_row_current_selection_and_archive_reject_without_append() {
+        for sql in [
+            "UPDATE job_resume_versions SET name='Changed' WHERE id=1",
+            "UPDATE job_resume_versions SET sha256=printf('%064d',0) WHERE id=1",
+            "UPDATE job_resume_versions SET created_at='changed' WHERE id=1",
+            "UPDATE job_resume_versions SET library_id=2 WHERE id=1",
+            "UPDATE job_resume_versions SET name='Changed' WHERE id=2",
+            "UPDATE job_resume_versions SET created_at='changed' WHERE id=2",
+            "DELETE FROM job_resume_versions WHERE id=1",
+            "INSERT INTO job_resume_versions(bot_id,library_id,name,sha256) SELECT bot_id,library_id,name,sha256 FROM job_resume_versions WHERE id=2",
+            "INSERT INTO archived_conversations VALUES(10)",
+        ] {
+            let mut c = fixture();
+            let r = inspect_resume(&c, 1, 10, 1).unwrap();
+            c.execute_batch(sql).unwrap();
+            let n = count(&c);
+            assert!(restore(&mut c, &r).is_err(), "{sql}");
+            assert_eq!(count(&c), n);
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM job_resume_restores", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
+    }
+    #[test]
+    fn exact_scope_expiry_nonce_and_already_selected_are_required() {
+        let mut c = fixture();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        assert!(resume_history(&c, 2, 10).is_err());
+        assert!(inspect_resume(&c, 1, 10, 3).is_err());
+        assert!(r.valid(&c, 2, 20).is_err());
+        assert!(r.valid(&c, 1, 11).is_err());
+        let tx = c.transaction().unwrap();
+        assert!(restore_resume(&tx, 2, 20, &r, r.nonce()).is_err());
+        assert!(restore_resume(&tx, 1, 11, &r, r.nonce()).is_err());
+        assert!(restore_resume(&tx, 1, 10, &r, "wrong").is_err());
+        tx.rollback().unwrap();
+        let mut expired = r.clone();
+        expired.issued = std::time::Instant::now() - std::time::Duration::from_secs(300);
+        assert!(restore(&mut c, &expired).is_err());
+        let current = inspect_resume(&c, 1, 10, 2).unwrap();
+        assert!(current.already_selected());
+        assert!(restore(&mut c, &current).is_err());
+        restore(&mut c, &r).unwrap();
+        let equivalent = inspect_resume(&c, 1, 10, 1).unwrap();
+        assert!(equivalent.already_selected());
+        assert!(restore(&mut c, &equivalent).is_err());
+    }
+    #[test]
+    fn cap_is_per_owner_bounded_inventory_and_failed_lineage_leaves_no_orphan() {
+        let mut c = fixture();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        c.execute_batch("CREATE TRIGGER synthetic_fail_lineage BEFORE INSERT ON job_resume_restores BEGIN SELECT RAISE(ABORT,'synthetic'); END;").unwrap();
+        // Deliberately commit the outer transaction after a caught insertion error.
+        let tx = c.transaction().unwrap();
+        assert!(restore_resume(&tx, 1, 10, &r, r.nonce()).is_err());
+        tx.commit().unwrap();
+        assert_eq!(count(&c), 2);
+        c.execute_batch("DROP TRIGGER synthetic_fail_lineage")
+            .unwrap();
+        while count(&c) < MAX_VERSIONS {
+            c.execute("INSERT INTO job_resume_versions(bot_id,library_id,name,sha256) SELECT bot_id,library_id,name,sha256 FROM job_resume_versions WHERE id=2",[]).unwrap();
+        }
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        assert!(restore(&mut c, &r).is_err());
+        assert_eq!(resume_history(&c, 1, 10).unwrap().len(), 200);
+        assert_eq!(resume_history(&c, 2, 20).unwrap().len(), 1);
+        assert_eq!(count(&c), MAX_VERSIONS);
+    }
+    #[test]
+    fn existing_extraction_dependency_and_active_run_deletion_fences_remain() {
+        let mut c = fixture();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        restore(&mut c, &r).unwrap();
+        c.execute_batch(
+            "INSERT INTO agent_runs VALUES(1,1,'TARA_RESUME_EXTRACT_V1 synthetic','awaiting')",
+        )
+        .unwrap();
+        assert!(removal(&c, 1, RemovalKind::ResumeSelections).is_err());
+        c.execute_batch("UPDATE agent_runs SET status='completed';
+            INSERT INTO job_candidate_versions(facts) VALUES('[\"Synthetic\",\"\",\"\",\"\",\"\",\"\",\"\"]');
+            INSERT INTO job_candidate_extractions VALUES(1,1,1);").unwrap();
+        assert!(removal(&c, 1, RemovalKind::ResumeSelections).is_err());
+        assert_eq!(count(&c), 3);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM job_resume_restores", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn additive_migration_reopen_replay_and_authorized_deletion_clean_lineage() {
+        let mut c = fixture();
+        c.execute_batch("DROP TABLE job_resume_restores").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        let r = inspect_resume(&c, 1, 10, 1).unwrap();
+        restore(&mut c, &r).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "tara-resume-history-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("synthetic.sqlite3");
+        c.execute("VACUUM INTO ?", [path.to_str().unwrap()])
+            .unwrap();
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        let tx = c.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        assert!(ResumePanel::default().review.is_none());
+        assert_eq!(resume_history(&c, 1, 10).unwrap()[0].restored_from, Some(1));
+        assert!(restore(&mut c, &r).is_err());
+        // Force original nonce into an otherwise fresh eligible review: durable replay fence.
+        let mut fresh = inspect_resume(&c, 1, 10, 2).unwrap();
+        fresh.nonce = r.nonce.clone();
+        assert!(restore(&mut c, &fresh).is_err());
+        let before_original = original(&c);
+        let removal = removal(&c, 1, RemovalKind::ResumeSelections).unwrap();
+        c.execute_batch("UPDATE job_resume_restores SET chat=11")
+            .unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(remove_reviewed(&tx, 1, &removal).is_err());
+        tx.rollback().unwrap();
+        let removal = super::removal(&c, 1, RemovalKind::ResumeSelections).unwrap();
+        let tx = c.transaction().unwrap();
+        remove_reviewed(&tx, 1, &removal).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(count(&c), 0);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM job_resume_restores", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(resume_history(&c, 2, 20).unwrap().len(), 1);
+        assert_eq!(original(&c), before_original);
+        assert!(r.valid(&c, 1, 10).is_err());
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

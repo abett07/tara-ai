@@ -731,3 +731,9 @@ Bounded immutable local snapshots and exact reviewed append-only restoration; se
 ## Queue #73 — reviewed preflight policy transition history
 
 Exact local queue review and immutable transition receipt; see [[Reviewed Preflight Policy History]]. Scope/limitations recorded in evidence.
+
+## Queue #75 — feat: reviewed resume selection history and restoration
+
+Exact owner resume inventory, composite original/text SHA-256, new selection restoration, expiry/nonce and pinned draft protection; lead Library card and readiness148.
+
+Independent acceptance remains pending. Release HOLD.

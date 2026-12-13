@@ -820,6 +820,7 @@ fn job_panel(s: &State, k: &Kit) -> El {
     } else {
         panel=panel.child(detail("No resume selected for this agent. Import a text resume or extract PDF/DOCX, then choose Use as text resume.",k));
     }
+    panel = panel.child(crate::job_store::resume_history_card(s, k));
     if let Some((chat, r, _)) = &s.job_removal {
         if *chat == s.current().id && r.owner == bot {
             let label = match r.kind {
