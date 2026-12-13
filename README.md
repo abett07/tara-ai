@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `5b6e2ed` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `43cc038` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–104 and #110–113 integrated; #105–109 reserved for Codex; independent acceptance pending |
-| Rust full regression | **975 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#113) | **24 passed** |
+| Implementation queue | #1–104 and #110–115 integrated; #105–109 reserved for Codex; independent acceptance pending |
+| Rust full regression | **980 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#115) | **29 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev157.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev161.md).
 
 ## Implemented capabilities and boundaries
 
@@ -35,7 +35,7 @@ The following are integrated capabilities with varying levels of local, syntheti
 | Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing and reviewed permanent milestone-trigger and synthetic fixture source stops, briefing and dashboard refresh lifecycle, reviewed local deadline inbox and generic desktop alert policy/claim history. Scheduling does not confer approval for external actions. |
 | Connectors | Trusted loopback MCP with exact endpoint/tool restrictions; Gmail metadata and Calendar read-only lifecycle/history with bounded receipt checks; synthetic Drive/Sheets projection. No general write permission, automatic cloud sync or broad live connector parity. |
 | Artifacts and dashboards | Reviewed local Library copy removal/dependency receipts, plain-document revision history/restoration, local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, reviewed layout and configuration restoration, and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
-| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries, campaign performance, exact-source sales performance, customer-response preparation, order/return observations, event logistics drafts, insurance term organization, learning plans, meal/grocery plans, fitness activity observations, gift/occasion plans, appointment preparation, travel option observations, inventory observations and expense observations using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
+| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries, campaign performance, exact-source sales performance, customer-response preparation, order/return observations, event logistics drafts, insurance term organization, learning plans, meal/grocery plans, fitness activity observations, gift/occasion plans, appointment preparation, travel option observations, inventory observations, expense observations, household responsibilities and habit observations using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
 | Permissions and security | Default-deny registered operations, exact one-use approvals, immediate workspace pause and reviewed resume receipts, selected-agent operation/resource restrictions, reviewed local preflight policy transitions and durable queue evidence. These are not an OS sandbox or independent security-agent attestation. |
 | Computer/browser | Synthetic fixture session leases/history and isolated HTTP/TLS mediator prototypes with deny tests. Real external browser/OS isolation, enforcing profile acceptance, public egress and credential custody remain blocked. |
 
@@ -88,12 +88,14 @@ Selected agent instructions and authorized context are data for the configured p
 | #111 | Reviewed local travel option observations | `ba155d3` | 973/973 |
 | #112 | Reviewed local inventory observations | `af7e864` | 974/974 |
 | #113 | Reviewed local expense observations | `5b6e2ed` | 975/975 |
+| #114 | Reviewed local household responsibilities | `deb176c` | 976/976 |
+| #115 | Reviewed local habit observations | `43cc038` | 980/980 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-The [build-first queue](docs/Build-first%20Queue%20rev157.md) records lead assignments #112–113, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Inventory observations organize explicit stock chronology and supplied thresholds; expense observations group supplied dated expenses and refunds by exact currency and category with unknown propagation. Both use complete selected owned source blocks and inert reviewed save. No live inventory, banking, alerts, reorder, purchases or financial advice. Independent acceptance, retention and physical erasure remain open; original requirement counts unchanged.
+The [build-first queue](docs/Build-first%20Queue%20rev161.md) records lead assignments #114–115, separate from [reserved Codex #105–109](docs/Build-first%20Queue%20rev149.md). Household responsibilities organize supplied assignee labels, status and due-date comparisons; habit observations summarize selected supplied dates, unknowns and evidenced consecutive done dates. Both use complete selected owned source blocks and inert reviewed save. No assignment, completion mutation, health claims, reminders or dispatch. Independent acceptance, retention and physical erasure remain open; original requirement counts unchanged.
 
 ## Evidence and release gates
 
