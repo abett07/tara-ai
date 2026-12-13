@@ -64,6 +64,15 @@ impl Selection {
     pub fn is_v1_preset(self) -> bool {
         is_v1_preset(self.shape)
     }
+    /// Default character for a newly created agent. New agents only ever
+    /// start on a visible v1 preset; hidden legacy shapes remain valid
+    /// solely when restored from a saved selection.
+    pub fn default_for_agent(id: usize) -> Self {
+        Self {
+            shape: V1_PRESETS[id % V1_PRESETS.len()],
+            color: (id + 2) % crate::profile::COLORS.len(),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pose {
@@ -397,5 +406,27 @@ mod tests {
             assert!(is_v1_preset(shape));
         }
         assert_eq!(next_v1_preset(heart.shape), V1_PRESETS[0]);
+    }
+
+    #[test]
+    fn new_agent_defaults_select_only_v1_presets_across_ids() {
+        // New agents must never default to a hidden legacy shape, for any id.
+        let mut seen = std::collections::BTreeSet::new();
+        for id in 0..64usize {
+            let selection = Selection::default_for_agent(id);
+            assert!(
+                selection.is_v1_preset(),
+                "agent id {id} defaulted to hidden shape {}",
+                NAMES[selection.shape]
+            );
+            assert!(selection.color < crate::profile::COLORS.len());
+            seen.insert(selection.shape);
+        }
+        // Defaults still vary across agents: all four presets are used.
+        assert_eq!(seen.len(), V1_PRESETS.len());
+        // Restoring a saved legacy selection is unchanged by the default rule.
+        let heart = Selection::from_id("char_heart_01", 2).unwrap();
+        assert_eq!(heart.shape, 8);
+        assert_eq!(heart.id(), "char_heart_01");
     }
 }
