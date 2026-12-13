@@ -578,3 +578,5 @@ SR-212/187 gain partial local exact-source event logistics and invitation draft 
 SR-213/187 gain partial local exact-source insurance term organization and reviewed save evidence. No provider lookup, coverage/eligibility determination, policy change, claim, advice or status-count change. See [[Reviewed Local Insurance Terms]].
 
 SR-216 gains partial local exact-source learning plan and reviewed save evidence with dependency ordering and explicit unknown durations. No grading, instruction generation, mastery claim, scheduling or status-count change. See [[Reviewed Local Learning Plan]].
+
+SR-203/204 gain partial local exact-source meal planning and checked whole-batch grocery aggregation evidence. No nutrition or allergy assurance, unit conversion, shopping cart, purchase or status-count change. See [[Reviewed Local Meal Plan]].

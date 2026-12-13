@@ -27,6 +27,7 @@ pub enum Kind {
     EventLogistics,
     InsuranceTerms,
     LearningPlan,
+    MealPlan,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -43,6 +44,7 @@ impl Kind {
         Self::EventLogistics,
         Self::InsuranceTerms,
         Self::LearningPlan,
+        Self::MealPlan,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -59,6 +61,7 @@ impl Kind {
             Self::EventLogistics => "Local event logistics draft",
             Self::InsuranceTerms => "Local insurance term organization",
             Self::LearningPlan => "Local learning plan",
+            Self::MealPlan => "Local meal and grocery plan",
         }
     }
     pub fn key(self) -> &'static str {
@@ -76,10 +79,14 @@ impl Kind {
             Self::EventLogistics => "event_logistics",
             Self::InsuranceTerms => "insurance_terms",
             Self::LearningPlan => "learning_plan",
+            Self::MealPlan => "meal_plan",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::MealPlan => {
+                "JSON: recipes (1–12 exact complete owned JSON blocks [{source_id,block_id,excerpt}]), meals (1–20 [{date,slot,recipe_alias,batches}]). Each recipe block: recipe_alias, servings_per_batch (1–100), ingredients [{name,unit,quantity (nonnegative integer or null)}]. Whole batches 1–10 only; sum exact ingredient/unit pairs with checked arithmetic. Missing quantities unknown; no unit conversion, nutrition, allergy assurance, purchasing or scheduling."
+            }
             Self::LearningPlan => {
                 "JSON: goal, daily_minutes (1–720), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: lesson_alias, activity, minutes (positive integer or null), prerequisites (lesson aliases), self_check (supplied question or null). Order only the explicit dependencies, reject cycles/missing prerequisites, show known minute subtotal and unknowns. No automatic scheduling, instruction generation, grading or mastery claim."
             }
@@ -123,6 +130,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::MealPlan => {
+                r#"{"recipes":[{"source_id":1,"block_id":1,"excerpt":"{\"recipe_alias\":\"Example rice\",\"servings_per_batch\":2,\"ingredients\":[{\"name\":\"rice\",\"unit\":\"g\",\"quantity\":150}]}"}],"meals":[{"date":"2027-03-01","slot":"dinner","recipe_alias":"Example rice","batches":2}]}"#
+            }
             Self::LearningPlan => {
                 r#"{"goal":"Review example material","daily_minutes":60,"sources":[{"source_id":1,"block_id":1,"excerpt":"{\"lesson_alias\":\"Basics\",\"activity\":\"Review the supplied notes\",\"minutes\":30,\"prerequisites\":[],\"self_check\":\"Explain the main idea in your own words\"}"}]}"#
             }
@@ -1793,6 +1803,157 @@ fn learning_plan(
     );
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MealInput {
+    recipes: Vec<CustomerSource>,
+    meals: Vec<MealSlot>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MealSlot {
+    date: String,
+    slot: String,
+    recipe_alias: String,
+    batches: u32,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recipe {
+    recipe_alias: String,
+    servings_per_batch: u32,
+    ingredients: Vec<RecipeIngredient>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecipeIngredient {
+    name: String,
+    unit: String,
+    quantity: Option<i64>,
+}
+fn meal_plan(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut input: MealInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if input.recipes.is_empty()
+        || input.recipes.len() > 12
+        || input.meals.is_empty()
+        || input.meals.len() > 20
+    {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut links = vec![];
+    let mut recipes = BTreeMap::new();
+    for source in input.recipes {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let r: Recipe = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&r.recipe_alias, 100, false)
+            || !(1..=100).contains(&r.servings_per_batch)
+            || r.ingredients.is_empty()
+            || r.ingredients.len() > 20
+            || r.ingredients.iter().any(|i| {
+                !valid(&i.name, 100, false)
+                    || !valid(&i.unit, 32, false)
+                    || i.quantity.is_some_and(|q| q < 0)
+            })
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        if recipes
+            .insert(r.recipe_alias.clone(), (r, l, source.block_id))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let mut slots = BTreeSet::new();
+    let mut used = BTreeSet::new();
+    for m in &input.meals {
+        if !date(&m.date)
+            || !valid(&m.slot, 80, false)
+            || !(1..=10).contains(&m.batches)
+            || !recipes.contains_key(&m.recipe_alias)
+            || !slots.insert((m.date.clone(), m.slot.clone(), m.recipe_alias.clone()))
+        {
+            return Err(invalid());
+        }
+        used.insert(m.recipe_alias.clone());
+    }
+    if used.len() != recipes.len() {
+        return Err(invalid());
+    }
+    input.meals.sort_by(|a, b| {
+        (&a.date, &a.slot, &a.recipe_alias).cmp(&(&b.date, &b.slot, &b.recipe_alias))
+    });
+    paragraph(blocks,"LOCAL MEAL AND GROCERY PLAN — supplied recipe batches and meal dates only. Quantities use exact name/unit labels and whole-batch multiplication. Unknown is not zero. No unit conversion, nutrition estimate, allergy assurance, diet recommendation, calendar scheduling, shopping cart or purchase.".into());
+    let mut totals: BTreeMap<(String, String), (i64, usize, usize)> = BTreeMap::new();
+    for m in input.meals {
+        let (r, l, block) = recipes.get(&m.recipe_alias).ok_or_else(invalid)?;
+        let servings = r
+            .servings_per_batch
+            .checked_mul(m.batches)
+            .ok_or_else(invalid)?;
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · {} · {} batches · {} supplied servings · {} · block #{}",
+                m.date,
+                m.slot,
+                m.recipe_alias,
+                m.batches,
+                servings,
+                reference(l),
+                block
+            ),
+        );
+        let mut items = vec![];
+        for i in &r.ingredients {
+            let t = totals.entry((i.name.clone(), i.unit.clone())).or_default();
+            t.2 += 1;
+            let q = match i.quantity {
+                Some(q) => {
+                    let q = q.checked_mul(i64::from(m.batches)).ok_or_else(invalid)?;
+                    t.0 = t.0.checked_add(q).ok_or_else(invalid)?;
+                    q.to_string()
+                }
+                None => {
+                    t.1 += 1;
+                    "Unknown".into()
+                }
+            };
+            items.push(format!("{} · {}: {}", i.name, i.unit, q));
+        }
+        paragraph(
+            blocks,
+            format!("Scaled supplied quantities\n{}", items.join("\n")),
+        );
+    }
+    let mut entries = vec![];
+    for ((name, unit), (sum, unknown, count)) in totals {
+        entries.push(format!("{name} · {unit}: known subtotal {}; {unknown}/{count} meal ingredient rows unknown; complete quantity {}.",if unknown==count{"None supplied".into()}else{sum.to_string()},if unknown>0{"Unknown".into()}else{sum.to_string()}));
+    }
+    for chunk in entries.chunks(12) {
+        paragraph(
+            blocks,
+            format!(
+                "Grocery aggregation (exact labels only)\n{}",
+                chunk.join("\n")
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1818,6 +1979,7 @@ pub fn preview(
         Kind::EventLogistics => event_logistics(&docs, raw, &mut blocks)?,
         Kind::InsuranceTerms => insurance_terms(&docs, raw, &mut blocks)?,
         Kind::LearningPlan => learning_plan(&docs, raw, &mut blocks)?,
+        Kind::MealPlan => meal_plan(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2141,6 +2303,74 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn meal_plan_exact_batches_unknown_overflow_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-meal-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"recipe_alias":"Rice","servings_per_batch":2,"ingredients":[{"name":"rice","unit":"g","quantity":150},{"name":"salt","unit":"g","quantity":null}]}).to_string();
+        let b=serde_json::json!({"recipe_alias":"Soup","servings_per_batch":3,"ingredients":[{"name":"rice","unit":"g","quantity":100},{"name":"salt","unit":"g","quantity":2}]}).to_string();
+        let overflow=serde_json::json!({"recipe_alias":"Big","servings_per_batch":1,"ingredients":[{"name":"rice","unit":"g","quantity":i64::MAX}]}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic recipes".into(),
+            blocks: [a.clone(), b.clone(), overflow.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"recipes":[mk(1,&a),mk(2,&b)],"meals":[{"date":"2027-03-01","slot":"dinner","recipe_alias":"Rice","batches":2},{"date":"2027-03-02","slot":"lunch","recipe_alias":"Soup","batches":1}]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::MealPlan, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(out.contains("4 supplied servings")&&out.contains("rice · g: known subtotal 400")&&out.contains("salt · g: known subtotal 2; 1/2 meal ingredient rows unknown; complete quantity Unknown"));
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad=serde_json::json!({"recipes":[mk(3,&overflow)],"meals":[{"date":"2027-03-01","slot":"dinner","recipe_alias":"Big","batches":2}]}).to_string();
+        assert!(preview(c, bot, chat, Kind::MealPlan, "Review", &bad).is_err());
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::MealPlan,
+                "Review",
+                &raw.replace("150", "151")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::MealPlan, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::MealPlan);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "meal_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

@@ -891,3 +891,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact supplied owned lessons, deterministic prerequisite ordering, missing/cyclic dependency denial, known minute subtotal and explicit unknown durations; inert local reviewed save. No grading, mastery claims, provider access or automatic scheduling. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #102 — reviewed local meal and grocery plan
+
+Exact owned recipe blocks, explicit meal slots and whole-batch counts, checked scaling and exact-label ingredient aggregation; missing quantities remain unknown, overflow denied. No nutrition or allergy assurance, unit conversion, calendar scheduling or purchasing. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
