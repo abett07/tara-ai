@@ -317,3 +317,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Bill Comparisons]] — #65 supplied bill-period comparison.
 
 - [[Reviewed Local Travel Itinerary]] — #66 supplied itinerary and local overlap evidence.
+
+- [[Build-first Queue rev92]] — lead + five parallel Codex features.
+- [[Reviewed Local Campaign Performance]] — #67.

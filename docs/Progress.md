@@ -703,3 +703,7 @@ Exact supplied period/amount comparison and threshold, unknown handling and loca
 ## Queue #66 — reviewed local itinerary draft
 
 Canonical civil date and local-clock labels, explicit overlap/unknown/cost distinctions, local receipt; see [[Reviewed Local Travel Itinerary]].
+
+## Queue #67 — reviewed local campaign performance
+
+Supplied dated metrics, checked ratios, missing-data labels and durable local report receipt; see [[Reviewed Local Campaign Performance]].

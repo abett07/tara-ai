@@ -538,3 +538,5 @@ SR-091/134/138/143 gain partial reviewed local structured copy evidence. No requ
 SR-183/185–186 gain partial local bill comparison evidence. No requirement-count change.
 
 SR-149/209–211 gain partial supplied local itinerary evidence. No requirement-count change.
+
+SR-165/166/181/187 gain partial supplied campaign performance analysis evidence. No requirement-count change.

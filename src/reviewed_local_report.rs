@@ -20,6 +20,7 @@ pub enum Kind {
     Grocery,
     Bill,
     Itinerary,
+    Campaign,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -29,6 +30,7 @@ impl Kind {
         Self::Grocery,
         Self::Bill,
         Self::Itinerary,
+        Self::Campaign,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -38,6 +40,7 @@ impl Kind {
             Self::Grocery => "Local grocery aggregation",
             Self::Bill => "Local bill comparison",
             Self::Itinerary => "Local itinerary draft",
+            Self::Campaign => "Local campaign performance",
         }
     }
     pub fn key(self) -> &'static str {
@@ -48,10 +51,14 @@ impl Kind {
             Self::Grocery => "grocery",
             Self::Bill => "bill",
             Self::Itinerary => "itinerary",
+            Self::Campaign => "campaign",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Campaign => {
+                "JSON rows: campaign, channel, start/end (inclusive YYYY-MM-DD), currency, spend_minor, impressions, clicks, conversions, attributed_revenue_minor (each nonnegative integer or null). Rows for the same campaign/channel must not overlap. Rates require supplied numerator and positive denominator. No inferred attribution, live ad access, forecasts or campaign changes."
+            }
             Self::Itinerary => {
                 "JSON rows: date (YYYY-MM-DD), destination, activity, clock_basis (user label or null), start/end (both HH:MM or both null), cost_minor (nonnegative integer or null), currency (uppercase code or null). Known times require a clock basis and same-day end after start. Compare overlaps only within the same date and exact clock basis. All activities unconfirmed; no bookings, routing or time-zone conversion."
             }
@@ -74,6 +81,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Campaign => {
+                r#"[{"campaign":"Example launch","channel":"Example channel","start":"2027-01-01","end":"2027-01-31","currency":"USD","spend_minor":10000,"impressions":1000,"clicks":50,"conversions":5,"attributed_revenue_minor":25000}]"#
+            }
             Self::Itinerary => {
                 r#"[{"date":"2027-03-01","destination":"Example town","activity":"Museum visit","clock_basis":"Example local clock","start":"10:00","end":"11:30","cost_minor":null,"currency":"USD"},{"date":"2027-03-01","destination":"Example town","activity":"Lunch","clock_basis":null,"start":null,"end":null,"cost_minor":null,"currency":null}]"#
             }
@@ -795,6 +805,130 @@ fn itinerary(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec
     }
     Ok(vec![])
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CampaignRow {
+    campaign: String,
+    channel: String,
+    start: String,
+    end: String,
+    currency: String,
+    spend_minor: Option<i64>,
+    impressions: Option<i64>,
+    clicks: Option<i64>,
+    conversions: Option<i64>,
+    attributed_revenue_minor: Option<i64>,
+}
+fn ratio(a: Option<i64>, b: Option<i64>, scale: i128) -> String {
+    match (a, b) {
+        (Some(a), Some(b)) if b > 0 => {
+            // Round to two decimal places using checked-domain integer arithmetic.
+            let n = i128::from(a) * scale * 100;
+            let d = i128::from(b);
+            let rounded = (n + d / 2) / d;
+            format!("{}.{:02}", rounded / 100, rounded % 100)
+        }
+        _ => "Unknown".into(),
+    }
+}
+fn campaign(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeMap;
+    let rows: Vec<CampaignRow> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if rows.is_empty() || rows.len() > 40 {
+        return Err(invalid());
+    }
+    let mut periods: BTreeMap<(&str, &str), Vec<(&str, &str)>> = BTreeMap::new();
+    let mut totals: BTreeMap<&str, [(i64, usize); 2]> = BTreeMap::new();
+    paragraph(blocks,"LOCAL CAMPAIGN PERFORMANCE — supplied reporting rows, not verified ad-platform records. Dates inclusive; no overlapping periods for identical campaign/channel labels. Click and conversion ratios depend on supplied definitions; conversions need not be unique or click-attributed. No causal inference, deduplicated reach, optimization, forecasts or campaign changes. Amounts are integer minor units under supplied currency labels.".into());
+    for r in &rows {
+        let values = [
+            r.spend_minor,
+            r.impressions,
+            r.clicks,
+            r.conversions,
+            r.attributed_revenue_minor,
+        ];
+        if !valid(&r.campaign, 120, false)
+            || !valid(&r.channel, 80, false)
+            || !date(&r.start)
+            || !date(&r.end)
+            || r.start > r.end
+            || !currency(&r.currency)
+            || values.iter().flatten().any(|v| *v < 0)
+            || matches!((r.impressions,r.clicks),(Some(a),Some(b)) if b>a)
+        {
+            return Err(invalid());
+        }
+        let p = periods.entry((&r.campaign, &r.channel)).or_default();
+        if p.iter()
+            .any(|(a, b)| *a <= r.end.as_str() && r.start.as_str() <= *b)
+        {
+            return Err(invalid());
+        }
+        p.push((&r.start, &r.end));
+        let t = totals.entry(&r.currency).or_default();
+        for (i, v) in [r.spend_minor, r.attributed_revenue_minor]
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(v) = v {
+                t[i].0 = t[i].0.checked_add(v).ok_or_else(invalid)?;
+                t[i].1 += 1;
+            }
+        }
+        let amount = |n: Option<i64>| n.map(|v| v.to_string()).unwrap_or_else(|| "Unknown".into());
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · {} through {} · {}\nSpend: {} · Impressions: {} · Clicks: {} · Conversions: {} · Supplied attributed revenue: {}\nClick-through rate (%): {} · Conversions per click (%): {}\nCost per click (minor units): {} · Cost per conversion (minor units): {}\nSupplied revenue/spend ratio: {}",
+                r.campaign,
+                r.channel,
+                r.start,
+                r.end,
+                r.currency,
+                amount(r.spend_minor),
+                amount(r.impressions),
+                amount(r.clicks),
+                amount(r.conversions),
+                amount(r.attributed_revenue_minor),
+                ratio(r.clicks, r.impressions, 100),
+                ratio(r.conversions, r.clicks, 100),
+                ratio(r.spend_minor, r.clicks, 1),
+                ratio(r.spend_minor, r.conversions, 1),
+                ratio(r.attributed_revenue_minor, r.spend_minor, 1)
+            ),
+        );
+    }
+    for (cur, t) in totals {
+        let n = rows.iter().filter(|r| r.currency == cur).count();
+        let summary = |x: (i64, usize)| {
+            format!(
+                "{} known subtotal; {}/{} supplied; complete row sum {}",
+                if x.1 == 0 {
+                    "None supplied".into()
+                } else {
+                    x.0.to_string()
+                },
+                x.1,
+                n,
+                if x.1 == n {
+                    x.0.to_string()
+                } else {
+                    "Unknown".into()
+                }
+            )
+        };
+        paragraph(
+            blocks,
+            format!(
+                "{cur} supplied row amounts only: spend {}. Attributed revenue {}. Distinct labels do not establish distinct underlying spend or attribution; no deduplicated account total or cross-currency sum.",
+                summary(t[0]),
+                summary(t[1])
+            ),
+        );
+    }
+    Ok(vec![])
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -813,6 +947,7 @@ pub fn preview(
         Kind::Grocery => grocery(raw, &mut blocks)?,
         Kind::Bill => bill(raw, &mut blocks)?,
         Kind::Itinerary => itinerary(raw, &mut blocks)?,
+        Kind::Campaign => campaign(raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1015,6 +1150,72 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn campaign_performance_exact_ratios_unknowns_overlap_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-campaign-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let raw = r#"[{"campaign":"Launch","channel":"A","start":"2027-01-01","end":"2027-01-31","currency":"USD","spend_minor":10000,"impressions":1000,"clicks":50,"conversions":5,"attributed_revenue_minor":25000},{"campaign":"Launch","channel":"A","start":"2027-02-01","end":"2027-02-28","currency":"USD","spend_minor":0,"impressions":0,"clicks":0,"conversions":null,"attributed_revenue_minor":null}]"#;
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Campaign, "Example", raw).unwrap();
+        let text = r.content.encode();
+        assert!(
+            text.contains("Click-through rate (%): 5.00")
+                && text.contains("Conversions per click (%): 10.00")
+                && text.contains("Cost per click (minor units): 200.00")
+                && text.contains("Cost per conversion (minor units): 2000.00")
+                && text.contains("Supplied revenue/spend ratio: 2.50")
+        );
+        assert!(
+            text.contains("Click-through rate (%): Unknown")
+                && text.contains("complete row sum Unknown")
+        );
+        for bad in [
+            raw.replace("2027-02-01", "2027-01-31"),
+            raw.replace("2027-02-28", "2027-02-30"),
+            raw.replace(r#""clicks":50"#, r#""clicks":1001"#),
+            raw.replace(r#""spend_minor":10000"#, r#""spend_minor":-1"#),
+            raw.replace("USD", "usd"),
+            raw.replace("10000", "9223372036854775807")
+                .replace(r#""spend_minor":0"#, r#""spend_minor":1"#),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Campaign, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(preview(c, bot, chat + 1, Kind::Campaign, "Example", raw).is_err());
+        assert_eq!(ratio(Some(1), Some(3), 100), "33.33");
+        assert_eq!(ratio(Some(2), Some(3), 100), "66.67");
+        assert_eq!(ratio(Some(0), Some(1), 100), "0.00");
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Campaign);
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        s.local_report
+            .input
+            .replace_text(&raw.replace("25000", "25001"));
+        s.save_local_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.local_report.input.replace_text(raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        assert_eq!(s.local_report.receipts[0].kind, "campaign");
+        assert!(s.local_report.receipts[0].original);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn itinerary_local_clock_overlap_unknown_cost_and_review() {
         let path = std::env::temp_dir().join(format!(
