@@ -20,7 +20,13 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             .section
             .filter(|s| *s != crate::workspace::Section::Search)
         {
-            section_page(state, kit, section, layout.handheld)
+            section_page(
+                state,
+                kit,
+                section,
+                layout.handheld,
+                cx.window_size().0 >= 1400.,
+            )
         } else {
             match state.mobile_pane {
                 MobilePane::Chat => ui::chat::chat(state, kit, &layout),
@@ -87,7 +93,30 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .section
                 .filter(|s| *s != crate::workspace::Section::Search)
             {
-                section_page(state, kit, section, layout.handheld)
+                if section == crate::workspace::Section::Library
+                    && state.library_split
+                    && cx.window_size().0 >= 1400.
+                {
+                    row()
+                        .grow(1.)
+                        .min_w(0.)
+                        .h_full()
+                        .child(
+                            ui::chat::chat(state, kit, &ShellLayout::for_width(1024.))
+                                .grow(1.)
+                                .min_w(0.),
+                        )
+                        .child(rule())
+                        .child(ui::library::page(state, kit, true).w(540.).min_w(0.))
+                } else {
+                    section_page(
+                        state,
+                        kit,
+                        section,
+                        layout.handheld,
+                        cx.window_size().0 >= 1400.,
+                    )
+                }
             } else {
                 ui::chat::chat(state, kit, &layout)
             },
@@ -160,6 +189,7 @@ fn section_page(
     kit: &rune_kit::Kit,
     section: crate::workspace::Section,
     handheld: bool,
+    wide: bool,
 ) -> El {
     use crate::workspace::Section;
     match section {
@@ -168,10 +198,21 @@ fn section_page(
         Section::Goals => ui::product::goals(state, kit),
         Section::Spaces => ui::product::spaces(state, kit, handheld),
         Section::Artifact => ui::product::artifact(state, kit, handheld),
-        Section::Library => ui::library::page(state, kit),
+        Section::Library => ui::library::page(state, kit, wide),
         Section::Connectors => ui::library::connectors(state, kit),
         _ => ui::workspace::page(state, kit, section),
     }
+}
+
+#[cfg(test)]
+#[inline(never)]
+fn boxed_test_runtime(
+    state: State,
+    render: fn(&State, &mut Cx<State>) -> El,
+    size: (f32, f32),
+    env: rune::Env,
+) -> Box<rune::Runtime<State>> {
+    Box::new(rune::Runtime::new(state, render, size, env))
 }
 
 #[cfg(test)]
@@ -199,6 +240,37 @@ mod tests {
     }
 
     #[test]
+    fn frontend_wide_library_split_preserves_draft_and_narrow_hides_toggle() {
+        use crate::workspace::Section;
+        use rune::accesskit::Action;
+        let mut s = State::default();
+        s.conversations[s.active]
+            .draft
+            .replace_text("Synthetic unsent draft");
+        let id = s.current().id;
+        s.open_section(Section::Library);
+        let mut r = super::boxed_test_runtime(s, view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("library-search").is_some());
+        assert!(r.find("message-input").is_none());
+        assert!(r.accessibility_action("library-split-toggle", Action::Click, None));
+        r.frame(0.);
+        assert!(r.find("message-input").is_some());
+        assert!(r.find("library-search").is_some());
+        assert_eq!(r.state.current().id, id);
+        assert_eq!(r.state.current().draft.text, "Synthetic unsent draft");
+        assert!(r.accessibility_action("library-split-toggle", Action::Click, None));
+        r.frame(0.);
+        assert!(r.find("message-input").is_none());
+        assert_eq!(r.state.current().draft.text, "Synthetic unsent draft");
+        drop(r);
+        let mut s = State::default();
+        s.open_section(Section::Library);
+        let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("library-split-toggle").is_none());
+    }
+    #[test]
     fn sr138_native_pitch_create_edit_reopen_and_reviewed_export() {
         use rune::accesskit::Action;
         let activate = |r: &mut Runtime<State>, key: &str| {
@@ -222,7 +294,7 @@ mod tests {
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
         state.space_filter = 1;
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.invalidate();
         r.frame(0.);
         activate(&mut r, "pitch-brief-new");
@@ -291,7 +363,7 @@ mod tests {
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
         state.space_filter = 1;
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.invalidate();
         r.frame(0.);
         assert_eq!(r.state.structured_artifacts[0], first);
@@ -383,7 +455,7 @@ mod tests {
         let db = dir.join("fixture.sqlite");
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, "table-create");
         r.state.table_title.replace_text("Synthetic calculator");
@@ -413,7 +485,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.tables[0], first);
         activate(&mut r, &format!("table-open-{}", first.id));
@@ -531,7 +603,7 @@ mod tests {
         let source = state.structured_artifacts[0].clone();
         let rice = serde_json::json!({"id":"rice","name":"Rice","unit":"bag","quantity":2,"price":{"amount_minor":300,"currency":"USD","unit":"bag"},"sources":[{"source_id":format!("doc-{}:1",source.id),"revision":source.revision,"excerpt":excerpt}]});
         let tea = serde_json::json!({"id":"tea","name":"Tea","unit":"box","quantity":1,"price":null,"sources":[{"source_id":format!("doc-{}:2",source.id),"revision":source.revision,"excerpt":tea}]});
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, "grocery-new");
         r.state.grocery.input.replace_text(&serde_json::json!({"list_id":"groceries","title":"Synthetic groceries","items":[rice.clone(),tea]}).to_string());
@@ -584,7 +656,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.grocery.rows[0], saved);
         let mut foreign = saved.clone();
@@ -672,12 +744,7 @@ mod tests {
         fn open_runtime(db: &std::path::Path) -> Box<Runtime<State>> {
             let mut state = State::from_store(Store::open(db).unwrap()).unwrap();
             state.open_section(Section::Spaces);
-            let mut r = Box::new(Runtime::new(
-                state,
-                view,
-                (1440., 5500.),
-                Env::new(false, 1.),
-            ));
+            let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
             r.frame(0.);
             r
         }
@@ -877,7 +944,7 @@ mod tests {
         let g = state.personal[0].clone();
         let scope = serde_json::json!({"goal_id":g.id,"goal_revision":g.revision,"space_id":null});
         let mut draft = serde_json::json!({"scope":scope.clone(),"metric":"Supplied walking duration","target":{"value":2,"unit":"minutes"},"start":"2026-12-14","end":"2026-12-20","sessions":[{"id":"walk-a","date":"2026-12-14","activity":"Walk","planned":{"value":1,"unit":"minutes"}},{"id":"walk-b","date":"2026-12-15","activity":"Walk","planned":{"value":1,"unit":"minutes"}}],"observations":[]});
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, &format!("fitness-open-{}", g.id));
         r.state.fitness_goal.input.replace_text(&draft.to_string());
@@ -922,7 +989,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Goals);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.fitness_goal.rows[0], saved);
         let mut foreign = saved.clone();
@@ -1012,7 +1079,7 @@ mod tests {
             st.save_structured(bot,chat,None,&doc).unwrap();let source=st.structured_artifacts(bot).unwrap()[0].clone();
             state.open_section(Section::Goals);let g=state.personal[0].clone();let scope=serde_json::json!({"goal_id":g.id,"goal_revision":g.revision,"space_id":null});
             let draft=serde_json::json!({"scope":scope.clone(),"metric":"Supplied walk duration","target":{"value":1,"unit":"minutes"},"start":"2026-12-14","end":"2026-12-20","sessions":[{"id":"walk-a","date":"2026-12-14","activity":"Walk","planned":null}],"observations":[{"scope":scope,"id":"obs-a","session_id":"walk-a","date":"2026-12-14","actual":{"value":0,"unit":"seconds"},"source":{"document_id":source.id,"revision":source.revision,"block_id":1,"digest":crate::library::digest(text.as_bytes())}}]});
-            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+            let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
             activate(&mut r,&format!("fitness-open-{}",g.id));r.state.fitness_goal.input.replace_text(&draft.to_string());r.invalidate();r.frame(0.);
             activate(&mut r,"fitness-review");activate(&mut r,"fitness-save");let old=r.state.fitness_goal.rows[0].clone();
             r.state.change_personal(&g,Change::Edit("Edited private goal"));r.state.refresh_personal();r.invalidate();r.frame(0.);
@@ -1030,7 +1097,7 @@ mod tests {
             // Changed bytes deny recovery and export; no silent detachment or overwrite.
             revised.blocks[0].text="Changed observation bytes".into();
             state.store.as_mut().unwrap().save_structured(bot,chat,Some(&source2),&Content::Document(revised)).unwrap();state.refresh_personal();
-            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);activate(&mut r,&format!("fitness-recover-{}",g.id));
+            let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);activate(&mut r,&format!("fitness-recover-{}",g.id));
             assert!(r.find("fitness-recover-confirm").is_none());assert!(r.state.fitness_goal.rows.is_empty());assert!(r.state.begin_generated_export(GeneratedSource::Fitness(next),"json").is_none());assert!(r.state.runs.is_empty());
             drop(r);std::fs::remove_dir_all(dir).unwrap();
         }).unwrap().join().unwrap();
@@ -1076,7 +1143,7 @@ mod tests {
         state.open_section(Section::Spaces);
         state.space_filter = 0;
         let table = state.tables[0].clone();
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, &format!("dashboard-add-{}", table.id));
         activate(&mut r, "dashboard-kind-Metric");
@@ -1104,7 +1171,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.interactive_report.rows[0], saved);
         let mut foreign = saved.clone();
@@ -1184,7 +1251,7 @@ mod tests {
         let db = dir.join("fixture.sqlite");
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         let mut draft = serde_json::json!({"title":"Synthetic itinerary","items":[{"id":"late","date":"2026-12-15","place":"Museum","activity":"Visit","clock":null,"cost_minor":null,"currency":"USD"},{"id":"early","date":"2026-12-14","place":"Park","activity":"Walk","clock":{"basis":"Supplied local time","start":"09:00","end":"10:00"},"cost_minor":500,"currency":"USD"},{"id":"overlap","date":"2026-12-14","place":"Cafe","activity":"Meal","clock":{"basis":"Supplied local time","start":"09:30","end":"10:30"},"cost_minor":200,"currency":"EUR"}]});
         activate(&mut r, "itinerary-new");
@@ -1224,7 +1291,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.itinerary.rows[0], saved);
         let mut foreign = saved.clone();
@@ -1281,7 +1348,7 @@ mod tests {
         let db = dir.join("fixture.sqlite");
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         let mut draft = serde_json::json!({"goal":"Synthetic learning goal","level":"Beginner","preferences":["Read examples"],"daily_minutes":20,"horizon_days":4,"lessons":[{"id":"b","title":"Second","activity":null,"prerequisites":["a"],"planned_minutes":15,"planned_completion_percent":100,"observed_status":"unknown","observed_completion_percent":null,"observed_minutes":null},{"id":"a","title":"First","activity":"Read","prerequisites":[],"planned_minutes":25,"planned_completion_percent":100,"observed_status":"not_started","observed_completion_percent":0,"observed_minutes":0}]});
         activate(&mut r, "learning-plan-new");
@@ -1329,7 +1396,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.learning_plan.rows[0], saved);
         let mut foreign = saved.clone();
@@ -1390,7 +1457,7 @@ mod tests {
         let db = dir.join("fixture.sqlite");
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_connectors();
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         r.state.github_repo.replace_text("Synthetic/demo?ref=main");
         r.invalidate();
@@ -1514,7 +1581,8 @@ mod tests {
                 for _ in 0..2 {
                     let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
                     state.open_computer();
-                    let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                    let mut r =
+                        super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
                     r.frame(0.);
                     assert!(r.find("browser-handoff-status").is_some());
                     let before = r.state.current().messages.len();
@@ -1565,7 +1633,7 @@ mod tests {
         let db = dir.join("fixture.sqlite");
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_computer();
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert!(r.find("semantic-browser-action-status").is_some());
         assert!(r.state.computer_live.is_none());
@@ -1638,7 +1706,7 @@ mod tests {
             .unwrap();
         state.open_section(Section::Spaces);
         let table = state.tables[0].clone();
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, "living-new");
         activate(&mut r, &format!("living-attach-Table-{}", table.id));
@@ -1723,7 +1791,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.living_report.current[0], saved);
         let mut foreign = saved.clone();
@@ -1795,7 +1863,7 @@ mod tests {
             .unwrap();
         state.open_section(Section::Spaces);
         let table = state.tables[0].clone();
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         for _ in 0..2 {
             activate(&mut r, &format!("dashboard-add-{}", table.id));
@@ -1846,7 +1914,7 @@ mod tests {
         drop(r);
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.arrangement.saved.as_ref(), Some(&saved));
         let mut foreign = saved.clone();
@@ -1896,7 +1964,7 @@ mod tests {
             let queued=state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
             state.store.as_mut().unwrap().decide_run(bot,&queued,Decision::Approve).unwrap();
             state.open_connectors();
-            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));
+            let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));
             r.frame(0.);
             let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.);};
             activate(&mut r,"custom-safety-new");
@@ -1911,7 +1979,7 @@ mod tests {
             let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();
             state.open_connectors();
             assert_eq!(state.custom_safety.policy.as_ref().unwrap().revision,1);
-            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));
+            let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));
             r.frame(0.);
             activate(&mut r,"custom-safety-new");
             r.state.custom_safety.input.replace_text("[]");
@@ -1966,7 +2034,7 @@ mod tests {
             .unwrap())
         .to_string();
         let mut draft = serde_json::json!({"title":"Synthetic appointment","location":"Local fixture","notes":"Supplied plan","calendar":"LocalOnly","zone":{"FixedOffsetMinutes":0},"start":format!("{date} 09:00"),"end":format!("{date} 10:00"),"recurrence":"Once"});
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         activate(&mut r, "event-new");
         r.state
@@ -2003,7 +2071,7 @@ mod tests {
         let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
         state.show_activity = true;
         state.activity_tab = 1;
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        let mut r = super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
         r.frame(0.);
         assert_eq!(r.state.calendar_events.rows[0], saved);
         activate(&mut r, &format!("event-open-{}", saved.id));
@@ -2130,7 +2198,8 @@ mod tests {
                     .unwrap();
                 state.open_section(Section::Spaces);
                 let table = state.tables[0].clone();
-                let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                let mut r =
+                    super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
                 r.frame(0.);
                 activate(&mut r, &format!("inventory-dashboard-new-{}", table.id));
                 let mut spec: m::Spec =
@@ -2220,7 +2289,8 @@ mod tests {
                 drop(r);
                 let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
                 state.open_section(Section::Spaces);
-                let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                let mut r =
+                    super::boxed_test_runtime(state, view, (1440., 5500.), Env::new(false, 1.));
                 r.frame(0.);
                 assert_eq!(r.state.inventory_dashboard.current[0], saved);
                 let mut foreign = saved.clone();
@@ -2284,7 +2354,7 @@ mod tests {
         let material=SuppliedMaterial{request:req.clone(),url:url.into(),title:"Supplied fixture only".into(),captured_at:runs::unix_now(),text:"Synthetic Hotel; price not supplied.".into()};
         let doc=Content::Document(Document{title:"Synthetic travel source".into(),blocks:vec![DocumentBlock{id:1,kind:BlockKind::Paragraph,text:serde_json::to_string(&material).unwrap()}]});
         state.store.as_mut().unwrap().save_structured(bot,chat,None,&doc).unwrap();state.open_section(Section::Spaces);
-        let source=state.structured_artifacts[0].clone();let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        let source=state.structured_artifacts[0].clone();let mut r=super::boxed_test_runtime(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
         activate(&mut r,"travel-research-new");activate(&mut r,&format!("travel-source-{}-1",source.id));
         let mut draft:m::Draft=serde_json::from_str(&r.state.travel_research.input.text).unwrap();
         let s=draft.sources[0].clone();let unknown=||m::Fact::Unknown("Not supplied".to_owned());
@@ -2308,7 +2378,7 @@ mod tests {
         activate(&mut r,"travel-research-open-travel-1");activate(&mut r,&format!("travel-page-{}",run.id));
         activate(&mut r,"travel-research-review");assert!(r.state.travel_research.notice.is_none(),"review notice: {:?}",r.state.travel_research.notice);activate(&mut r,"travel-research-save");
         let saved=r.state.travel_research.current[0].clone();assert_eq!(saved.record.revision,2);assert_eq!(saved.receipt.inspection().retrieved_page_source_ids,vec![format!("run-{}",run.id)]);
-        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Spaces);let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Spaces);let mut r=super::boxed_test_runtime(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
         assert_eq!(r.state.travel_research.current[0],saved);
         let mut foreign=saved.clone();foreign.record.chat+=100;assert!(r.state.begin_generated_export(GeneratedSource::TravelResearch(foreign),"json").is_none());assert!(r.state.begin_generated_export(GeneratedSource::TravelResearch(first),"json").is_none());
         let token=r.state.begin_generated_export(GeneratedSource::TravelResearch(saved.clone()),"json").unwrap();let dest=dir.join("native-sr209-fixture.json");r.state.review_generated_destination(&token,&dest);assert!(r.state.table_notice.is_none(),"{:?}",r.state.table_notice);
@@ -2329,7 +2399,7 @@ mod tests {
         let reviewer=bot+1;state.bots.push(crate::profile::Bot::new(reviewer,"Synthetic reviewer identity only".into(),"No real executor".into()));state.mark_dirty();state.checkpoint();
         let queued=state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
         state.store.as_mut().unwrap().decide_run(bot,&queued,Decision::Approve).unwrap();state.open_connectors();
-        let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+        let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
         activate(&mut r,"independent-review-new");
         let mut policy=m::Policy{bot,revision:1,reviewer,instructions:"Check exact action; deny unsafe or uncertain.".into(),operations:vec!["open_app".into()]};
         r.state.independent_review.input.replace_text(&serde_json::to_string(&policy).unwrap());r.invalidate();r.frame(0.);
@@ -2341,7 +2411,7 @@ mod tests {
         assert!(!matches!(r.state.store.as_mut().unwrap().execute_run().unwrap(),runs::Execution::Tool{..}));
         drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_connectors();
         assert_eq!(state.independent_review.policy.as_ref().unwrap().as_ref(),Some(&policy));
-        let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+        let mut r=super::boxed_test_runtime(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
         activate(&mut r,"independent-review-new");policy.revision=2;policy.operations.clear();
         r.state.independent_review.input.replace_text(&serde_json::to_string(&policy).unwrap());r.invalidate();r.frame(0.);
         activate(&mut r,"independent-review-preview");activate(&mut r,"independent-review-save");
@@ -2366,7 +2436,7 @@ mod tests {
         let text="# Synthetic installed skill fixture\nNo real runner registered.\n";let file=package.join("SKILL.md");std::fs::write(&file,text).unwrap();
         let db=dir.join("fixture.sqlite");let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let bot=state.active_bot_id();state.open_section(Section::Goals);
         let raw=serde_json::json!({"root":root.to_str().unwrap(),"registrations":[{"id":"fixture-skill","version":"1","directory":"synthetic","source":"Synthetic fixture only","owner":bot,"sha256":crate::benchmark_store::sha(text.as_bytes())}]}).to_string();
-        let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        let mut r=super::boxed_test_runtime(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
         activate(&mut r,"installed-skills-new");r.state.installed_skills.input.replace_text(&raw);r.invalidate();r.frame(0.);
         activate(&mut r,"installed-skills-review");assert!(r.state.installed_skills.identities.is_empty());
         activate(&mut r,"installed-skills-inspect");assert_eq!(r.state.installed_skills.identities.len(),1,"{:?}",r.state.installed_skills.notice);
@@ -2381,7 +2451,8 @@ mod tests {
     }
     #[test]
     fn linked_threads_native_navigation() {
-        let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);
         let parent = r.state.current().id;
         click(&mut r, "new-linked-side-chat");
@@ -2400,7 +2471,7 @@ mod tests {
             system_dark: false,
             scale: 1.0,
         };
-        let mut runtime = Runtime::new(State::default(), view, (1040.0, 720.0), env);
+        let mut runtime = super::boxed_test_runtime(State::default(), view, (1040.0, 720.0), env);
         runtime.frame(0.0);
 
         let original = runtime.state.active;
@@ -2458,7 +2529,7 @@ mod tests {
             system_dark: true,
             scale: 1.0,
         };
-        let mut runtime = Runtime::new(State::default(), view, (640.0, 900.0), env);
+        let mut runtime = super::boxed_test_runtime(State::default(), view, (640.0, 900.0), env);
         runtime.frame(0.0);
         click(&mut runtime, "app-menu");
         click(&mut runtime, "menu-settings");
@@ -2487,7 +2558,7 @@ mod tests {
 
     #[test]
     fn history_search_rename_delete_confirmation_and_settings_work() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1024.0, 900.0),
@@ -2533,7 +2604,7 @@ mod tests {
     #[test]
     fn workspace_tasks_and_content_search_work_through_native_controls() {
         use crate::workspace::Section;
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2565,7 +2636,7 @@ mod tests {
     }
     #[test]
     fn message_actions_and_attachment_draft_are_local_and_functional() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2602,7 +2673,7 @@ mod tests {
     #[test]
     fn reference_pages_profile_and_goal_flows_are_reachable() {
         use crate::workspace::Section;
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2645,7 +2716,7 @@ mod tests {
     }
     #[test]
     fn reply_is_sent_with_original_reference_and_avatar_studio_saves() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2687,7 +2758,7 @@ mod tests {
     }
     #[test]
     fn avatar_picker_keyboard_selection_and_legacy_note() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2712,7 +2783,8 @@ mod tests {
         legacy_state.profile.character = Some(crate::avatar3d::Selection { shape: 8, color: 0 });
         legacy_state.open_avatar_studio();
         assert_eq!(legacy_state.avatar_studio.shape, 8);
-        let mut legacy = Runtime::new(legacy_state, view, (1440.0, 900.0), Env::new(false, 1.0));
+        let mut legacy =
+            super::boxed_test_runtime(legacy_state, view, (1440.0, 900.0), Env::new(false, 1.0));
         legacy.frame(0.0);
         assert!(
             legacy.find("avatar-legacy-note").is_some()
@@ -2778,7 +2850,8 @@ mod tests {
                 state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
                 state.open_profile();
                 state.open_avatar_studio();
-                let mut runtime = Runtime::new(state, view, (width, 900.0), Env::new(false, 1.0));
+                let mut runtime =
+                    super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
                 runtime.frame(0.0);
                 assert_checked(&runtime);
                 runtime.focus_by_role("radio", "Frog character preset");
@@ -2810,7 +2883,8 @@ mod tests {
             state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
             state.open_profile();
             state.open_avatar_studio();
-            let mut runtime = Runtime::new(state, view, (width, 900.0), Env::new(false, 1.0));
+            let mut runtime =
+                super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
             runtime.frame(0.0);
             runtime.focus_by_role("radio", "Frog character preset");
             key(&mut runtime, Key::Enter);
@@ -2827,7 +2901,7 @@ mod tests {
     }
     #[test]
     fn shortcuts_panel_opens_from_menu_and_settings_and_dismisses() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2847,7 +2921,7 @@ mod tests {
     }
     #[test]
     fn shortcut_keys_route_to_search_new_chat_send_and_escape() {
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2883,7 +2957,7 @@ mod tests {
     #[test]
     fn bots_create_switch_computer_and_separate_chats() {
         use crate::app::Dialog;
-        let mut runtime = Runtime::new(
+        let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2926,7 +3000,7 @@ mod tests {
     #[test]
     fn integration_setup_controls_are_explicit_and_return_to_chat() {
         use crate::app::Dialog;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2948,7 +3022,7 @@ mod tests {
     #[test]
     fn feed_and_spaces_cross_screen_workflows() {
         use crate::workspace::Section;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -2990,7 +3064,7 @@ mod tests {
     #[test]
     fn agent_builder_native_review_and_confirmation() {
         use crate::app::Dialog;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -3039,7 +3113,7 @@ mod tests {
     #[test]
     fn bot_edit_return_and_new_conversation_stays_in_bot() {
         use crate::app::Dialog;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -3069,7 +3143,7 @@ mod tests {
     #[test]
     fn computer_returns_to_the_origin_and_bot_library_routes() {
         use crate::app::Dialog;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -3091,7 +3165,7 @@ mod tests {
     #[test]
     fn feed_and_idea_actions_preserve_source_and_open_drafts() {
         use crate::workspace::Section;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -3141,7 +3215,7 @@ mod tests {
     fn semantic_controls_across_all_suggestion_categories() {
         use crate::workspace::Section;
         use rune::accesskit::Action;
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 4200.0),
@@ -3168,7 +3242,7 @@ mod tests {
             15
         );
         // Fresh runtime: ensure each page has its own semantic layout and frame.
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 4200.0),
@@ -3189,7 +3263,7 @@ mod tests {
             5
         );
         assert_eq!(r.state.feed_liked.len(), 5);
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 4200.0),
@@ -3243,7 +3317,7 @@ mod tests {
     #[test]
     fn marketplace_review_cancel_filter_and_import() {
         use crate::{app::Dialog, catalog::catalog};
-        let mut r = Runtime::new(
+        let mut r = super::boxed_test_runtime(
             State::default(),
             view,
             (1440.0, 900.0),
@@ -3306,7 +3380,12 @@ mod tests {
         use crate::theme::{AvatarBackdrop, AvatarScale, ChatPalette, Presentation};
         use rune::accesskit::Action;
         for width in [390., 1440.] {
-            let mut r = Runtime::new(State::default(), view, (width, 900.), Env::new(false, 1.));
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, 900.),
+                Env::new(false, 1.),
+            );
             r.state.open_settings();
             r.frame(0.);
             assert!(r.accessibility_action("settings-appearance", Action::Click, None));
@@ -3341,7 +3420,8 @@ mod tests {
     #[test]
     fn native_archive_and_restore_work_without_deleting_the_conversation() {
         use rune::accesskit::Action;
-        let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.state.new_conversation();
         r.state.send("Archive UI fixture");
         let id = r.state.current().id;
@@ -3369,7 +3449,8 @@ mod tests {
     #[test]
     fn mobile_library_and_connector_navigation_and_filtering() {
         use rune::accesskit::Action;
-        let mut r = Runtime::new(State::default(), view, (390., 900.), Env::new(true, 1.));
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (390., 900.), Env::new(true, 1.));
         r.frame(0.);
         assert!(r.accessibility_action("library", Action::Click, None));
         r.frame(0.);
@@ -3421,7 +3502,7 @@ mod intelligence_native_tests {
     #[test]
     fn native_identity_soul_memory_search_correct_forget_and_context_trace() {
         let s = State::from_store(Store::memory().unwrap()).unwrap();
-        let mut r = Runtime::new(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
         r.frame(0.0);
         click(&mut r, "activity-tab-2");
         click(&mut r, "identity-soul");
@@ -3483,7 +3564,7 @@ mod p0_computer_keyboard_tests {
                 s.show_activity = true;
                 s.mobile_pane = crate::app::MobilePane::Activity;
                 s.activity_tab = 0;
-                let mut r = Runtime::new(s, view, (width, 900.), Env::new(false, 1.));
+                let mut r = super::boxed_test_runtime(s, view, (width, 900.), Env::new(false, 1.));
                 r.frame(0.);
                 for _ in 0..100 {
                     if focused(&r, launcher) {
@@ -3506,7 +3587,7 @@ mod p0_computer_keyboard_tests {
         for width in [390., 1440.] {
             let mut s = State::default();
             s.bot_details();
-            let mut r = Runtime::new(s, view, (width, 900.), Env::new(false, 1.));
+            let mut r = super::boxed_test_runtime(s, view, (width, 900.), Env::new(false, 1.));
             r.frame(0.);
             assert!(
                 r.elements()

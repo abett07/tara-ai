@@ -750,6 +750,7 @@ mod local_routine;
 mod skilllens_live_acceptance;
 
 mod agent_builder;
+mod agent_orbit;
 mod agent_template_draft;
 mod agent_template_library;
 mod grounded_report;

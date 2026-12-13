@@ -20,9 +20,14 @@ fn frame(title: &str, body: El, k: &Kit) -> El {
                         .on_press(State::close_dialog)
                         .build(k)
                         .key("intelligence-back")
-                        .size(36.0, 36.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 )
-                .child(text(title).font(k.ty.body_medium).color(k.c.text_base)),
+                .child(
+                    text(title)
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .grow(1.0),
+                ),
         )
         .child(
             col()
@@ -57,15 +62,24 @@ fn error(s: &State, k: &Kit) -> El {
         .wrap()
 }
 pub fn soul(s: &State, k: &Kit) -> El {
-    let mut body = col().w_full().gap(10.0).child(
-        text(format!(
-            "Agent #{} · revision {}",
-            s.active_bot_id(),
-            s.intelligence.soul.as_ref().map_or(0, |s| s.revision)
-        ))
-        .font(k.ty.ui)
-        .color(k.c.text_muted),
-    );
+    let mut body = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            text(format!(
+                "Agent #{} · revision {}",
+                s.active_bot_id(),
+                s.intelligence.soul.as_ref().map_or(0, |s| s.revision)
+            ))
+            .font(k.ty.ui)
+            .color(k.c.text_muted),
+        )
+        .child(
+            text("Local identity document · review changes before saving.")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
     for (i, label) in [
         "Name",
         "Role",

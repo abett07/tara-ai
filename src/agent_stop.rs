@@ -249,7 +249,7 @@ pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Receipt>> {
 pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
     use rune::{col, text};
     use rune_kit::{Button, ButtonVariant};
-    let mut out=col().key("agent-stop-card").w_full().gap(6.).child(text("Selected agent · stop reviewed current work").font(k.ty.ui_medium)).child(text("Cancels this agent’s queued work and requests stop of its running work. Other agents, future schedules and connector grants are outside this finite review. Dispatched outcomes remain unknown.").font(k.ty.small).wrap_anywhere());
+    let mut out=col().key("agent-stop-card").w_full().gap(6.).child(text("Selected agent · stop reviewed current work").font(k.ty.ui_medium).color(k.c.text_base)).child(text("Cancels this agent’s queued work and requests stop of its running work. Other agents, future schedules and connector grants are outside this finite review. Dispatched outcomes remain unknown.").font(k.ty.small).color(k.c.text_base).wrap_anywhere());
     out = out.child(
         Button::new("Review selected agent stop")
             .variant(ButtonVariant::Outline)
@@ -275,13 +275,18 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        out=out.child(text(format!("Agent #{} · exact current stream: {}\n{}\nReview expires at UTC {}. Unknown outcomes are never replayed.",r.owner,r.stream.is_some(),detail,r.expires)).font(k.ty.small).wrap_anywhere())
+        out=out.child(text(format!("Agent #{} · exact current stream: {}\n{}\nReview expires at UTC {}. Unknown outcomes are never replayed.",r.owner,r.stream.is_some(),detail,r.expires)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
    .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State|s.confirm_agent_stop(&nonce)).build(k).key("agent-stop-confirm"))
    .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State|s.agent_stop.review=None).build(k).key("agent-stop-discard"));
     }
     if s.agent_stop.owner == Some(s.active_bot_id()) {
         if let Some(n) = &s.agent_stop.notice {
-            out = out.child(text(n).font(k.ty.small).wrap_anywhere());
+            out = out.child(
+                text(n)
+                    .font(k.ty.small)
+                    .color(k.c.text_base)
+                    .wrap_anywhere(),
+            );
         }
     }
     for r in s
@@ -290,7 +295,7 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
         .iter()
         .filter(|r| r.review.owner == s.active_bot_id())
     {
-        out=out.child(text(format!("Reviewed agent #{} stop · {} exact run(s), current stream {} · UTC {} · receipt {}",r.review.owner,r.review.targets.len(),r.review.stream.is_some(),r.confirmed,r.review.nonce)).font(k.ty.small).wrap_anywhere());
+        out=out.child(text(format!("Reviewed agent #{} stop · {} exact run(s), current stream {} · UTC {} · receipt {}",r.review.owner,r.review.targets.len(),r.review.stream.is_some(),r.confirmed,r.review.nonce)).font(k.ty.small).color(k.c.text_base).wrap_anywhere());
     }
     out
 }

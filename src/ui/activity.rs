@@ -123,10 +123,14 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .w_full()
                 .center_y()
                 .child(
-                    text("Today")
-                        .font(TextStyle::new(16.0, 500.0))
-                        .color(kit.c.text_base)
-                        .grow(1.0),
+                    text(if state.is_demo() {
+                        "Today · preview"
+                    } else {
+                        "Recorded activity"
+                    })
+                    .font(TextStyle::new(16.0, 500.0))
+                    .color(kit.c.text_base)
+                    .grow(1.0),
                 )
                 .child(
                     icon_action(kit.glyph.chevron_down, "Toggle activity group")
@@ -136,6 +140,90 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .size(26.0, 26.0),
                 ),
         );
+        if !state.activity_collapsed && !state.is_demo() {
+            let mut count = 0;
+            for run in state
+                .runs
+                .iter()
+                .rev()
+                .filter(|r| r.bot == state.active_bot_id())
+                .take(24)
+            {
+                count += 1;
+                entries = entries.child(
+                    col()
+                        .w_full()
+                        .padding(crate::theme::SPACE_MD)
+                        .gap(crate::theme::SPACE_XS)
+                        .radius(crate::theme::RADIUS_MD)
+                        .fill(kit.c.layer_01)
+                        .child(
+                            text(format!("{} #{}", run.operation.label(), run.id))
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            text(format!("{} · chat #{}", run.status.label(), run.chat))
+                                .font(kit.ty.small)
+                                .color(kit.c.text_muted)
+                                .wrap_anywhere(),
+                        )
+                        .key(format!("timeline-run-{}", run.id)),
+                );
+            }
+            if count == 0 {
+                entries = entries.child(
+                    text("No recorded runs for this agent.")
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted)
+                        .wrap(),
+                );
+            }
+            entries = entries.child(
+                Button::new("Inspect recorded approvals and results")
+                    .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
+                    .on_press(|s: &mut State| s.activity_tab = 1)
+                    .build(kit)
+                    .key("timeline-inspect-approvals"),
+            );
+            let now = crate::runs::unix_now();
+            let next = state
+                .schedules
+                .iter()
+                .filter(|x| x.bot == state.active_bot_id() && x.status == "pending")
+                .min_by_key(|x| x.due);
+            if let Some(schedule) = next {
+                entries = entries.child(
+                    col()
+                        .w_full()
+                        .padding(crate::theme::SPACE_MD)
+                        .gap(6.)
+                        .radius(crate::theme::RADIUS_MD)
+                        .fill(kit.c.layer_01)
+                        .child(
+                            text("Next scheduled proposal")
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base),
+                        )
+                        .child(
+                            text(schedule.timing_label(now))
+                                .font(kit.ty.small)
+                                .color(kit.c.text_base)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            Button::new("Review schedules")
+                                .variant(ButtonVariant::Outline)
+                                .press_on_return(true)
+                                .on_press(|s: &mut State| s.activity_tab = 1)
+                                .build(kit)
+                                .key("timeline-review-schedules"),
+                        ),
+                );
+            }
+        }
         for &(title, detail, time) in ACTIVITY
             .iter()
             .filter(|_| !state.activity_collapsed && state.active_bot_id() == 0 && state.is_demo())
@@ -199,10 +287,10 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     )
                 },
             );
-            entries=entries.child(text(worker_status).font(kit.ty.small).wrap_anywhere())
-                .child(text("Supervisor status: systemctl --user status tara-proposal-worker.service. Stop or start the installed local proposal service with systemctl --user. No external operations execute headlessly.").font(kit.ty.small).wrap_anywhere());
+            entries=entries.child(text(worker_status).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
+                .child(text("Supervisor status: systemctl --user status tara-proposal-worker.service. Stop or start the installed local proposal service with systemctl --user. No external operations execute headlessly.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             entries = entries.child(crate::agent_stop::card(state, kit));
-            entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
+            entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             entries = entries.child(
                 Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {
                     "Review workspace dispatch resume"
@@ -221,11 +309,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     && !state.current().archived
                     && state.dispatch_pause == Some(r.expected)
             }) {
-                entries=entries.child(text(format!("Resume review · paused revision {}. Workspace-wide bounded inventory of eight local queue/policy families; not all external work. Existing approvals and claim checks still apply. No new permissions or automatic replay. Five-minute review.",r.expected.revision)).font(kit.ty.small).wrap_anywhere());
+                entries=entries.child(text(format!("Resume review · paused revision {}. Workspace-wide bounded inventory of eight local queue/policy families; not all external work. Existing approvals and claim checks still apply. No new permissions or automatic replay. Five-minute review.",r.expected.revision)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                 for i in &r.inventory {
                     entries = entries.child(
                         text(format!("{} · {} · SHA-256 {}", i.family, i.count, i.digest))
                             .font(kit.ty.small)
+                            .color(kit.c.text_base)
                             .wrap_anywhere(),
                     );
                 }
@@ -253,7 +342,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .key("workspace-pause-history"),
             );
             if let Some(rows) = &state.dispatch_history {
-                entries=entries.child(text("Newest 32 recorded transitions. Earlier or emergency transitions without a receipt remain unknown. Local metadata only; not proof of external cancellation.").font(kit.ty.small).wrap_anywhere());
+                entries=entries.child(text("Newest 32 recorded transitions. Earlier or emergency transitions without a receipt remain unknown. Local metadata only; not proof of external cancellation.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                 for r in rows {
                     entries = entries.child(
                         text(format!(
@@ -269,6 +358,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             r.inventory.len()
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     );
                 }
@@ -280,8 +370,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             }
         }
         if !state.worker_quarantines.is_empty() {
-            entries=entries.child(text("Unknown worker outcomes · capacity held").font(kit.ty.ui_medium))
-                .child(text("Do not reconcile until you have verified the worker has stopped. This releases capacity only; it does not mark the action successful or authorize another attempt.").font(kit.ty.small).wrap_anywhere());
+            entries=entries.child(text("Unknown worker outcomes · capacity held").font(kit.ty.ui_medium).color(kit.c.text_base))
+                .child(text("Do not reconcile until you have verified the worker has stopped. This releases capacity only; it does not mark the action successful or authorize another attempt.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             for q in state
                 .worker_quarantines
                 .iter()
@@ -348,8 +438,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(crate::local_routine::card(state, kit));
             entries = entries.child(crate::native_calendar_event::card(state, kit));
             entries = entries.child(crate::synthetic_event_ingress::card(state, kit));
-            entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium))
-                .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).wrap_anywhere())
+            entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium).color(kit.c.text_base))
+                .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                 .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
                 .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
                 .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
@@ -373,7 +463,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
             if let Some(p) = &state.calendar_preview {
                 if let Some(rule) = &p.rule {
-                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. {} Coalesces missed occurrences.",rule.days,rule.zone,if p.briefing{"Latest-only local briefing replaces the previous snapshot; pause/resume or cancel in Inbox."}else{"Fresh task approval each time; pause/cancel in Approvals."})).font(kit.ty.small).wrap_anywhere());
+                    entries=entries.child(text(format!("Indefinite: every {} day(s), {}. {} Coalesces missed occurrences.",rule.days,rule.zone,if p.briefing{"Latest-only local briefing replaces the previous snapshot; pause/resume or cancel in Inbox."}else{"Fresh task approval each time; pause/cancel in Approvals."})).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                 }
                 for (i, d) in p.due.iter().enumerate() {
                     entries = entries.child(
@@ -382,11 +472,17 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             |v| format!("{v} · UTC epoch {d}"),
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     );
                 }
                 for skip in &p.skipped {
-                    entries = entries.child(text(skip).font(kit.ty.small).wrap_anywhere());
+                    entries = entries.child(
+                        text(skip)
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
+                    );
                 }
                 entries = entries
                     .child(
@@ -396,6 +492,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             p.task.clone()
                         })
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     )
                     .child(
@@ -413,7 +510,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     );
             }
             if let Some(note) = &state.calendar_notice {
-                entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+                entries = entries.child(
+                    text(note)
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
             }
         }
         for schedule in state
@@ -440,7 +542,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .color(kit.c.text_base)
                         .wrap_anywhere(),
                 )
-                .child(text(&schedule.payload).font(kit.ty.ui).wrap_anywhere());
+                .child(
+                    text(&schedule.payload)
+                        .font(kit.ty.ui)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
             if let Some((_, label)) = state
                 .schedule_cron_labels
                 .iter()
@@ -466,8 +573,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .as_ref()
                 .filter(|v| v.schedule == *schedule && v.viewing_chat == state.current().id)
             {
-                card=card.child(text(format!("Read-only snapshot at UTC epoch {} · originating chat #{} · {} recorded links ({} shown, newest first).",v.inspected_at,v.schedule.chat,v.total,v.occurrences.len())).font(kit.ty.small).wrap_anywhere())
-                    .child(text(&v.next).font(kit.ty.small).wrap_anywhere());
+                card=card.child(text(format!("Read-only snapshot at UTC epoch {} · originating chat #{} · {} recorded links ({} shown, newest first).",v.inspected_at,v.schedule.chat,v.total,v.occurrences.len())).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
+                    .child(text(&v.next).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                 for r in &v.occurrences {
                     card = card.child(
                         text(format!(
@@ -479,10 +586,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             r.approval
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     );
                 }
-                card=card.child(text("Only committed links shown. Missing slots may have coalesced; no generation, delivery or retry inferred. Inspect again for updated status.").font(kit.ty.small).wrap_anywhere())
+                card=card.child(text("Only committed links shown. Missing slots may have coalesced; no generation, delivery or retry inferred. Inspect again for updated status.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                     .child(Button::new("Close occurrence inspection").on_press(|s:&mut State|s.schedule_inspection=None).build(kit));
             }
             if let Some(run) = schedule.run {
@@ -553,7 +661,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .as_ref()
                             .filter(|r| r.raw == state.schedule_edit_text.text)
                         {
-                            card=card.child(text(format!("Reviewed rule: {} | {} | {}\nNext: {} · UTC {}\nExact payload: {}. Existing occurrences unchanged; new work still requires approval.",r.rule.expression,r.rule.zone,r.rule.fold.label(),r.label,r.due,r.payload)).font(kit.ty.small).wrap_anywhere())
+                            card=card.child(text(format!("Reviewed rule: {} | {} | {}\nNext: {} · UTC {}\nExact payload: {}. Existing occurrences unchanged; new work still requires approval.",r.rule.expression,r.rule.zone,r.rule.fold.label(),r.label,r.due,r.payload)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                                 .child(Button::new("Save reviewed named cron").variant(ButtonVariant::Submit).press_on_return(true).on_press(State::save_schedule_edit).build(kit).key(format!("schedule-{id}-edit-save")));
                         }
                         card = card.child(
@@ -646,7 +754,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .iter()
                 .find(|(id, _)| *id == schedule.id)
             {
-                card = card.child(text(label).font(kit.ty.small).wrap_anywhere());
+                card = card.child(
+                    text(label)
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
             }
             entries = entries.child(card.key(format!("schedule-{id}")));
         }
@@ -773,7 +886,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .color(kit.c.text_muted)
                                 .wrap_anywhere(),
                         )
-                        .child(text(&context.personal_data).font(kit.ty.ui).wrap_anywhere());
+                        .child(
+                            text(&context.personal_data)
+                                .font(kit.ty.ui)
+                                .color(kit.c.text_base)
+                                .wrap_anywhere(),
+                        );
                 }
                 card = card
                     .child(
@@ -893,6 +1011,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 card = card.child(
                     text("Reviewed AI assistance · output is inert")
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                 );
                 if run.status == crate::runs::Status::Completed && run.chat == state.current().id {
@@ -953,7 +1072,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     crate::team_batches::parse(&state.team_plan_text.text)
                                 {
                                     for t in tasks {
-                                        card=card.child(text(format!("Task {} · agent #{}/chat #{} · depends on {:?} · {}",t.id,t.bot,t.chat,t.dependencies,t.task)).font(kit.ty.small).wrap_anywhere());
+                                        card=card.child(text(format!("Task {} · agent #{}/chat #{} · depends on {:?} · {}",t.id,t.bot,t.chat,t.dependencies,t.task)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                                     }
                                 }
                                 card = card
@@ -1069,7 +1188,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             {
                                 let snap = shared.clone();
                                 card = card
-                                    .child(text(&shared.body).font(kit.ty.small).wrap_anywhere())
+                                    .child(
+                                        text(&shared.body)
+                                            .font(kit.ty.small)
+                                            .color(kit.c.text_base)
+                                            .wrap_anywhere(),
+                                    )
                                     .child(
                                         Button::new("Review withdrawal of exact excerpt")
                                             .on_press(move |s: &mut State| {
@@ -1085,7 +1209,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     && r.source_chat == chat
                                 {
                                     let nonce = r.nonce.clone();
-                                    card=card.child(text(crate::team_registry::WITHDRAWAL_SCOPE).font(kit.ty.small).wrap_anywhere()).child(text(&shared.body).font(kit.ty.small).wrap_anywhere()).child(text(format!("Parent run #{} · recipient agent #{} · SHA-256 {} · five-minute review",r.parent,r.lead_bot,r.digest)).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm excerpt withdrawal").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_share_withdrawal(&nonce)).build(kit).key(format!("handoff-withdraw-confirm-{parent}"))).child(Button::new("Discard withdrawal review").on_press(State::clear_share_withdrawal).build(kit));
+                                    card=card.child(text(crate::team_registry::WITHDRAWAL_SCOPE).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(&shared.body).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(format!("Parent run #{} · recipient agent #{} · SHA-256 {} · five-minute review",r.parent,r.lead_bot,r.digest)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm excerpt withdrawal").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_share_withdrawal(&nonce)).build(kit).key(format!("handoff-withdraw-confirm-{parent}"))).child(Button::new("Discard withdrawal review").on_press(State::clear_share_withdrawal).build(kit));
                                 }
                             }
                             if let Some(r) = state.share_withdrawal_receipt.as_ref().filter(|r| {
@@ -1100,11 +1224,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                             r.withdrawn_at, r.review.digest
                                         ))
                                         .font(kit.ty.small)
+                                        .color(kit.c.text_base)
                                         .wrap_anywhere(),
                                     )
                                     .child(
                                         text(crate::team_registry::WITHDRAWAL_SCOPE)
                                             .font(kit.ty.small)
+                                            .color(kit.c.text_base)
                                             .wrap_anywhere(),
                                     );
                             }
@@ -1119,9 +1245,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .key(format!("share-handoff-{}", run.id)),
                     );
                     if state.share_edit.as_ref() == Some(run) {
-                        card=card.child(text("Only this exact selected text will be copied to the originating coordinator. Paste a contiguous excerpt from the result above (up to 2000 UTF-8 bytes).").font(kit.ty.small).wrap_anywhere())
+                        card=card.child(text("Only this exact selected text will be copied to the originating coordinator. Paste a contiguous excerpt from the result above (up to 2000 UTF-8 bytes).").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                             .child(TextInput::new(&state.share_text).label("Exact shared excerpt").width(None).height(110.).on_edit(|s:&mut State|&mut s.share_text).build(kit).key("handoff-share-text"))
-                            .child(text(&state.share_text.text).font(kit.ty.small).wrap_anywhere())
+                            .child(text(&state.share_text.text).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                             .child(Button::new("Share reviewed excerpt").variant(ButtonVariant::Submit).disabled(state.share_text.text.trim().is_empty()||state.share_text.text.len()>2000).on_press(State::save_handoff_share).build(kit).key("handoff-share-save"))
                             .child(Button::new("Discard share").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.share_edit=None).build(kit));
                     }
@@ -1191,9 +1317,15 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             repo.full_name
                         ))
                         .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     )
-                    .child(text(repo.url).font(kit.ty.small).wrap_anywhere())
+                    .child(
+                        text(repo.url)
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
+                    )
                     .child(
                         text(format!(
                             "Default branch: {} · language: {} · stars: {} · archived: {}",
@@ -1203,6 +1335,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             repo.archived
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     )
                     .child(
@@ -1212,6 +1345,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .unwrap_or("No supplied description"),
                         )
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     );
             }
@@ -1277,7 +1411,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .is_some_and(|p| p.bot == run.bot && p.required)
             {
                 let snap = run.clone();
-                card=card.child(text("Required local preflight: exact registered payload shape, current owner/chat, restrictions and pause state. Does not verify external destination or substitute for approval. Valid for five minutes; run again if expired.").font(kit.ty.small).wrap_anywhere())
+                card=card.child(text("Required local preflight: exact registered payload shape, current owner/chat, restrictions and pause state. Does not verify external destination or substitute for approval. Valid for five minutes; run again if expired.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                     .child(Button::new("Run local security preflight").disabled(run.chat!=state.current().id||!state.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.check_tool_preflight(&snap)).build(kit).key(format!("run-{}-preflight",run.id)));
             }
             let actions = match run.status {
@@ -1384,7 +1518,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
     } else if state.live_allowed() {
         entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
-            .child(text("Recorded overdue project, milestone and responsibility snapshots. Monitoring is optional and agent-specific. Generic desktop alerts are separately enabled; no email or external delivery.").font(kit.ty.small).wrap_anywhere())
+            .child(text("Recorded overdue project, milestone and responsibility snapshots. Monitoring is optional and agent-specific. Generic desktop alerts are separately enabled; no email or external delivery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
             .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines"))
             .child(Button::new(if state.deadline_monitor.is_some_and(|m|m.bot==state.active_bot_id()&&m.enabled){"Disable persistent deadline monitoring"}else{"Enable persistent deadline monitoring"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
         if let Some(m) = state
@@ -1402,16 +1536,17 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 ))
                 .font(kit.ty.small)
+                .color(kit.c.text_base)
                 .wrap_anywhere(),
             );
         }
         entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Review enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle"))
-        .child(text(format!("Desktop notification requests accepted: {} · unknown: {}. Generic message only; acceptance is not proof of display.",state.desktop_alert_counts.0,state.desktop_alert_counts.1)).font(kit.ty.small).wrap_anywhere());
+        .child(text(format!("Desktop notification requests accepted: {} · unknown: {}. Generic message only; acceptance is not proof of display.",state.desktop_alert_counts.0,state.desktop_alert_counts.1)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
         if let Some((r, until)) = state.desktop_alert_review.as_ref().filter(|(r, _)| {
             r.evidence.owner == state.active_bot_id() && r.evidence.chat == state.current().id
         }) {
             let nonce = r.nonce.clone();
-            entries=entries.child(text("Exact future-only generic desktop alert policy. No private text or remote delivery.").font(kit.ty.small).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm reviewed local desktop alert enable").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_desktop_alert_enable(&nonce)).build(kit)).child(Button::new("Discard alert review").on_press(State::clear_desktop_alert_review).build(kit));
+            entries=entries.child(text("Exact future-only generic desktop alert policy. No private text or remote delivery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed local desktop alert enable").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_desktop_alert_enable(&nonce)).build(kit)).child(Button::new("Discard alert review").on_press(State::clear_desktop_alert_review).build(kit));
         }
         entries = entries.child(
             Button::new("Inspect desktop alert policy and delivery history")
@@ -1425,7 +1560,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .filter(|(b, c, _)| *b == state.active_bot_id() && *c == state.current().id)
         {
             let _ = (owner, chat);
-            entries=entries.child(text(format!("{} policy receipts; newest {} of {} claims. Missing transition revisions are legacy or supplementary history unavailable. Accepted means local request accepted, never proof of human receipt.",h.policy.len(),h.deliveries.len(),h.delivery_count)).font(kit.ty.small).wrap_anywhere());
+            entries=entries.child(text(format!("{} policy receipts; newest {} of {} claims. Missing transition revisions are legacy or supplementary history unavailable. Accepted means local request accepted, never proof of human receipt.",h.policy.len(),h.deliveries.len(),h.delivery_count)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             for r in &h.policy {
                 entries = entries
                     .child(
@@ -1434,16 +1569,18 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             r.evidence.after.revision, r.evidence.action, r.at, r.digest
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     )
                     .child(
                         text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default())
                             .font(kit.ty.small)
+                            .color(kit.c.text_base)
                             .wrap_anywhere(),
                     );
             }
             for d in &h.deliveries {
-                entries=entries.child(text(format!("Deadline #{} · {} · policy r{} pause r{} · monitor {:?} · UTC {} · source digest {}",d.item,d.status,d.policy_revision,d.pause_revision,d.monitor_revision,d.claimed_at,d.digest.as_deref().unwrap_or("legacy unknown"))).font(kit.ty.small).wrap_anywhere());
+                entries=entries.child(text(format!("Deadline #{} · {} · policy r{} pause r{} · monitor {:?} · UTC {} · source digest {}",d.item,d.status,d.policy_revision,d.pause_revision,d.monitor_revision,d.claimed_at,d.digest.as_deref().unwrap_or("legacy unknown"))).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
             entries = entries.child(
                 Button::new("Close desktop alert history")
@@ -1452,11 +1589,21 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
         if let Some(note) = &state.deadline_notice {
-            entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+            entries = entries.child(
+                text(note)
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base)
+                    .wrap_anywhere(),
+            );
         }
-        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium)).child(text("Set dates in Approvals. Due briefings generate while the app is open or the supervised proposal worker is running, unless dispatch is paused. Recurring policies retain only their latest snapshot and up to twelve new delivery receipts (metadata only).").font(kit.ty.small).wrap_anywhere());
+        entries=entries.child(text("Scheduled local briefings").font(kit.ty.ui_medium).color(kit.c.text_base)).child(text("Set dates in Approvals. Due briefings generate while the app is open or the supervised proposal worker is running, unless dispatch is paused. Recurring policies retain only their latest snapshot and up to twelve new delivery receipts (metadata only).").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
         if let Some(note) = &state.calendar_notice {
-            entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
+            entries = entries.child(
+                text(note)
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base)
+                    .wrap_anywhere(),
+            );
         }
         for b in state
             .scheduled_briefings
@@ -1482,10 +1629,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         }
                     ))
                     .font(kit.ty.ui_medium)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 );
             if let Some(body) = &b.body {
-                card = card.child(text(body).font(kit.ty.small).wrap_anywhere());
+                card = card.child(
+                    text(body)
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
             }
             if b.status == "pending" {
                 let snap = b.clone();
@@ -1517,6 +1670,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         b.id, b.status, b.deliveries
                     ))
                     .font(kit.ty.ui_medium)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 )
                 .child(
@@ -1529,13 +1683,19 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         }
                     ))
                     .font(kit.ty.small)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 );
             if let Some(body) = &b.body {
-                card = card.child(text(body).font(kit.ty.small).wrap_anywhere());
+                card = card.child(
+                    text(body)
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
             }
             if b.deliveries > 0 {
-                card=card.child(text(format!("{} recent receipt(s) retained; {} older deliveries without retained receipts. Receipt is local generation, not notification display.",b.receipts.len(),b.deliveries.saturating_sub(b.receipts.len() as i64))).font(kit.ty.small).wrap_anywhere());
+                card=card.child(text(format!("{} recent receipt(s) retained; {} older deliveries without retained receipts. Receipt is local generation, not notification display.",b.receipts.len(),b.deliveries.saturating_sub(b.receipts.len() as i64))).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
                 for r in &b.receipts {
                     card = card.child(
                         text(format!(
@@ -1543,6 +1703,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             r.ordinal, r.due, r.generated, r.digest
                         ))
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                     );
                 }
@@ -1565,7 +1726,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .as_ref()
                     .filter(|r| r.briefing == *b)
                 {
-                    card=card.child(text(match &r.resume{Some(o)=>format!("Resume exact policy r{} at {}. Skip missed dates; no external action.",b.revision,o.label),None=>format!("Pause exact policy r{}; retain latest content and receipts.",b.revision)}).font(kit.ty.small).wrap_anywhere())
+                    card=card.child(text(match &r.resume{Some(o)=>format!("Resume exact policy r{} at {}. Skip missed dates; no external action.",b.revision,o.label),None=>format!("Pause exact policy r{}; retain latest content and receipts.",b.revision)}).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                         .child(Button::new("Confirm briefing policy change").variant(ButtonVariant::Submit).on_press(State::apply_briefing_policy).build(kit).key("briefing-policy-confirm"))
                         .child(Button::new("Discard policy review").on_press(|s:&mut State|s.briefing_policy_review=None).build(kit));
                 }
@@ -1582,14 +1743,14 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             }
             entries = entries.child(card.key(format!("recurring-briefing-{}", b.id)));
         }
-        entries=entries.child(text("200 active records; dismissed rows retain exact occurrence identity and desktop evidence. 4096 retained per agent, 65536 globally; no automatic pruning or reissue. Restart monitoring explicitly after active capacity recovery.").font(kit.ty.small).wrap_anywhere()).child(Button::new("Inspect reviewed inbox history").on_press(State::inspect_deadline_history).build(kit).key("deadline-history"));
+        entries=entries.child(text("200 active records; dismissed rows retain exact occurrence identity and desktop evidence. 4096 retained per agent, 65536 globally; no automatic pruning or reissue. Restart monitoring explicitly after active capacity recovery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Inspect reviewed inbox history").on_press(State::inspect_deadline_history).build(kit).key("deadline-history"));
         if let Some((bot, chat, rows)) = state
             .deadline_history
             .as_ref()
             .filter(|(b, c, _)| *b == state.active_bot_id() && *c == state.current().id)
         {
             let _ = (bot, chat);
-            entries=entries.child(text("Newest 200 reviewed transitions; older or legacy read/dismissal evidence may be unavailable. Local state is not display proof.").font(kit.ty.small).wrap_anywhere());
+            entries=entries.child(text("Newest 200 reviewed transitions; older or legacy read/dismissal evidence may be unavailable. Local state is not display proof.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             for r in rows {
                 entries = entries.child(
                     text(format!(
@@ -1603,6 +1764,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         r.digest
                     ))
                     .font(kit.ty.small)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 );
             }
@@ -1617,7 +1779,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .iter()
             .filter(|i| i.bot == state.active_bot_id() && !i.dismissed);
         if visible.clone().count() == 0 {
-            entries = entries.child(text("No active deadline records.").font(kit.ty.small));
+            entries = entries.child(
+                text("No active deadline records.")
+                    .font(kit.ty.small)
+                    .color(kit.c.text_base),
+            );
         }
         for item in visible.take(50) {
             let read = item.clone();
@@ -1635,6 +1801,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         item.title
                     ))
                     .font(kit.ty.ui_medium)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 )
                 .child(
@@ -1643,11 +1810,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         item.kind, item.source, item.revision, item.due, item.recorded
                     ))
                     .font(kit.ty.small)
+                    .color(kit.c.text_base)
                     .wrap_anywhere(),
                 )
                 .child(
                     text("Historical deadline snapshot; current source may have changed.")
                         .font(kit.ty.small)
+                        .color(kit.c.text_base)
                         .wrap_anywhere(),
                 );
             if !item.read {
@@ -1672,7 +1841,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .filter(|(r, _)| r.item == *item && r.evidence.chat == state.current().id)
             {
                 let nonce = r.nonce.clone();
-                card=card.child(text(format!("Exact local {} for item #{} · source r{} · UTC due {}. No delivery or recall claim.",r.evidence.action,item.id,item.revision,item.due)).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm reviewed inbox change").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_deadline_change(&nonce)).build(kit)).child(Button::new("Discard review").on_press(State::clear_deadline_review).build(kit));
+                card=card.child(text(format!("Exact local {} for item #{} · source r{} · UTC due {}. No delivery or recall claim.",r.evidence.action,item.id,item.revision,item.due)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed inbox change").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_deadline_change(&nonce)).build(kit)).child(Button::new("Discard review").on_press(State::clear_deadline_review).build(kit));
             }
             entries = entries.child(card.key(format!("deadline-{}", item.id)));
         }

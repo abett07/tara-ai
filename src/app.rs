@@ -224,6 +224,7 @@ pub struct State {
     pub operation_policy_review: Option<(i64, crate::connector_policy::OperationPolicy, Instant)>,
 
     pub show_history: bool,
+    pub library_split: bool,
     pub history_menu: bool,
     pub activity_tab: usize,
     pub section: Option<Section>,
@@ -680,6 +681,7 @@ impl Default for State {
             operation_policy_review: None,
 
             show_history: true,
+            library_split: false,
             history_menu: false,
             activity_tab: 0,
             section: None,
@@ -1987,6 +1989,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
         self.fitness_goal.clear();
@@ -8042,6 +8045,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
         self.fitness_goal.clear();
@@ -8171,6 +8175,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
         self.fitness_goal.clear();
@@ -8524,6 +8529,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.library_split = false;
         self.grocery.clear();
         self.recipe_plan.clear();
         self.fitness_goal.clear();

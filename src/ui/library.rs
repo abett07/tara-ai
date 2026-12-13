@@ -65,7 +65,7 @@ pub fn file_options(media: bool) -> rune::file_dialog::FileDialogOptions {
         ..Default::default()
     }
 }
-pub fn page(s: &State, k: &Kit) -> El {
+pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     let bot = s.active_bot_id();
     let media = s.library_media;
     let query = s.library_query.text.to_lowercase();
@@ -103,6 +103,24 @@ pub fn page(s: &State, k: &Kit) -> El {
                 ),
         )
         .child(detail(&format!("{} · Local files only", s.profile.name), k))
+        .child(if wide {
+            Button::new(if s.library_split {
+                "Return to Library only"
+            } else {
+                "Show chat beside Library on wide screens"
+            })
+            .variant(ButtonVariant::Outline)
+            .press_on_return(true)
+            .on_press(|s: &mut State| {
+                if s.section == Some(Section::Library) {
+                    s.library_split = !s.library_split;
+                }
+            })
+            .build(k)
+            .key("library-split-toggle")
+        } else {
+            col()
+        })
         .child(
             row()
                 .w_full()

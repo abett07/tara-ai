@@ -1307,12 +1307,12 @@ fn routine_metadata(r: &Routine) -> String {
 pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune::{col, text};
     use rune_kit::{Button, ButtonVariant, TextInput};
-    let mut out=col().gap(6.).child(text("Finite local output routines").font(k.ty.ui_medium))
-        .child(text("Explicit standing permission for deterministic note/checklist snapshots only. Worker must be active. Max 10 scheduled slots / 7 days; missed slots coalesce. Per-routine hold skips elapsed slots; resume keeps only future slots. Workspace pause stops policies permanently. Max 64 reviewed hold/resume transitions per routine. No provider, tool or file action.").font(k.ty.small).wrap_anywhere())
+    let mut out=col().gap(6.).child(text("Finite local output routines").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(text("Explicit standing permission for deterministic note/checklist snapshots only. Worker must be active. Max 10 scheduled slots / 7 days; missed slots coalesce. Per-routine hold skips elapsed slots; resume keeps only future slots. Workspace pause stops policies permanently. Max 64 reviewed hold/resume transitions per routine. No provider, tool or file action.").font(k.ty.small).color(k.c.text_base).wrap_anywhere())
         .child(TextInput::new(&s.local_routines.raw).label("Seconds + note: or checklist:").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.raw}).build(k).key("local-routine-raw"))
         .child(TextInput::new(&s.local_routines.count).label("Occurrence count (1–10)").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.count}).build(k).key("local-routine-count"))
         .child(Button::new("Preview local routine").variant(ButtonVariant::Outline).on_press(State::preview_local_routine).build(k).key("local-routine-preview"))
-        .child(text(&s.local_routines.notice).font(k.ty.small).wrap_anywhere());
+        .child(text(&s.local_routines.notice).font(k.ty.small).color(k.c.text_base).wrap_anywhere());
     if let Some(p) = s
         .local_routines
         .preview
@@ -1325,14 +1325,18 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             .map(|(due, _)| due.to_string())
             .collect::<Vec<_>>()
             .join(" · ");
-        out=out.child(text(format!("Routine schema v{} · reviewed once, deterministic\nFirst UTC epoch {} · every {} seconds · {} slots · expires {}\nUpcoming slots (bounded preview): {}\nExact output:\n{}",p.spec.version,p.spec.first,p.spec.interval,p.spec.count,p.spec.expires,schedule,p.output)).font(k.ty.small).wrap_anywhere())
+        out=out.child(text(format!("Routine schema v{} · reviewed once, deterministic\nFirst UTC epoch {} · every {} seconds · {} slots · expires {}\nUpcoming slots (bounded preview): {}\nExact output:\n{}",p.spec.version,p.spec.first,p.spec.interval,p.spec.count,p.spec.expires,schedule,p.output)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
         .child(Button::new("Deploy exact finite local output policy").on_press(State::deploy_local_routine).build(k).key("local-routine-deploy"));
     }
     if let Some(target) = s.local_routines.replacement_target.as_ref().filter(|r| {
         r.spec.owner == s.active_bot_id() && r.spec.chat == s.current().id && !s.current().archived
     }) {
         out = out
-            .child(text(format!("Replacement selected: routine #{}", target.id)).font(k.ty.small))
+            .child(
+                text(format!("Replacement selected: routine #{}", target.id))
+                    .font(k.ty.small)
+                    .color(k.c.text_base),
+            )
             .child(
                 Button::new("Review future replacement using inputs above")
                     .on_press(State::review_routine_replacement)
@@ -1358,7 +1362,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             let p = &review.replacement;
             out = out.child(text(format!("Original exact snapshot:\n{}\nReviewed next slot: {:?}\nSlot inventory: {:?}\nReplacement exact spec: {:?}\nWorkspace pause revision {} · reviewed UTC epoch {} · confirm strictly before {}\nExact replacement output:\n{}\nStop original and create a distinct linked routine. No past slot changes, backfill, replay, provider, tool or external action.",
                 routine_metadata(&review.original.routine), review.original.next, review.original.slots,
-                p.spec, p.pause, review.reviewed_at, p.review_until, p.output)).font(k.ty.small).wrap_anywhere())
+                p.spec, p.pause, review.reviewed_at, p.review_until, p.output)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
                 .child(Button::new("Confirm exact future replacement once").variant(ButtonVariant::Submit).on_press(move |s: &mut State| s.confirm_routine_replacement(reviewed_until)).build(k).key("routine-replacement-confirm"));
         }
     }
@@ -1378,9 +1382,15 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 r.spec.version
             ))
             .font(k.ty.ui_medium)
+            .color(k.c.text_base)
             .wrap_anywhere(),
         );
-        out = out.child(text(routine_metadata(r)).font(k.ty.small).wrap_anywhere());
+        out = out.child(
+            text(routine_metadata(r))
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .wrap_anywhere(),
+        );
         if let Some(o) = r.outputs.last() {
             out = out.child(
                 text(format!(
@@ -1390,6 +1400,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     o.body
                 ))
                 .font(k.ty.small)
+                .color(k.c.text_base)
                 .wrap_anywhere(),
             );
         }
@@ -1417,7 +1428,12 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 ),
                 NextSlot::None(reason) => format!("No eligible next slot: {reason}"),
             };
-            out = out.child(text(label).font(k.ty.small).wrap_anywhere());
+            out = out.child(
+                text(label)
+                    .font(k.ty.small)
+                    .color(k.c.text_base)
+                    .wrap_anywhere(),
+            );
             for (ordinal, due, state) in &h.slots {
                 let status = match state {
                     SlotState::Recorded(at) => {
@@ -1446,6 +1462,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                         status
                     ))
                     .font(k.ty.small)
+                    .color(k.c.text_base)
                     .wrap_anywhere(),
                 );
             }
@@ -1479,7 +1496,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     let nonce = review.nonce.clone();
                     out = out.child(text(format!("Exact {} review for owner {} / current chat {}\n{}\nReviewed UTC epoch {} · confirm strictly before {} · nonce {}\nResume skips every elapsed slot, preserves generated outputs, adds no slots and extends no expiry. Workspace pause revisions and terminal states remain terminal. Held routines must be resumed before replacement.\nReviewed next slot: {:?}\nReviewed slot inventory: {:?}",
                         if review.held { "hold" } else { "resume" }, r.spec.owner, r.spec.chat,
-                        routine_metadata(&review.routine), review.reviewed, review.until, review.nonce, review.history.next, review.history.slots)).font(k.ty.small).wrap_anywhere())
+                        routine_metadata(&review.routine), review.reviewed, review.until, review.nonce, review.history.next, review.history.slots)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
                         .child(Button::new("Confirm exact routine hold/resume once").variant(ButtonVariant::Submit)
                             .on_press(move |s: &mut State| s.confirm_local_routine_hold(&nonce)).build(k).key("routine-hold-confirm"))
                         .child(Button::new("Cancel hold/resume review").on_press(|s: &mut State| s.local_routines.hold_review = None).build(k));
@@ -1509,7 +1526,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                 .as_ref()
                 .filter(|(v, _)| v.routine == *r && v.chat == s.current().id)
             {
-                out=out.child(text(format!("Stop exact routine #{} at next index {}. Retain {} recorded output(s), no retry or remote action.",v.routine.id,v.routine.next,v.routine.outputs.len())).font(k.ty.small).wrap_anywhere())
+                out=out.child(text(format!("Stop exact routine #{} at next index {}. Retain {} recorded output(s), no retry or remote action.",v.routine.id,v.routine.next,v.routine.outputs.len())).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
                     .child(Button::new("Confirm reviewed local stop").variant(ButtonVariant::Submit).on_press(State::confirm_local_routine_stop).build(k).key("routine-stop-confirm"))
                     .child(Button::new("Keep routine").on_press(|s:&mut State|s.local_routines.stop_review=None).build(k));
             }

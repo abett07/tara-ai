@@ -24,7 +24,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         Dialog::TemplateReview(index) => return super::catalog::review(index, kit),
         Dialog::CreateBot | Dialog::EditBot => return super::bots::create(state, kit),
         Dialog::AgentBuilder | Dialog::AgentBuilderReview => {
-            return super::bots::builder(state, kit);
+            return super::bots::builder(state, kit, width);
         }
         Dialog::GroupDiscussions => return super::bots::discussions(state, kit),
         Dialog::BotDetails => return super::bots::details(state, kit),
@@ -734,47 +734,52 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .justify_start(),
         )
         .child(
-            Button::new("Share avatar")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State, tx: &mut rune::Tx| {
-                    if let Some(pixels) = s.profile.pixels.as_ref() {
-                        if let Some((w, h, bytes)) = pixels.to_rgba() {
-                            tx.save_file(
-                                rune::file_dialog::FileDialogOptions {
-                                    title: "Export avatar image".into(),
-                                    file_name: Some("avatar.png".into()),
-                                    filters: vec![("PNG".into(), vec!["png".into()])],
-                                    ..Default::default()
-                                },
-                                move |s: &mut State, res, _| {
-                                    if let Ok(Some(path)) = res {
-                                        if image::save_buffer_with_format(
-                                            path,
-                                            &bytes,
-                                            w,
-                                            h,
-                                            image::ColorType::Rgba8,
-                                            image::ImageFormat::Png,
-                                        )
-                                        .is_ok()
-                                        {
-                                            s.close_dialog();
-                                        } else {
-                                            s.settings_error =
-                                                Some("Could not save avatar image.".into());
-                                        }
+            Button::new(if s.profile.pixels.is_some() {
+                "Export avatar image"
+            } else {
+                "Export unavailable · choose custom image"
+            })
+            .disabled(s.profile.pixels.is_none())
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                if let Some(pixels) = s.profile.pixels.as_ref() {
+                    if let Some((w, h, bytes)) = pixels.to_rgba() {
+                        tx.save_file(
+                            rune::file_dialog::FileDialogOptions {
+                                title: "Export avatar image".into(),
+                                file_name: Some("avatar.png".into()),
+                                filters: vec![("PNG".into(), vec!["png".into()])],
+                                ..Default::default()
+                            },
+                            move |s: &mut State, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    if image::save_buffer_with_format(
+                                        path,
+                                        &bytes,
+                                        w,
+                                        h,
+                                        image::ColorType::Rgba8,
+                                        image::ImageFormat::Png,
+                                    )
+                                    .is_ok()
+                                    {
+                                        s.close_dialog();
+                                    } else {
+                                        s.settings_error =
+                                            Some("Could not save avatar image.".into());
                                     }
-                                },
-                            );
-                        }
-                    } else {
-                        s.settings_error =
-                            Some("Choose your own avatar image before exporting.".into());
+                                }
+                            },
+                        );
                     }
-                })
-                .build(kit)
-                .key("avatar-share")
-                .justify_start(),
+                } else {
+                    s.settings_error =
+                        Some("Choose your own avatar image before exporting.".into());
+                }
+            })
+            .build(kit)
+            .key("avatar-share")
+            .justify_start(),
         )
         .child(
             Button::new("Reset avatar")

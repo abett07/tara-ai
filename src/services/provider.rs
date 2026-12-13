@@ -100,6 +100,21 @@ impl ProviderConfig {
         {
             return Err("Use an HTTPS base URL, or HTTP on loopback, without credentials, query, or fragment.".into());
         }
+        // These reserved gateway identities cannot bypass their specific
+        // admission policy through the generic provider configuration.
+        if url.port() == Some(20128) || self.model.trim().eq_ignore_ascii_case("auto:free") {
+            return Err("OmniRoute Free Auto is unavailable until exact free-catalog and privacy review are verified.".into());
+        }
+        if url.port() == Some(18094) || self.model.trim() == "qwen4-35b-a3b-compact" {
+            if url.scheme() != "http"
+                || url.host_str() != Some("127.0.0.1")
+                || url.port() != Some(18094)
+                || !matches!(url.path(), "/v1" | "/v1/")
+                || self.model.trim() != "qwen4-35b-a3b-compact"
+            {
+                return Err("Strata requires its exact reviewed local endpoint and model.".into());
+            }
+        }
         url.path_segments_mut()
             .map_err(|_| "Enter a valid provider base URL.")?
             .pop_if_empty()
@@ -543,6 +558,35 @@ mod tests {
             chatgpt_client: None,
         };
         assert_eq!(config.endpoint().unwrap().path(), "/v1/chat/completions");
+    }
+
+    #[test]
+    fn reserved_inference_endpoints_fail_closed() {
+        let mut config = ProviderConfig {
+            live: true,
+            base_url: "http://127.0.0.1:18094/v1".into(),
+            model: "qwen4-35b-a3b-compact".into(),
+            chatgpt_client: None,
+        };
+        assert_eq!(
+            config.endpoint().unwrap().as_str(),
+            "http://127.0.0.1:18094/v1/chat/completions"
+        );
+        for raw in [
+            "http://fixture:fixture@127.0.0.1:18094/v1",
+            "http://127.0.0.1:18094/v1?fixture=1",
+            "http://127.0.0.1:18094/other",
+            "http://localhost:18094/v1",
+            "https://example.invalid/v1",
+        ] {
+            config.base_url = raw.into();
+            assert!(config.endpoint().is_err(), "{raw}");
+        }
+        config.model = "unverified:free".into();
+        config.base_url = "http://127.0.0.1:20128/v1".into();
+        assert!(config.endpoint().is_err());
+        config.model = "auto".into();
+        assert!(config.endpoint().is_err());
     }
 
     #[test]
