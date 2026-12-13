@@ -39,3 +39,22 @@ test('unknown IDs stay consumed after time advances and completed frames are not
   await assert.rejects(transport.dispatch(request(),'127.0.0.1:8767','a'.repeat(32)));
   assert.equal(calls,1);
 });
+
+test('structured observation and synthetic navigation use the same receipt fence',async()=>{
+  const calls=[];
+  const observation={url:'about:blank',title:'Synthetic session',text:'bounded',links:[],observed_at:1,document_revision:1,digest:'a'.repeat(64)};
+  const m={async start(){return {handle:'f'.repeat(64)};},async observe(agent,handle,actor){calls.push(['observe',agent,handle,actor]);return observation;},
+    async navigate(agent,handle,target,actor){calls.push(['navigate',agent,handle,target,actor]);return {target,document_revision:2};},async shutdown(){}};
+  const transport=createNativeTransport({auth:{verifyBearerCredential:()=>true},manager:async()=>m});
+  function body(action, extra={}, requestId='b'.repeat(32)) {
+    const b={action,agent:3,handle:'f'.repeat(64),actor:'agent',...extra};
+    const headers={'x-tara-request-id':requestId,host:'127.0.0.1:8767',authorization:'Bearer '+'a'.repeat(64),
+      'content-type':'application/json','content-length':String(Buffer.byteLength(JSON.stringify(b)))};
+    return {method:'POST',url:'/session',body:b,headers,rawHeaders:Object.entries(headers).flat()};
+  }
+  const result=await transport.dispatch(body('observe'),'127.0.0.1:8767','b'.repeat(32));
+  assert.equal(result.title,'Synthetic session');assert.equal(result.receipt.action,'observe');assert.equal(result.receipt.fixture_only,true);
+  const moved=await transport.dispatch(body('navigate',{target:'synthetic:article'},'c'.repeat(32)),'127.0.0.1:8767','c'.repeat(32));
+  assert.equal(moved.target,'synthetic:article');
+  assert.deepEqual(calls,[['observe',3,'f'.repeat(64),'agent'],['navigate',3,'f'.repeat(64),'synthetic:article','agent']]);
+});

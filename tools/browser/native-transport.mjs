@@ -34,6 +34,12 @@ export function createNativeTransport({auth, manager, clock=Date.now}) {
         else if(q.action==='capture') {
           const frame=await m.capture(q.agent,q.handle,q.actor);
           data={frame:frame.frame,png:frame.png.toString('base64')};
+        } else if(q.action==='observe') {
+          data=await m.observe(q.agent,q.handle,q.actor);
+        } else if(q.action==='navigate') {
+          const target=q.target;
+          if(target!=='synthetic:start'&&target!=='synthetic:article')throw Error('Invalid synthetic page');
+          data=await m.navigate(q.agent,q.handle,target,q.actor);
         } else {
           if(q.action==='takeover')await m.enterHumanControl(q.agent,q.handle);
           else if(q.action==='release')await m.exitHumanControl(q.agent,q.handle);

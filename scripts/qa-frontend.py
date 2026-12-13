@@ -42,7 +42,7 @@ for theme in ('light','dark'):
      elif isinstance(x,list):
       for v in x:walk(v,path)
     walk(j.get('accessibility',{}))
-    keys=[x['scope'] for x in found if x['key']]
+    keys=[x['key'] for x in found if x['key']]
     dup=[key for key,count in collections.Counter(keys).items() if count>1]
     inventory[name]={'clickable':len(found),'keyed':len(keys),'unkeyed':len(found)-len(keys),'duplicate_keys':dup,'controls':found}
     print(name,len(found),'clickable',flush=True)

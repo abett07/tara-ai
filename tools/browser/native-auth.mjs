@@ -136,10 +136,14 @@ export function guardFixtureRequest(request, expectedHost) {
     const body = request.body;
     const action = Object.getOwnPropertyDescriptor(body ?? {}, 'action')?.value;
     const fields = action === 'start' ? ['action', 'agent'] :
-      action === 'capture' ? ['action', 'agent', 'handle', 'actor'] :
+      action === 'capture' || action === 'observe' ? ['action', 'agent', 'handle', 'actor'] :
+      action === 'navigate' ? ['action', 'agent', 'handle', 'target', 'actor'] :
       ['takeover', 'release', 'click', 'close'].includes(action) ? ['action', 'agent', 'handle'] : null;
     if (!fields || !exactFields(body, fields) || !Number.isSafeInteger(body.agent) || body.agent < 0) return false;
     if (action !== 'start' && (typeof body.handle !== 'string' || !HEX.test(body.handle))) return false;
-    return action !== 'capture' || ['human', 'agent'].includes(body.actor);
+    if (action === 'capture' || action === 'observe' || action === 'navigate') {
+      if (!['human', 'agent'].includes(body.actor)) return false;
+    }
+    return action !== 'navigate' || ['synthetic:start', 'synthetic:article'].includes(body.target);
   } catch { return false; }
 }

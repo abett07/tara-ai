@@ -510,12 +510,81 @@ pub fn computer(s: &State, k: &Kit) -> El {
                     .key("live-release"),
             )
             .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .child(
+                        Button::new("Observe page")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(v.state != S::ReadOnly || v.waiting)
+                            .on_press(|s: &mut State| {
+                                s.computer_control(crate::desktop_live::Control::Observe)
+                            })
+                            .build(k)
+                            .key("live-observe"),
+                    )
+                    .child(
+                        Button::new("Open synthetic article")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(v.state != S::ReadOnly || v.waiting)
+                            .on_press(|s: &mut State| {
+                                s.computer_control(crate::desktop_live::Control::Navigate(
+                                    crate::desktop_live::Page::Article,
+                                ))
+                            })
+                            .build(k)
+                            .key("live-navigate-article"),
+                    )
+                    .child(
+                        Button::new("Return to start")
+                            .variant(ButtonVariant::Outline)
+                            .disabled(v.state != S::ReadOnly || v.waiting)
+                            .on_press(|s: &mut State| {
+                                s.computer_control(crate::desktop_live::Control::Navigate(
+                                    crate::desktop_live::Page::Start,
+                                ))
+                            })
+                            .build(k)
+                            .key("live-navigate-start"),
+                    ),
+            )
+            .child(
                 Button::new("Close session")
                     .variant(ButtonVariant::Outline)
                     .on_press(State::stop_computer_live)
                     .build(k)
                     .key("live-close"),
             );
+        if let Some(o) = &v.observation {
+            live = live.child(
+                col()
+                    .w_full()
+                    .gap(5.)
+                    .padding(12.)
+                    .radius(14.)
+                    .fill(k.c.layer_02)
+                    .key("browser-agent-observation")
+                    .child(title("Structured observation", k))
+                    .child(p(
+                        &format!(
+                            "{} · revision {} · {} links · no website contacted",
+                            o.title,
+                            o.document_revision,
+                            o.links.len()
+                        ),
+                        k,
+                    ))
+                    .child(p(&o.text, k))
+                    .child(p(
+                        &format!(
+                            "Digest {}…{}",
+                            &o.digest[..8.min(o.digest.len())],
+                            &o.digest[o.digest.len().saturating_sub(8)..]
+                        ),
+                        k,
+                    )),
+            );
+        }
     } else {
         live = live.child(
             Button::new("Start live fixture session")
@@ -533,6 +602,10 @@ pub fn computer(s: &State, k: &Kit) -> El {
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
         .child(live)
+        .child(col().gap(5.).w_full().key("browser-agent-egress")
+            .child(title("Browser agent egress",k))
+            .child(p("Default deny. External HTTPS origins are unavailable until an owner-reviewed exact-origin allowlist is stored and revalidated at claim time. Synthetic session navigation uses in-memory pages only; no website, DNS, packet or credential is contacted.",k))
+            .child(p("Session/action reviews bind the exact owner, agent, session generation and page observation. A changed page, takeover, pause, expiry or restart invalidates an undispatched review. Unknown outcomes are consumed, never retried.",k)))
         .child(crate::profile_fixture::card(s,k))
         .child(col().gap(5.).w_full().key("semantic-browser-action-status")
             .child(title("Reviewed agent browser input — unavailable",k))

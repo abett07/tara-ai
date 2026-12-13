@@ -21,6 +21,9 @@ mod gmail_oauth;
 
 #[allow(dead_code)]
 mod browser_action_receipt;
+mod browser_agent;
+#[allow(dead_code)]
+mod browser_destination;
 #[allow(dead_code)]
 mod browser_input_event;
 #[allow(dead_code)]
@@ -412,9 +415,6 @@ mod ats_field_descriptor;
 #[cfg(test)]
 #[allow(dead_code)]
 mod attachment_observation_check;
-#[cfg(test)]
-#[allow(dead_code)]
-mod browser_destination;
 #[cfg(test)]
 #[allow(dead_code)]
 mod browser_observation_card;

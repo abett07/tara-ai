@@ -28,6 +28,7 @@ function fixture() {
     c.page = {
       url: () => c.url,
       async setContent(html, options) { c.html = html; c.contentOptions = options; },
+      async content() { return c.html || ''; },
       async screenshot(options) {
         c.shots.push(options);
         if (c.wait) await c.wait.promise;
@@ -81,6 +82,28 @@ test('fresh contexts deny network, workers, downloads and arbitrary navigation',
   c.url = 'https://unapproved.invalid';
   await assert.rejects(f.manager.capture(0, a.handle), /unknown/);
   assert.equal(c.shots.length, 0); assert.equal(c.closes, 1);
+});
+
+test('structured observation and synthetic navigation are bounded', async () => {
+  const f = fixture(); const m = f.manager; const {handle} = await m.start(0);
+  const start = await m.observe(0, handle);
+  assert.equal(start.url, 'about:blank');
+  assert.equal(start.title, 'Synthetic session');
+  assert.match(start.text, /No website was contacted/);
+  assert.equal(start.links.length, 0);
+  assert.match(start.digest, /^[a-f0-9]{64}$/);
+  await assert.rejects(m.navigate(0, handle, 'https://example.com/'), /Unknown synthetic page/);
+  await assert.rejects(m.navigate(0, handle, 'synthetic:missing'), /Unknown synthetic page/);
+  const moved = await m.navigate(0, handle, 'synthetic:article');
+  assert.equal(moved.document_revision, 2);
+  const article = await m.observe(0, handle);
+  assert.equal(article.title, 'Synthetic article');
+  assert.equal(article.document_revision, 2);
+  assert.deepEqual(article.links, ['https://example.com/one', 'https://example.com/two']);
+  assert.match(article.text, /Bounded text extracted/);
+  await m.enterHumanControl(0, handle);
+  await assert.rejects(m.observe(0, handle), /Controller/);
+  await m.observe(0, handle, 'human');
 });
 
 test('takeover transition table and fixed pointer region', async () => {

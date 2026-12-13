@@ -13,20 +13,43 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Start,
+    Article,
+}
+impl Page {
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::Start => "synthetic:start",
+            Self::Article => "synthetic:article",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Start => "Synthetic start",
+            Self::Article => "Synthetic article",
+        }
+    }
+}
 #[derive(Clone, Copy)]
 pub enum Control {
     Takeover,
     Release,
     Click,
+    Observe,
+    Navigate(Page),
 }
 pub enum Event {
     State(SessionStatus),
+    Observation(Box<crate::browser_agent::Observation>),
     Error(&'static str),
 }
 pub struct Viewer {
     pub bot: i64,
     pub state: SessionStatus,
     pub frame: Option<(u64, rune::Pixels)>,
+    pub observation: Option<crate::browser_agent::Observation>,
     events: Receiver<Event>,
     frames: Receiver<(u64, Vec<u8>)>,
     commands: SyncSender<Control>,
@@ -64,6 +87,24 @@ async fn request(client: &reqwest::Client, key: &str, body: Value) -> Result<Val
     let result: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
     verify_receipt(&result, &id, &action, agent)?;
     Ok(result)
+}
+pub(crate) fn parse_observation(value: &Value) -> Result<crate::browser_agent::Observation, ()> {
+    let observation = crate::browser_agent::Observation {
+        url: value["url"].as_str().ok_or(())?.to_owned(),
+        title: value["title"].as_str().ok_or(())?.to_owned(),
+        text: value["text"].as_str().ok_or(())?.to_owned(),
+        links: value["links"]
+            .as_array()
+            .ok_or(())?
+            .iter()
+            .map(|v| v.as_str().map(str::to_owned).ok_or(()))
+            .collect::<Result<Vec<_>, _>>()?,
+        observed_at: value["observed_at"].as_u64().ok_or(())?,
+        document_revision: value["document_revision"].as_u64().ok_or(())?,
+        digest: value["digest"].as_str().ok_or(())?.to_owned(),
+    };
+    observation.verify().map_err(|_| ())?;
+    Ok(observation)
 }
 pub(crate) fn verify_receipt(
     result: &Value,
@@ -151,11 +192,25 @@ impl Viewer {
                         while !worker_stop.load(Ordering::Acquire){
                             match cmd_rx.try_recv(){
                                 Ok(command)=>{
-                                    let action=match (command,human){(Control::Takeover,false)=>"takeover",(Control::Release,true)=>"release",(Control::Click,true)=>"click",_=>return Err(())};
-                                    let v=request(&client,&key,json!({"action":action,"agent":bot,"handle":handle})).await?;
-                                    if v["ok"]!=true{return Err(());}
-                                    if action=="takeover"{human=true;}else if action=="release"{human=false;}
-                                    publish(Event::State(if human{SessionStatus::HumanControl}else{SessionStatus::ReadOnly}));
+                                    match command {
+                                        Control::Observe => {
+                                            let v=request(&client,&key,json!({"action":"observe","agent":bot,"handle":handle,"actor":if human{"human"}else{"agent"}})).await?;
+                                            publish(Event::Observation(Box::new(parse_observation(&v)?)));
+                                        }
+                                        Control::Navigate(page) => {
+                                            let v=request(&client,&key,json!({"action":"navigate","agent":bot,"handle":handle,"target":page.target(),"actor":if human{"human"}else{"agent"}})).await?;
+                                            if v["target"]!=page.target(){return Err(());}
+                                            let v=request(&client,&key,json!({"action":"observe","agent":bot,"handle":handle,"actor":if human{"human"}else{"agent"}})).await?;
+                                            publish(Event::Observation(Box::new(parse_observation(&v)?)));
+                                        }
+                                        _ => {
+                                            let action=match (command,human){(Control::Takeover,false)=>"takeover",(Control::Release,true)=>"release",(Control::Click,true)=>"click",_=>return Err(())};
+                                            let v=request(&client,&key,json!({"action":action,"agent":bot,"handle":handle})).await?;
+                                            if v["ok"]!=true{return Err(());}
+                                            if action=="takeover"{human=true;}else if action=="release"{human=false;}
+                                            publish(Event::State(if human{SessionStatus::HumanControl}else{SessionStatus::ReadOnly}));
+                                        }
+                                    }
                                 }
                                 Err(mpsc::TryRecvError::Disconnected)=>break,
                                 Err(mpsc::TryRecvError::Empty)=>{}
@@ -180,6 +235,7 @@ impl Viewer {
             bot,
             state: SessionStatus::Connecting,
             frame: None,
+            observation: None,
             events,
             frames,
             commands,
@@ -195,6 +251,8 @@ impl Viewer {
             (SessionStatus::ReadOnly, Control::Takeover) => SessionStatus::TakeoverRequested,
             (SessionStatus::HumanControl, Control::Release) => SessionStatus::ReadOnly,
             (SessionStatus::HumanControl, Control::Click) => SessionStatus::HumanControl,
+            (SessionStatus::ReadOnly, Control::Observe) => SessionStatus::ReadOnly,
+            (SessionStatus::ReadOnly, Control::Navigate(_)) => SessionStatus::ReadOnly,
             _ => return false,
         };
         if !can_transition(self.state, target, true) || self.commands.try_send(action).is_err() {
@@ -228,6 +286,11 @@ impl Viewer {
                         self.stop.store(true, Ordering::Release);
                         return (true, Some("Invalid viewer transition."));
                     }
+                }
+                Ok(Event::Observation(o)) => {
+                    self.observation = Some(*o);
+                    self.waiting = false;
+                    changed = true;
                 }
                 Ok(Event::Error(e)) => {
                     self.state = SessionStatus::Unknown;

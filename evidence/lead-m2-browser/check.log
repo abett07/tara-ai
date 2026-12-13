@@ -1,0 +1,685 @@
+warning: constant `REVIEW_SECONDS` is never used
+  --> src/browser_agent.rs:12:11
+   |
+12 | pub const REVIEW_SECONDS: u64 = 300;
+   |           ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_SELECTOR` is never used
+  --> src/browser_agent.rs:17:11
+   |
+17 | pub const MAX_SELECTOR: usize = 128;
+   |           ^^^^^^^^^^^^
+
+warning: constant `MAX_INPUT` is never used
+  --> src/browser_agent.rs:18:11
+   |
+18 | pub const MAX_INPUT: usize = 2000;
+   |           ^^^^^^^^^
+
+warning: constant `MAX_VIEWPORT` is never used
+  --> src/browser_agent.rs:19:11
+   |
+19 | pub const MAX_VIEWPORT: (u16, u16) = (1280, 720);
+   |           ^^^^^^^^^^^^
+
+warning: function `valid_nonce` is never used
+  --> src/browser_agent.rs:35:4
+   |
+35 | fn valid_nonce(value: &str) -> bool {
+   |    ^^^^^^^^^^^
+
+warning: struct `EgressPolicy` is never constructed
+  --> src/browser_agent.rs:88:12
+   |
+88 | pub struct EgressPolicy {
+   |            ^^^^^^^^^^^^
+
+warning: associated items `deny_all`, `with_origins`, and `authorize` are never used
+   --> src/browser_agent.rs:93:12
+    |
+ 92 | impl EgressPolicy {
+    | ----------------- associated items in this implementation
+ 93 |     pub fn deny_all() -> Self {
+    |            ^^^^^^^^
+...
+ 97 |     pub fn with_origins(origins: &[&str]) -> Result<Self, &'static str> {
+    |            ^^^^^^^^^^^^
+...
+118 |     pub fn authorize(&self, url: &str) -> Result<AuthorizedUrl, &'static str> {
+    |            ^^^^^^^^^
+
+warning: enum `SessionState` is never used
+   --> src/browser_agent.rs:133:10
+    |
+133 | pub enum SessionState {
+    |          ^^^^^^^^^^^^
+
+warning: methods `label` and `agent_may_act` are never used
+   --> src/browser_agent.rs:143:12
+    |
+142 | impl SessionState {
+    | ----------------- methods in this implementation
+143 |     pub fn label(self) -> &'static str {
+    |            ^^^^^
+...
+154 |     fn agent_may_act(self) -> bool {
+    |        ^^^^^^^^^^^^^
+
+warning: struct `Session` is never constructed
+   --> src/browser_agent.rs:245:12
+    |
+245 | pub struct Session {
+    |            ^^^^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_agent.rs:257:12
+    |
+256 | impl Session {
+    | ------------ associated items in this implementation
+257 |     pub fn new(
+    |            ^^^
+...
+287 |     pub fn is_live(&self, now: u64) -> bool {
+    |            ^^^^^^^
+...
+299 |     pub fn activate(&mut self, now: u64, observation: Observation) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+309 |     pub fn observe(&mut self, now: u64, observation: Observation) -> Result<(), &'static str> {
+    |            ^^^^^^^
+...
+325 |     pub fn takeover(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+333 |     pub fn release(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^
+...
+341 |     pub fn pause(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^
+...
+349 |     pub fn resume_from_pause(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^^^^^^^^^^^
+...
+357 |     pub fn close(&mut self) {
+    |            ^^^^^
+...
+362 |     pub fn expire(&mut self, now: u64) {
+    |            ^^^^^^
+
+warning: enum `Action` is never used
+   --> src/browser_agent.rs:371:10
+    |
+371 | pub enum Action {
+    |          ^^^^^^
+
+warning: methods `label`, `validate`, and `digest` are never used
+   --> src/browser_agent.rs:379:12
+    |
+378 | impl Action {
+    | ----------- methods in this implementation
+379 |     pub fn label(&self) -> &'static str {
+    |            ^^^^^
+...
+388 |     pub fn validate(&self, policy: &EgressPolicy) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+429 |     pub fn digest(&self) -> String {
+    |            ^^^^^^
+
+warning: enum `ReviewState` is never used
+   --> src/browser_agent.rs:435:10
+    |
+435 | pub enum ReviewState {
+    |          ^^^^^^^^^^^
+
+warning: struct `Review` is never constructed
+   --> src/browser_agent.rs:444:12
+    |
+444 | pub struct Review {
+    |            ^^^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_agent.rs:458:12
+    |
+457 | impl Review {
+    | ----------- associated items in this implementation
+458 |     pub fn propose(
+    |            ^^^^^^^
+...
+498 |     pub fn state(&self) -> ReviewState {
+    |            ^^^^^
+...
+502 |     fn live(&self, now: u64) -> Result<(), &'static str> {
+    |        ^^^^
+...
+515 |     pub fn validate_against(
+    |            ^^^^^^^^^^^^^^^^
+...
+541 |     pub fn approve(
+    |            ^^^^^^^
+...
+555 |     pub fn claim(
+    |            ^^^^^
+...
+577 |     pub fn deny(&mut self) {
+    |            ^^^^
+...
+583 |     pub fn expire(&mut self, now: u64) {
+    |            ^^^^^^
+
+warning: struct `Claim` is never constructed
+   --> src/browser_agent.rs:592:12
+    |
+592 | pub struct Claim {
+    |            ^^^^^
+
+warning: struct `ActionResult` is never constructed
+   --> src/browser_agent.rs:604:12
+    |
+604 | pub struct ActionResult {
+    |            ^^^^^^^^^^^^
+
+warning: method `verify` is never used
+   --> src/browser_agent.rs:612:12
+    |
+611 | impl ActionResult {
+    | ----------------- method in this implementation
+612 |     pub fn verify(&self, claim: &Claim, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^
+
+warning: enum `Controller` is never used
+  --> src/browser_takeover_review.rs:44:10
+   |
+44 | pub enum Controller {
+   |          ^^^^^^^^^^
+
+warning: struct `Snapshot` is never constructed
+  --> src/browser_takeover_review.rs:52:12
+   |
+52 | pub struct Snapshot<'a> {
+   |            ^^^^^^^^
+
+warning: enum `ReviewState` is never used
+  --> src/browser_takeover_review.rs:68:10
+   |
+68 | pub enum ReviewState {
+   |          ^^^^^^^^^^^
+
+warning: struct `Review` is never constructed
+  --> src/browser_takeover_review.rs:79:12
+   |
+79 | pub struct Review<'a> {
+   |            ^^^^^^
+
+warning: function `live` is never used
+  --> src/browser_takeover_review.rs:89:4
+   |
+89 | fn live(owner: i64, s: Snapshot<'_>, now: u64) -> Result<(), &'static str> {
+   |    ^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_takeover_review.rs:127:12
+    |
+126 | impl<'a> Review<'a> {
+    | ------------------- associated items in this implementation
+127 |     pub fn propose(
+    |            ^^^^^^^
+...
+168 |     pub fn state(&self) -> ReviewState {
+    |            ^^^^^
+...
+171 |     pub fn id(&self) -> ProposalId<'a> {
+    |            ^^
+...
+174 |     pub fn request(&self) -> Handoff {
+    |            ^^^^^^^
+...
+177 |     pub fn before(&self) -> Snapshot<'a> {
+    |            ^^^^^^
+...
+181 |     fn revalidate(&self, owner: i64, current: Snapshot<'_>, now: u64) -> Result<(), &'static str> {
+    |        ^^^^^^^^^^
+...
+191 |     pub fn approve(
+    |            ^^^^^^^
+...
+209 |     pub fn claim(
+    |            ^^^^^
+...
+224 |     fn advance(
+    |        ^^^^^^^
+...
+247 |     pub fn expected_after(&self) -> Snapshot<'a> {
+    |            ^^^^^^^^^^^^^^
+...
+261 |     pub fn complete(
+    |            ^^^^^^^^
+...
+286 |     pub fn interrupt(&mut self) {
+    |            ^^^^^^^^^
+
+warning: function `confirm` is never used
+   --> src/job_saved.rs:425:8
+    |
+425 | pub fn confirm(tx: &Transaction<'_>, bot: i64, chat: i64, review: &Review) -> rusqlite::Result<()> {
+    |        ^^^^^^^
+
+warning: function `cancel` is never used
+   --> src/job_store.rs:310:8
+    |
+310 | pub fn cancel(_tx: &Transaction<'_>, _bot: i64, _snapshot: &Draft) -> rusqlite::Result<()> {
+    |        ^^^^^^
+
+warning: method `instructions` is never used
+   --> src/skill_metadata.rs:117:12
+    |
+113 | impl InstalledSkill {
+    | ------------------- method in this implementation
+...
+117 |     pub fn instructions(&self) -> &str {
+    |            ^^^^^^^^^^^^
+
+warning: struct `InstalledSelection` is never constructed
+ --> src/skill_selection.rs:8:12
+  |
+8 | pub struct InstalledSelection {
+  |            ^^^^^^^^^^^^^^^^^^
+
+warning: methods `identity` and `runner` are never used
+  --> src/skill_selection.rs:15:12
+   |
+14 | impl InstalledSelection {
+   | ----------------------- methods in this implementation
+15 |     pub fn identity(&self) -> &crate::skill_metadata::InstalledIdentity {
+   |            ^^^^^^^^
+...
+18 |     pub fn runner(&self) -> &LocalSkillRunner {
+   |            ^^^^^^
+
+warning: struct `LocalSkillRunner` is never constructed
+  --> src/skill_selection.rs:26:12
+   |
+26 | pub struct LocalSkillRunner {
+   |            ^^^^^^^^^^^^^^^^
+
+warning: struct `InstalledSupport` is never constructed
+  --> src/skill_selection.rs:35:12
+   |
+35 | pub struct InstalledSupport {
+   |            ^^^^^^^^^^^^^^^^
+
+warning: function `select_installed` is never used
+  --> src/skill_selection.rs:44:8
+   |
+44 | pub fn select_installed(
+   |        ^^^^^^^^^^^^^^^^
+
+warning: constant `MAX_INPUT` is never used
+  --> src/installed_skill_invocation.rs:18:7
+   |
+18 | const MAX_INPUT: usize = 32 * 1024;
+   |       ^^^^^^^^^
+
+warning: constant `MAX_OUTPUT` is never used
+  --> src/installed_skill_invocation.rs:19:7
+   |
+19 | const MAX_OUTPUT: usize = 64 * 1024;
+   |       ^^^^^^^^^^
+
+warning: struct `Session` is never constructed
+  --> src/installed_skill_invocation.rs:21:12
+   |
+21 | pub struct Session {
+   |            ^^^^^^^
+
+warning: associated items `new` and `preview` are never used
+  --> src/installed_skill_invocation.rs:25:12
+   |
+24 | impl Session {
+   | ------------ associated items in this implementation
+25 |     pub fn new() -> Result<Self, &'static str> {
+   |            ^^^
+...
+31 |     pub fn preview(
+   |            ^^^^^^^
+
+warning: function `valid_text` is never used
+  --> src/installed_skill_invocation.rs:59:4
+   |
+59 | fn valid_text(text: &str, max: usize) -> bool {
+   |    ^^^^^^^^^^
+
+warning: function `valid_id` is never used
+  --> src/installed_skill_invocation.rs:66:4
+   |
+66 | fn valid_id(text: &str) -> bool {
+   |    ^^^^^^^^
+
+warning: struct `Request` is never constructed
+  --> src/installed_skill_invocation.rs:70:12
+   |
+70 | pub struct Request {
+   |            ^^^^^^^
+
+warning: enum `Phase` is never used
+  --> src/installed_skill_invocation.rs:77:10
+   |
+77 | pub enum Phase {
+   |          ^^^^^
+
+warning: struct `Invocation` is never constructed
+  --> src/installed_skill_invocation.rs:87:12
+   |
+87 | pub struct Invocation {
+   |            ^^^^^^^^^^
+
+warning: struct `Claim` is never constructed
+  --> src/installed_skill_invocation.rs:99:12
+   |
+99 | pub struct Claim {
+   |            ^^^^^
+
+warning: methods `request`, `instructions`, and `claim_id` are never used
+   --> src/installed_skill_invocation.rs:105:12
+    |
+104 | impl Claim {
+    | ---------- methods in this implementation
+105 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+108 |     pub fn instructions(&self) -> &str {
+    |            ^^^^^^^^^^^^
+...
+111 |     pub fn claim_id(&self) -> &str {
+    |            ^^^^^^^^
+
+warning: struct `OutputReview` is never constructed
+   --> src/installed_skill_invocation.rs:116:12
+    |
+116 | pub struct OutputReview {
+    |            ^^^^^^^^^^^^
+
+warning: struct `Receipt` is never constructed
+   --> src/installed_skill_invocation.rs:124:12
+    |
+124 | pub struct Receipt {
+    |            ^^^^^^^
+
+warning: multiple methods are never used
+   --> src/installed_skill_invocation.rs:130:12
+    |
+129 | impl Invocation {
+    | --------------- methods in this implementation
+130 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+133 |     pub fn phase(&self) -> Phase {
+    |            ^^^^^
+...
+136 |     pub fn output_review(&self) -> Option<&OutputReview> {
+    |            ^^^^^^^^^^^^^
+...
+141 |     fn fence(
+    |        ^^^^^
+...
+166 |     pub fn approve(
+    |            ^^^^^^^
+...
+182 |     pub fn claim(
+    |            ^^^^^
+...
+208 |     pub fn record_output(
+    |            ^^^^^^^^^^^^^
+...
+237 |     pub fn accept_output(
+    |            ^^^^^^^^^^^^^
+...
+261 |     pub fn deny(&mut self) {
+    |            ^^^^
+
+warning: associated function `reopen_json` is never used
+   --> src/meal_planner_template.rs:173:12
+    |
+170 | impl WeeklyPlanExport {
+    | --------------------- associated function in this implementation
+...
+173 |     pub fn reopen_json(owner: i64, raw: &str) -> Result<Self, String> {
+    |            ^^^^^^^^^^^
+
+warning: function `build_learning_plan_table` is never used
+  --> src/study_tracker_template.rs:15:8
+   |
+15 | pub fn build_learning_plan_table(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `Edit` is never used
+  --> src/travel_itinerary_plan.rs:65:10
+   |
+65 | pub enum Edit {
+   |          ^^^^
+
+warning: method `edit` is never used
+   --> src/travel_itinerary_plan.rs:143:12
+    |
+140 | impl Draft {
+    | ---------- method in this implementation
+...
+143 |     pub fn edit(&mut self, edit: Edit) -> Result<()> {
+    |            ^^^^
+
+warning: struct `NumericComparison` is never constructed
+   --> src/travel_research.rs:406:12
+    |
+406 | pub struct NumericComparison {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: function `compare` is never used
+   --> src/travel_research.rs:419:8
+    |
+419 | pub fn compare(
+    |        ^^^^^^^
+
+warning: function `terms_known` is never used
+   --> src/travel_research.rs:699:4
+    |
+699 | fn terms_known(t: &Terms) -> bool {
+    |    ^^^^^^^^^^^
+
+warning: variant `Replace` is never constructed
+ --> src/presentation_slide_edit.rs:8:5
+  |
+6 | pub enum SlideEdit {
+  |          --------- variant in this enum
+7 |     MoveTo(usize),
+8 |     Replace(Slide),
+  |     ^^^^^^^
+  |
+  = note: `SlideEdit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: variant `Retitle` is never constructed
+  --> src/presentation_slide_edit.rs:17:5
+   |
+12 | pub enum DeckEdit {
+   |          -------- variant in this enum
+...
+17 |     Retitle(String),
+   |     ^^^^^^^
+   |
+   = note: `DeckEdit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: method `widgets` is never used
+   --> src/dashboard_layout_store.rs:543:12
+    |
+532 | impl ArrangementReview {
+    | ---------------------- method in this implementation
+...
+543 |     pub fn widgets(&self) -> &[Widget] {
+    |            ^^^^^^^
+
+warning: variants `ReadRef`, `WriteRepository`, and `WriteAccount` are never constructed
+  --> src/github_connector.rs:40:5
+   |
+37 | pub enum Action {
+   |          ------ variants in this enum
+...
+40 |     ReadRef,
+   |     ^^^^^^^
+41 |     WriteRepository,
+   |     ^^^^^^^^^^^^^^^
+42 |     WriteAccount,
+   |     ^^^^^^^^^^^^
+   |
+   = note: `Action` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `owner`, `repository`, `reference`, `action`, and `method` are never used
+  --> src/github_connector.rs:62:12
+   |
+61 | impl RepositoryReview {
+   | --------------------- methods in this implementation
+62 |     pub fn owner(&self) -> &str {
+   |            ^^^^^
+...
+65 |     pub fn repository(&self) -> &str {
+   |            ^^^^^^^^^^
+...
+68 |     pub fn reference(&self) -> Option<&str> {
+   |            ^^^^^^^^^
+...
+71 |     pub fn action(&self) -> Action {
+   |            ^^^^^^
+...
+77 |     pub fn method(&self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `stop` is never used
+   --> src/local_event_trigger.rs:212:8
+    |
+212 | pub fn stop(_tx: &Transaction<'_>, _bot: i64, _expected: &Trigger) -> rusqlite::Result<()> {
+    |        ^^^^
+
+warning: struct `Ticket` is never constructed
+   --> src/independent_action_review.rs:304:12
+    |
+304 | pub struct Ticket {
+    |            ^^^^^^
+
+warning: methods `request` and `execute` are never used
+   --> src/independent_action_review.rs:309:12
+    |
+308 | impl Ticket {
+    | ----------- methods in this implementation
+309 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+315 |     pub fn execute<R: IndependentReviewer + ?Sized>(self, reviewer: &mut R) -> ExecutedReview {
+    |            ^^^^^^^
+
+warning: trait `IndependentReviewer` is never used
+   --> src/independent_action_review.rs:359:11
+    |
+359 | pub trait IndependentReviewer {
+    |           ^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ExecutedReview` is never constructed
+   --> src/independent_action_review.rs:385:12
+    |
+385 | pub struct ExecutedReview {
+    |            ^^^^^^^^^^^^^^
+
+warning: function `begin` is never used
+   --> src/independent_action_review.rs:401:8
+    |
+401 | pub fn begin(tx: &Transaction<'_>, run: &Run, now: u64) -> rusqlite::Result<Ticket> {
+    |        ^^^^^
+
+warning: function `inspect` is never used
+   --> src/independent_action_review.rs:473:8
+    |
+473 | pub fn inspect(
+    |        ^^^^^^^
+
+warning: function `finish` is never used
+   --> src/independent_action_review.rs:512:8
+    |
+512 | pub fn finish(
+    |        ^^^^^^
+
+warning: function `pending_ids` is never used
+   --> src/independent_action_review.rs:585:8
+    |
+585 | pub fn pending_ids(c: &Connection, limit: usize) -> rusqlite::Result<Vec<i64>> {
+    |        ^^^^^^^^^^^
+
+warning: function `reconcile_pending` is never used
+   --> src/independent_action_review.rs:596:8
+    |
+596 | pub fn reconcile_pending(tx: &Transaction<'_>, id: i64, now: u64) -> rusqlite::Result<Outcome> {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+   --> src/browser_agent.rs:143:12
+    |
+142 | impl SessionState {
+    | ----------------- method in this implementation
+143 |     pub fn label(self) -> &'static str {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `label` and `digest` are never used
+   --> src/browser_agent.rs:379:12
+    |
+378 | impl Action {
+    | ----------- methods in this implementation
+379 |     pub fn label(&self) -> &'static str {
+    |            ^^^^^
+...
+429 |     pub fn digest(&self) -> String {
+    |            ^^^^^^
+
+warning: variant `Denied` is never constructed
+   --> src/browser_agent.rs:439:5
+    |
+435 | pub enum ReviewState {
+    |          ----------- variant in this enum
+...
+439 |     Denied,
+    |     ^^^^^^
+    |
+    = note: `ReviewState` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: method `deny` is never used
+   --> src/browser_agent.rs:577:12
+    |
+457 | impl Review {
+    | ----------- method in this implementation
+...
+577 |     pub fn deny(&mut self) {
+    |            ^^^^
+
+warning: methods `request` and `before` are never used
+   --> src/browser_takeover_review.rs:174:12
+    |
+126 | impl<'a> Review<'a> {
+    | ------------------- methods in this implementation
+...
+174 |     pub fn request(&self) -> Handoff {
+    |            ^^^^^^^
+...
+177 |     pub fn before(&self) -> Snapshot<'a> {
+    |            ^^^^^^
+
+warning: method `runner` is never used
+  --> src/skill_selection.rs:18:12
+   |
+14 | impl InstalledSelection {
+   | ----------------------- method in this implementation
+...
+18 |     pub fn runner(&self) -> &LocalSkillRunner {
+   |            ^^^^^^
+
+warning: `muse-inspired` (lib) generated 69 warnings
+warning: `muse-inspired` (lib test) generated 7 warnings (1 duplicate)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.17s

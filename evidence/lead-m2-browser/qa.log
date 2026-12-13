@@ -1,0 +1,122 @@
+light-390-chat 25 clickable
+light-390-empty 16 clickable
+light-390-search 34 clickable
+light-390-bots 7 clickable
+light-390-bot-details 12 clickable
+light-390-bot-computer 1 clickable
+light-390-shortcuts 1 clickable
+light-390-settings 12 clickable
+light-390-reply 26 clickable
+light-390-message-menu 31 clickable
+light-1440-chat 73 clickable
+light-1440-empty 66 clickable
+light-1440-search 81 clickable
+light-1440-bots 7 clickable
+light-1440-bot-details 12 clickable
+light-1440-bot-computer 1 clickable
+light-1440-shortcuts 1 clickable
+light-1440-settings 12 clickable
+light-1440-reply 74 clickable
+light-1440-message-menu 79 clickable
+dark-390-chat 25 clickable
+dark-390-empty 16 clickable
+dark-390-search 34 clickable
+dark-390-bots 7 clickable
+dark-390-bot-details 12 clickable
+dark-390-bot-computer 1 clickable
+dark-390-shortcuts 1 clickable
+dark-390-settings 12 clickable
+dark-390-reply 26 clickable
+dark-390-message-menu 31 clickable
+dark-1440-chat 73 clickable
+dark-1440-empty 66 clickable
+dark-1440-search 81 clickable
+dark-1440-bots 7 clickable
+dark-1440-bot-details 12 clickable
+dark-1440-bot-computer 1 clickable
+dark-1440-shortcuts 1 clickable
+dark-1440-settings 12 clickable
+dark-1440-reply 74 clickable
+dark-1440-message-menu 79 clickable
+{
+  "renders": 40,
+  "failures": [],
+  "distinct_keyed_controls": 126,
+  "unkeyed_instances": 4,
+  "duplicate_key_scenes": [],
+  "note": "Inventory is not interaction coverage. Scroll/clipping, external OS dialogs and every callback need additional workflow tests. Literal mentions are not assertions; dynamic-key tests may cover additional controls.",
+  "literal_test_key_mentions": 55,
+  "keys_without_literal_test_mention": [
+    "activity-collapse",
+    "activity-tab-0",
+    "activity-tab-1",
+    "activity-tab-4",
+    "appearance-light",
+    "attach-text",
+    "bot-hidden-filter",
+    "bot-memory",
+    "bot-more",
+    "bot-search",
+    "bot-soul",
+    "bot-suggestions",
+    "bot-tab-0",
+    "collections",
+    "conversation-0",
+    "conversation-10",
+    "conversation-11",
+    "conversation-12",
+    "conversation-13",
+    "conversation-14",
+    "conversation-3",
+    "conversation-4",
+    "conversation-5",
+    "conversation-6",
+    "conversation-7",
+    "conversation-8",
+    "conversation-9",
+    "conversation-menu-0",
+    "conversation-menu-1",
+    "conversation-menu-10",
+    "conversation-menu-11",
+    "conversation-menu-12",
+    "conversation-menu-13",
+    "conversation-menu-14",
+    "conversation-menu-2",
+    "conversation-menu-3",
+    "conversation-menu-4",
+    "conversation-menu-5",
+    "conversation-menu-6",
+    "conversation-menu-7",
+    "conversation-menu-8",
+    "conversation-menu-9",
+    "edit-avatar",
+    "message-0-more",
+    "message-0-reaction",
+    "message-0-reply",
+    "message-1-more",
+    "message-1-reaction",
+    "message-1-reply",
+    "message-2-more",
+    "message-2-reaction",
+    "message-2-reply",
+    "message-copy",
+    "message-react",
+    "message-task",
+    "open-history",
+    "open-notes",
+    "open-search",
+    "quick-new",
+    "search-result-10",
+    "search-result-11",
+    "search-result-12",
+    "search-result-13",
+    "search-result-8",
+    "search-result-9",
+    "search-scrim",
+    "settings-connectors",
+    "settings-profile",
+    "starter-1",
+    "starter-2",
+    "workspace-back"
+  ]
+}

@@ -1,0 +1,4 @@
+fmt=0
+check=0
+node=0
+full=0

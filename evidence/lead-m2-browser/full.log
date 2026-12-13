@@ -1,0 +1,1917 @@
+warning: constant `REVIEW_SECONDS` is never used
+  --> src/browser_agent.rs:12:11
+   |
+12 | pub const REVIEW_SECONDS: u64 = 300;
+   |           ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `MAX_SELECTOR` is never used
+  --> src/browser_agent.rs:17:11
+   |
+17 | pub const MAX_SELECTOR: usize = 128;
+   |           ^^^^^^^^^^^^
+
+warning: constant `MAX_INPUT` is never used
+  --> src/browser_agent.rs:18:11
+   |
+18 | pub const MAX_INPUT: usize = 2000;
+   |           ^^^^^^^^^
+
+warning: constant `MAX_VIEWPORT` is never used
+  --> src/browser_agent.rs:19:11
+   |
+19 | pub const MAX_VIEWPORT: (u16, u16) = (1280, 720);
+   |           ^^^^^^^^^^^^
+
+warning: function `valid_nonce` is never used
+  --> src/browser_agent.rs:35:4
+   |
+35 | fn valid_nonce(value: &str) -> bool {
+   |    ^^^^^^^^^^^
+
+warning: struct `EgressPolicy` is never constructed
+  --> src/browser_agent.rs:88:12
+   |
+88 | pub struct EgressPolicy {
+   |            ^^^^^^^^^^^^
+
+warning: associated items `deny_all`, `with_origins`, and `authorize` are never used
+   --> src/browser_agent.rs:93:12
+    |
+ 92 | impl EgressPolicy {
+    | ----------------- associated items in this implementation
+ 93 |     pub fn deny_all() -> Self {
+    |            ^^^^^^^^
+...
+ 97 |     pub fn with_origins(origins: &[&str]) -> Result<Self, &'static str> {
+    |            ^^^^^^^^^^^^
+...
+118 |     pub fn authorize(&self, url: &str) -> Result<AuthorizedUrl, &'static str> {
+    |            ^^^^^^^^^
+
+warning: enum `SessionState` is never used
+   --> src/browser_agent.rs:133:10
+    |
+133 | pub enum SessionState {
+    |          ^^^^^^^^^^^^
+
+warning: methods `label` and `agent_may_act` are never used
+   --> src/browser_agent.rs:143:12
+    |
+142 | impl SessionState {
+    | ----------------- methods in this implementation
+143 |     pub fn label(self) -> &'static str {
+    |            ^^^^^
+...
+154 |     fn agent_may_act(self) -> bool {
+    |        ^^^^^^^^^^^^^
+
+warning: struct `Session` is never constructed
+   --> src/browser_agent.rs:245:12
+    |
+245 | pub struct Session {
+    |            ^^^^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_agent.rs:257:12
+    |
+256 | impl Session {
+    | ------------ associated items in this implementation
+257 |     pub fn new(
+    |            ^^^
+...
+287 |     pub fn is_live(&self, now: u64) -> bool {
+    |            ^^^^^^^
+...
+299 |     pub fn activate(&mut self, now: u64, observation: Observation) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+309 |     pub fn observe(&mut self, now: u64, observation: Observation) -> Result<(), &'static str> {
+    |            ^^^^^^^
+...
+325 |     pub fn takeover(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+333 |     pub fn release(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^
+...
+341 |     pub fn pause(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^
+...
+349 |     pub fn resume_from_pause(&mut self, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^^^^^^^^^^^^
+...
+357 |     pub fn close(&mut self) {
+    |            ^^^^^
+...
+362 |     pub fn expire(&mut self, now: u64) {
+    |            ^^^^^^
+
+warning: enum `Action` is never used
+   --> src/browser_agent.rs:371:10
+    |
+371 | pub enum Action {
+    |          ^^^^^^
+
+warning: methods `label`, `validate`, and `digest` are never used
+   --> src/browser_agent.rs:379:12
+    |
+378 | impl Action {
+    | ----------- methods in this implementation
+379 |     pub fn label(&self) -> &'static str {
+    |            ^^^^^
+...
+388 |     pub fn validate(&self, policy: &EgressPolicy) -> Result<(), &'static str> {
+    |            ^^^^^^^^
+...
+429 |     pub fn digest(&self) -> String {
+    |            ^^^^^^
+
+warning: enum `ReviewState` is never used
+   --> src/browser_agent.rs:435:10
+    |
+435 | pub enum ReviewState {
+    |          ^^^^^^^^^^^
+
+warning: struct `Review` is never constructed
+   --> src/browser_agent.rs:444:12
+    |
+444 | pub struct Review {
+    |            ^^^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_agent.rs:458:12
+    |
+457 | impl Review {
+    | ----------- associated items in this implementation
+458 |     pub fn propose(
+    |            ^^^^^^^
+...
+498 |     pub fn state(&self) -> ReviewState {
+    |            ^^^^^
+...
+502 |     fn live(&self, now: u64) -> Result<(), &'static str> {
+    |        ^^^^
+...
+515 |     pub fn validate_against(
+    |            ^^^^^^^^^^^^^^^^
+...
+541 |     pub fn approve(
+    |            ^^^^^^^
+...
+555 |     pub fn claim(
+    |            ^^^^^
+...
+577 |     pub fn deny(&mut self) {
+    |            ^^^^
+...
+583 |     pub fn expire(&mut self, now: u64) {
+    |            ^^^^^^
+
+warning: struct `Claim` is never constructed
+   --> src/browser_agent.rs:592:12
+    |
+592 | pub struct Claim {
+    |            ^^^^^
+
+warning: struct `ActionResult` is never constructed
+   --> src/browser_agent.rs:604:12
+    |
+604 | pub struct ActionResult {
+    |            ^^^^^^^^^^^^
+
+warning: method `verify` is never used
+   --> src/browser_agent.rs:612:12
+    |
+611 | impl ActionResult {
+    | ----------------- method in this implementation
+612 |     pub fn verify(&self, claim: &Claim, now: u64) -> Result<(), &'static str> {
+    |            ^^^^^^
+
+warning: enum `Controller` is never used
+  --> src/browser_takeover_review.rs:44:10
+   |
+44 | pub enum Controller {
+   |          ^^^^^^^^^^
+
+warning: struct `Snapshot` is never constructed
+  --> src/browser_takeover_review.rs:52:12
+   |
+52 | pub struct Snapshot<'a> {
+   |            ^^^^^^^^
+
+warning: enum `ReviewState` is never used
+  --> src/browser_takeover_review.rs:68:10
+   |
+68 | pub enum ReviewState {
+   |          ^^^^^^^^^^^
+
+warning: struct `Review` is never constructed
+  --> src/browser_takeover_review.rs:79:12
+   |
+79 | pub struct Review<'a> {
+   |            ^^^^^^
+
+warning: function `live` is never used
+  --> src/browser_takeover_review.rs:89:4
+   |
+89 | fn live(owner: i64, s: Snapshot<'_>, now: u64) -> Result<(), &'static str> {
+   |    ^^^^
+
+warning: multiple associated items are never used
+   --> src/browser_takeover_review.rs:127:12
+    |
+126 | impl<'a> Review<'a> {
+    | ------------------- associated items in this implementation
+127 |     pub fn propose(
+    |            ^^^^^^^
+...
+168 |     pub fn state(&self) -> ReviewState {
+    |            ^^^^^
+...
+171 |     pub fn id(&self) -> ProposalId<'a> {
+    |            ^^
+...
+174 |     pub fn request(&self) -> Handoff {
+    |            ^^^^^^^
+...
+177 |     pub fn before(&self) -> Snapshot<'a> {
+    |            ^^^^^^
+...
+181 |     fn revalidate(&self, owner: i64, current: Snapshot<'_>, now: u64) -> Result<(), &'static str> {
+    |        ^^^^^^^^^^
+...
+191 |     pub fn approve(
+    |            ^^^^^^^
+...
+209 |     pub fn claim(
+    |            ^^^^^
+...
+224 |     fn advance(
+    |        ^^^^^^^
+...
+247 |     pub fn expected_after(&self) -> Snapshot<'a> {
+    |            ^^^^^^^^^^^^^^
+...
+261 |     pub fn complete(
+    |            ^^^^^^^^
+...
+286 |     pub fn interrupt(&mut self) {
+    |            ^^^^^^^^^
+
+warning: function `confirm` is never used
+   --> src/job_saved.rs:425:8
+    |
+425 | pub fn confirm(tx: &Transaction<'_>, bot: i64, chat: i64, review: &Review) -> rusqlite::Result<()> {
+    |        ^^^^^^^
+
+warning: function `cancel` is never used
+   --> src/job_store.rs:310:8
+    |
+310 | pub fn cancel(_tx: &Transaction<'_>, _bot: i64, _snapshot: &Draft) -> rusqlite::Result<()> {
+    |        ^^^^^^
+
+warning: method `instructions` is never used
+   --> src/skill_metadata.rs:117:12
+    |
+113 | impl InstalledSkill {
+    | ------------------- method in this implementation
+...
+117 |     pub fn instructions(&self) -> &str {
+    |            ^^^^^^^^^^^^
+
+warning: struct `InstalledSelection` is never constructed
+ --> src/skill_selection.rs:8:12
+  |
+8 | pub struct InstalledSelection {
+  |            ^^^^^^^^^^^^^^^^^^
+
+warning: methods `identity` and `runner` are never used
+  --> src/skill_selection.rs:15:12
+   |
+14 | impl InstalledSelection {
+   | ----------------------- methods in this implementation
+15 |     pub fn identity(&self) -> &crate::skill_metadata::InstalledIdentity {
+   |            ^^^^^^^^
+...
+18 |     pub fn runner(&self) -> &LocalSkillRunner {
+   |            ^^^^^^
+
+warning: struct `LocalSkillRunner` is never constructed
+  --> src/skill_selection.rs:26:12
+   |
+26 | pub struct LocalSkillRunner {
+   |            ^^^^^^^^^^^^^^^^
+
+warning: struct `InstalledSupport` is never constructed
+  --> src/skill_selection.rs:35:12
+   |
+35 | pub struct InstalledSupport {
+   |            ^^^^^^^^^^^^^^^^
+
+warning: function `select_installed` is never used
+  --> src/skill_selection.rs:44:8
+   |
+44 | pub fn select_installed(
+   |        ^^^^^^^^^^^^^^^^
+
+warning: constant `MAX_INPUT` is never used
+  --> src/installed_skill_invocation.rs:18:7
+   |
+18 | const MAX_INPUT: usize = 32 * 1024;
+   |       ^^^^^^^^^
+
+warning: constant `MAX_OUTPUT` is never used
+  --> src/installed_skill_invocation.rs:19:7
+   |
+19 | const MAX_OUTPUT: usize = 64 * 1024;
+   |       ^^^^^^^^^^
+
+warning: struct `Session` is never constructed
+  --> src/installed_skill_invocation.rs:21:12
+   |
+21 | pub struct Session {
+   |            ^^^^^^^
+
+warning: associated items `new` and `preview` are never used
+  --> src/installed_skill_invocation.rs:25:12
+   |
+24 | impl Session {
+   | ------------ associated items in this implementation
+25 |     pub fn new() -> Result<Self, &'static str> {
+   |            ^^^
+...
+31 |     pub fn preview(
+   |            ^^^^^^^
+
+warning: function `valid_text` is never used
+  --> src/installed_skill_invocation.rs:59:4
+   |
+59 | fn valid_text(text: &str, max: usize) -> bool {
+   |    ^^^^^^^^^^
+
+warning: function `valid_id` is never used
+  --> src/installed_skill_invocation.rs:66:4
+   |
+66 | fn valid_id(text: &str) -> bool {
+   |    ^^^^^^^^
+
+warning: struct `Request` is never constructed
+  --> src/installed_skill_invocation.rs:70:12
+   |
+70 | pub struct Request {
+   |            ^^^^^^^
+
+warning: enum `Phase` is never used
+  --> src/installed_skill_invocation.rs:77:10
+   |
+77 | pub enum Phase {
+   |          ^^^^^
+
+warning: struct `Invocation` is never constructed
+  --> src/installed_skill_invocation.rs:87:12
+   |
+87 | pub struct Invocation {
+   |            ^^^^^^^^^^
+
+warning: struct `Claim` is never constructed
+  --> src/installed_skill_invocation.rs:99:12
+   |
+99 | pub struct Claim {
+   |            ^^^^^
+
+warning: methods `request`, `instructions`, and `claim_id` are never used
+   --> src/installed_skill_invocation.rs:105:12
+    |
+104 | impl Claim {
+    | ---------- methods in this implementation
+105 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+108 |     pub fn instructions(&self) -> &str {
+    |            ^^^^^^^^^^^^
+...
+111 |     pub fn claim_id(&self) -> &str {
+    |            ^^^^^^^^
+
+warning: struct `OutputReview` is never constructed
+   --> src/installed_skill_invocation.rs:116:12
+    |
+116 | pub struct OutputReview {
+    |            ^^^^^^^^^^^^
+
+warning: struct `Receipt` is never constructed
+   --> src/installed_skill_invocation.rs:124:12
+    |
+124 | pub struct Receipt {
+    |            ^^^^^^^
+
+warning: multiple methods are never used
+   --> src/installed_skill_invocation.rs:130:12
+    |
+129 | impl Invocation {
+    | --------------- methods in this implementation
+130 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+133 |     pub fn phase(&self) -> Phase {
+    |            ^^^^^
+...
+136 |     pub fn output_review(&self) -> Option<&OutputReview> {
+    |            ^^^^^^^^^^^^^
+...
+141 |     fn fence(
+    |        ^^^^^
+...
+166 |     pub fn approve(
+    |            ^^^^^^^
+...
+182 |     pub fn claim(
+    |            ^^^^^
+...
+208 |     pub fn record_output(
+    |            ^^^^^^^^^^^^^
+...
+237 |     pub fn accept_output(
+    |            ^^^^^^^^^^^^^
+...
+261 |     pub fn deny(&mut self) {
+    |            ^^^^
+
+warning: associated function `reopen_json` is never used
+   --> src/meal_planner_template.rs:173:12
+    |
+170 | impl WeeklyPlanExport {
+    | --------------------- associated function in this implementation
+...
+173 |     pub fn reopen_json(owner: i64, raw: &str) -> Result<Self, String> {
+    |            ^^^^^^^^^^^
+
+warning: function `build_learning_plan_table` is never used
+  --> src/study_tracker_template.rs:15:8
+   |
+15 | pub fn build_learning_plan_table(
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: enum `Edit` is never used
+  --> src/travel_itinerary_plan.rs:65:10
+   |
+65 | pub enum Edit {
+   |          ^^^^
+
+warning: method `edit` is never used
+   --> src/travel_itinerary_plan.rs:143:12
+    |
+140 | impl Draft {
+    | ---------- method in this implementation
+...
+143 |     pub fn edit(&mut self, edit: Edit) -> Result<()> {
+    |            ^^^^
+
+warning: struct `NumericComparison` is never constructed
+   --> src/travel_research.rs:406:12
+    |
+406 | pub struct NumericComparison {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: function `compare` is never used
+   --> src/travel_research.rs:419:8
+    |
+419 | pub fn compare(
+    |        ^^^^^^^
+
+warning: function `terms_known` is never used
+   --> src/travel_research.rs:699:4
+    |
+699 | fn terms_known(t: &Terms) -> bool {
+    |    ^^^^^^^^^^^
+
+warning: variant `Replace` is never constructed
+ --> src/presentation_slide_edit.rs:8:5
+  |
+6 | pub enum SlideEdit {
+  |          --------- variant in this enum
+7 |     MoveTo(usize),
+8 |     Replace(Slide),
+  |     ^^^^^^^
+  |
+  = note: `SlideEdit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: variant `Retitle` is never constructed
+  --> src/presentation_slide_edit.rs:17:5
+   |
+12 | pub enum DeckEdit {
+   |          -------- variant in this enum
+...
+17 |     Retitle(String),
+   |     ^^^^^^^
+   |
+   = note: `DeckEdit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: method `widgets` is never used
+   --> src/dashboard_layout_store.rs:543:12
+    |
+532 | impl ArrangementReview {
+    | ---------------------- method in this implementation
+...
+543 |     pub fn widgets(&self) -> &[Widget] {
+    |            ^^^^^^^
+
+warning: variants `ReadRef`, `WriteRepository`, and `WriteAccount` are never constructed
+  --> src/github_connector.rs:40:5
+   |
+37 | pub enum Action {
+   |          ------ variants in this enum
+...
+40 |     ReadRef,
+   |     ^^^^^^^
+41 |     WriteRepository,
+   |     ^^^^^^^^^^^^^^^
+42 |     WriteAccount,
+   |     ^^^^^^^^^^^^
+   |
+   = note: `Action` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `owner`, `repository`, `reference`, `action`, and `method` are never used
+  --> src/github_connector.rs:62:12
+   |
+61 | impl RepositoryReview {
+   | --------------------- methods in this implementation
+62 |     pub fn owner(&self) -> &str {
+   |            ^^^^^
+...
+65 |     pub fn repository(&self) -> &str {
+   |            ^^^^^^^^^^
+...
+68 |     pub fn reference(&self) -> Option<&str> {
+   |            ^^^^^^^^^
+...
+71 |     pub fn action(&self) -> Action {
+   |            ^^^^^^
+...
+77 |     pub fn method(&self) -> &'static str {
+   |            ^^^^^^
+
+warning: function `stop` is never used
+   --> src/local_event_trigger.rs:212:8
+    |
+212 | pub fn stop(_tx: &Transaction<'_>, _bot: i64, _expected: &Trigger) -> rusqlite::Result<()> {
+    |        ^^^^
+
+warning: struct `Ticket` is never constructed
+   --> src/independent_action_review.rs:304:12
+    |
+304 | pub struct Ticket {
+    |            ^^^^^^
+
+warning: methods `request` and `execute` are never used
+   --> src/independent_action_review.rs:309:12
+    |
+308 | impl Ticket {
+    | ----------- methods in this implementation
+309 |     pub fn request(&self) -> &Request {
+    |            ^^^^^^^
+...
+315 |     pub fn execute<R: IndependentReviewer + ?Sized>(self, reviewer: &mut R) -> ExecutedReview {
+    |            ^^^^^^^
+
+warning: trait `IndependentReviewer` is never used
+   --> src/independent_action_review.rs:359:11
+    |
+359 | pub trait IndependentReviewer {
+    |           ^^^^^^^^^^^^^^^^^^^
+
+warning: struct `ExecutedReview` is never constructed
+   --> src/independent_action_review.rs:385:12
+    |
+385 | pub struct ExecutedReview {
+    |            ^^^^^^^^^^^^^^
+
+warning: function `begin` is never used
+   --> src/independent_action_review.rs:401:8
+    |
+401 | pub fn begin(tx: &Transaction<'_>, run: &Run, now: u64) -> rusqlite::Result<Ticket> {
+    |        ^^^^^
+
+warning: function `inspect` is never used
+   --> src/independent_action_review.rs:473:8
+    |
+473 | pub fn inspect(
+    |        ^^^^^^^
+
+warning: function `finish` is never used
+   --> src/independent_action_review.rs:512:8
+    |
+512 | pub fn finish(
+    |        ^^^^^^
+
+warning: function `pending_ids` is never used
+   --> src/independent_action_review.rs:585:8
+    |
+585 | pub fn pending_ids(c: &Connection, limit: usize) -> rusqlite::Result<Vec<i64>> {
+    |        ^^^^^^^^^^^
+
+warning: function `reconcile_pending` is never used
+   --> src/independent_action_review.rs:596:8
+    |
+596 | pub fn reconcile_pending(tx: &Transaction<'_>, id: i64, now: u64) -> rusqlite::Result<Outcome> {
+    |        ^^^^^^^^^^^^^^^^^
+
+warning: method `label` is never used
+   --> src/browser_agent.rs:143:12
+    |
+142 | impl SessionState {
+    | ----------------- method in this implementation
+143 |     pub fn label(self) -> &'static str {
+    |            ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `label` and `digest` are never used
+   --> src/browser_agent.rs:379:12
+    |
+378 | impl Action {
+    | ----------- methods in this implementation
+379 |     pub fn label(&self) -> &'static str {
+    |            ^^^^^
+...
+429 |     pub fn digest(&self) -> String {
+    |            ^^^^^^
+
+warning: variant `Denied` is never constructed
+   --> src/browser_agent.rs:439:5
+    |
+435 | pub enum ReviewState {
+    |          ----------- variant in this enum
+...
+439 |     Denied,
+    |     ^^^^^^
+    |
+    = note: `ReviewState` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: method `deny` is never used
+   --> src/browser_agent.rs:577:12
+    |
+457 | impl Review {
+    | ----------- method in this implementation
+...
+577 |     pub fn deny(&mut self) {
+    |            ^^^^
+
+warning: methods `request` and `before` are never used
+   --> src/browser_takeover_review.rs:174:12
+    |
+126 | impl<'a> Review<'a> {
+    | ------------------- methods in this implementation
+...
+174 |     pub fn request(&self) -> Handoff {
+    |            ^^^^^^^
+...
+177 |     pub fn before(&self) -> Snapshot<'a> {
+    |            ^^^^^^
+
+warning: method `runner` is never used
+  --> src/skill_selection.rs:18:12
+   |
+14 | impl InstalledSelection {
+   | ----------------------- method in this implementation
+...
+18 |     pub fn runner(&self) -> &LocalSkillRunner {
+   |            ^^^^^^
+
+warning: `muse-inspired` (lib) generated 69 warnings
+warning: `muse-inspired` (lib test) generated 7 warnings (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.56s
+     Running unittests src/lib.rs (target/debug/build/muse-inspired/645df74c66a9f36e/out/muse_inspired-645df74c66a9f36e)
+
+running 1214 tests
+test active_worker_status_card::tests::observed_activity_can_be_recent_even_if_not_enabled_on_login ... ok
+test active_worker_status_card::tests::stale_missing_or_wrong_pid_does_not_prove_activity ... ok
+test agent_builder::tests::changed_expired_and_closed_reviews_never_create ... ok
+test agent_builder::tests::changed_capability_or_schedule_invalidates_review ... ok
+test agent_builder::tests::rejects_invalid_or_secret_like_identity ... ok
+test agent_builder::tests::changed_chat_cannot_consume_review ... ok
+test agent_template_draft::tests::preserves_only_supplied_review_data ... ok
+test agent_template_draft::tests::rejects_malformed_templates_without_acting_on_them ... ok
+test agent_builder::tests::portable_rejects_unknown_duplicate_invalid_and_oversize ... ok
+test agent_template_draft::tests::rejects_wildcards_reserved_ids_duplicates_and_unknown_capabilities ... ok
+test agent_builder::tests::review_is_inert_and_confirm_creates_one_isolated_bot ... ok
+test agent_builder::tests::portable_roundtrip_and_inert_proposals ... ok
+test agent_template_library::restoration_tests::additive_migration_readiness_no_invented_history_and_guards ... ok
+test agent_template_library::restoration_tests::exact_review_new_inert_revision_lineage_and_reopen ... ok
+test agent_template_library::restoration_tests::nonce_exact_draft_digest_scope_current_expiry_and_rollback_clock_denied ... ok
+test agent_template_library::restoration_tests::duplicate_current_data_and_competing_reviews_rejected ... ok
+test agent_template_library::restoration_tests::restoration_savepoint_and_outer_rollback_leave_no_partial_transition ... ok
+test agent_template_library::restoration_tests::source_retirement_exact_scope_and_recipient_copy_unchanged ... ok
+test agent_template_library::restoration_tests::shared_copy_exact_origin_changed_source_and_copy_isolation ... ok
+test agent_template_library::restoration_tests::tampered_origin_source_historical_body_and_head_fail_closed ... ok
+test agent_template_library::restoration_tests::source_retirement_rejects_source_change_tamper_and_receipt_failure ... ok
+test app::provider_context_tests::demo_and_temporary_dispatch_are_mock_only_even_with_live_config ... ok
+test agent_template_library::restoration_tests::restore_at_template_count_limit_retains_all_other_copies ... ok
+test agent_builder::tests::ai_builder_invalid_result_and_archived_request_rejected ... ok
+test agent_builder::tests::ai_builder_requires_approved_isolated_run_and_review ... ok
+test agent_builder::tests::template_revision_integrity_rejects_missing_head_gap_and_noncanonical ... ok
+test agent_builder::tests::saved_identity_survives_reopen_without_authority ... ok
+test app::provider_context_tests::provider_context_is_owned_by_selected_bot_and_chat ... ok
+test app::provider_context_tests::startup_storage_failure_is_explicit_and_temporary ... ok
+test application_receipt_record::tests::preserves_unknown_and_distinguishes_both_verified_outcomes ... ok
+test application_receipt_record::tests::rejects_mismatched_and_unbounded_evidence ... ok
+test application_review_snapshot::tests::binds_exact_identity_destination_and_reviewed_fields ... ok
+test application_review_snapshot::tests::rejects_missing_duplicates_and_unconfirmed_required_fields ... ok
+test artifact_export_name::tests::rejects_traversal_blank_input_and_arbitrary_extensions ... ok
+test artifact_export_name::tests::replaces_unsafe_chars_and_keeps_unicode_and_extension ... ok
+test artifact_pdf::tests::pdf_pages_and_content_are_literal ... ok
+test artifact_table::tests::boundary_table_is_valid_and_exports ... ok
+test artifact_table::tests::csv_preserves_leading_and_trailing_whitespace ... ok
+test artifact_table::tests::csv_quotes_multiline_unicode_and_quotes ... ok
+test artifact_table::tests::formula_like_cells_export_as_literal_text ... ok
+test artifact_table::tests::rejects_column_row_and_cell_limits ... ok
+test artifact_table::tests::rejects_combined_text_over_64_kib ... ok
+test artifact_table::tests::rejects_invalid_headers ... ok
+test artifact_table::tests::rejects_ragged_rows_and_controls ... ok
+test artifact_table::tests::to_csv_validates_before_exporting ... ok
+test ats_answer_provenance::tests::requires_exact_field_digest_source_and_confirmation ... ok
+test ats_answer_provenance::tests::sensitive_requires_explicit_versioned_user_answer ... ok
+test ats_attachment_preview::tests::approved_metadata_does_not_create_a_receipt ... ok
+test ats_attachment_preview::tests::validates_no_receipt_case_and_rejects_stale_observation ... ok
+test agent_builder::tests::exact_template_share_inert_copy_replay_recipient_scope_and_reopen ... ok
+test ats_candidate_source_rows::tests::displays_exact_choices_without_selecting_them_and_locks_on_review ... ok
+test ats_candidate_source_rows::tests::rejects_ambiguous_tokens_and_stale_duplicates ... ok
+test ats_dual_approval_timeline::tests::preserves_unknown_final_outcome_after_separate_review ... ok
+test ats_dual_approval_timeline::tests::rejects_reused_approval_missing_review_and_unbound_receipt ... ok
+test ats_field_descriptor::tests::accepts_explicit_kinds_with_only_select_options ... ok
+test ats_field_descriptor::tests::rejects_duplicate_ids_invalid_labels_and_malformed_required_selects ... ok
+test app::provider_context_tests::one_live_avatar_tracks_selection_pose_and_pause ... ok
+test attachment_observation_check::tests::rejects_unscoped_or_missing_observations ... ok
+test attachment_observation_check::tests::requires_exact_size_and_digest_independently ... ok
+test avatar3d::tests::v1_presets_are_cloud_bean_frog_star_and_legacy_ids_stay_valid ... ok
+test backend_worker::executor_tests::callback_cancellation_is_observable_and_late_result_is_unknown ... ok
+test agent_builder::tests::agent_visibility_persists_without_deleting_or_changing_authority ... ok
+test backend_worker::tests::cancellation_recovery_and_heartbeat_fence ... ok
+test backend_worker::tests::dispatch_is_fenced_once_and_terminal_results_are_bounded ... ok
+test app::provider_context_tests::demo_soul_does_not_unlock_live_provider_or_real_library ... ok
+test backend_worker::tests::concurrent_connections_cannot_attach_the_same_run_and_restart_cannot_replay ... ok
+test benchmark_execution_equivalence::tests::matches_only_reviewed_difference_and_rejects_unbound_runs ... ok
+test benchmark_execution_equivalence::tests::flags_missing_and_detects_different_model_even_with_other_evidence_missing ... ok
+test benchmark_independence_evidence::tests::rejects_altered_run_output_or_rubric ... ok
+test benchmark_independence_evidence::tests::permits_exact_provenance_even_if_both_arms_have_same_output_digest ... ok
+test benchmark_resource_budget::tests::includes_both_arms_both_token_kinds_and_exact_limit ... ok
+test benchmark_resource_budget::tests::keeps_missing_unknown_and_known_overage_definitive ... ok
+test benchmark_run_equivalence_card::tests::marks_mismatch_and_missing_fields_without_discarding_supplied_values ... ok
+test benchmark_run_equivalence_card::tests::reports_wrong_skill_even_with_missing_peer_and_rejects_wrong_run ... ok
+test backend_worker::tests::exact_claim_capacity_and_no_replay ... ok
+test benchmark_usage_comparison_card::tests::detects_over_budget_from_partial_evidence_and_rejects_crossed_runs ... ok
+test benchmark_usage_comparison_card::tests::preserves_missing_usage_and_only_compares_matching_arms ... ok
+test briefing_sections::tests::preserves_kind_missing_sections_provenance_and_order ... ok
+test briefing_sections::tests::rejects_invalid_conflicting_and_oversized_input ... ok
+test browser_action_receipt::reviewed_tests::late_expired_takeover_paused_or_foreign_results_stay_unknown ... ok
+test browser_action_receipt::reviewed_tests::records_exact_immutable_result_once_and_keeps_failure_terminal ... ok
+test browser_action_receipt::reviewed_tests::rejects_foreign_mutated_navigation_and_missing_result_evidence ... ok
+test browser_action_receipt::reviewed_tests::typing_and_form_success_require_exact_field_readback ... ok
+test browser_action_receipt::tests::rejects_cross_owner_action_and_page ... ok
+test browser_action_receipt::tests::unknown_is_unchanged_and_success_requires_bound_receipt ... ok
+test browser_agent::tests::click_and_type_are_bounded_and_selectors_are_restricted ... ok
+test browser_agent::tests::egress_is_default_deny_and_exact_origin_only ... ok
+test browser_agent::tests::egress_rejects_internal_aliases_ips_and_bad_allowlists ... ok
+test browser_agent::tests::invalid_nonce_and_session_identity_are_rejected ... ok
+test browser_agent::tests::navigation_requires_allowlist_and_expiry_is_enforced ... ok
+test browser_agent::tests::observation_digest_and_bounds_are_enforced ... ok
+test browser_agent::tests::result_requires_fresh_observation_and_matching_claim ... ok
+test browser_agent::tests::reviewed_action_requires_live_agent_session_and_exact_observation ... ok
+test browser_agent::tests::session_lifecycle_expiry_and_control_fences ... ok
+test browser_boundary_evidence::tests::keeps_failure_and_cannot_relabel_fixture_evidence_as_external ... ok
+test browser_boundary_evidence::tests::requires_all_five_observed_checks ... ok
+test browser_boundary_status_card::tests::emits_missing_rows_and_never_elevates_unverified_status ... ok
+test browser_boundary_status_card::tests::rejects_cross_scope_duplicates_and_unbacked_passes ... ok
+test browser_cleanup_evidence::tests::closure_does_not_resolve_unknown_effects_and_stale_keys_fail ... ok
+test browser_cleanup_evidence::tests::expiry_and_missing_effect_evidence_do_not_prove_cleanup ... ok
+test browser_destination::tests::rejects_encoded_delimiters_query_fragment_and_dot_segments ... ok
+test browser_destination::tests::rejects_ip_aliases_localhost_credentials_and_malformed_hosts ... ok
+test browser_destination::tests::returns_only_canonical_display_origin_and_absolute_path ... ok
+test browser_input_event::tests::accepts_only_allowed_actions_in_explicit_bounds ... ok
+test browser_input_event::tests::rejects_bad_geometry_buttons_and_scroll ... ok
+test browser_observation_card::tests::keeps_title_literal_and_marks_stale_or_missing_evidence ... ok
+test browser_observation_card::tests::rejects_cross_owner_session_and_secret_bearing_origin ... ok
+test browser_observation_revision::tests::rejects_same_reference_with_bad_owner_or_invalid_digest ... ok
+test browser_observation_revision::tests::requires_exact_current_page_navigation_and_observation ... ok
+test browser_origin_allowlist_review::tests::checks_owner_exact_origin_and_expiry_boundary ... ok
+test browser_origin_allowlist_review::tests::rejects_read_to_form_escalation_and_noncanonical_origins ... ok
+test browser_profile_identity::tests::refuses_other_owners_stale_revision_and_ephemeral_reuse ... ok
+test browser_profile_identity::tests::requires_exact_live_exclusive_lease ... ok
+test browser_receipt_state::tests::both_verified_outcomes_require_current_valid_receipt ... ok
+test browser_receipt_state::tests::preserves_each_explicit_outcome ... ok
+test browser_redirect_hop_evidence::tests::rejects_unverified_or_private_peer_missing_review_and_loop ... ok
+test browser_redirect_hop_evidence::tests::requires_exact_revision_and_independently_reviewed_complete_chain ... ok
+test browser_reviewed_actions::tests::all_supported_actions_are_semantic_bounded_and_fixture_only ... ok
+test agent_builder::tests::template_library_review_revisions_reopen_and_stale_edit ... ok
+test browser_reviewed_actions::tests::one_use_review_claim_and_terminal_transitions ... ok
+test browser_reviewed_actions::tests::rejects_each_changed_authority_and_cannot_restore_approval ... ok
+test browser_reviewed_actions::tests::rejects_invalid_proposals_and_clock_regression_between_transitions ... ok
+test browser_subresource_evidence::tests::allowed_read_requires_explicit_same_origin_and_safe_kind ... ok
+test browser_subresource_evidence::tests::retains_blocked_and_unknown_observations_without_counting_them_as_allowed ... ok
+test browser_transfer_card::tests::displays_exact_metadata_and_does_not_infer_completion ... ok
+test browser_transfer_card::tests::rejects_changed_or_misleading_metadata ... ok
+test browser_transfer_meta::tests::accepts_both_directions_at_size_boundaries ... ok
+test browser_reviewed_actions::tests::fails_closed_on_isolation_takeover_expiry_and_external_locations ... ok
+test browser_transfer_meta::tests::rejects_invalid_sizes_ids_and_digest_spelling ... ok
+test browser_transfer_meta::tests::rejects_paths_traversal_controls_and_unsupported_extensions ... ok
+test budget_variance::tests::rejects_invalid_currency_categories_amounts_and_overflows ... ok
+test budget_variance::tests::preserves_unknown_actual_and_signed_variance ... ok
+test avatar3d::tests::bundled_geometry_and_animation_contract ... ok
+test app::provider_context_tests::linked_threads_persist_without_parent_context_and_detach_on_delete ... ok
+test app::provider_context_tests::blocked_upgrade_reopens_without_editable_temporary_workspace ... ok
+test app::provider_context_tests::linked_threads_reject_cross_owner_and_quarantine_bad_links ... ok
+test app::provider_context_tests::newer_revision_is_never_overwritten_by_automatic_retry ... ok
+test calendar_plan::event_review::tests::atomic_receipt_failure_even_when_outer_transaction_commits ... ok
+test app::provider_context_tests::busy_database_retries_without_new_edits_and_persists_once ... ok
+test calendar_plan::event_review::tests::bounds_invalid_and_missing_schema_fail_closed ... ok
+test calendar_plan::event_review::tests::cancellation_terminal_no_revive_and_idempotent_receipts ... ok
+test calendar_plan::event_review::tests::conflict_snapshot_change_stale_foreign_archived_and_expiry_deny ... ok
+test calendar_plan::event_review::tests::duplicate_overlap_touching_and_unknown_labels ... ok
+test calendar_plan::event_review::tests::bounded_conflict_report_has_exact_omitted_count ... ok
+test calendar_plan::event_review::tests::durable_reopen_retains_exact_plan_and_cancel_receipts ... ok
+test calendar_plan::event_review::tests::exact_external_calendar_selection_is_only_local_intent ... ok
+test calendar_plan::event_review::tests::exact_event_edits_require_fresh_review_for_every_field ... ok
+test calendar_plan::event_review::tests::finite_recurrence_resolves_both_endpoints_and_rejects_whole_gap_batch ... ok
+test calendar_plan::event_review::tests::zones_explicit_end_and_dst_folds_gaps ... ok
+test calendar_plan::event_review::tests::receipt_digest_and_corrupt_persisted_intervals_fail_closed ... ok
+test calendar_connector::tests::agenda_requires_migration_and_never_saves_on_preview_or_stop ... ok
+test benchmark_store::activation_tests::synthetic_scores_without_observed_live_execution_cannot_activate ... ok
+test calendar_connector::tests::agenda_empty_partial_page_requires_explicit_all_and_saves_exactly ... ok
+test benchmark_store::tests::reviewed_pairs_are_durable_separately_approved_and_scores_are_explicit ... ok
+test calendar_read_plan::tests::bounded_read_window_and_response_reject_unreviewed_data ... ok
+test calendar_read_plan::tests::conflict_analysis_absolute_instants_civil_dates_partial_page_and_touching_edges ... ok
+test calendar_read_plan::tests::agenda_explicit_selection_empty_partial_and_private_field_exclusion ... ok
+test calendar_read_preview_card::tests::rejects_foreign_scope_writes_and_events_at_exclusive_end ... ok
+test calendar_read_preview_card::tests::distinguishes_unobserved_from_empty_and_reports_expired_review ... ok
+test calendar_read_window_review::tests::rejects_extra_fields_duplicate_and_out_of_range_events ... ok
+test calendar_read_window_review::tests::checks_review_owner_expiry_scope_and_pause ... ok
+test commitment_attention::tests::ranks_by_deadline_and_id_and_preserves_window_edges ... ok
+test commitment_attention::tests::rejects_invalid_window_duplicate_and_excess_records ... ok
+test ats_backend::tests::grounded_manifest_requires_exact_review_and_original_resume_bytes ... ok
+test commitment_record::tests::explicit_terminal_and_reopen_transitions_drive_attention ... ok
+test commitment_record::tests::rejects_wrong_chat_owner_revision_and_malformed_records ... ok
+test calendar_connector::tests::agenda_scope_tamper_expiry_restriction_quarantine_and_invalidation ... ok
+test catalog::tests::pinned_library_is_complete_and_searchable ... ok
+test calendar_connector::tests::conflict_review_uses_exact_completed_page_and_scope ... ok
+test calendar_connector::tests::agenda_selected_exact_atomic_save_one_use_reopen_and_edit ... ok
+test calendar_connector::tests::exact_calendar_grant_window_and_digest_receipt ... ok
+test calendar_plan::tests::named_calendar_persists_finite_recurrence_and_reviewed_zone ... ok
+test calendar_plan::tests::absolute_calendar_and_local_briefings_are_durable_and_reviewed ... ok
+test connector_backend::snapshot_compatibility_tests::inherited_grant_rows_survive_snapshot_bot_replacement_with_foreign_keys_on ... ok
+test calendar_plan::tests::indefinite_local_briefing_replaces_latest_snapshot_without_dispatch ... ok
+test connector_backend::gmail_tests::grant_read_restriction_fences_queue_claim_refresh_and_reopen ... ok
+test connector_backend::gmail_tests::gmail_uses_owned_shared_grants_exact_read_review_and_revocation ... ok
+test connector_capability_meta::tests::accepts_read_and_write_descriptors_without_implying_any_grant ... ok
+test connector_capability_meta::tests::rejects_duplicate_and_malformed_scope_names ... ok
+test connector_capability_meta::tests::rejects_invalid_ids_titles_and_descriptions ... ok
+test connector_connection_status::tests::rejects_stale_future_and_invalid_observations ... ok
+test connector_connection_status::tests::separates_configuration_from_verified_and_keeps_terminal_states ... ok
+test connector_oauth::tests::tokens_reject_write_scopes_and_device_urls_are_fixed ... ok
+test connector_permission_card::tests::keeps_expiry_and_rejects_wrong_revision_or_unknown_scope ... ok
+test connector_permission_card::tests::shows_missing_scope_without_inferring_a_live_connection ... ok
+test connector_response_provenance::tests::distinguishes_missing_unknown_success_and_failure ... ok
+test connector_response_provenance::tests::rejects_wrong_account_request_operation_times_and_evidence ... ok
+test connector_scope_review::tests::distinguishes_additions_retirements_and_unchanged_scopes ... ok
+test connector_scope_review::tests::rejects_unknown_duplicate_or_reclassified_requests ... ok
+test content_calendar::tests::rejects_duplicates_and_invalid_labels ... ok
+test content_calendar::tests::sorts_by_day_then_id ... ok
+test content_calendar::tests::trims_labels_and_keeps_status ... ok
+test content_calendar_template::tests::preserves_explicit_status_and_missing_references ... ok
+test content_calendar_template::tests::rejects_invalid_cells_and_batches ... ok
+test connector_backend::gmail_tests::refresh_quarantine_crash_reopen_and_exact_completion ... ok
+test context_access::tests::explicit_grant_inventory_scope_expiry_and_orphans ... ok
+test context_access::tests::memory_permissions_default_deny_scope_revision_kind_and_revoke ... ok
+test controlled_skill_comparison_card::tests::presents_reviewed_scores_and_eligibility_without_activating ... ok
+test controlled_skill_comparison_card::tests::preserves_missing_and_unknown_without_scores_or_activation ... ok
+test controlled_skill_comparison_card::tests::rejects_duplicate_case_failed_rubric_binding_and_fake_activation ... ok
+test coordinator::tests::model_steps_are_strict_and_inert ... ok
+test connector_backend::inbox_review_tests::inbox_requires_separate_exact_review_and_records_only_projection_digest ... ok
+test connector_backend::gmail_tests::reviewed_connector_revocation_exact_scope_and_read_cancellation ... ok
+test csv_table_import::tests::checks_all_size_limits ... ok
+test csv_table_import::tests::handles_delimiters_escaped_quotes_multiline_and_missing ... ok
+test csv_table_import::tests::rejects_bad_records_and_formula_like_text ... ok
+test connector_backend::migration_tests::existing_integrated_v11_workspace_gets_additive_tables_without_losing_data ... ok
+test connector_backend::read_fence_tests::expired_review_pause_cycle_and_mismatched_receipt_are_rejected ... ok
+test agent_template_library::restoration_tests::bounded_owner_capacity_invalid_chain_and_review_capacity_denied ... ok
+test calendar_plan::tests::reviewed_briefing_pause_resume_receipts_and_migration ... ok
+test connector_backend::tests::connector_read_history_metadata_scope_and_historical_validation ... ok
+test connector_backend::tests::exact_connector_inventory_and_historical_receipt_integrity ... ok
+test custom_safety_rules::tests::deny_overlap_exact_host_no_subdomain_or_cross_action_expansion ... ok
+test custom_safety_rules::tests::library_launcher_and_recipient_match_exact_registered_identity ... ok
+test custom_safety_rules::tests::malformed_unknown_cross_owner_and_unbounded_fail_closed ... ok
+test custom_safety_rules::tests::mcp_endpoint_and_tool_conflict_always_deny_in_id_order ... ok
+test dashboard_card_duplicate::tests::preserves_kind_size_and_exact_source_pin ... ok
+test dashboard_card_duplicate::tests::rejects_stale_source_capacity_reused_ids_and_invalid_proposals ... ok
+test dashboard_grid_layout::tests::allows_touching_edges_and_sorts_visually ... ok
+test dashboard_grid_layout::tests::rejects_overlap_duplicates_and_bounds_before_indexing ... ok
+test dashboard_layout_edit::tests::complete_arrangement_swaps_without_intermediate_overlap ... ok
+test dashboard_layout_edit::tests::moves_resizes_and_returns_sorted_copy ... ok
+test dashboard_layout_edit::tests::rejects_stale_identity_overlap_and_out_of_bounds ... ok
+test commitment_followup::tests::sr081_native_followup_exact_review_reopen_and_stale_denial ... ok
+test dashboard_layout_store::tests::append_remove_capture_exact_inventory_without_resurrection ... ok
+test dashboard_layout_store::tests::arrangement_event_failure_rolls_back_configs_order_geometry_history_and_selection ... ok
+test dashboard_layout_store::tests::arrangement_preserves_a1_selection_and_old_export_is_stale_after_config_change ... ok
+test dashboard_layout_store::tests::arrangement_missing_widget_or_changed_configuration_cannot_apply_old_review ... ok
+test dashboard_layout_store::tests::arrangement_rejects_missing_foreign_duplicate_overlap_and_out_of_range ... ok
+test dashboard_layout_store::tests::arrangement_reopen_uses_existing_persisted_formats_and_fresh_review ... ok
+test connector_backend::tests::scopes_ownership_revision_pause_revocation_and_one_use_are_fenced ... ok
+test dashboard_layout_store::tests::arrangement_swaps_sizes_choices_and_reading_order_with_one_history_revision ... ok
+test dashboard_layout_store::tests::collisions_stale_editor_and_invalid_geometry_are_atomic ... ok
+test content_plan::tests::reviewed_content_plan_exact_links_stale_review_and_reopen ... ok
+test dashboard_layout_store::tests::edit_event_failure_rolls_back_layout_and_snapshot ... ok
+test coordinator::tests::reviewed_plan_lifecycle_and_replanning_preserve_history ... ok
+test dashboard_layout_store::tests::exact_geometry_restore_is_new_revision_and_preserves_widgets_and_policies ... ok
+test coordinator::tests::revoked_grant_and_unknown_outcome_never_replan ... ok
+test dashboard_layout_store::tests::corrupt_history_or_current_geometry_rejects_without_partial_restore ... ok
+test custom_safety_rule_store::tests::atomic_policy_receipt_queue_failure_expired_review_and_corruption ... ok
+test dashboard_layout_store::tests::geometry_only_arrangement_keeps_widget_revisions_selection_and_refresh_policy ... ok
+test dashboard_layout_store::tests::immutable_records_and_lineage_corruption_are_checked ... ok
+test dashboard_layout_store::tests::independent_source_refresh_preserves_layout_and_can_review_geometry_again ... ok
+test dashboard_layout_store::tests::legacy_migration_seeds_only_exact_current_revision_and_is_idempotent ... ok
+test dashboard_layout_store::tests::lineage_failure_rolls_back_geometry_and_capture_inside_outer_transaction ... ok
+test dashboard_layout_store::tests::arrangement_stale_source_scope_epoch_expiry_and_nonce_spend_all_clones ... ok
+test dashboard_layout_store::tests::migration_failure_rolls_back_additive_schema_without_fabricating_baseline ... ok
+test dashboard_layout_store::tests::outer_rollback_spends_review_without_durable_lineage ... ok
+test dashboard_layout_store::tests::implicit_zero_remains_derived_until_first_exact_edit_append_or_remove ... ok
+test dashboard_pixel_rect::tests::rejects_nonfinite_negative_small_and_overlapping_inputs ... ok
+test dashboard_pixel_rect::tests::accounts_for_internal_and_external_gaps_and_preserves_order ... ok
+test dashboard_pixel_rect::tests::responsive_rejects_bad_metrics_inventory_and_geometry_even_when_stacking ... ok
+test dashboard_pixel_rect::tests::responsive_reflows_without_overlap_clipping_or_mutating_saved_geometry ... ok
+test dashboard_layout_store::tests::reopen_retains_exact_history_lineage_and_committed_nonce_fence ... ok
+test dashboard_layout_store::tests::capacity_stops_edit_append_but_removal_retains_exact_survivor_geometry ... ok
+test dashboard_refresh::tests::actual_connection_restart_retains_history_and_does_not_replay_tick ... ok
+test dashboard_refresh::tests::changed_and_stopped_receipts_are_metadata_and_scope_fenced ... ok
+test dashboard_refresh::tests::archive_and_pause_cycles_invalidate_reviews_and_pause_emits_no_tick ... ok
+test dashboard_refresh::tests::actual_ticks_coalesce_deduplicate_and_bound_history ... ok
+test dashboard_refresh::tests::failed_receipt_insert_rolls_back_card_and_policy_with_tick ... ok
+test dashboard_refresh::tests::filter_rename_stops_without_advancing_widget_or_dropping_filter ... ok
+test dashboard_layout_store::tests::stale_callback_config_source_and_policy_changes_fail_closed ... ok
+test dashboard_refresh::tests::interval_bounds_and_reviewed_stop ... ok
+test dashboard_refresh::tests::policy_aba_never_restores_old_review_and_confirm_is_one_use ... ok
+test dashboard_refresh::tests::legacy_gap_migration_is_additive_idempotent_and_restart_preserves_receipts ... ok
+test dashboard_refresh::tests::refreshes_same_local_column_and_pauses_after_manual_edit ... ok
+test dashboard_refresh::tests::review_requires_preview_exact_token_interval_scope_and_expiry ... ok
+test dashboard_refresh::tests::review_scope_and_policy_snapshot_tampering_are_rejected ... ok
+test dashboard_refresh::tests::refresh_stops_when_reviewed_label_column_disappears ... ok
+test dashboard_refresh::tests::stale_source_and_widget_config_reject_review ... ok
+test dashboard_refresh::tests::tampered_history_fails_closed_and_tick_changes_roll_back ... ok
+test custom_safety_rule_store::tests::changed_queue_policy_and_ownership_cannot_expand_authority ... ok
+test dashboard_store::interactive_report::tests::export_is_exact_bounded_column_projection_with_omission_and_summary ... ok
+test dashboard_store::interactive_report::tests::confirmation_is_one_use_on_wrong_nonce_expiry_rollback_and_stale_edit ... ok
+test dashboard_layout_store::tests::global_count_and_byte_capacity_also_allow_current_only_removal ... ok
+test dashboard_store::interactive_report::tests::actual_restart_preserves_selected_revision_refresh_and_no_replay ... ok
+test dashboard_store::interactive_report::tests::failed_tick_receipt_rolls_back_even_if_caller_commits ... ok
+test dashboard_store::interactive_report::tests::invalid_ranges_columns_and_nonfinite_data_deny_without_writes ... ok
+test dashboard_store::interactive_report::tests::filters_compose_with_legacy_filter_and_preserve_original_row_numbers ... ok
+test dashboard_store::interactive_report::tests::legacy_upgrade_is_idempotent_and_corruption_is_not_backfilled ... ok
+test dashboard_layout_store::tests::scope_expiry_wrong_nonce_and_archive_cycles_spend_all_clones ... ok
+test custom_safety_rule_store::tests::claim_rechecks_revision_even_if_queue_invalidation_was_bypassed ... ok
+test dashboard_store::interactive_report::tests::real_filter_changes_exact_rows_and_missing_is_never_zero ... ok
+test dashboard_store::interactive_report::tests::scope_stale_source_config_epoch_and_tampered_preview_deny ... ok
+test dashboard_store::interactive_report::tests::restore_and_duplicate_preserve_selected_configuration_per_revision ... ok
+test dashboard_store::interactive_report::tests::selection_insert_failure_is_atomic_even_when_caller_commits ... ok
+test dashboard_store::tests::configuration_restore_is_exact_append_only_and_keeps_layout_source_and_receipts ... ok
+test dashboard_store::tests::dashboard_filter_projects_all_card_kinds_and_refresh_stops_on_schema_change ... ok
+test dashboard_store::tests::failed_lineage_insert_rolls_back_even_if_caller_commits_and_review_is_spent ... ok
+test dashboard_store::tests::canonical_snapshot_and_contiguous_baseline_validation_reject_tampering ... ok
+test dashboard_store::tests::outer_rollback_preserves_history_but_does_not_revive_review_clones ... ok
+test dashboard_store::tests::refresh_captures_new_source_revision_and_old_snapshot_cannot_silently_rebind ... ok
+test dashboard_store::tests::metric_aggregation_and_signed_bars_are_exact_and_revision_pinned ... ok
+test dashboard_store::interactive_report::tests::refresh_schema_change_stops_without_dropping_selection ... ok
+test dashboard_widget_meta::tests::permits_pinned_source_or_no_source ... ok
+test dashboard_store::tests::logical_widget_delete_cleans_configuration_history_without_touching_other_cards ... ok
+test dashboard_widget_meta::tests::rejects_invalid_id_and_title ... ok
+test dashboard_store::tests::legacy_migration_seeds_current_only_and_reopen_preserves_restore_lineage ... ok
+test custom_safety_rule_store::tests::claims_bind_exact_approval_pause_revision_expiry_and_one_use ... ok
+test custom_safety_rule_store::tests::missing_binding_existing_restrictions_preflight_and_claim_rollback_deny ... ok
+test desktop::tests::desktop_handoff_has_fixed_loopback_destination ... ok
+test custom_safety_rule_store::tests::exact_review_replay_removal_queue_invalidation_and_reopen ... ok
+test dashboard_store::tests::widget_source_revision_and_owner_are_explicit ... ok
+test dashboard_store::tests::selected_snapshot_corruption_after_preview_and_lineage_tampering_fail_closed ... ok
+test dashboard_store::tests::restore_never_refreshes_or_rebinds_changed_missing_or_incompatible_source ... ok
+test dashboard_store::tests::global_history_capacity_and_capture_fault_roll_back_widget_event_and_order ... ok
+test desktop_frame_meta::tests::checks_frame_dimensions_and_exact_byte_length ... ok
+test desktop_frame_meta::tests::enforces_positive_strictly_increasing_sequence ... ok
+test desktop_live::tests::actual_authenticated_fixture_viewer_takeover_release_and_close ... ignored, Requires explicit synthetic viewer acceptance and owner-local authenticated bridge
+test desktop::tests::preview_accepts_only_exact_bounded_fixture_still ... ok
+test desktop_live::tests::receipts_bind_request_action_owner_and_fixture ... ok
+test desktop_session_status::takeover_review::tests::every_exact_scope_field_is_rechecked_before_claim_and_completion ... ok
+test desktop_session_status::takeover_review::tests::exclusive_takeover_and_separately_reviewed_resume_advance_a5_fence ... ok
+test desktop_session_status::takeover_review::tests::expiry_clock_regression_foreign_ack_and_restart_never_replay ... ok
+test desktop_session_status::takeover_review::tests::malformed_identity_and_overflow_cannot_create_review ... ok
+test desktop_session_status::takeover_review::tests::missing_authority_at_completion_stays_unknown_and_consumed ... ok
+test desktop_session_status::takeover_review::tests::missing_evidence_pause_revoke_unknown_input_and_read_only_never_enable ... ok
+test desktop_session_status::tests::read_only_release_is_not_semantic_agent_resume ... ok
+test desktop_session_status::tests::takeover_requires_request_then_owner_grant ... ok
+test desktop_session_status::tests::unknown_and_closed_do_not_resume_even_with_grant ... ok
+test dashboard_store::tests::snapshot_immutability_corruption_and_capacity_fail_closed ... ok
+test desktop_live::tests::decode_rejects_non_fixture_dimensions_and_stale_frames ... ok
+test dashboard_store::tests::restore_rejects_scope_archive_cycles_wrong_nonce_expiry_and_stale_callbacks ... ok
+test deadline_inbox::tests::reviewed_deadline_read_and_dismiss_atomic_and_no_title_in_receipt ... ok
+test document_block_edit::tests::exact_edit_preserves_identity_order_and_unrelated_content ... ok
+test document_block_edit::tests::rejects_stale_wrong_id_and_invalid_result ... ok
+test document_block_model::tests::accepts_ordered_typed_unicode_and_an_empty_draft ... ok
+test document_block_model::tests::rejects_malformed_or_oversized_documents ... ok
+test document_plain_export::tests::rejects_invalid_input_and_bounds_valid_output ... ok
+test document_plain_export::tests::renders_deterministic_order_unicode_and_literal_text ... ok
+test document_store::tests::all_kinds_exact_restore_scope_expiry_stale_and_replay ... ok
+test desktop_deadline_alert::tests::reviewed_enable_receipt_failure_atomic_disable_still_safe ... ok
+test deadline_inbox::tests::persistent_monitor_survives_restart_and_respects_pause_without_dispatch ... ok
+test document_store::tests::exact_scope_and_stale_document_rejection ... ok
+test document_store::tests::failed_save_and_restore_rollback_even_if_caller_commits ... ok
+test document_store::tests::immutable_tampered_missing_and_wrong_owner_snapshots_fail_closed ... ok
+test deadline_inbox::tests::reviewed_deadline_capacity_recovery_retains_occurrences_and_desktop_rows ... ok
+test desktop_deadline_alert::tests::delivery_history_context_nonreplay_and_generation_fence ... ok
+test document_store::tests::legacy_current_only_baseline_restart_and_durable_nonce ... ok
+test document_style_controls::tests::matches_only_the_exact_named_presets ... ok
+test document_style_controls::tests::presets_have_bounded_size_spacing_and_weight ... ok
+test dispatch_pause::tests::dispatch_pause_native_callback_is_scoped_and_does_not_resume_without_review ... ok
+test document_store::tests::migration_failure_rolls_back_schema_and_partial_baselines ... ok
+test download_quarantine_receipt::tests::known_save_and_unknown_are_distinct ... ok
+test download_quarantine_receipt::tests::mismatch_can_only_be_reported_as_observed_quarantine_not_save ... ok
+test domain_tables::tests::templates_are_inert_and_missing_values_are_not_invented ... ok
+test download_review_card::tests::rejects_saved_result_against_quarantine_policy_and_path_like_names ... ok
+test deadline_inbox::tests::local_deadlines_are_deduplicated_scoped_and_not_replayed_after_dismissal ... ok
+test domain_revision_store::migration_tests::domain_revision_kind_upgrade_retains_existing_payload_and_guards ... ok
+test download_review_card::tests::preserves_exact_review_and_separate_unknown_or_quarantine ... ok
+test emergency_stop_scope::tests::remote_closure_never_establishes_remote_cancellation ... ok
+test emergency_stop_summary_card::tests::provider_unknown_stays_unknown_next_to_local_stop ... ok
+test emergency_stop_scope::tests::local_pause_preserves_pending_and_cannot_be_reused_across_stop_revisions ... ok
+test emergency_stop_summary_card::tests::rejects_cross_scope_and_unbacked_closure ... ok
+test expense_tracker_template::tests::uses_the_existing_budget_validation_contract ... ok
+test external_application_consent::tests::preserves_absent_unknown_and_known_receipts_separately ... ok
+test expense_tracker_template::tests::preserves_amounts_and_distinguishes_zero_from_unknown ... ok
+test external_application_review_card::tests::rejects_foreign_receipt_or_absent_final_approval ... ok
+test external_application_consent::tests::refuses_substituted_job_resume_or_final_approval ... ok
+test external_dependency_review::tests::requires_exact_pin_and_capabilities ... ok
+test external_dependency_review::tests::rejects_unpinned_or_paid_requirements_and_missing_evidence ... ok
+test fitness_summary::tests::complete_distance_and_empty_input ... ok
+test external_application_review_card::tests::approval_is_not_a_receipt_and_unknown_remains_unknown ... ok
+test fitness_summary::tests::totals_with_missing_distance_reported ... ok
+test fitness_summary::tests::rejects_negative_overflow_and_oversized ... ok
+test fitness_tracker_template::goal_plan::tests::record_is_atomic_and_rejects_foreign_duplicate_and_invalid_dates ... ok
+test fitness_tracker_template::goal_plan::tests::rejects_missing_target_bad_window_sessions_and_overflow ... ok
+test fitness_tracker_template::goal_plan::tests::source_block_identity_is_not_reusable_and_is_retained ... ok
+test fitness_tracker_template::goal_plan::tests::stale_or_foreign_reviewed_sources_block_save_without_mutation ... ok
+test fitness_tracker_template::goal_plan::tests::unknown_zero_planned_and_recorded_are_distinct ... ok
+test document_store::tests::utf8_limits_digest_field_boundaries_and_partial_schema_readiness ... ok
+test fitness_tracker_template::tests::preserves_optional_observations_and_returns_an_editable_table ... ok
+test fitness_tracker_template::tests::rejects_bad_labels_negative_observations_and_excess_sessions ... ok
+test fixture_action_manifest::tests::rejects_public_origin_incorrect_field_or_premature_submit ... ok
+test fixture_action_manifest::tests::accepts_only_exact_approved_sequence_and_version ... ok
+test fixture_profile_history::tests::rejects_foreign_generation_and_duplicate_or_missing_evidence ... ok
+test formula_dependency_check::tests::picks_stable_ready_order_and_ignores_non_formula_input_for_ordering ... ok
+test formula_dependency_check::tests::rejects_cycles_duplicates_and_out_of_range_nodes_and_references ... ok
+test fixture_profile_history::tests::shows_observed_events_without_reconstructing_full_history ... ok
+test formula_expression_model::tests::enforces_token_and_depth_limits ... ok
+test formula_expression_model::tests::rejects_functions_external_refs_invalid_literals_and_trailing_syntax ... ok
+test formula_expression_model::tests::returns_typed_precedence_local_cells_and_grouping ... ok
+test github_public::connector::tests::exact_repository_contract_has_no_ref_or_write_fallback ... ok
+test fitness_tracker_template::goal_plan::tests::create_edit_save_reopen_record_inspect_export_and_stale_fences ... ok
+test github_public::tests::fixed_public_path_only ... ok
+test dispatch_pause::tests::dispatch_pause_receipt_failure_never_prevents_pause_and_resume_is_atomic ... ok
+test gmail_grant_adoption_card::tests::preserves_available_proposal_and_unknown_without_connection_state ... ok
+test gmail_grant_adoption_card::tests::prevents_claiming_adoption_of_missing_revoked_or_foreign_grant ... ok
+test gmail_grant_adoption_review::tests::approval_is_not_transfer_and_single_exact_receipt_is_consumed ... ok
+test gmail_grant_adoption_review::tests::rejects_wrong_owner_source_revision_and_missing_explicit_review ... ok
+test gmail_grant_move_card::tests::moved_requires_removal_and_the_selected_owner ... ok
+test gmail_grant_move_card::tests::removal_alone_can_still_be_ambiguous ... ok
+test gmail_grant_move_outcome::tests::crash_gap_remains_unknown_until_all_three_observations_match ... ok
+test gmail_grant_move_outcome::tests::source_still_present_is_not_a_move_or_retry_authority ... ok
+test gmail_header_receipt_card::tests::rejects_bad_digest_count_and_scope ... ok
+test gmail_header_receipt_card::tests::separates_empty_result_and_missing_receipt ... ok
+test gmail_inbox_batch_preview::tests::rejects_wrong_owner_extra_rows_and_snippets ... ok
+test gmail_inbox_batch_preview::tests::retains_unknown_fields_and_marks_more_not_fetched ... ok
+test gmail_message_preview::tests::preserves_unknown_unread_state_and_literal_text ... ok
+test gmail_message_preview::tests::rejects_missing_sender_disguised_as_text_controls_and_overlong_values ... ok
+test gmail_metadata_request_contract::tests::accepts_only_reviewed_inbox_and_exact_first_page_ids ... ok
+test gmail_metadata_request_contract::tests::rejects_search_next_page_write_body_attachment_and_excess_scope ... ok
+test gmail_metadata_request_contract::tests::reuses_read_provenance_without_allowing_snippets ... ok
+test gmail_metadata_review_expiry::tests::exact_expiry_and_pause_resume_fence ... ok
+test gmail_metadata_review_expiry::tests::rejects_stale_grant_altered_request_and_consumed_review ... ok
+test dispatch_pause::tests::dispatch_pause_scope_expiry_and_same_count_substitution ... ok
+test desktop_deadline_alert::tests::opt_in_new_only_no_duplicate_and_unknown_not_replayed ... ok
+test desktop_deadline_alert::tests::reviewed_enable_exact_scope_pause_cursor_expiry_and_restart ... ok
+test gmail_oauth::inbox_tests::projection_accepts_only_bounded_header_metadata_and_exact_ids ... ok
+test gmail_oauth::tests::callback_accepts_only_legitimate_google_get_variants_and_reports_denial ... ok
+test gmail_oauth::tests::callback_rejects_wrong_state_duplicate_code_and_foreign_host ... ok
+test gmail_oauth::tests::exact_scope_and_expiry_are_mandatory ... ok
+test gmail_oauth::vault_tests::credential_review_exact_refresh_transition_and_restart ... ok
+test gmail_oauth::vault_tests::private_vault_round_trip_preserves_binding_and_rejects_links ... ok
+test gmail_read_projection::tests::preserves_missing_metadata_and_exact_plain_text ... ok
+test gmail_read_projection::tests::rejects_changed_message_digest_or_unknown_receipt ... ok
+test dispatch_pause::tests::dispatch_pause_review_exact_queue_replay_and_restart ... ok
+test document_store::tests::global_history_count_and_bytes_reject_creation_atomically ... ok
+test goal_tracking::tests::relative_deadline_checks ... ok
+test github_public::connector::tests::account_contract_uses_exact_backend_approval_and_revocation ... ok
+test goal_tracking::tests::tracking_legacy_migration_seeds_current_only ... ok
+test grid_cell_reference::tests::canonical_edges_and_all_grid_coordinates_round_trip ... ok
+test grid_cell_reference::tests::malformed_and_outside_coordinates_are_rejected ... ok
+test grid_paste_preview::tests::preserves_empty_cells_and_both_newline_formats ... ok
+test grid_paste_preview::tests::rejects_controls_formulas_and_limits_before_copying ... ok
+test grid_paste_preview::tests::rejects_invalid_shapes_and_destinations ... ok
+test grid_range_summary::tests::rejects_nonfinite_sum_overflow_and_invalid_ranges ... ok
+test grid_range_summary::tests::separates_missing_text_zero_and_numbers ... ok
+test grid_selection::tests::normalizes_each_axis_and_counts_inclusively ... ok
+test grid_selection::tests::rejects_empty_oversized_and_off_grid_selections ... ok
+test gmail_native::tests::standalone_grant_moves_once_only_after_exact_owner_revision_review ... ok
+test github_public::tests::reviewed_public_repo_uses_existing_durable_approval_and_exact_receipt ... ok
+test external_job_review::tests::employer_review_is_exact_owner_bound_local_only_and_stale_after_edit ... ok
+test drive_sheet_fixture::tests::synthetic_fixture_exact_review_import_replay_and_reopen ... ok
+test gmail_native::tests::header_triage_exact_completed_batch_and_scope ... ok
+test goal_tracking::tests::private_goal_tracking_revision_deadlines_and_restart ... ok
+test group_discussion::tests::legacy_discussion_migration_preserves_exact_original_audience ... ok
+test goal_tracking::tests::private_tracking_edit_restore_scope_and_no_completion_trigger ... ok
+test group_discussion::tests::lifecycle_corruption_is_closed_but_revoke_is_atomic_and_available ... ok
+test group_discussion::tests::lifecycle_exact_audiences_swaps_stale_and_scope ... ok
+test gmail_native::tests::native_profile_review_creates_exact_pending_read_without_network_or_auto_approval ... ok
+test group_discussion::tests::lifecycle_legacy_baseline_is_current_only_and_never_reconstructed ... ok
+test group_discussion::tests::lifecycle_failed_receipt_insert_rolls_back_transition_even_if_outer_commits ... ok
+test group_discussion::tests::lifecycle_review_expiry_mutation_replay_and_restart ... ok
+test goal_tracking::tests::tracking_history_capacity_deletion_and_atomic_failure ... ok
+test habit_summary::tests::current_streak_needs_done_as_of_day ... ok
+test habit_summary::tests::rejects_duplicate_unsorted_future_and_oversized ... ok
+test group_discussion::tests::lifecycle_rejects_canonical_hash_valid_forgery_and_still_stops ... ok
+test habit_tracker_template::tests::prepares_only_explicit_plans_and_blank_slots ... ok
+test habit_tracker_template::tests::rejects_bad_dates_names_coordinates_and_batch_sizes ... ok
+test habit_summary::tests::streaks_with_missing_and_undone_days ... ok
+test handoff_excerpt::tests::returns_exact_utf8_fragment_without_trimming_or_rewriting ... ok
+test handoff_excerpt::tests::validates_byte_limits_and_bounds ... ok
+test group_discussion::tests::history_capacity_and_unrecorded_audience_are_rejected ... ok
+test intelligence::tests::both_provider_formats_receive_same_scoped_low_trust_data ... ok
+test intelligence::tests::default_deny_agent_isolation_grant_revision_and_revocation ... ok
+test intelligence::tests::malicious_data_stays_json_data_budgeted_relevant_and_not_authority ... ok
+test intelligence::tests::memory_crud_dedup_conflict_review_and_forget_preserve_tombstones ... ok
+test intelligence::tests::memory_history_additive_schema_requires_columns ... ok
+test group_discussion::tests::historical_audience_and_source_evidence_fail_closed ... ok
+test intelligence::tests::memory_history_bounds_alias_suppression_and_consumed_review ... ok
+test grounded_report::tests::grounded_report_exact_excerpt_scope_review_and_reopen ... ok
+test intelligence::tests::memory_history_denies_changed_sources_suppression_and_withdrawal ... ok
+test intelligence::tests::memory_history_legacy_upgrade_is_conservative_and_idempotent ... ok
+test intelligence::tests::preparation_metadata_is_scoped_and_does_not_retain_memory_bodies ... ok
+test intelligence::tests::memory_restore_exact_one_use_expiry_scope_and_no_grants ... ok
+test intelligence::tests::reviewed_catalog_identity_policy_prose_is_not_a_secret_value ... ok
+test intelligence::tests::memory_history_rejects_pending_foreign_duplicate_conflict_and_bad_snapshots ... ok
+test grounded_report::tests::multi_source_report_individually_reviewed_provenance_and_stale_denial ... ok
+test intelligence::tests::serialized_soul_budget_and_new_identity_secret_values_are_rejected ... ok
+test intelligence::tests::source_aliases_correction_rejection_and_inflight_extraction_suppression ... ok
+test group_discussion::tests::bounded_reply_evidence_states_tampering_scope_and_reopen ... ok
+test intelligence::tests::soul_revisions_preview_optimistic_save_reset_and_independent_identity ... ok
+test intelligence::tests::trace_write_rechecks_grants_without_relying_on_global_revision ... ok
+test intelligence_app::tests::extraction_parsing_fails_closed_and_keeps_inferences_distinct ... ok
+test intelligence_app::review_regressions::temporary_context_enforces_same_serialized_soul_limit ... ok
+test group_discussion::tests::group_discussion_scoped_review_reply_and_revoke_reopen ... ok
+test document_store::tests::count_and_byte_capacity_preserve_current_and_allow_deletion ... ok
+test group_discussion::tests::membership_audience_revision_and_restart ... ok
+test intelligence::reviewed_data_control_tests::scoped_preparation_removal_keeps_source_and_other_chat ... ok
+test inventory_tracker_template::dashboard::tests::exact_mean_and_ratio_do_not_round_minor_currency ... ok
+test inventory_tracker_template::dashboard::tests::exact_observation_cells_overflow_source_digest_and_history_integrity ... ok
+test inventory_tracker_template::dashboard::tests::existing_four_column_template_projects_without_inventing_metadata ... ok
+test inventory_tracker_template::dashboard::tests::incomplete_empty_and_unknown_unit_are_unknown_not_partial_totals ... ok
+test intelligence::reviewed_data_control_tests::reviewed_withdrawal_exact_dependency_and_source_denial ... ok
+test inventory_tracker_template::dashboard::tests::missing_inventory_unit_date_retains_unknown_and_no_threshold_claim ... ok
+test inventory_tracker_template::dashboard::tests::nonce_expiry_and_source_change_deny_confirmation ... ok
+test inventory_tracker_template::dashboard::tests::mismatched_units_currency_time_columns_and_duplicate_stock_deny ... ok
+test inventory_tracker_template::dashboard::tests::reviewed_source_inventory_unknown_zero_and_exact_export ... ok
+test inventory_tracker_template::dashboard::tests::stale_foreign_archived_changed_pause_and_tampered_export_deny ... ok
+test inventory_tracker_template::tests::distinguishes_unknown_quantity_zero_and_threshold ... ok
+test inventory_tracker_template::tests::rejects_duplicates_negative_counts_and_invalid_skus ... ok
+test job_match::tests::description_terms_do_not_cross_field_boundary_or_duplicate ... ok
+test job_match::tests::explicit_skill_terms_only_no_substring_or_duplicate_inflation ... ok
+test job_match::tests::missing_or_excerpt_description_does_not_imply_missing_skill ... ok
+test inventory_tracker_template::dashboard::tests::zero_negative_text_nonfinite_and_overflow_denominators_deny ... ok
+test intelligence_app::tests::run_learning_is_exact_pending_and_rejected_source_cannot_reenter ... ok
+test intelligence_app::review_regressions::extraction_completion_keeps_unrelated_draft_and_checks_inflight_forget ... ok
+test intelligence_app::review_regressions::profile_rename_immediate_send_flushes_identity_projection ... ok
+test intelligence_app::tests::legacy_snapshot_edits_and_imported_instruction_text_remain_persistable ... ok
+test intelligence_app::tests::remember_cross_conversation_correction_and_personal_default_deny ... ok
+test github_public::tests::denied_revoked_and_unknown_public_reads_never_dispatch_or_replay ... ok
+test intelligence_app::review_regressions::reviewed_memory_share_exact_revision_recipient_and_replay ... ok
+test intelligence_app::tests::soul_cancel_save_and_immediate_request_context_use_saved_identity ... ok
+test intelligence_app::tests::memory_restore_reopen_lineage_reason_context_and_navigation ... ok
+test job_saved::tests::failure_rolls_back_receipt_revision_and_nonce_even_when_outer_commits ... ok
+test job_saved::tests::independent_reviewed_data_rights_does_not_remove_visibility_history ... ok
+test job_saved::tests::visibility_preserves_pinned_drafts_shortlists_ats_and_source_evidence ... ok
+test job_saved::tests::scope_expiry_nonce_and_forged_review_fail_without_writes ... ok
+test job_saved::tests::legacy_migration_is_current_only_unknown_and_idempotent ... ok
+test job_saved::tests::reviewed_cycle_same_state_stale_revision_replay_and_restart ... ok
+test job_store::cancellation::cancellation_tests::changed_action_or_retained_receipt_invalidates_preview ... ok
+test job_store::cancellation::cancellation_tests::exact_review_is_terminal_metadata_only_retains_external_and_other_evidence ... ok
+test job_store::cancellation::cancellation_tests::failed_receipt_insert_rolls_back_even_when_caller_commits_then_reopens ... ok
+test job_store::cancellation::cancellation_tests::legacy_unknown_recovery_and_data_rights_do_not_depend_on_receipt_foreign_keys ... ok
+test job_store::cancellation::cancellation_tests::owner_chat_nonce_expiry_archive_and_forgery_are_rejected ... ok
+test job_shortlist::tracker_tests::tracker_exact_multiple_drafts_scope_reopen_edit_missing_and_receipt_tamper ... ok
+test job_store::candidate_history_tests::append_legacy_restore_preserves_pinned_inputs_and_lineage ... ok
+test job_store::candidate_history_tests::cross_scope_archived_expired_wrong_nonce_and_current_selection_reject ... ok
+test job_store::candidate_history_tests::additive_migration_and_restart_retain_lineage_and_deny_replay ... ok
+test job_store::candidate_history_tests::invalid_historical_shape_is_never_disclosed ... ok
+test job_store::candidate_history_tests::removal_covers_restore_metadata_without_retaining_duplicate_facts ... ok
+test job_shortlist::tests::shortlist_exact_candidate_observation_and_visibility_fences ... ok
+test job_store::candidate_history_tests::stale_current_target_and_deleted_source_fail_without_append ... ok
+test job_store::resume_history_tests::additive_migration_reopen_replay_and_authorized_deletion_clean_lineage ... ok
+test job_store::resume_history_tests::exact_original_restore_appends_lineage_preserves_files_and_pinned_draft ... ok
+test job_shortlist::tracker_tests::tracker_expiry_stale_snapshots_readiness_and_confirmation_transitions ... ok
+test job_store::candidate_history_tests::upgrade_preserves_legacy_and_version_cap_never_prunes ... ok
+test job_store::resume_history_tests::existing_extraction_dependency_and_active_run_deletion_fences_remain ... ok
+test job_store::resume_history_tests::exact_scope_expiry_nonce_and_already_selected_are_required ... ok
+test job_saved::tests::changed_replaced_and_forged_source_observations_reject ... ok
+test jobs::tests::ambiguous_submission_cannot_be_retried_or_cancelled ... ok
+test jobs::tests::approval_is_bound_to_exact_payload_and_consumed_once ... ok
+test jobs::tests::known_failure_restarts_detection_and_requires_fresh_review ... ok
+test jobs::tests::lifecycle_transition_matrix_rejects_disallowed_actions ... ok
+test jobs::tests::malformed_fields_and_unreviewed_submit_rejected ... ok
+test jobs::tests::required_and_ai_answers_must_be_confirmed ... ok
+test learning_candidate_provenance_card::tests::accepts_historical_review_evidence_but_rejects_foreign_or_regressive_observations ... ok
+test learning_candidate_provenance_card::tests::preserves_pending_but_hides_text_when_source_is_missing_or_suppressed ... ok
+test learning_candidate_source_fence::tests::rejects_removed_suppressed_revoked_and_replaced_sources ... ok
+test learning_candidate_source_fence::tests::requires_explicit_acceptance_even_with_current_sources ... ok
+test learning_evidence_review::tests::rejects_incomplete_unapproved_stale_and_cross_owner_evidence ... ok
+test learning_evidence_review::tests::validates_explicit_review_and_rejection_reason ... ok
+test learning_review_card::tests::preserves_pending_and_explicit_rejection_without_inventing_before_text ... ok
+test learning_review_card::tests::rejects_missing_sources_wrong_owner_and_blank_rejection ... ok
+test job_store::resume_history_tests::plain_text_restore_and_restore_away_from_unavailable_current ... ok
+test job_store::resume_history_tests::missing_tampered_original_or_text_and_same_name_replacement_never_restore ... ok
+test job_store::resume_history_tests::restored_lineage_tamper_and_invalid_metadata_reject_review ... ok
+test job_store::resume_history_tests::cap_is_per_owner_bounded_inventory_and_failed_lineage_leaves_no_orphan ... ok
+test library::tests::rename_preserves_identity_content_and_original ... ok
+test library::tests::rename_rejects_historical_resume_pin_even_if_name_matches ... ok
+test library::tests::rename_rejects_invalid_filenames ... ok
+test job_store::resume_history_tests::stale_row_current_selection_and_archive_reject_without_append ... ok
+test living_report::tests::absent_numbers_are_unknown_and_overflow_is_rejected ... ok
+test library::tests::rename_rejects_wrong_owner_and_stale_snapshot ... ok
+test living_report::tests::changed_corrupt_foreign_missing_unknown_sources_deny_all_current_content ... ok
+test living_report::tests::deterministic_typed_projection_retains_negative_zero_missing_and_literal_text ... ok
+test living_report::tests::actual_database_reopen_preserves_versions_and_rejects_corrupted_history ... ok
+test job_store::cancellation::cancellation_tests::every_preparation_identity_and_source_change_invalidates_review ... ok
+test living_report::tests::domain_foreign_scope_expiry_wrong_nonce_pause_cycle_and_stale_head_deny ... ok
+test living_report::tests::edits_reorder_remove_and_reopen_preserve_immutable_original_revision ... ok
+test living_report::tests::local_tables_and_linked_text_are_editable_but_never_executable ... ok
+test living_report::tests::domain_save_edit_reopen_inspect_export_and_immutable_history ... ok
+test living_report::tests::domain_reviewed_refresh_rechecks_exact_sources_and_never_refreshes_silently ... ok
+test living_report::tests::snapshot_and_revision_tamper_cannot_be_reopened_as_valid_history ... ok
+test local_ats::tests::actual_local_fixture_original_bytes_and_separate_approvals ... ignored, Requires foreground local bridge and explicit local-fixture acceptance authorization
+test living_report::tests::schema_unknowns_duplicates_limits_bad_metrics_and_missing_columns_deny ... ok
+test living_report::tests::refresh_denies_same_revision_rewrites_regressions_missing_and_unknown ... ok
+test library::tests::import_is_bounded_and_owner_scoped ... ok
+test job_shortlist::tracker_tests::tracker_verified_fixture_only_unknown_and_tampered_proof_no_side_effects ... ok
+test job_shortlist::tracker_tests::tracker_twelve_drafts_and_archived_review_are_bounded ... ok
+test library::removal_tests::reviewed_removal_atomic_failure_and_history_tamper ... ok
+test local_ats_intent_review::tests::missing_unknown_and_verified_receipts_stay_separate ... ok
+test local_ats_intent_review::tests::rejects_reused_approval_and_stale_resume_or_revision ... ok
+test local_ats_intent_review::tests::validates_optional_pinned_upstream_scope_without_using_it_as_fixture_destination ... ok
+test local_ats_native::tests::actual_native_controls_require_both_approvals_and_close_the_owned_context ... ignored, Requires explicit local ATS authorization, native auth and foreground fixture bridge
+test local_ats_native::tests::candidate_suggestions_require_exact_non_sensitive_values ... ok
+test library::removal_tests::reviewed_removal_stale_scope_expiry_and_equal_count_replacement ... ok
+test library::removal_tests::reviewed_removal_exact_queue_receipt_restart_and_pins ... ok
+test local_ats::tests::linked_evidence_validates_stored_proof_and_unknown ... ok
+test local_ats::tests::exact_approvals_claims_pause_and_unknown_are_durable_fences ... ok
+test local_ats::tests::linked_fixture_exact_draft_and_field_revision_recovery_scope ... ok
+test local_ats::tests::linked_receipt_only_reconciliation_integrity ... ok
+test local_ats::tests::verified_close_retires_only_an_unsubmitted_intent ... ok
+test local_ats::tests::linked_successful_submit_integrity ... ok
+test local_event_trigger::tests::capacity_does_not_hide_exact_stop_and_removed_scope_can_be_stopped ... ok
+test local_event_trigger::tests::additive_migration_readiness_legacy_unknown_and_corrupt_receipt ... ok
+test local_event_trigger::tests::exact_metadata_substitution_and_pause_generation_invalidate_review ... ok
+test local_event_trigger::tests::linked_plan_is_terminally_fenced_without_next_proposal ... ok
+test local_event_trigger::tests::milestone_event_grant_pause_expiry_and_revision_fences ... ok
+test local_event_trigger::tests::milestone_event_exact_once_restart_and_stop ... ok
+test local_pdf::tests::multilingual_report_and_table_with_installed_renderer ... ok
+test local_event_trigger::tests::reviewed_armed_stop_receipt_restart_replay_and_immutable_sql_fences ... ok
+test local_event_trigger::tests::mismatched_link_and_tampered_card_deny_without_changes_history_stays_historical ... ok
+test local_routine::tests::held_stop_allowed_replacement_requires_resume_and_never_revives_parent ... ok
+test local_routine::tests::held_expiry_completion_and_workspace_pause_cycle_are_terminal ... ok
+test local_routine::tests::hold_failure_rolls_back_receipt_state_and_skips_even_if_caller_commits ... ok
+test local_routine::tests::hold_before_due_tick_skips_resume_only_future_and_no_duplicate_outputs ... ok
+test local_routine::tests::hold_inventory_corruption_and_navigation_fail_closed ... ok
+test local_routine::tests::hold_reopens_migrates_additively_and_preserves_exact_receipts ... ok
+test local_routine::tests::hold_reviews_deny_cross_scope_archive_stale_time_and_replay ... ok
+test local_routine::tests::replacement_at_global_cap_and_duplicate_spec_are_atomic ... ok
+test local_routine::tests::replacement_caps_and_malformed_lineage_fail_closed ... ok
+test local_routine::tests::replacement_fences_stale_tick_owner_scope_archive_pause_and_expiry ... ok
+test local_routine::tests::replacement_retains_recorded_history_and_reopens_without_backfill_or_replay ... ok
+test local_routine::tests::replacement_savepoint_rolls_back_insert_link_and_outer_transaction_failures ... ok
+test local_time_offset::tests::converts_leap_days_and_crosses_utc_date_boundaries ... ok
+test local_time_offset::tests::rejects_invalid_dates_offsets_and_extreme_epochs ... ok
+test mcp_capability_negotiation_review::tests::rejects_changed_version_session_and_duplicate_caps ... ok
+test mcp_capability_negotiation_review::tests::reports_tools_separately_from_unapproved_flows ... ok
+test mcp_negotiation_status_card::tests::differentiates_missing_and_empty_advertisements_and_rejects_duplicates ... ok
+test mcp_negotiation_status_card::tests::shows_other_capabilities_as_unsupported_and_preserves_version_mismatch ... ok
+test mcp_response_envelope::tests::keeps_unknown_application_error_and_result_distinct ... ok
+test mcp_response_envelope::tests::rejects_wrong_request_and_out_of_bound_metadata ... ok
+test mcp_schema_revision::tests::invalid_metadata_never_matches_itself ... ok
+test mcp_schema_revision::tests::pins_tool_name_server_revision_and_digest ... ok
+test mcp_transport_attempt_evidence::tests::one_attempt_needs_valid_result_evidence ... ok
+test mcp_transport_attempt_evidence::tests::rejects_extra_actions_or_changed_raw_binding ... ok
+test mcp_transport_receipt_card::tests::observed_transport_is_not_a_verified_tool_result ... ok
+test mcp_transport_receipt_card::tests::rejects_wrong_scope_and_contradictory_attempt_data ... ok
+test mcp_wire_projection_diff::tests::identical_digest_strings_never_substitute_for_field_evidence ... ok
+test mcp_wire_projection_diff::tests::refuses_stale_server_and_unbacked_comparison ... ok
+test meal_grocery::cart_plan::tests::add_remove_and_tombstones_keep_stable_item_ids ... ok
+test meal_grocery::cart_plan::tests::checked_line_currency_quantity_and_revision_overflow ... ok
+test meal_grocery::cart_plan::tests::create_prepare_edit_save_reopen_inspect_export_preserves_exact_data ... ok
+test meal_grocery::cart_plan::tests::exact_name_units_remain_separate_and_partial_quantities_stay_unknown ... ok
+test meal_grocery::cart_plan::tests::overflow_edit_does_not_change_prepared_cart_or_list ... ok
+test meal_grocery::cart_plan::tests::rejects_invalid_data_and_unbounded_or_untrusted_saved_fields ... ok
+test meal_grocery::cart_plan::tests::stale_fence_foreign_identity_and_invalid_cart_edits_are_atomic ... ok
+test meal_grocery::cart_plan::tests::stale_foreign_and_ambiguous_sources_fail_closed ... ok
+test meal_grocery::cart_plan::tests::totals_group_currencies_and_retain_each_kind_of_unknown ... ok
+test meal_grocery::cart_plan::tests::unknown_only_is_not_zero_and_explicit_zero_is_known ... ok
+test meal_grocery::tests::combines_exact_name_unit_pairs_sorted ... ok
+test meal_grocery::tests::rejects_invalid_labels_negative_and_overflow ... ok
+test meal_grocery::tests::zero_quantity_is_kept ... ok
+test meal_planner_template::recipe_organization::tests::create_edit_reopen_export_and_exact_historical_selection ... ok
+test meal_planner_template::recipe_organization::tests::rejects_invalid_quantity_unit_and_recipe_without_silently_repairing ... ok
+test meal_planner_template::recipe_organization::tests::scaling_is_exact_and_preserves_unknowns_and_source_labels ... ok
+test meal_planner_template::tests::keeps_exact_reference_and_unplanned_slots_blank ... ok
+test meal_planner_template::tests::rejects_duplicates_invalid_values_and_more_than_a_week ... ok
+test meal_planner_template::tests::weekly_plan_exact_revision_edit_clear_reopen_inspect_and_export ... ok
+test meal_planner_template::tests::weekly_plan_rejects_foreign_missing_tampered_and_invalid_inputs ... ok
+test local_event_trigger::tests::safety_invalidation_survives_corrupt_bounded_history_without_review_claim ... ok
+test local_event_trigger::tests::stop_nonce_expiry_scope_archive_and_replacement_review ... ok
+test local_event_trigger::tests::linked_pending_and_approved_only_cancel_or_revoke_with_events ... ok
+test local_routine::tests::hold_transition_cap_retains_stop_and_same_second_generated_output ... ok
+test milestone_progress::tests::orders_only_overdue_incomplete_milestones_by_deadline_then_id ... ok
+test milestone_progress::tests::rejects_nonpositive_duplicate_and_excess_ids ... ok
+test milestone_record::tests::complete_then_reopen_preserves_identity_and_feeds_summary ... ok
+test milestone_record::tests::rejects_wrong_scope_stale_and_invalid_transitions ... ok
+test native_browser_action::tests::exact_closed_descriptors_remain_blocked_without_authoritative_worker ... ok
+test native_session_auth::tests::credential_setup_is_private_non_overwriting_and_link_safe ... ok
+test notification_delivery_history::tests::preserves_unknown_and_explicitly_recorded_receipt ... ok
+test notification_delivery_history::tests::rejects_duplicate_occurrences_and_foreign_or_future_receipts ... ok
+test notification_inbox_record::tests::read_unread_and_dismiss_preserve_source ... ok
+test notification_inbox_record::tests::rejects_invalid_stale_and_overflowing_snapshots ... ok
+test notification_occurrence_dedup::tests::distinguishes_new_unavailable_and_stale_source_revision ... ok
+test notification_occurrence_dedup::tests::read_flag_is_not_delivery_and_bad_receipts_fail_closed ... ok
+test numeric_operation::tests::calculates_only_the_selected_operation ... ok
+test numeric_operation::tests::rejects_both_signed_zeros_nonfinite_inputs_and_overflows ... ok
+test oauth_callback_review::tests::binds_owner_attempt_endpoint_and_state ... ok
+test oauth_callback_review::tests::rejects_expired_closed_future_or_nonloopback_evidence ... ok
+test oauth_scope_transition::tests::exact_unchanged_set_needs_no_new_review_but_changed_permissions_do ... ok
+test oauth_scope_transition::tests::flags_missing_and_excess_including_unlisted_provider_grants ... ok
+test office_acceptance_record::tests::rejects_unsupported_evidence_or_missing_renderer ... ok
+test office_acceptance_record::tests::structural_pass_does_not_imply_render_pass ... ok
+test office_export::tests::native_office_exports_preserve_literal_text_and_formula_coordinates ... ok
+test pdf_export_preview::tests::demands_observation_and_coverage_for_a_produced_unicode_pdf ... ok
+test pdf_export_preview::tests::retains_missing_glyph_count_and_unobserved_pages ... ok
+test pdf_table_page_model::tests::accepts_exact_ordered_cover_and_explicit_empty_table ... ok
+test pdf_table_page_model::tests::rejects_header_loss_gap_overlap_or_missing_tail ... ok
+test persistent_profile_selector::tests::rejects_other_owners_paths_and_unverified_origin ... ok
+test persistent_profile_selector::tests::retains_unknown_and_revocation_without_inference ... ok
+test personal::tests::changed_current_grants_deleted_and_archived_records_cannot_restore ... ok
+test local_event_trigger::tests::stop_savepoint_rolls_back_caught_failure_and_outer_rollback ... ok
+test personal::tests::completed_goal_restore_and_explicit_reopen_do_not_revive_grants ... ok
+test personal::tests::exact_restore_is_new_private_revision_and_invalidates_context_and_plans ... ok
+test personal::tests::failed_snapshot_insert_rolls_back_content_and_grant_invalidation ... ok
+test personal::tests::history_capacity_is_atomic_and_deletion_always_cleans_up ... ok
+test local_event_trigger::tests::unconsumed_review_restart_and_real_additive_legacy_upgrade ... ok
+test personal::tests::legacy_goals_migrate_once_and_sharing_is_revoked_by_edit ... ok
+test personal::tests::migration_observes_only_current_legacy_revision_and_persists_after_commit ... ok
+test personal::tests::restore_rejects_scope_expiry_replay_nonce_and_all_snapshot_tampering ... ok
+test local_routine::tests::finite_local_outputs_coalesce_and_stop_without_agent_run ... ok
+test memory_skill::tests::native_conversion_review_and_shared_source_suppression ... ok
+test memory_skill::tests::benchmark_arms_exclude_private_context_and_source_change_cancels_approved_arm ... ok
+test memory_skill::tests::manual_promotion_cannot_bypass_live_evidence_and_controlled_reuse_is_revocable ... ok
+test memory_skill::tests::preview_is_exact_owned_accepted_unsuppressed_and_pause_fenced ... ok
+test personal::tests::reviewed_personal_grant_exact_revision_identity_and_replay ... ok
+test plans::tests::approval_pause_and_grant_metadata_changes_require_review_again ... ok
+test plans::tests::exact_review_rejects_time_scope_nonce_archive_and_supersession ... ok
+test job_saved::tests::immutable_tamper_and_capacity_fail_closed_without_pruning ... ok
+test plans::tests::invalidation_remains_available_and_never_revives_or_rewrites_receipts ... ok
+test presentation_export::tests::exported_fixture_has_real_zip_and_escaped_xml ... ok
+test presentation_export::tests::populated_pitch_edit_roundtrip_and_ordered_export_fixture ... ok
+test presentation_export::tests::whitespace_is_explicit_and_overfull_slides_fail_without_truncation ... ok
+test presentation_slide_edit::tests::denies_changed_deck_invalid_structure_and_last_slide_removal ... ok
+test presentation_slide_edit::tests::full_snapshot_lifecycle_preserves_ids_content_and_order ... ok
+test presentation_slide_edit::tests::moves_and_replaces_exact_snapshot_without_mutating_original ... ok
+test presentation_slide_edit::tests::rejects_stale_edits_wrong_indices_and_invalid_replacements ... ok
+test presentation_slide_model::tests::accepts_explicit_order_and_optional_notes ... ok
+test presentation_slide_model::tests::pitch_is_populated_ordered_and_uses_existing_json_schema ... ok
+test presentation_slide_model::tests::rejects_invalid_ids_counts_text_and_total ... ok
+test presentation_slide_model::tests::xml_invalid_text_rejected_everywhere_and_layout_is_separate_from_storage ... ok
+test plans::tests::malformed_bounds_approval_and_receipt_fail_closed_legacy_cancel_is_unknown ... ok
+test plans::tests::replayed_terminal_does_not_advance_and_grant_reissue_never_restores_plan ... ok
+test profile_fixture::tests::actual_profile_restart_restore_and_quarantine_download ... ignored, Requires explicitly enabled offline profile fixture bridge
+test profile::tests::avatar_import_is_cropped_and_can_be_reset ... ok
+test profile::tests::studio_new_selections_stay_in_v1_presets_but_legacy_restore_is_kept ... ok
+test plans::tests::restart_supersedes_inert_review_and_legacy_migration_is_additive ... ok
+test plans::tests::savepoint_rolls_back_events_status_receipt_and_nonce_on_failure ... ok
+test profile_pause_generation_fence::tests::rejects_late_completion_after_pause_and_resume ... ok
+test profile_pause_generation_fence::tests::rejects_revocation_and_other_sessions ... ok
+test profile_storage_generation::tests::exact_review_only_matches_current_owner_and_storage ... ok
+test profile_storage_generation::tests::rejects_revocation_epoch_reuse_or_pathlike_metadata ... ok
+test project_activity_rows::tests::preserves_provenance_and_sorts_by_sequence_not_timestamp ... ok
+test project_activity_rows::tests::rejects_duplicate_ids_malformed_labels_and_unknown_states ... ok
+test project_context_share_card::tests::refuses_foreign_view_self_share_and_duplicate_facts ... ok
+test project_context_share_card::tests::shows_exact_historical_review_and_independent_status_flags ... ok
+test project_context_share_review::tests::binds_recipient_and_exact_source_revision ... ok
+test project_context_share_review::tests::stale_revoked_regranted_or_self_share_never_matches ... ok
+test plans::tests::stale_equal_count_substitution_metadata_and_event_changes_are_rejected ... ok
+test project_record::tests::edits_the_exact_project_without_inference ... ok
+test project_record::tests::rejects_wrong_identity_malformed_inputs_and_overflow ... ok
+test plans::tests::exact_stop_restart_receipt_and_immutable_history ... ok
+test profile_fixture::tests::profile_claims_are_owner_bound_and_revocation_fences_late_results ... ok
+test profile_fixture::tests::fixture_lease_expiry_and_reviewed_stop_fence_generation_and_restart ... ok
+test project_store::tests::project_history_legacy_current_only_readiness_and_corruption_fail_closed ... ok
+test profile_fixture::tests::pause_resume_invalidates_pending_fixture_receipt ... ok
+test project_store::tests::project_restore_exact_scope_forgery_expiry_supersession_and_replay ... ok
+test project_store::tests::project_restore_preserves_items_grants_graph_and_receipts_and_reopens ... ok
+test project_store::tests::project_restore_rejects_stale_items_grants_current_and_linked_state_changes ... ok
+test profile_fixture::tests::synthetic_session_history_scope_receipts_and_restart ... ok
+test project_store::tests::project_restore_rechecks_current_responsibilities_and_review_capacity ... ok
+test quarantine_export_card::tests::export_status_does_not_change_quarantine_retention ... ok
+test quarantine_export_card::tests::rejects_unbacked_success_and_foreign_artifact ... ok
+test quarantine_export_review::tests::quarantine_proof_is_not_export_proof ... ok
+test quarantine_export_review::tests::rejects_replacement_or_mismatched_bytes_and_owner ... ok
+test project_store::tests::project_history_capacity_and_midwrite_failures_are_atomic_even_if_caller_commits ... ok
+test records::tests::ashby_public_source_is_bounded_listed_and_canonical ... ok
+test project_links::tests::exact_project_dependencies_survive_and_reject_cycles ... ok
+test project_status_sharing::tests::reviewed_share_is_scoped_and_invalidated_by_edit ... ok
+test project_status_sharing::tests::reviewed_project_grant_and_revoke_scope_expiry_replay ... ok
+test project_store::tests::scoped_project_lifecycle_and_history_survive_restart ... ok
+test records::tests::ashby_enters_existing_approval_and_source_record_pipeline ... ok
+test prospect_plan::tests::prospect_plan_exact_excerpts_revision_and_inert_status ... ok
+test records::tests::descriptions_are_plain_bounded_scoped_and_latest_only ... ok
+test records::tests::candidate_resume_and_application_draft_are_versioned_scoped_and_restart_safe ... ok
+test records::tests::durable_manual_fields_require_confirmations_and_reject_stale_snapshots ... ok
+test records::tests::job_data_rights_exact_review_and_dependency_fences ... ok
+test records::tests::job_recovery_rebinds_exact_inputs_and_clears_prior_review ... ok
+test local_event_trigger::tests::running_unknown_completed_and_terminal_work_is_retained_exactly ... ok
+test records::tests::strict_sources_and_payloads ... ok
+test records::tests::workable_public_jobs_preserve_supplied_identity_and_location ... ok
+test records::tests::workable_rejects_malformed_unbounded_and_duplicate_batches ... ok
+test records::tests::workable_rejects_unsafe_or_unrelated_public_destinations ... ok
+test records::tests::workable_sources_are_fixed_canonical_account_endpoints ... ok
+test recurring_briefing_snapshot_card::tests::keeps_latest_metadata_but_suppresses_inactive_next_due ... ok
+test recurring_briefing_snapshot_card::tests::unknowns_do_not_become_zero_and_mismatches_fail ... ok
+test redirect_observation_timeline::tests::rejects_duplicates_foreign_revisions_and_invented_receipts ... ok
+test redirect_observation_timeline::tests::sorts_observed_hops_without_filling_missing_entries ... ok
+test reminder_delivery_state::tests::binds_evidence_to_display_and_retains_it_through_acknowledgement ... ok
+test reminder_delivery_state::tests::rejects_missing_or_wrong_evidence_and_does_not_replay_unknown ... ok
+test report_page_rows::tests::moves_whole_rows_and_reserves_each_header ... ok
+test report_page_rows::tests::rejects_oversized_empty_height_and_bad_dimensions ... ok
+test responsibility_summary::tests::bounds_batch_and_has_no_group_for_empty_input ... ok
+test responsibility_summary::tests::groups_in_agent_order_without_losing_blocked_work ... ok
+test responsibility_summary::tests::rejects_negative_agents_and_duplicate_ids_across_agents ... ok
+test records::tests::older_sources_saved_later_do_not_replace_newer_observations ... ok
+test records::tests::job_storage_additive_migration_preserves_existing_source_observations ... ok
+test resume::tests::malformed_documents_and_size_limits_fail_closed ... ok
+test resume_attachment_receipt::tests::rejects_replaced_bytes_metadata_or_scope_and_bad_names ... ok
+test resume_attachment_receipt::tests::selection_and_unknown_are_not_observed_attachment ... ok
+test resume::tests::synthetic_pdf_and_docx_extract_without_claiming_verified_facts ... ok
+test resume_review::tests::duplicate_missing_and_wrong_type_are_rejected ... ok
+test resume_review::tests::strict_grounding_and_shape ... ok
+test return_refund_eligibility::tests::date_math_leap_and_year_boundaries ... ok
+test return_refund_eligibility::tests::deadline_day_itself_is_still_eligible ... ok
+test return_refund_eligibility::tests::eligible_unopened_within_window ... ok
+test return_refund_eligibility::tests::expired_window_defective_is_unknown_not_denied ... ok
+test return_refund_eligibility::tests::expired_window_ineligible_for_changed_mind ... ok
+test return_refund_eligibility::tests::fee_and_shipping_conditions_and_estimate ... ok
+test return_refund_eligibility::tests::final_sale_blocks_changed_mind_but_not_merchant_fault ... ok
+test return_refund_eligibility::tests::invalid_inputs_fail_closed ... ok
+test return_refund_eligibility::tests::lead_sr198_large_minor_units_no_overflow ... ok
+test return_refund_eligibility::tests::lead_sr198_reject_future_delivery_and_raw_controls ... ok
+test return_refund_eligibility::tests::missing_delivery_date_is_unknown_not_guessed ... ok
+test return_refund_eligibility::tests::never_arrived_paths ... ok
+test return_refund_eligibility::tests::opened_and_used_restrictions_apply ... ok
+test return_refund_eligibility::tests::purchase_basis_window ... ok
+test return_refund_eligibility::tests::unknown_fee_and_shipping_stay_unknown ... ok
+test records::tests::profile_copy_is_exact_scoped_unconfirmed_and_never_overwrites ... ok
+test records::tests::owned_records_are_atomic_deduplicated_and_preserve_observations ... ok
+test resume::tests::docx_package_metadata_is_required_and_validated ... ok
+test records::tests::reviewed_job_visibility_exact_scope_observation_and_replay ... ok
+test records::tests::same_second_out_of_order_completion_uses_event_sequence ... ok
+test records::tests::saved_job_match_inspection_exact_source_candidate_visibility_and_scope ... ok
+test resume_review::tests::document_originals_and_extraction_review_are_versioned_and_restart_safe ... ok
+test reviewed_budget::tests::reviewed_budget_missing_actual_exact_totals_and_source_fence ... ok
+test reviewed_cleaning::tests::reviewed_cleaning_preserves_source_and_rejects_stale_formula_and_scope ... ok
+test reviewed_file_export::tests::generated_and_library_reviews_do_not_authorize_each_other ... ok
+test reviewed_file_export::tests::reviewed_export_destination_collision_symlink_and_parent_replacement ... ok
+test reviewed_file_export::tests::generated_confirmation_denies_replaced_directory_collision_and_symlink ... ok
+test reviewed_file_export::tests::generated_formats_write_only_exact_reviewed_snapshot_once ... ok
+test reviewed_file_export::tests::generated_pdf_snapshot_is_retained_without_rerender_at_confirmation ... ok
+test reviewed_file_export::tests::generated_picker_cancellation_supersession_expiry_and_scope ... ok
+test reviewed_file_export::tests::generated_picker_rechecks_structured_revision_and_snapshot_bounds ... ok
+test reviewed_file_export::tests::generated_source_snapshot_inventory_and_revision_fail_closed ... ok
+test reviewed_file_export::tests::reviewed_export_state_exact_selection_text_and_original ... ok
+test reviewed_local_report::tests::appointment_plan_exact_scope_overlap_unknown_and_save ... ok
+test reviewed_local_report::tests::bill_comparison_exact_periods_unknowns_and_review ... ok
+test reviewed_local_report::tests::campaign_performance_exact_ratios_unknowns_overlap_review ... ok
+test reviewed_local_report::tests::customer_response_exact_source_no_unselected_context_and_stale_review ... ok
+test reviewed_local_report::tests::event_logistics_exact_source_overlap_unknown_and_review ... ok
+test plans::tests::running_unknown_and_terminal_runs_are_retained_without_advancing ... ok
+test reviewed_local_report::tests::expense_observations_separate_currency_refund_unknown_and_receipt ... ok
+test reviewed_local_report::tests::fitness_observations_exact_sources_unknown_and_inert_save ... ok
+test reviewed_local_report::tests::gift_plan_exact_options_budget_dates_and_review ... ok
+test reviewed_local_report::tests::grocery_exact_units_missing_quantities_and_review ... ok
+test reviewed_local_report::tests::household_observations_exact_sources_unknown_and_receipt ... ok
+test reviewed_local_report::tests::habit_observations_calendar_gaps_unknown_and_receipt ... ok
+test reviewed_local_report::gift_occasion_reminder::tests::sr215_native_gift_reminder_exact_review_reopen_due_once ... ok
+test personal::tests::global_capacity_rejects_creation_without_leaking_rows ... ok
+test reviewed_local_report::tests::insurance_terms_exact_sources_unknown_chronology_and_review ... ok
+test reviewed_local_report::tests::inventory_observations_chronology_unknown_scope_and_receipt ... ok
+test reviewed_local_report::tests::sales_missing_negative_baseline_and_invalid_periods ... ok
+test reviewed_local_report::tests::invoice_checked_totals_missing_tax_and_review ... ok
+test reviewed_local_report::tests::itinerary_local_clock_overlap_unknown_cost_and_review ... ok
+test reviewed_local_report::tests::learning_plan_orders_dependencies_rejects_cycles_and_saves_inert ... ok
+test reviewed_navigation_card::tests::exact_display_keeps_historical_approval_separate_from_expiry ... ok
+test reviewed_navigation_card::tests::rejects_foreign_and_noncanonical_destinations ... ok
+test routine_calendar_preview::tests::preserves_fold_choice_but_rejects_an_unreported_selection ... ok
+test routine_calendar_preview::tests::preserves_supplied_gap_and_does_not_invent_an_instant ... ok
+test routine_deployment_preview::tests::dry_run_does_not_change_pending_review ... ok
+test routine_deployment_preview::tests::reports_expiry_at_boundary_and_rejects_stale_or_foreign_review ... ok
+test routine_deployment_review::tests::changed_cadence_operation_and_pause_invalidate_approval ... ok
+test routine_deployment_review::tests::dry_run_is_not_consent_and_expiry_is_exclusive ... ok
+test routine_dispatch_attempt_fence::tests::requires_fresh_one_use_approval_after_due ... ok
+test routine_dispatch_attempt_fence::tests::revoked_revised_foreign_and_pause_resume_are_denied ... ok
+test routine_occurrence_attempt_history::tests::orders_supplied_rows_without_turning_claim_or_unknown_into_completion ... ok
+test routine_occurrence_attempt_history::tests::rejects_duplicate_sequences_stale_revision_and_missing_claim ... ok
+test routine_occurrence_identity::tests::permits_one_resolved_fold_not_duplicate_or_two_choices ... ok
+test routine_occurrence_identity::tests::rejects_stale_schedule_and_inconsistent_utc_instant ... ok
+test routine_run_history::tests::rejects_wrong_scope_duplicate_and_unproven_completion ... ok
+test routine_run_history::tests::sorts_chronologically_with_stable_ties_and_keeps_unknown ... ok
+test reviewed_local_report::tests::meal_plan_exact_batches_unknown_overflow_and_receipt ... ok
+test group_discussion::tests::lifecycle_capacity_keeps_terminal_slot_and_cancels_only_pending_replies ... ok
+test reviewed_local_report::tests::order_return_exact_sources_chronology_unknown_and_receipt ... ok
+test reviewed_local_report::tests::meeting_exact_review_source_change_and_restart ... ok
+test runs::intelligence_tests::delegated_task_creates_one_unapproved_recipient_run ... ok
+test runs::intelligence_tests::external_claim_is_single_use_and_demo_is_default_deny ... ok
+test reviewed_local_report::tests::product_exact_sources_unknown_and_comparable_groups ... ok
+test runs::intelligence_tests::approved_job_cache_is_agent_scoped_and_never_renews_its_own_ttl ... ok
+test reviewed_local_report::tests::report_provenance_retained_revisions_and_tamper ... ok
+test runs::intelligence_tests::imported_read_is_owned_immutable_and_requires_approval ... ok
+test reviewed_local_report::tests::sales_rejects_forged_excerpt_duplicate_scope_and_stale_source ... ok
+test runs::intelligence_tests::v11_migration_keeps_receipts_and_events_and_running_claims ... ok
+test runs::intelligence_tests::independent_reasoning_claims_are_bounded_and_tools_wait ... ok
+test reviewed_local_report::tests::travel_options_exact_sources_separate_groups_unknown_and_save ... ok
+test runs::tests::approval_receipt_rejects_post_approval_payload_tampering ... ok
+test reviewed_local_report::tests::sales_receipt_failure_rolls_back_even_if_caller_commits ... ok
+test reviewed_local_report::tests::sales_exact_source_arithmetic_nonce_and_restart ... ok
+test runs::tests::integrated_worker_cancel_fences_success_and_retains_history ... ok
+test runs::tests::durable_approval_scope_replay_revoke_and_restart ... ok
+test runs::tests::desktop_launcher_restrictions_exact_scope_and_claim ... ok
+test runs::tests::delegation_recipient_restrictions_fence_exact_queued_and_fresh_handoffs ... ok
+test runs::tests::integrated_worker_expiry_is_unknown_and_never_replayed ... ok
+test runs::tests::endpoint_restrictions_exact_transport_scope_restart_and_claim_fence ... ok
+test runs::tests::note_operation_is_bound_and_committed_once ... ok
+test runs::tests::local_mcp_policy_revokes_pending_and_requires_fresh_review ... ok
+test runs::tests::library_read_restriction_fences_exact_file_and_both_transitions ... ok
+test runs::tests::operation_restriction_revokes_only_selected_owner_and_kind ... ok
+test runs::tests::reasoning_claim_is_single_use_and_interrupted_runs_never_repeat ... ok
+test runs::tests::paused_workspace_fences_new_claims_without_erasing_approvals ... ok
+test runs::tests::quarantine_preserves_agent_exclusion_until_exact_owner_reconciliation ... ok
+test schedule::tests::edit_requires_every_snapshot_field_and_owning_agent ... ok
+test schedule::tests::edit_rejects_due_terminal_quarantined_and_orphaned_schedules ... ok
+test runs::tests::reasoning_context_is_immutable_and_completion_is_claim_bound ... ok
+test runs::tests::stopped_dispatched_reason_is_unknown_and_never_replayed ... ok
+test runs::tests::uncertain_success_is_not_a_completed_receipt ... ok
+test runs::intelligence_tests::memory_edits_and_revoke_regrant_invalidate_exact_durable_context ... ok
+test runs::tests::tool_restrictions_fence_cached_and_normal_calls_exact_identity ... ok
+test runs::tests::website_host_restrictions_exact_scope_canonicalization_and_claim ... ok
+test schedule::tests::competing_workers_create_exactly_one_due_review ... ok
+test schedule::tests::indefinite_wall_clock_routine_coalesces_and_survives_restart ... ok
+test schedule::tests::lifecycle_interval_exact_future_resume_nonce_receipt_and_restart ... ok
+test schedule::tests::lifecycle_exact_scope_archive_quarantine_stale_nonce_and_expiry ... ok
+test schedule::tests::only_pending_schedules_display_future_due_labels ... ok
+test schedule::tests::paused_edits_preserve_run_and_history_and_reject_used_due ... ok
+test schedule::tests::lifecycle_binds_all_occurrences_approvals_and_current_runs ... ok
+test schedule::tests::preview_is_owned_bounded_and_shared_with_create ... ok
+test schedule::tests::corrupt_schedules_are_quarantined_and_healthy_work_survives_restart ... ok
+test schedule_calendar_review::tests::preserves_exact_occurrences_and_represents_summary ... ok
+test schedule_calendar_review::tests::rejects_bad_labels_times_offsets_and_sizes ... ok
+test scheduler_presence::tests::heartbeat_is_recent_evidence_not_process_status ... ok
+test schedule::tests::lifecycle_receipt_failure_rolls_back_even_if_outer_transaction_commits ... ok
+test schedule::tests::lifecycle_named_zone_exact_dst_next_and_rule_byte_fence ... ok
+test schedule::tests::lifecycle_preserves_approved_run_and_worker_claim_fences ... ok
+test search::tests::ashby_discovery_is_an_inert_exact_board_handoff ... ok
+test search::tests::board_discovery_never_uses_untrusted_url_as_tool_target ... ok
+test search::tests::search_proposal_pins_scope_and_definition ... ok
+test schedule::tests::quarantined_and_unreadable_rows_do_not_consume_healthy_agent_quota ... ok
+test schedule::tests::lifecycle_bounded_history_capacity_stop_and_legacy_migration ... ok
+test schedule::tests::lifecycle_unknown_and_legacy_evidence_allow_safety_stop_only ... ok
+test schedule::tests::lifecycle_transition_matrix_and_forged_review_denial ... ok
+test schedule::tests::recurring_pause_resume_coalescing_and_one_shot_are_durable ... ok
+test schedule::tests::lifecycle_one_shot_preserves_future_due_and_rejects_overdue_replacement ... ok
+test scoped_proactive::tests::memory_grant_inventory_and_stale_revoke_never_target_new_grant ... ok
+test schedule::tests::occurrence_inspection_exact_history_approval_scope_and_bounds ... ok
+test security_preflight::independent_action_review::tests::denied_failed_foreign_and_wrong_scope_outcomes_are_recorded_without_escalation ... ok
+test scoped_proactive::tests::proactive_shared_goal_exact_grant_and_one_use ... ok
+test scoped_proactive::tests::memory_grant_limit_rotates_identity_denies_expired_context_and_reopen ... ok
+test services::chatgpt::identity::tests::descriptor_relative_vault_resists_path_substitution_and_symlinks ... ok
+test services::chatgpt::identity::tests::first_grant_marker_survives_restart_without_any_credential ... ok
+test services::chatgpt::identity::tests::refresh_identity_cannot_change_subject_or_nonce ... ok
+test services::chatgpt::identity::tests::signed_id_tokens_validate_signature_and_binding ... ok
+test services::chatgpt::identity::tests::verified_records_are_atomic_isolated_and_owner_only ... ok
+test services::chatgpt::runtime::tests::cancellation_and_exchange_have_exclusive_phase_boundary ... ok
+test services::chatgpt::runtime::tests::large_catalog_is_not_limited_like_identity_tokens ... ok
+test services::chatgpt::runtime::tests::launcher_environment_is_allowlist_only ... ok
+test services::chatgpt::runtime::tests::missing_content_type_requires_sse_prefix_and_terminal ... ok
+test services::chatgpt::runtime::tests::model_visibility_and_unique_slugs ... ok
+test services::chatgpt::runtime::tests::owner_attended_live_catalog ... ignored, requires an owner-authorized, isolated live acceptance vault
+test services::chatgpt::runtime::tests::owner_attended_live_inference ... ignored, requires owner-authorized live acceptance vault and consumes plan usage
+test services::chatgpt::runtime::tests::responses_require_completed_and_never_accept_truncated_or_failed ... ok
+test services::chatgpt::runtime::tests::terminal_usage_preserves_only_bounded_reported_metadata ... ok
+test services::chatgpt::tests::authorization_uses_official_public_client_contract ... ok
+test services::chatgpt::tests::callback_http_rejects_wrong_host_path_method_and_duplicate_host ... ok
+test services::chatgpt::tests::callbacks_fail_closed ... ok
+test services::chatgpt::tests::denied_and_expired_attempts_close_listener ... ok
+test services::chatgpt::tests::fresh_attempts_bind_distinct_random_values_and_exact_loopback ... ok
+test services::chatgpt::tests::identity_alone_does_not_enable_plan_and_payload_uses_responses ... ok
+test services::chatgpt::tests::invalid_callback_preserves_attempt_and_terminal_callbacks_cannot_replay ... ok
+test services::chatgpt::tests::optional_refresh_token_must_be_absent_or_nonempty_string ... ok
+test services::chatgpt::tests::pkce_matches_rfc7636_vector ... ok
+test services::chatgpt::tests::real_loopback_callback_accepts_only_matching_attempt_and_never_reflects_code ... ok
+test services::chatgpt::tests::token_request_is_pinned_and_token_response_is_not_a_verified_session ... ok
+test services::provider::tests::bot_instructions_are_system_context_without_tools_or_history_mutation ... ok
+test services::provider::tests::dropping_stream_closes_live_request ... ok
+test security_preflight::independent_action_review::tests::deterministic_local_receipt_never_substitutes_for_independent_execution ... ok
+test services::provider::tests::json_and_sse_require_affirmative_success ... ok
+test services::provider::tests::key_binding_blocks_destination_changes_before_transport ... ok
+test services::provider::tests::only_stop_is_an_explicit_success ... ok
+test services::provider::tests::receives_sse_deltas_and_done_from_local_provider ... ok
+test services::provider::tests::rejects_insecure_or_credentialed_endpoints ... ok
+test services::provider::tests::incomplete_replies_fail_even_with_done_or_json_text ... ok
+test services::provider::tests::sse_stop_completes_but_null_requires_done ... ok
+test skill_benchmark::tests::missing_unknown_and_unreviewed_are_never_zero_scores ... ok
+test skill_benchmark::tests::pending_missing_failed_and_review_immutability_are_preserved ... ok
+test skill_benchmark::tests::stable_ids_provenance_and_pair_fencing ... ok
+test skill_evaluation_summary::tests::compares_only_complete_pairs ... ok
+test skill_evaluation_summary::tests::rejects_bad_ids_and_invalid_scores_even_in_unpaired_cases ... ok
+test skill_metadata::tests::enforces_total_utf8_budget_even_when_each_field_is_within_limits ... ok
+test skill_metadata::tests::rejects_missing_or_invalid_metadata_and_excess_items ... ok
+test skill_metadata::tests::validates_sources_without_claiming_they_have_been_fetched ... ok
+test skill_promotion_check::tests::includes_threshold_edges_and_reports_independent_reasons ... ok
+test skill_promotion_check::tests::missing_mean_never_qualifies_when_all_pairs_are_missing ... ok
+test skill_promotion_check::tests::rejects_inconsistent_counts_and_impossible_means ... ok
+test skill_selection::installed_skill_invocation::tests::discovery_denies_traversal_symlinks_special_files_and_byte_overflow ... ok
+test security_preflight::independent_action_review::tests::exact_payload_pause_and_safety_revision_changes_invalidate_review ... ok
+test skill_selection::installed_skill_invocation::tests::discovery_reads_exact_registered_bytes_without_execution_or_installation ... ok
+test skill_selection::installed_skill_invocation::tests::exact_review_claim_output_and_receipt_are_one_use ... ok
+test skill_selection::installed_skill_invocation::tests::foreign_claim_invalid_output_and_revoked_output_review_never_receipt ... ok
+test skill_selection::installed_skill_invocation::tests::restart_expiry_clock_rollback_and_changed_file_deny_without_replay ... ok
+test skill_selection::installed_skill_invocation::tests::revoke_regrant_and_pause_cycles_terminalize_old_review_and_claim ... ok
+test skill_selection::installed_skill_invocation::tests::selection_requires_supported_runner_exact_provenance_and_owner ... ok
+test skill_selection::installed_skill_invocation::tests::discovery_enforces_aggregate_budget_and_valid_utf8_text ... ok
+test skilllens_live_acceptance::owner_approved_paired_evaluation ... ignored, six explicitly owner-authorized live subscription requests; isolated acceptance workspace only
+test specialist_match::tests::exact_matches_have_deterministic_terms_scores_and_id_ties ... ok
+test specialist_match::tests::rejects_duplicate_ids_and_bounded_inputs_even_without_matches ... ok
+test services::provider::tests::reports_status_and_timeout_without_exposing_response_body ... ok
+test security_preflight::independent_action_review::tests::favorable_review_is_separate_from_approval_and_one_use_claim ... ok
+test security_preflight::independent_action_review::tests::foreign_process_pending_reopen_is_recorded_as_restart_failure ... ok
+test security_preflight::tests::security_preflight_pinned_local_library_and_owner_isolation ... ok
+test security_preflight::independent_action_review::tests::policy_review_binds_owner_exact_queue_and_revokes_in_both_directions ... ok
+test security_preflight::independent_action_review::tests::immutable_records_and_corruption_fail_closed ... ok
+test security_preflight::independent_action_review::tests::timeout_pending_reconciliation_and_late_completion_never_retry ... ok
+test security_preflight::tests::reviewed_preflight_exact_queue_nonce_and_history_reopen ... ok
+test security_preflight::tests::security_preflight_exact_policy_approval_expiry_and_restart ... ok
+test skill_selection::tests::exact_evidence_and_revision_history_survive_restart ... ok
+test storage::intelligence_tests::avatar_ids_colors_and_legacy_images_are_agent_scoped_on_restart ... ok
+test job_store::cancellation::cancellation_tests::bounded_inventory_refuses_overflow_without_pruning_evidence ... ok
+test storage::intelligence_tests::combined_context_binds_memory_and_personal_grants_to_same_approval ... ok
+test storage::intelligence_tests::future_component_schema_is_rejected_without_downgrading_it ... ok
+test storage::intelligence_tests::headless_worker_fixture_never_executes_approved_operations ... ok
+test storage::intelligence_tests::migration_seeds_original_identity_before_legacy_first_edit ... ok
+test storage::tests::memory_grant_policy_survives_restart_without_cross_agent_leak ... ok
+test storage::tests::chats_drafts_and_nonsecret_settings_survive_restart ... ok
+test storage::tests::archive_retains_transcript_owner_and_draft_after_restart ... ok
+test storage::intelligence_tests::component_upgrade_restart_preserves_user_data_soul_memory_and_grants ... ok
+test storage::tests::command_submission_and_draft_clear_are_atomic_across_restart ... ok
+test storage::tests::current_schema_opens_during_a_short_writer_lock_and_deleted_chat_cancels_pending ... ok
+test storage::tests::feed_preferences_persist ... ok
+test storage::intelligence_tests::backend_upgrade_preserves_latest_v11_workspace_and_refresh_catalog ... ok
+test storage::tests::fresh_workspace_is_empty_and_demo_remains_synthetic ... ok
+test storage::tests::imported_agent_preserves_provenance_and_independent_edits ... ok
+test structured_store::tests::immutable_digest_tampering_and_deleted_content_cleanup ... ok
+test structured_store::tests::bounded_history_rejects_atomically_without_blocking_deletion ... ok
+test structured_store::tests::native_structure_edits_validate_and_preserve_unrelated_content ... ok
+test structured_store::tests::legacy_baseline_is_current_only_and_exact ... ok
+test storage::tests::library_import_attach_remove_and_restart_are_local_and_scoped ... ok
+test structured_store::tests::restored_report_remains_edited_and_shortlist_removal_cleans_history ... ok
+test structured_store::tests::restore_exact_history_scope_expiry_stale_and_replay ... ok
+test structured_store::tests::structured_revision_and_scope ... ok
+test study_progress::tests::completion_and_mean_of_supplied_scores_only ... ok
+test study_progress::tests::empty_input_has_no_percent_or_mean ... ok
+test study_progress::tests::rejects_duplicates_bad_ids_and_scores ... ok
+test study_tracker_template::learning_plan_personalized::tests::all_user_edits_require_fresh_exact_review_and_reopen_preserves_them ... ok
+test study_tracker_template::learning_plan_personalized::tests::bounded_schedule_splits_without_exceeding_daily_budget_or_horizon ... ok
+test study_tracker_template::learning_plan_personalized::tests::foreign_stale_expired_and_incomplete_history_fail_closed ... ok
+test study_tracker_template::learning_plan_personalized::tests::planned_observed_and_unknown_are_distinct_no_time_or_percent_infers_completion ... ok
+test study_tracker_template::learning_plan_personalized::tests::prerequisite_sequence_is_lexical_and_independent_of_input_order ... ok
+test study_tracker_template::learning_plan_personalized::tests::rejects_cycles_missing_self_duplicate_dependencies_and_duplicate_ids ... ok
+test study_tracker_template::learning_plan_personalized::tests::strict_versioned_snapshot_rejects_tampering_extra_fields_and_oversize ... ok
+test study_tracker_template::learning_plan_personalized::tests::unknown_duration_and_budget_remain_explicit_and_block_speculative_days ... ok
+test storage::tests::message_reply_and_pending_reply_survive_restart ... ok
+test study_tracker_template::tests::preserves_explicit_times_without_claiming_completion_or_scores ... ok
+test study_tracker_template::tests::rejects_bad_labels_negative_times_and_oversized_inputs ... ok
+test subresource_boundary_summary::tests::preserves_unobserved_counts_separately_from_unknown_requests ... ok
+test subresource_boundary_summary::tests::rejects_cross_scope_duplicate_and_unbounded_counts ... ok
+test storage::tests::multiple_bots_profiles_and_chat_ownership_survive_restart ... ok
+test storage::intelligence_tests::original_nine_column_v10_runs_upgrade_and_cancel_unreceipted_approval ... ok
+test suggestions::tests::malformed_and_unregistered_actions_are_never_imported ... ok
+test suggestions::tests::mcp_output_cannot_choose_endpoint_or_undiscovered_tool ... ok
+test storage::tests::personal_permissions_and_ordered_plan_survive_restart ... ok
+test storage::tests::provider_settings_save_model_and_reject_invalid_configuration ... ok
+test storage::tests::presentation_preferences_survive_restart_and_reset ... ok
+test structured_store::tests::workspace_byte_capacity_rolls_back_initial_save_and_deletion_frees_capacity ... ok
+test storage::tests::revoking_goal_cancels_queued_plan_and_no_stale_approval ... ok
+test storage::tests::revoke_then_regrant_never_revives_approved_context ... ok
+test storage::tests::unreadable_run_does_not_hide_saved_chats ... ok
+test structured_store::tests::structured_copy_exact_source_replay_and_independent_revision ... ok
+test suggestions::tests::empty_suggestions_are_a_durable_abstention ... ok
+test table_cell_edit::tests::enforces_result_budget ... ok
+test table_cell_edit::tests::one_exact_cell_changes_and_source_is_unchanged ... ok
+test table_cell_edit::tests::rejects_stale_ragged_out_of_bounds_and_formula_inputs ... ok
+test table_chart_series::tests::distinguishes_missing_zero_and_signed_values_in_order ... ok
+test table_chart_series::tests::rejects_ambiguous_labels_nonfinite_values_and_bad_shape ... ok
+test table_clean::tests::empty_input_is_empty_output ... ok
+test table_clean::tests::rejects_ragged_and_oversized_input ... ok
+test table_clean::tests::trims_cells_and_removes_empty_rows_with_counts ... ok
+test table_column_edit::tests::rejects_duplicate_invalid_stale_or_out_of_bounds_names ... ok
+test table_column_edit::tests::renames_exact_header_and_preserves_other_headers ... ok
+test table_filter::tests::empty_query_still_validates_shape_and_bounds ... ok
+test table_filter::tests::exact_and_contains_are_case_insensitive_and_column_specific ... ok
+test table_formula::tests::automatic_recalculation_is_atomic_and_counts_changed_results ... ok
+test table_formula::tests::calculator_contract_exposes_only_dependencies_and_all_outputs ... ok
+test table_formula::tests::calculator_input_edits_require_explicit_recalculation_and_can_repair_invalid_input ... ok
+test table_formula::tests::calculator_late_arithmetic_errors_leave_every_original_cell_unchanged ... ok
+test table_formula::tests::calculator_review_rejects_foreign_stale_and_changed_drafts ... ok
+test table_formula::tests::calculator_saved_formulas_reopen_edit_recalculate_and_export ... ok
+test table_formula::tests::dependency_order_and_explicit_review ... ok
+test table_formula::tests::rejects_cycles_missing_inputs_overflow_and_unsupported_tokens ... ok
+test table_pagination::tests::empty_is_valid_and_bad_ranges_are_not ... ok
+test table_pagination::tests::first_partial_and_last_pages_are_stable ... ok
+test table_range::tests::range_paste_preserves_snapshot_and_rejects_stale ... ok
+test table_row_edit::tests::appends_and_removes_without_touching_source_or_filling_gaps ... ok
+test table_row_edit::tests::enforces_raw_and_result_bounds ... ok
+test table_row_edit::tests::rejects_invalid_shape_stale_rows_and_unsafe_new_values ... ok
+test table_sort::tests::lexicographic_order_does_not_infer_numbers ... ok
+test table_sort::tests::rejects_bad_shape_column_values_and_limits ... ok
+test table_sort::tests::stable_numeric_order_keeps_missing_last ... ok
+test table_store::tests::count_capacity_is_atomic_even_when_caller_commits_error ... ok
+test suggestions::tests::invalid_second_action_rolls_back_and_changed_context_is_rejected ... ok
+test table_store::tests::invalid_legacy_formula_migration_rolls_back_baselines ... ok
+test table_store::tests::current_exact_bytes_and_cross_table_selection_are_revalidated ... ok
+test table_store::tests::late_restore_receipt_failure_rolls_back_content_history_and_policy_stop ... ok
+test table_store::tests::legacy_baseline_is_exact_current_only_idempotent_and_restorable ... ok
+test table_store::tests::ordinary_formula_edits_null_definitions_and_digest_identity ... ok
+test table_store::tests::persisted_formulas_require_consistent_values_and_exact_revision ... ok
+test table_store::tests::panel_confirmation_binds_selection_nonce_and_consumes_review ... ok
+test table_store::tests::recalculated_edit_and_restore_preserve_exact_source_pins_and_receipts ... ok
+test table_store::tests::restore_rejects_wrong_scope_stale_archive_replay_expiry_and_tamper ... ok
+test suggestions::tests::review_is_atomic_single_use_owned_and_persistent ... ok
+test table_store::tests::reopen_preserves_history_and_deletion_cleans_without_source_dependencies ... ok
+test table_store::tests::table_json_is_strict_and_roundtrips ... ok
+test table_store::tests::snapshot_tamper_is_detected_and_history_is_immutable ... ok
+test table_summary::tests::empty_and_all_missing_have_no_statistics ... ok
+test table_summary::tests::missing_values_are_not_zero ... ok
+test table_summary::tests::rejects_non_finite_overflow_and_oversized_input ... ok
+test table_store::tests::save_is_owner_and_snapshot_scoped ... ok
+test suggestions::tests::successful_suggestion_cannot_be_repurposed_after_context_change ... ok
+test team_ai::tests::strict_input_and_output_shape ... ok
+test synthetic_event_ingress::tests::reviewed_stop_corrupt_route_has_separate_source_only_safety_fence ... ok
+test team_batches::tests::rejects_invalid_graphs ... ok
+test synthetic_event_ingress::tests::synthetic_event_pause_cycle_blocks_approved_proposal ... ok
+test synthetic_event_ingress::tests::synthetic_event_authentication_replay_bounds_and_scope ... ok
+test synthetic_event_ingress::tests::reviewed_stop_exact_scope_expiry_nonce_and_receipt_restart ... ok
+test synthetic_event_ingress::tests::reviewed_stop_stale_approval_and_atomic_receipt_failure ... ok
+test table_store::tests::workspace_count_and_byte_capacity_roll_back_new_and_existing_saves ... ok
+test synthetic_event_ingress::tests::synthetic_event_receipt_exact_digest_and_detached_route_fence ... ok
+test study_tracker_template::learning_plan_personalized::tests::validates_bounds_and_maximum_history_without_truncation ... ok
+test synthetic_event_ingress::tests::synthetic_event_review_route_revoke_and_restart ... ok
+test team_ai::tests::approved_extraction_is_inert_until_review_and_scope_checked ... ok
+test team_batches::tests::dependency_waits_for_recipient_and_survives_restart ... ok
+test team_ai::tests::reviewed_team_plan_is_scoped_one_use_and_inert ... ok
+test team_batches::tests::specialist_cancel_restart_unknown_never_retries_or_releases_capacity ... ok
+test team_batches::tests::restricted_batch_automation_and_delegation_preflight ... ok
+test team_batches::tests::specialist_dependency_requires_completed_recipient_and_one_use_terminal ... ok
+test team_batches::tests::specialist_claim_revalidates_plan_pause_and_stored_approval ... ok
+test team_dependencies::tests::capacity_bounds_sorted_ready_ids_without_changing_blockers ... ok
+test team_dependencies::tests::diamond_waits_for_both_branches_and_reports_direct_statuses ... ok
+test team_dependencies::tests::enforces_node_edge_and_identity_bounds ... ok
+test team_dependencies::tests::only_completed_satisfies_edges_and_only_pending_can_be_ready ... ok
+test team_dependencies::tests::rejects_cycles_even_when_recorded_completed ... ok
+test team_dependencies::tests::rejects_missing_self_and_duplicate_edges ... ok
+test team_dependencies::tests::unknown_is_never_retried_and_blocks_dependents ... ok
+test team_registry::tests::exact_tokens_rank_without_substring_inflation ... ok
+test team_batches::tests::specialist_known_failure_releases_slot_but_never_reuses_task_admission ... ok
+test team_batches::tests::specialist_pause_cycle_invalidates_completion_and_expiry_still_records_unknown ... ok
+test team_registry::withdrawal_tests::exact_removal_retains_sources_unrelated_shares_grants_and_metadata_only_receipt ... ok
+test team_registry::withdrawal_tests::failed_delete_rolls_back_receipt_evidence_and_review_even_if_caller_commits ... ok
+test team_registry::withdrawal_tests::legacy_additive_migration_preserves_active_shares_without_inventing_evidence ... ok
+test team_registry::withdrawal_tests::migration_readiness_legacy_rows_and_terminal_receipts_survive_idempotent_upgrade ... ok
+test team_batches::tests::specialist_two_distinct_claims_bound_capacity_and_exact_receipts ... ok
+test team_registry::withdrawal_tests::pending_general_and_batch_synthesis_lose_evidence_but_completed_history_is_retained ... ok
+test team_registry::withdrawal_tests::outer_rollback_restores_review_then_restart_preserves_terminal_fence ... ok
+test team_batches::tests::stop_additive_migration_retains_existing_batches_without_fabricated_history ... ok
+test team_registry::withdrawal_tests::preview_rejects_stale_excerpt_wrong_child_chat_and_clock_overflow ... ok
+test tools::tests::destinations_and_rpc_are_strict ... ok
+test tools::tests::exported_results_never_overwrite_existing_files ... ok
+test tools::tests::public_reader_blocks_private_network_and_non_https_targets ... ok
+test tools::tests::result_shape_requires_typed_content_and_error_indicator ... ok
+test tools::tests::sdk_projection_never_replaces_exact_raw_review ... ok
+test tracker_completion::tests::counts_explicit_states_and_rounds_progress ... ok
+test tracker_completion::tests::rejects_duplicate_and_nonpositive_ids_and_bounds_count ... ok
+test travel_planner_template::itinerary_plan::tests::chronology_is_local_date_basis_start_then_stable_id_and_keeps_edit_order ... ok
+test travel_planner_template::itinerary_plan::tests::costs_keep_unknowns_separate_and_only_sum_compatible_currencies ... ok
+test travel_planner_template::itinerary_plan::tests::create_edit_save_reopen_export_preserves_identity_and_unknowns ... ok
+test travel_planner_template::itinerary_plan::tests::overlaps_touching_unknown_durations_different_bases_and_days ... ok
+test travel_planner_template::itinerary_plan::tests::rejects_invalid_dates_clocks_labels_costs_and_duplicate_ids_atomically ... ok
+test team_registry::withdrawal_tests::stale_scope_nonce_lifetime_and_superseded_review_fail_closed ... ok
+test travel_planner_template::itinerary_plan::tests::review_rejects_changed_input_stale_heads_foreign_scope_expiry_and_history ... ok
+test travel_planner_template::tests::preserves_unknown_cost_and_marks_every_row_unconfirmed ... ok
+test travel_planner_template::tests::requires_explicit_currency_when_cost_is_known_and_validates_labels ... ok
+test travel_research::tests::changed_expired_and_wrong_scope_requests_fail_closed ... ok
+test travel_research::tests::compare_only_exact_known_terms_dates_occupancy_currency_and_scale ... ok
+test travel_research::tests::destination_and_flight_records_keep_category_specific_unknowns ... ok
+test travel_research::tests::discovery_never_becomes_price_observation_or_page_retrieval ... ok
+test travel_research::tests::exact_utf8_citations_and_timestamps_cannot_drift ... ok
+test travel_research::tests::page_provenance_binds_request_digest_url_and_completion_metadata ... ok
+test travel_research::tests::rejects_duplicates_bounds_noncanonical_dates_and_empty_unknowns ... ok
+test travel_research::tests::request_review_returns_only_inert_exact_existing_tool_inputs ... ok
+test travel_research::tests::save_rechecks_exact_draft_source_content_revision_scope_and_expiry ... ok
+test travel_research::tests::supplied_receipt_roundtrip_keeps_exact_sources_unknowns_and_warning ... ok
+test travel_planner_template::itinerary_plan::tests::removal_empty_plan_retired_id_and_bounded_revision_history ... ok
+test team_registry::withdrawal_tests::unrelated_corruption_and_overbound_inventory_do_not_block_exact_withdrawal ... ok
+test team_registry::withdrawal_tests::exact_evidence_tamper_and_unreceipted_legacy_are_rejected ... ok
+test team_batches::tests::sr029_shared_dispatch_two_claims_and_receipts_without_transport ... ok
+test team_batches::tests::stop_rejects_child_link_to_unrelated_recipient_task_without_mutation ... ok
+test tools::tests::bound_mcp_call_rechecks_definition_before_sending ... ok
+test view::tests::duplicate_space_is_rejected_without_losing_previous_items ... ok
+test team_batches::tests::stop_sql_failure_rolls_back_even_if_outer_transaction_commits ... ok
+test team_batches::tests::stop_stale_equal_count_swap_and_invalid_canonical_links_fail_closed ... ok
+test view::tests::bot_edit_return_and_new_conversation_stays_in_bot ... ok
+test team_batches::tests::supervised_progression_retry_and_scoped_synthesis ... ok
+test team_batches::tests::stop_both_policy_modes_replay_reopen_and_worker_fences ... ok
+test view::tests::agent_builder_native_review_and_confirmation ... ok
+test view::tests::linked_threads_native_navigation ... ok
+test view::tests::integration_setup_controls_are_explicit_and_return_to_chat ... ok
+test view::tests::mobile_library_and_connector_navigation_and_filtering ... ok
+test view::tests::feed_and_idea_actions_preserve_source_and_open_drafts ... ok
+test view::tests::chat_routes_keyboard_and_button_submissions_to_the_selected_conversation ... ok
+test view::tests::native_appearance_controls_update_preview_and_reset ... ok
+test view::intelligence_native_tests::native_identity_soul_memory_search_correct_forget_and_context_trace ... ok
+test view::tests::computer_returns_to_the_origin_and_bot_library_routes ... ok
+test view::tests::history_search_rename_delete_confirmation_and_settings_work ... ok
+test team_batches::tests::stop_preserves_independent_held_running_unknown_and_completed_children ... ok
+test view::tests::message_actions_and_attachment_draft_are_local_and_functional ... ok
+test view::tests::native_archive_and_restore_work_without_deleting_the_conversation ... ok
+test view::tests::bots_create_switch_computer_and_separate_chats ... ok
+test view::tests::shortcut_keys_route_to_search_new_chat_send_and_escape ... ok
+test view::tests::sr045_native_semantic_browser_commands_fail_closed_without_trusted_worker ... ok
+test view::tests::feed_and_spaces_cross_screen_workflows ... ok
+test view::tests::marketplace_review_cancel_filter_and_import ... ok
+test view::tests::sr055_native_installed_inventory_exact_read_no_runner ... ok
+test view::tests::semantic_controls_across_all_suggestion_categories ... ok
+test view::tests::shortcuts_panel_opens_from_menu_and_settings_and_dismisses ... ok
+test view::tests::reference_pages_profile_and_goal_flows_are_reachable ... ok
+test view::tests::sr122_native_local_event_edit_cancel_reopen ... ok
+test view::tests::sr049_native_takeover_resume_denied_and_reopen ... ok
+test view::tests::reply_is_sent_with_original_reference_and_avatar_studio_saves ... ok
+test view::tests::sr138_native_pitch_create_edit_reopen_and_reviewed_export ... ok
+test view::tests::sr142_native_living_page_edit_refresh_reopen_export ... ok
+test view::tests::sr141_native_report_filter_refresh_reopen_export ... ok
+test view::tests::sr153_native_inventory_metrics_refresh_reopen_export ... ok
+test view::tests::sr164_native_public_github_review_deny_approve_reopen_fixture ... ok
+test view::tests::sr144_native_whole_dashboard_arrangement_reopen_export ... ok
+test view::tests::sr151_native_calculator_edit_reopen_and_reviewed_export ... ok
+test worker_activation_evidence::tests::backup_rehearsal_and_stale_heartbeat_cannot_establish_activation ... ok
+test worker_activation_evidence::tests::matches_applied_workspace_and_recent_main_pid_not_old_process ... ok
+test worker_reconciliation_review::tests::binds_review_to_exact_unknown_claim_without_reclassifying ... ok
+test worker_reconciliation_review::tests::requires_confirmation_unknown_status_and_bounded_evidence ... ok
+test worker_supervisor_status::tests::expiry_and_absence_are_unknown_not_stopped ... ok
+test worker_supervisor_status::tests::requires_exact_scoped_stop_evidence_without_rewriting_run ... ok
+test workflows::tests::all_starters_are_valid_bounded_reviewable_plans ... ok
+test workspace_migration_review_card::tests::applied_version_and_backup_must_match_the_selected_workspace ... ok
+test workspace_migration_review_card::tests::rehearsal_does_not_open_activation_review ... ok
+test workspace_upgrade_evidence::tests::rejects_dropped_rows_or_failed_integrity ... ok
+test workspace_upgrade_evidence::tests::verified_copy_is_not_applied_to_selected_workspace ... ok
+test zoned_calendar::tests::weekly_recurrence_handles_dst_gap_and_fold ... ok
+test zoned_occurrence_policy::tests::distinguishes_gap_unique_and_explicit_fold_selection ... ok
+test zoned_occurrence_policy::tests::rejects_bad_candidate_order_and_inconsistent_instants ... ok
+test view::tests::sr207_native_exact_binding_recovery_denies_changed_source ... ok
+test view::tests::sr203_native_grocery_create_cart_edit_reopen_and_export ... ok
+test view::tests::sr204_native_recipe_plan_history_reopen_export ... ok
+test view::tests::sr207_native_private_fitness_goal_plan_record_reopen_export ... ok
+test view::tests::sr238_native_deny_review_revokes_and_fences ... ok
+test view::tests::sr210_native_itinerary_edit_reopen_export ... ok
+test view::tests::starter_prompt_and_appearance_use_the_normal_controls ... ok
+test view::tests::sr236_native_independent_requirement_denies_without_executor ... ok
+test view::tests::sr216_native_personalized_learning_edit_reopen_export ... ok
+test view::tests::sr209_native_travel_research_review_receipt_reopen_export ... ok
+test view::tests::workspace_tasks_and_content_search_work_through_native_controls ... ok
+
+test result: ok. 1207 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 61.45s
+
+     Running unittests src/main.rs (target/debug/build/muse-inspired/aed1a49bf1a06f72/out/muse_inspired-aed1a49bf1a06f72)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests muse_inspired
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
