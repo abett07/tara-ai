@@ -323,6 +323,7 @@ pub enum GeneratedSource {
     Table(crate::table_store::Table),
     Grocery(crate::native_grocery_cart::Saved),
     RecipePlan(crate::native_recipe_plan::Saved),
+    Fitness(crate::native_fitness_goal::Saved),
 }
 impl GeneratedSource {
     fn bot(&self) -> i64 {
@@ -331,6 +332,7 @@ impl GeneratedSource {
             Self::Table(t) => t.bot,
             Self::Grocery(r) => r.record.bot,
             Self::RecipePlan(r) => r.record.bot,
+            Self::Fitness(r) => r.bot,
         }
     }
     fn title(&self) -> &str {
@@ -339,6 +341,7 @@ impl GeneratedSource {
             Self::Table(t) => &t.title,
             Self::Grocery(r) => &r.title,
             Self::RecipePlan(r) => &r.title,
+            Self::Fitness(r) => r.title(),
         }
     }
     fn description(&self) -> String {
@@ -354,6 +357,10 @@ impl GeneratedSource {
                 self.title()
             ),
             Self::Table(t) => format!("Table #{} · revision {} · {}", t.id, t.revision, t.title),
+            Self::Fitness(r) => format!(
+                "Private fitness goal #{} r{} · plan r{}",
+                r.goal.id, r.goal.revision, r.value.revision
+            ),
             Self::RecipePlan(r) => format!(
                 "Local {} #{} r{} · {}",
                 r.record.kind, r.record.key, r.record.revision, r.title
@@ -371,6 +378,7 @@ impl GeneratedSource {
             Self::Table(t) => crate::table_store::list(c, t.bot).map(|v| v.contains(t)),
             Self::Grocery(r) => Ok(crate::native_grocery_cart::exact_saved(c, r)),
             Self::RecipePlan(r) => Ok(crate::native_recipe_plan::exact_saved(c, r)),
+            Self::Fitness(r) => Ok(crate::native_fitness_goal::exact_saved(c, r)),
         };
         if matches.unwrap_or(false) {
             Ok(())
@@ -395,6 +403,7 @@ impl GeneratedSource {
             (Self::Table(t), "csv") => t.data.to_csv().map(String::into_bytes),
             (Self::Grocery(r), "json") => Ok(r.export.as_bytes().to_vec()),
             (Self::RecipePlan(r), "json") => Ok(r.export.as_bytes().to_vec()),
+            (Self::Fitness(r), f) => r.export(f),
             (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
             (Self::Table(t), "docx") => crate::office_export::table_report(t),
             (Self::Table(t), "pdf") => crate::local_pdf::table(t),
@@ -414,6 +423,7 @@ impl GeneratedSource {
                         Self::Table(_) => "table",
                         Self::Grocery(_) => "grocery",
                         Self::RecipePlan(_) => "recipe-plan",
+                        Self::Fitness(_) => "fitness",
                     },
                     extension
                 )
@@ -466,6 +476,17 @@ struct GeneratedReview {
 }
 impl State {
     fn generated_export_scope(&self, source: &GeneratedSource, chat: i64, filter: usize) -> bool {
+        if let GeneratedSource::Fitness(r) = source {
+            return self.live_allowed()
+                && self.section == Some(Section::Goals)
+                && !self.current().archived
+                && r.bot == self.active_bot_id()
+                && r.chat == chat
+                && chat == self.current().id
+                && self.personal.contains(&r.goal)
+                && self.fitness_goal.rows.contains(r);
+        }
+
         self.live_allowed()
             && self.section == Some(Section::Spaces)
             && self.active_bot_id() == source.bot()
@@ -705,7 +726,9 @@ mod tests {
         let format = match source {
             GeneratedSource::Structured(_) => "txt",
             GeneratedSource::Table(_) => "csv",
-            GeneratedSource::Grocery(_) | GeneratedSource::RecipePlan(_) => "json",
+            GeneratedSource::Grocery(_)
+            | GeneratedSource::RecipePlan(_)
+            | GeneratedSource::Fitness(_) => "json",
         };
         let token = s.begin_generated_export(source.clone(), format).unwrap();
         s.review_generated_destination(&token, path);
@@ -728,6 +751,7 @@ mod tests {
                 },
                 GeneratedSource::Table(_) => &["csv", "xlsx", "docx"][..],
                 GeneratedSource::Grocery(_) | GeneratedSource::RecipePlan(_) => &["json"][..],
+                GeneratedSource::Fitness(_) => &["json", "csv"][..],
             };
             for format in formats {
                 let token = s.begin_generated_export(source.clone(), format).unwrap();
@@ -747,6 +771,7 @@ mod tests {
                         GeneratedSource::Table(t) => t.id + 100,
                         GeneratedSource::Grocery(r) => r.record.revision + 200,
                         GeneratedSource::RecipePlan(r) => r.record.revision + 300,
+                        GeneratedSource::Fitness(r) => r.value.revision + 400,
                     },
                     format
                 ));
@@ -1057,7 +1082,9 @@ mod tests {
                 }
                 GeneratedSource::Structured(_) => "odp",
                 GeneratedSource::Table(_) => "csv",
-                GeneratedSource::Grocery(_) | GeneratedSource::RecipePlan(_) => "json",
+                GeneratedSource::Grocery(_)
+                | GeneratedSource::RecipePlan(_)
+                | GeneratedSource::Fitness(_) => "json",
             };
             let token = s.begin_generated_export(source.clone(), format).unwrap();
             // Synthetic renderer result: no subprocess or installed PDF dependencies.

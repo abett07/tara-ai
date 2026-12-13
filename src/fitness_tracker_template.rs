@@ -4,6 +4,10 @@
 use crate::artifact_table::{ArtifactTable, MAX_ROWS};
 use crate::fitness_summary::MAX_WORKOUTS;
 
+// Kept under the existing module so integration does not require a shared lib.rs edit.
+#[path = "fitness_goal_plan.rs"]
+pub mod goal_plan;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitnessSession<'a> {
     pub exercise: &'a str,

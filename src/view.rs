@@ -809,6 +809,188 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr207_native_private_fitness_goal_plan_record_reopen_export() {
+        use crate::{
+            context_access::Kind,
+            document_block_model::{BlockKind, Document, DocumentBlock},
+            fitness_tracker_template::goal_plan::Plan,
+            reviewed_file_export::GeneratedSource,
+            storage::Store,
+            structured_store::Content,
+            workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr207-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let bot = state.active_bot_id();
+        let chat = state.current().id;
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .create_personal(Kind::Goal, "Health", "Synthetic walking goal")
+            .unwrap();
+        let src_text = r#"{"id":"obs-b","session_id":"walk-b","date":"2026-12-15","actual":{"value":90,"unit":"seconds"}}"#;
+        let doc = Content::Document(Document {
+            title: "Synthetic observation".into(),
+            blocks: vec![DocumentBlock {
+                id: 1,
+                kind: BlockKind::Paragraph,
+                text: src_text.into(),
+            }],
+        });
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &doc)
+            .unwrap();
+        let source = state
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()[0]
+            .clone();
+        state.open_section(Section::Goals);
+        let g = state.personal[0].clone();
+        let scope = serde_json::json!({"goal_id":g.id,"goal_revision":g.revision,"space_id":null});
+        let mut draft = serde_json::json!({"scope":scope.clone(),"metric":"Supplied walking duration","target":{"value":2,"unit":"minutes"},"start":"2026-12-14","end":"2026-12-20","sessions":[{"id":"walk-a","date":"2026-12-14","activity":"Walk","planned":{"value":1,"unit":"minutes"}},{"id":"walk-b","date":"2026-12-15","activity":"Walk","planned":{"value":1,"unit":"minutes"}}],"observations":[]});
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, &format!("fitness-open-{}", g.id));
+        r.state.fitness_goal.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "fitness-review");
+        activate(&mut r, "fitness-save");
+        assert_eq!(
+            r.state.fitness_goal.rows.len(),
+            1,
+            "{:?}",
+            r.state.fitness_goal.notice
+        );
+        let first = r.state.fitness_goal.rows[0].clone();
+        assert_eq!(first.value.revision, 1);
+        assert_eq!(first.value.plan.progress().unwrap().unrecorded_sessions, 2);
+        activate(&mut r, &format!("fitness-open-{}", g.id));
+        draft["observations"] = serde_json::json!([{"scope":scope.clone(),"id":"obs-a","session_id":"walk-a","date":"2026-12-14","actual":{"value":0,"unit":"seconds"},"source":null},{"scope":scope.clone(),"id":"obs-b","session_id":"walk-b","date":"2026-12-15","actual":{"value":90,"unit":"seconds"},"source":{"document_id":source.id,"revision":source.revision,"block_id":1,"digest":crate::library::digest(src_text.as_bytes())}}]);
+        let mut bad = draft.clone();
+        bad["observations"][1]["actual"]["value"] = serde_json::json!(91);
+        r.state.fitness_goal.input.replace_text(&bad.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "fitness-review");
+        assert!(r.state.fitness_goal.notice.is_some());
+        assert_eq!(r.state.fitness_goal.rows[0], first);
+        r.state.fitness_goal.input.replace_text(&draft.to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "fitness-review");
+        activate(&mut r, "fitness-save");
+        let saved = r.state.fitness_goal.rows[0].clone();
+        assert_eq!(saved.value.revision, 2);
+        let progress = saved.value.plan.progress().unwrap();
+        assert_eq!(progress.target, 120);
+        assert_eq!(progress.known_actual, 90);
+        assert_eq!(progress.complete_actual, Some(90));
+        assert_eq!(progress.actual_minus_target, Some(-30));
+        assert_eq!(r.state.personal[0], g);
+        assert!(g.shared.is_empty());
+        assert!(!g.done);
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Goals);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.fitness_goal.rows[0], saved);
+        let mut foreign = saved.clone();
+        foreign.chat += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Fitness(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Fitness(first), "json")
+                .is_none()
+        );
+        for format in ["json", "csv"] {
+            let token = r
+                .state
+                .begin_generated_export(GeneratedSource::Fitness(saved.clone()), format)
+                .unwrap();
+            let dest = dir.join(format!("native-sr207.{format}"));
+            r.state.review_generated_destination(&token, &dest);
+            assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+            r.invalidate();
+            r.frame(0.);
+            activate(&mut r, "spaces-export-confirm");
+            assert_eq!(std::fs::read(&dest).unwrap(), saved.export(format).unwrap());
+            if format == "json" {
+                assert_eq!(
+                    serde_json::from_slice::<Plan>(&std::fs::read(&dest).unwrap()).unwrap(),
+                    saved.value.plan
+                );
+            }
+            if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+                std::fs::copy(
+                    &dest,
+                    std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+                )
+                .unwrap();
+            }
+        }
+        let Content::Document(mut changed) = doc else {
+            panic!()
+        };
+        changed.blocks[0].text = "Changed source".into();
+        r.state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&source), &Content::Document(changed))
+            .unwrap();
+        r.state.refresh_personal();
+        assert!(r.state.fitness_goal.rows.is_empty());
+        assert!(!r.state.fitness_goal.blocked.is_empty());
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Fitness(saved), "json")
+                .is_none()
+        );
+        r.state.change_personal(&g, crate::personal::Change::Remove);
+        assert_eq!(
+            r.state
+                .store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row("SELECT count(*) FROM local_fitness_goal_plans", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

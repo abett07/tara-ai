@@ -1005,3 +1005,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 SR-204 five Codex tests plus native headless creation/edit/save/reopen/inspection/reviewed export; immutable historical recipe references and exact serving rational scaling, unknowns and blanks. Independent JSON inspection passes; physical native QA/OS picker and Muse verdict pending. No classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #109 — native private fitness goal planning and tracking
+
+SR-207 typed private goal plan, exact source observation, checked progress and local save/reopen/export. Native headless lifecycle and independent JSON/CSV parser pass, no inferred completion/grant, goal deletion cleanup. Physical native QA/OS picker, optional Space linking and stale-scope recovery remain open; Muse verdict required.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

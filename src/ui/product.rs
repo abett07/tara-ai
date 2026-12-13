@@ -425,6 +425,12 @@ pub fn ideas(state: &State, k: &Kit) -> El {
 }
 pub fn goals(state: &State, k: &Kit) -> El {
     let mut body=col().gap(12.0).child(h("Goals",k)).child(p("Create goals, choose what to share with your agents, and build ordered, individually approved plans.",k)).child(sub("Create a goal",k).pt(18.0));
+    if let Some(review) = crate::reviewed_file_export::generated_review(state, k) {
+        body = body.child(review);
+    }
+    if let Some(n) = &state.fitness_goal.notice {
+        body = body.child(p(n, k));
+    }
     for (i, category) in [
         "Health",
         "Relationships",
@@ -811,6 +817,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     .child(Button::new("Discard grant review").on_press(|s:&mut State|s.personal_grant_review=None).build(k));
             }
             if record.kind == Kind::Goal {
+                card = card.child(crate::native_fitness_goal::card(state, k, record));
                 use crate::goal_tracking::{ItemKind, due_label};
                 let now = crate::runs::unix_now() as i64;
                 if let Ok(v) = crate::goal_tracking::progress(now, &state.tracking, id) {
