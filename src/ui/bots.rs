@@ -29,7 +29,20 @@ fn header(name: &str, k: &Kit) -> El {
         .gap(10.0)
         .child(
             icon_action(k.glyph.close, "Back")
-                .on_press(State::close_dialog)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    let computer = s.dialog == Dialog::BotComputer;
+                    s.close_dialog();
+                    if computer {
+                        tx.focus_when_shown(
+                            if s.dialog == Dialog::BotDetails {
+                                "bot-computer-card"
+                            } else {
+                                "activity-tab-4"
+                            },
+                            true,
+                        );
+                    }
+                })
                 .build(k)
                 .key("bot-back")
                 .size(40.0, 40.0)
@@ -421,7 +434,13 @@ pub fn computer_card(k: &Kit) -> El {
         .key("bot-computer-card")
         .role("button")
         .label("Bot's computer")
-        .on_press(State::open_computer)
+        .focusable(true)
+        .tab_always(true)
+        .press_on_return()
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+            s.open_computer();
+            tx.focus_when_shown("bot-back", true);
+        })
         .child(
             col()
                 .grow(1.0)

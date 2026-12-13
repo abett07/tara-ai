@@ -144,3 +144,6 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Commit a refresh attempt before token-endpoint I/O. Pending and unknown both deny new reads even if the local token looks valid; remote exchange and local vault save are not transactional with SQLite.
 
 - A local registered grant and historical completed read are not present connectivity. Local eligibility changes must invalidate old read reviews, preserve unknown refresh quarantine and never claim remote effects were recalled.
+
+- Additive migration shortcuts must check new columns as well as table counts; test upgrading an otherwise complete latest-schema database. Scope duplicate-name checks and writes to the same owner as reads.
+- A new recurrence kind must bind its exact raw rule into lifecycle review digests and resume resolution, not only tick/create paths. Conflicting rule kinds fail closed; unknown outcomes never authorize backfill.

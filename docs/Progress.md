@@ -1124,3 +1124,10 @@ Editable native draft for an exact active project/open commitment in its origina
 ## 2026-12-13 — P0 lanes 1–6 focused intake
 
 Continued owner-priority M1/M2/M3/M4/G1/G2 in an isolated CI worktree and preserved one-heavy-build sequencing. Fresh integrated M2 Node 26/26 pass. Fresh retained M1 original 10 pass/2 streaming-guard failures; exact M3/M4 snapshot harness 16 pass/6 fail (five M3 safety boundaries, one fail-closed cron test mismatch). G1 source audit identified missing workspace-owner column readiness before v11 early return and unscoped duplicate Space-name check. Dirty contributor handoffs remain unintegrated; no production source edits, services, personal data or live calls. See [[P0 Lanes 1-6 CI Intake]] and SSD evidence/codex-p0-lanes1-6-20261213. Release HOLD; no credits.
+
+
+## 2026-12-13 — Owner-directed P0 M1/M2/M4/G1/G2 repairs
+
+Isolated `feat/codex-p0-lanes-repairs`, base application `018dede` + intake `8bd397f`: reconciled retained G1/M4/G2 candidates and repaired native stream context/terminal fences, Computer keyboard focus, complete-schema ownership migration and private Space names, exact cron lifecycle rule binding/future resume, and versioned routine legacy-byte compatibility. Contributor checkouts and selected workspace untouched. See [[P0 M1 M2 M4 G1 G2 Repairs]] for source attribution, integration contract, changed files and blockers.
+
+Verified: fmt/diff checks, locked offline all-target check and app build; 98/98 focused Rust tests, 26/26 Node transport tests; four synthetic native screenshots/trees at 390/1440 and actual pinned v2 Rune inspector Return/Back/focus restoration. One heavy build at a time under the shared lock; initial overlap was detected and only Codex's check interrupted before resuming. SSD evidence: `/run/media/gypsy/frr/tara-build/evidence/codex-p0-lanes-repairs-20261213`. Full stabilization/independent/physical and real browser security acceptance pending; M3 excluded, counts unchanged, release HOLD. No push, merge, deployment, service change or live request.

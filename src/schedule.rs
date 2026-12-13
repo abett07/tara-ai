@@ -48,6 +48,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         reason TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );")?;
     crate::zoned_calendar::migrate(tx)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS schedule_cron_rules(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),rule TEXT NOT NULL CHECK(length(rule)<=512));")?;
     migrate_lifecycle(tx)
 }
 fn invalid() -> rusqlite::Error {
@@ -124,6 +125,92 @@ pub fn create(
         }
     }
     tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,?,?,?,'pending')",params![bot,chat,proposed.due,proposed.interval,proposed.operation.key(),proposed.payload])?;
+    Ok(())
+}
+/// Read the exact reviewed five-field cron rule, if any.
+pub fn cron_rule(c: &Connection, id: i64) -> rusqlite::Result<Option<crate::schedule_cron::Rule>> {
+    use rusqlite::OptionalExtension;
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT rule FROM schedule_cron_rules WHERE schedule_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    raw.map(|value| {
+        serde_json::from_str::<crate::schedule_cron::Rule>(&value)
+            .map_err(|_| rusqlite::Error::InvalidQuery)
+    })
+    .transpose()
+}
+/// Parse `/cron` input: expression | IANA zone | earlier/later | operation: payload.
+pub fn parse_cron(raw: &str) -> rusqlite::Result<(crate::schedule_cron::Rule, Operation, String)> {
+    let parts = raw.split('|').map(str::trim).collect::<Vec<_>>();
+    if parts.len() != 4 {
+        return Err(invalid());
+    }
+    let rule =
+        crate::schedule_cron::Rule::parse(parts[0], parts[1], parts[2]).map_err(|_| invalid())?;
+    let (op, payload) = parts[3].split_once(':').ok_or_else(invalid)?;
+    let operation = match op.trim() {
+        "note" => Operation::DraftNote,
+        "checklist" => Operation::DraftChecklist,
+        "reason" => Operation::Reason,
+        _ => return Err(invalid()),
+    };
+    let payload = payload.trim();
+    if !operation.valid_payload(payload) {
+        return Err(invalid());
+    }
+    Ok((rule, operation, payload.to_owned()))
+}
+/// Create a cron schedule from a reviewed rule. The first due instant is the
+/// next future occurrence; missed slots are never replayed.
+pub fn create_cron(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    raw: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    let (rule, operation, payload) = parse_cron(raw)?;
+    if now == 0
+        || now > MAX_TIMESTAMP
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    let mut count = 0;
+    for schedule in scan(tx, true)?.valid.into_iter().filter(|s| s.bot == bot) {
+        if runs::owner_exists(tx, schedule.bot, schedule.chat)? {
+            count += 1;
+            if count >= 100 {
+                return Err(invalid());
+            }
+        }
+    }
+    let next = rule
+        .next_after(i64::try_from(now).map_err(|_| invalid())?)
+        .map_err(|_| invalid())?;
+    let due = u64::try_from(next.due).map_err(|_| invalid())?;
+    if due > MAX_TIMESTAMP {
+        return Err(invalid());
+    }
+    tx.execute(
+        "INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,NULL,?,?,'pending')",
+        params![bot, chat, due, operation.key(), payload],
+    )?;
+    let id = tx.last_insert_rowid();
+    let encoded = serde_json::to_string(&rule).map_err(|_| invalid())?;
+    tx.execute(
+        "INSERT INTO schedule_cron_rules(schedule_id,rule) VALUES(?,?)",
+        params![id, encoded],
+    )?;
     Ok(())
 }
 const MAX_TIMESTAMP: u64 = 253_402_300_799;
@@ -308,6 +395,7 @@ pub fn inspect(
     } else if crate::dispatch_pause::get(c)?.paused {
         "Workspace dispatch paused".into()
     } else {
+        let cron = cron_rule(c, current.id)?;
         let rule = crate::zoned_calendar::rule(c, current.id);
         match rule {
             Err(rusqlite::Error::InvalidQuery) => {
@@ -316,16 +404,25 @@ pub fn inspect(
             Err(e) => return Err(e),
             Ok(rule) => {
                 let due = current.due;
-                let recurring = current.interval.is_some() || rule.is_some();
-                let invalid_rule = rule.as_ref().is_some_and(|r| {
-                    current.interval.is_some()
-                        || !r.next_after(due as i64 - 1).is_ok_and(|o| {
-                            o.due as u64 == due
-                                && crate::zoned_calendar::validate_identity(r, bot, current.id, &o)
+                let recurring = current.interval.is_some() || rule.is_some() || cron.is_some();
+                let invalid_rule = (rule.is_some() && cron.is_some())
+                    || rule.as_ref().is_some_and(|r| {
+                        current.interval.is_some()
+                            || !r.next_after(due as i64 - 1).is_ok_and(|o| {
+                                o.due as u64 == due
+                                    && crate::zoned_calendar::validate_identity(
+                                        r, bot, current.id, &o,
+                                    )
                                     .is_ok()
-                        })
-                });
-                let unresolved = if rule.is_some()
+                            })
+                    })
+                    || cron.as_ref().is_some_and(|r| {
+                        current.interval.is_some()
+                            || !r
+                                .next_after(due as i64 - 1)
+                                .is_ok_and(|o| o.due as u64 == due)
+                    });
+                let unresolved = if (rule.is_some() || cron.is_some())
                     && latest.is_some_and(|r| r.status == runs::Status::OutcomeUnknown)
                 {
                     !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=?)",[current.run.unwrap()],|r|r.get::<_,bool>(0))?
@@ -342,7 +439,15 @@ pub fn inspect(
                         )
                     });
                 // The worker coalesces overdue intervals, never promises a tick.
-                let time = if now < due {
+                let time = if let Some(rule) = cron.as_ref() {
+                    match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
+                        Ok(next) => format!(
+                            "Recorded due UTC epoch {due}; next {} (epoch {})",
+                            next.label, next.due
+                        ),
+                        Err(_) => format!("Recorded due UTC epoch {due}; cron next unavailable"),
+                    }
+                } else if now < due {
                     format!("Next recorded due UTC epoch {due} (not yet due)")
                 } else {
                     format!("Recorded due UTC epoch {due} reached")
@@ -427,6 +532,7 @@ pub fn edit(
         row,
     )?;
     if crate::zoned_calendar::rule(tx, current.id)?.is_some()
+        || cron_rule(tx, current.id)?.is_some()
         || current != *expected
         || !matches!(current.status.as_str(), "pending" | "paused")
         || current.due <= now
@@ -670,6 +776,17 @@ fn lifecycle_evidence(
             |r| r.get::<_, String>(0),
         )
         .optional()?;
+    let cron_raw = c
+        .query_row(
+            "SELECT rule FROM schedule_cron_rules WHERE schedule_id=?",
+            [current.id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    if rule.is_some() && cron_raw.is_some() {
+        return Err(invalid());
+    }
+    let rule = cron_raw.or(rule);
     let total_occurrences = c.query_row(
         "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
         [current.id],
@@ -680,6 +797,7 @@ fn lifecycle_evidence(
         "SELECT * FROM scheduled_proposals WHERE id=?",
         "SELECT * FROM schedule_lifecycle_state WHERE schedule_id=?",
         "SELECT * FROM zoned_schedule_rules WHERE schedule_id=?",
+        "SELECT * FROM schedule_cron_rules WHERE schedule_id=?",
         "SELECT * FROM scheduled_occurrences WHERE schedule_id=? ORDER BY due,run_id",
         "SELECT * FROM agent_runs WHERE id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) ORDER BY id",
         "SELECT * FROM agent_run_approvals WHERE run_id IN (SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1 UNION SELECT run_id FROM scheduled_proposals WHERE id=?1) ORDER BY run_id",
@@ -784,7 +902,20 @@ fn lifecycle_target(
             "Cancel future proposals; existing runs and approvals remain unchanged".into(),
         )),
         LifecycleAction::Resume if s.status == "paused" && e.resume_safe => {
-            let (due, label) = if let Some(rule) = crate::zoned_calendar::rule(c, s.id)? {
+            let (due, label) = if let Some(rule) = cron_rule(c, s.id)? {
+                if s.interval.is_some() || crate::zoned_calendar::rule(c, s.id)?.is_some() {
+                    return Err(invalid());
+                }
+                let old = rule.next_after(s.due as i64 - 1).map_err(|_| invalid())?;
+                if old.due as u64 != s.due {
+                    return Err(invalid());
+                }
+                let next = rule.next_after(now as i64).map_err(|_| invalid())?;
+                (
+                    u64::try_from(next.due).map_err(|_| invalid())?,
+                    format!("{} · UTC epoch {}", next.label, next.due),
+                )
+            } else if let Some(rule) = crate::zoned_calendar::rule(c, s.id)? {
                 if s.interval.is_some() {
                     return Err(invalid());
                 }
@@ -1160,8 +1291,12 @@ pub fn pause(
     if now > MAX_TIMESTAMP - 31_536_000 {
         return Err(invalid());
     }
-    let rule = crate::zoned_calendar::rule(tx, id)?;
-    if !pause && rule.is_some() {
+    let zoned = crate::zoned_calendar::rule(tx, id)?;
+    let cron = cron_rule(tx, id)?;
+    if cron.is_some() && zoned.is_some() {
+        return Err(invalid());
+    }
+    if !pause && (zoned.is_some() || cron.is_some()) {
         let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id))",[id],|r|r.get(0))?;
         if unresolved {
             return Err(invalid());
@@ -1169,7 +1304,12 @@ pub fn pause(
     }
     let changed = if pause {
         tx.execute("UPDATE scheduled_proposals SET status='paused' WHERE id=? AND bot_id=? AND status='pending'",params![id,bot])?
-    } else if let Some(rule) = rule {
+    } else if let Some(rule) = cron.as_ref() {
+        let next = rule
+            .next_after(i64::try_from(now).map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+        tx.execute("UPDATE scheduled_proposals SET status='pending',due=? WHERE id=? AND bot_id=? AND status='paused'",params![next.due,id,bot])?
+    } else if let Some(rule) = zoned {
         let next = rule
             .next_after(i64::try_from(now).map_err(|_| invalid())?)
             .map_err(|_| invalid())?;
@@ -1222,46 +1362,77 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
     if !runs::owner_exists(&tx, s.bot, s.chat)? {
         cancel(&tx, s.bot, s.id)?;
     } else {
-        let rule = crate::zoned_calendar::rule(&tx, s.id);
-        let next = match rule {
-            Ok(Some(rule)) if s.interval.is_none() => {
-                if !rule.next_after(s.due as i64 - 1).is_ok_and(|o| {
-                    o.due as u64 == s.due
-                        && crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o).is_ok()
-                }) {
+        let cron = cron_rule(&tx, s.id)?;
+        let zoned = crate::zoned_calendar::rule(&tx, s.id)?;
+        if cron.is_some() && zoned.is_some() {
+            tx.execute(
+                "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                [s.id],
+            )?;
+            tx.commit()?;
+            return Ok(true);
+        }
+        let next = if let Some(rule) = cron.as_ref() {
+            if s.interval.is_some()
+                || !rule
+                    .next_after(s.due as i64 - 1)
+                    .is_ok_and(|o| o.due as u64 == s.due)
+            {
+                tx.execute(
+                    "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                    [s.id],
+                )?;
+                tx.commit()?;
+                return Ok(true);
+            }
+            match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
+                Ok(o) => Some(u64::try_from(o.due).map_err(|_| invalid())?),
+                Err(_) => {
                     tx.execute(
-                        "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                        "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
                         [s.id],
                     )?;
                     tx.commit()?;
                     return Ok(true);
                 }
-                match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
-                    Ok(o)
-                        if crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o)
-                            .is_ok() =>
-                    {
-                        Some(u64::try_from(o.due).map_err(|_| invalid())?)
-                    }
-                    _ => {
+            }
+        } else {
+            match zoned.as_ref() {
+                Some(rule) => {
+                    if !rule.next_after(s.due as i64 - 1).is_ok_and(|o| {
+                        o.due as u64 == s.due
+                            && crate::zoned_calendar::validate_identity(rule, s.bot, s.id, &o)
+                                .is_ok()
+                    }) {
                         tx.execute(
-                            "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
+                            "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
                             [s.id],
                         )?;
                         tx.commit()?;
                         return Ok(true);
                     }
+                    match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
+                        Ok(o)
+                            if crate::zoned_calendar::validate_identity(rule, s.bot, s.id, &o)
+                                .is_ok() =>
+                        {
+                            Some(u64::try_from(o.due).map_err(|_| invalid())?)
+                        }
+                        _ => {
+                            tx.execute(
+                                "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
+                                [s.id],
+                            )?;
+                            tx.commit()?;
+                            return Ok(true);
+                        }
+                    }
                 }
-            }
-            Ok(None) => s.interval.map(|interval| {
-                let skipped = now.saturating_sub(s.due) / interval;
-                s.due
-                    .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
-            }),
-            _ => {
-                tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Invalid named recurrence; retained without execution.')",[s.id])?;
-                tx.commit()?;
-                return Ok(true);
+                None => s.interval.map(|interval| {
+                    let skipped = now.saturating_sub(s.due) / interval;
+                    s.due
+                        .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
+                }),
             }
         };
         if next.is_some_and(|due| due > MAX_TIMESTAMP) {
@@ -1269,7 +1440,7 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
             tx.commit()?;
             return Ok(true);
         }
-        if crate::zoned_calendar::rule(&tx, s.id)?.is_some() {
+        if cron.is_some() || zoned.is_some() {
             if let Some(run) = s.run {
                 let unknown: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id))",
@@ -2459,5 +2630,279 @@ mod tests {
                 .unwrap(),
             102
         );
+    }
+
+    #[test]
+    fn cron_create_tick_coalesce_and_persist_next_due() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        // lifecycle_fixture seeds a one-shot due at 1005; isolate the cron clock assertions.
+        let existing = selected(&tx);
+        cancel(&tx, 0, existing.id).unwrap();
+        create_cron(
+            &tx,
+            0,
+            chat,
+            "* * * * * | UTC | earlier | note: cron test",
+            1000,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let s = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|s| s.payload == "cron test")
+            .unwrap();
+        assert_eq!(s.due, 1020);
+        assert_eq!(s.interval, None);
+        assert_eq!(
+            cron_rule(&c, s.id).unwrap().unwrap().expression,
+            "* * * * *"
+        );
+        assert!(!tick(&mut c, 1019).unwrap());
+        assert!(tick(&mut c, 1020).unwrap());
+        let after = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|v| v.id == s.id)
+            .unwrap();
+        assert_eq!(after.due, 1080);
+        assert!(after.run.is_some());
+        let total: usize = c
+            .query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [s.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(total, 1);
+        let run = runs::find(&c, after.run.unwrap()).unwrap().unwrap();
+        assert_eq!(run.status, runs::Status::AwaitingApproval);
+        assert!(!runs::approval_matches(&c, &run).unwrap());
+        // A missed long gap coalesces: only the next future minute is proposed.
+        assert!(tick(&mut c, 5000).unwrap());
+        let missed = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|v| v.id == s.id)
+            .unwrap();
+        assert_eq!(missed.due, 5040);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        pause(&tx, 0, s.id, true, 5050).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            list(&c)
+                .unwrap()
+                .valid
+                .into_iter()
+                .find(|v| v.id == s.id)
+                .unwrap()
+                .status,
+            "paused"
+        );
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        pause(&tx, 0, s.id, false, 6000).unwrap();
+        tx.commit().unwrap();
+        let resumed = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|v| v.id == s.id)
+            .unwrap();
+        assert_eq!(resumed.due, 6060);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(
+            edit(&tx, 0, &resumed, "60 note: changed", 6001, true).is_err(),
+            "cron rows cannot be edited as interval rows"
+        );
+        tx.commit().unwrap();
+        remove_fixture(path, c);
+    }
+
+    #[test]
+    fn cron_command_and_rule_validation_are_strict() {
+        for bad in [
+            "",
+            "* * * * * | UTC | earlier",
+            "* * * * * | UTC | earlier | note: x | extra",
+            "60 * * * * | UTC | earlier | note: x",
+            "* * * * * | Invalid/Zone | earlier | note: x",
+            "* * * * * | UTC | nearest | note: x",
+            "* * * * * | UTC | earlier | send: x",
+            "* * * * * | UTC | earlier | note:",
+        ] {
+            assert!(parse_cron(bad).is_err(), "{bad}");
+        }
+        let (rule, op, payload) =
+            parse_cron("0 9 * * 1-5 | Europe/Berlin | later | checklist: weekly").unwrap();
+        assert_eq!(rule.expression, "0 9 * * 1-5");
+        assert_eq!(op, Operation::DraftChecklist);
+        assert_eq!(payload, "weekly");
+    }
+    #[test]
+    fn cron_native_lifecycle_resume_and_exact_rule_review() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        {
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            create_cron(
+                &tx,
+                0,
+                chat,
+                "* * * * * | UTC | earlier | note: native cron",
+                1000,
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let s = selected(&c);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let pause = prepare_lifecycle(&tx, 0, chat, &s, LifecycleAction::Pause, 1001).unwrap();
+        tx.commit().unwrap();
+        assert!(
+            pause
+                .evidence
+                .rule
+                .as_ref()
+                .is_some_and(|r| r.contains("expression"))
+        );
+        confirm(&mut c, chat, &pause, 1002).unwrap();
+        let paused = selected(&c);
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let resume =
+            prepare_lifecycle(&tx, 0, chat, &paused, LifecycleAction::Resume, 5000).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(resume.next_due, 5040);
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        assert_eq!(
+            load_lifecycle_review(&c, 0, chat, &paused, 5001).unwrap(),
+            resume
+        );
+        // A valid rule edit, even with the same next UTC instant, invalidates review.
+        let mut rule = cron_rule(&c, s.id).unwrap().unwrap();
+        rule.fold = crate::schedule_cron::Fold::Later;
+        c.execute(
+            "UPDATE schedule_cron_rules SET rule=? WHERE schedule_id=?",
+            params![serde_json::to_string(&rule).unwrap(), s.id],
+        )
+        .unwrap();
+        assert!(confirm(&mut c, chat, &resume, 5002).is_err());
+        assert_eq!(selected(&c).status, "paused");
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn cron_creation_rejects_archived_scope_and_bad_clock() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let tx = c.transaction().unwrap();
+        let raw = "* * * * * | UTC | earlier | note: synthetic";
+        for now in [0, MAX_TIMESTAMP + 1] {
+            assert!(create_cron(&tx, 0, chat, raw, now).is_err());
+        }
+        assert!(create_cron(&tx, 99, chat, raw, 1000).is_err());
+        tx.execute(
+            "INSERT INTO archived_conversations(chat_id) VALUES(?)",
+            [chat],
+        )
+        .unwrap();
+        assert!(create_cron(&tx, 0, chat, raw, 1000).is_err());
+        tx.rollback().unwrap();
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn cron_unknown_outcome_pauses_without_replay_or_resume_authority() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        {
+            let tx = c.transaction().unwrap();
+            cancel(&tx, 0, selected(&tx).id).unwrap();
+            create_cron(
+                &tx,
+                0,
+                chat,
+                "* * * * * | UTC | earlier | note: unknown guard",
+                1000,
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        assert!(tick(&mut c, 1020).unwrap());
+        let id = selected(&c).run.unwrap();
+        c.execute("UPDATE agent_runs SET status='unknown' WHERE id=?", [id])
+            .unwrap();
+        assert!(tick(&mut c, 1080).unwrap());
+        let paused = selected(&c);
+        assert_eq!(paused.status, "paused");
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [paused.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert!(!tick(&mut c, 5000).unwrap());
+        let tx = c.transaction().unwrap();
+        assert!(prepare_lifecycle(&tx, 0, chat, &paused, LifecycleAction::Resume, 5000).is_err());
+        assert!(pause(&tx, 0, paused.id, false, 5000).is_err());
+        tx.rollback().unwrap();
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn conflicting_cron_and_named_rules_fail_closed() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        {
+            let tx = c.transaction().unwrap();
+            cancel(&tx, 0, selected(&tx).id).unwrap();
+            create_cron(
+                &tx,
+                0,
+                chat,
+                "* * * * * | UTC | earlier | note: conflict guard",
+                1000,
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let s = selected(&c);
+        let rule = crate::zoned_calendar::Rule::parse(
+            "2027-03-07 02:30\nweekly forever",
+            "America/Chicago;earlier;skip",
+        )
+        .unwrap()
+        .unwrap();
+        c.execute(
+            "INSERT INTO zoned_schedule_rules VALUES(?,?)",
+            params![s.id, serde_json::to_string(&rule).unwrap()],
+        )
+        .unwrap();
+        assert!(tick(&mut c, 1020).unwrap());
+        assert_eq!(selected(&c).status, "paused");
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [s.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        remove_fixture(path, c);
     }
 }

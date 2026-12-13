@@ -19,9 +19,17 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     CREATE TABLE IF NOT EXISTS local_output_hold_receipts(routine INTEGER NOT NULL REFERENCES local_output_routines(id),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 64),held INTEGER NOT NULL CHECK(held IN(0,1)),nonce TEXT NOT NULL UNIQUE CHECK(length(nonce)=32),reviewed INTEGER NOT NULL,confirmed INTEGER NOT NULL,PRIMARY KEY(routine,revision),CHECK(reviewed>=0 AND confirmed>=reviewed AND confirmed<reviewed+300));
     CREATE TABLE IF NOT EXISTS local_output_held_slots(routine INTEGER NOT NULL REFERENCES local_output_routines(id),ordinal INTEGER NOT NULL,due INTEGER NOT NULL,skipped INTEGER NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(routine,ordinal),FOREIGN KEY(routine,revision) REFERENCES local_output_hold_receipts(routine,revision));")
 }
+/// Only schema version 1 is accepted. Unknown versions and unknown fields are
+/// rejected at decode time, so a newer writer cannot be silently downgraded.
+pub const SCHEMA_VERSION: u32 = 1;
+fn default_version() -> u32 {
+    SCHEMA_VERSION
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
+    #[serde(default = "default_version")]
+    pub version: u32,
     pub owner: i64,
     pub chat: i64,
     pub operation: String,
@@ -32,7 +40,19 @@ pub struct Spec {
     pub expires: u64,
 }
 impl Spec {
+    /// Strict decode: rejected when the version is unsupported or the stored
+    /// document has unknown fields.
+    pub fn decode(raw: &str) -> rusqlite::Result<Self> {
+        let spec: Spec = serde_json::from_str(raw).map_err(|_| invalid())?;
+        if spec.version != SCHEMA_VERSION {
+            return Err(invalid());
+        }
+        Ok(spec)
+    }
     fn output(&self) -> rusqlite::Result<String> {
+        if self.version != SCHEMA_VERSION {
+            return Err(invalid());
+        }
         let op = Operation::parse(&self.operation)?;
         if !matches!(op, Operation::DraftNote | Operation::DraftChecklist)
             || self.owner < 0
@@ -67,6 +87,19 @@ pub struct Preview {
     pause: i64,
     review_until: u64,
 }
+
+/// Deterministic, side-effect-free slot preview for the reviewed spec. It only
+/// derives timestamps and repeats the already-reviewed output; it never reads
+/// or writes routine state.
+pub fn preview_slots(spec: &Spec, limit: usize) -> rusqlite::Result<Vec<(u64, String)>> {
+    if spec.version != SCHEMA_VERSION || !(1..=10).contains(&limit) {
+        return Err(invalid());
+    }
+    let body = spec.output()?;
+    (0..limit.min(spec.count as usize))
+        .map(|n| Ok((spec.due(n as u64)?, body.clone())))
+        .collect()
+}
 pub fn preview(
     c: &Transaction<'_>,
     owner: i64,
@@ -82,6 +115,7 @@ pub fn preview(
     let (interval, op, payload) = crate::schedule::parse(raw)?;
     let first = now.checked_add(interval).ok_or_else(invalid)?;
     let spec = Spec {
+        version: SCHEMA_VERSION,
         owner,
         chat,
         operation: op.key().into(),
@@ -210,7 +244,7 @@ pub fn list(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Routine>> {
     }
     let mut out = Vec::new();
     for (id, chat, raw, digest, next, status, pause_revision) in rows {
-        let spec: Spec = serde_json::from_str(&raw).map_err(|_| invalid())?;
+        let spec = Spec::decode(&raw)?;
         if spec.owner != owner
             || spec.chat != chat
             || crate::library::digest(raw.as_bytes()) != digest
@@ -804,7 +838,7 @@ pub fn tick(tx: &Transaction<'_>, now: u64) -> rusqlite::Result<bool> {
             .into_iter()
             .find(|r| r.id == id)
             .ok_or_else(invalid)?;
-        let spec = serde_json::from_str::<Spec>(&raw).ok().filter(|s| {
+        let spec = Spec::decode(&raw).ok().filter(|s| {
             s.owner == owner
                 && s.chat == chat
                 && crate::library::digest(raw.as_bytes()) == digest
@@ -1285,7 +1319,13 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         .as_ref()
         .filter(|p| p.spec.owner == s.active_bot_id() && p.spec.chat == s.current().id)
     {
-        out=out.child(text(format!("First UTC epoch {} · every {} seconds · {} slots · expires {}\nExact output:\n{}",p.spec.first,p.spec.interval,p.spec.count,p.spec.expires,p.output)).font(k.ty.small).wrap_anywhere())
+        let slots = preview_slots(&p.spec, 3).unwrap_or_default();
+        let schedule = slots
+            .iter()
+            .map(|(due, _)| due.to_string())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        out=out.child(text(format!("Routine schema v{} · reviewed once, deterministic\nFirst UTC epoch {} · every {} seconds · {} slots · expires {}\nUpcoming slots (bounded preview): {}\nExact output:\n{}",p.spec.version,p.spec.first,p.spec.interval,p.spec.count,p.spec.expires,schedule,p.output)).font(k.ty.small).wrap_anywhere())
         .child(Button::new("Deploy exact finite local output policy").on_press(State::deploy_local_routine).build(k).key("local-routine-deploy"));
     }
     if let Some(target) = s.local_routines.replacement_target.as_ref().filter(|r| {
@@ -1330,11 +1370,12 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     {
         out = out.child(
             text(format!(
-                "Routine #{} · {} · {} outputs / {} slots",
+                "Routine #{} · {} · {} outputs / {} slots · schema v{}",
                 r.id,
                 r.status,
                 r.outputs.len(),
-                r.spec.count
+                r.spec.count,
+                r.spec.version
             ))
             .font(k.ty.ui_medium)
             .wrap_anywhere(),
@@ -2237,5 +2278,143 @@ mod tests {
         assert!(list(store.connection(), 1).unwrap().is_empty());
         drop(store);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn schema_version_is_strict_and_legacy_documents_still_decodes() {
+        let spec = Spec {
+            version: SCHEMA_VERSION,
+            owner: 0,
+            chat: 1,
+            operation: "draft_note".into(),
+            payload: "versioned note".into(),
+            first: 1000,
+            interval: 60,
+            count: 2,
+            expires: 1120,
+        };
+        let encoded = serde_json::to_string(&spec).unwrap();
+        assert_eq!(Spec::decode(&encoded).unwrap(), spec);
+        let legacy = encoded.replace("\"version\":1,", "");
+        assert_eq!(Spec::decode(&legacy).unwrap().version, SCHEMA_VERSION);
+        assert!(Spec::decode(&encoded.replace("\"version\":1", "\"version\":2")).is_err());
+        assert!(
+            Spec::decode(&encoded.replace("\"owner\":0,", "\"owner\":0,\"extra\":1,")).is_err()
+        );
+        let mut unsupported = spec.clone();
+        unsupported.version = 2;
+        assert!(unsupported.output().is_err());
+    }
+
+    #[test]
+    fn slot_preview_is_bounded_deterministic_and_side_effect_free() {
+        let spec = Spec {
+            version: SCHEMA_VERSION,
+            owner: 0,
+            chat: 1,
+            operation: "draft_checklist".into(),
+            payload: "alpha\nbeta".into(),
+            first: 2000,
+            interval: 120,
+            count: 4,
+            expires: 2480,
+        };
+        let slots = preview_slots(&spec, 3).unwrap();
+        assert_eq!(slots.len(), 3);
+        assert_eq!(
+            slots.iter().map(|s| s.0).collect::<Vec<_>>(),
+            vec![2000, 2120, 2240]
+        );
+        assert!(slots.iter().all(|s| s.1 == spec.output().unwrap()));
+        assert_eq!(preview_slots(&spec, 3).unwrap(), slots);
+        assert!(preview_slots(&spec, 0).is_err());
+        assert!(preview_slots(&spec, 11).is_err());
+        let mut newer = spec.clone();
+        newer.version = 2;
+        assert!(preview_slots(&newer, 1).is_err());
+    }
+    #[test]
+    fn legacy_raw_spec_digest_survives_restart_and_duplicate_tick() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-p0-g2-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut c = Connection::open(&path).unwrap();
+        fixture(&mut c);
+        let r = finite(&mut c, 3);
+        let raw: String = c
+            .query_row(
+                "SELECT spec FROM local_output_routines WHERE id=?",
+                [r.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let legacy = raw.replace("\"version\":1,", "");
+        assert_ne!(legacy, raw);
+        let digest = crate::library::digest(legacy.as_bytes());
+        c.execute(
+            "UPDATE local_output_routines SET spec=?,digest=? WHERE id=?",
+            params![legacy, digest, r.id],
+        )
+        .unwrap();
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        let before = list(&c, 0).unwrap().remove(0);
+        assert_eq!(before.digest, digest);
+        assert_eq!(before.spec.version, SCHEMA_VERSION);
+        let tx = c.transaction().unwrap();
+        assert!(tick(&tx, 160).unwrap());
+        assert!(!tick(&tx, 160).unwrap());
+        tx.commit().unwrap();
+        let after = list(&c, 0).unwrap().remove(0);
+        assert_eq!(after.outputs.len(), 1);
+        assert_eq!(after.digest, digest);
+        let stored: String = c
+            .query_row(
+                "SELECT spec FROM local_output_routines WHERE id=?",
+                [r.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, legacy);
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn unsupported_persisted_version_cannot_generate_or_erase_history() {
+        let mut c = Connection::open_in_memory().unwrap();
+        fixture(&mut c);
+        let r = seeded(&mut c);
+        let before: i64 = c
+            .query_row("SELECT count(*) FROM local_output_occurrences", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(before > 0);
+        let raw: String = c
+            .query_row(
+                "SELECT spec FROM local_output_routines WHERE id=?",
+                [r.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let raw = raw.replace("\"version\":1", "\"version\":2");
+        c.execute(
+            "UPDATE local_output_routines SET spec=?,digest=? WHERE id=?",
+            params![raw, crate::library::digest(raw.as_bytes()), r.id],
+        )
+        .unwrap();
+        {
+            let tx = c.transaction().unwrap();
+            assert!(tick(&tx, 400).is_err());
+        }
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM local_output_occurrences", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            before
+        );
     }
 }

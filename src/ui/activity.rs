@@ -438,6 +438,18 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap_anywhere(),
                 )
                 .child(text(&schedule.payload).font(kit.ty.ui).wrap_anywhere());
+            if let Some((_, label)) = state
+                .schedule_cron_labels
+                .iter()
+                .find(|(schedule_id, _)| *schedule_id == id)
+            {
+                card = card.child(
+                    text(format!("Cron · {label}"))
+                        .font(kit.ty.small)
+                        .color(kit.c.text_base)
+                        .wrap_anywhere(),
+                );
+            }
             let inspect = schedule.clone();
             card = card.child(
                 Button::new("Inspect recorded occurrences")

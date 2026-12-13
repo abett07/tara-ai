@@ -3309,3 +3309,53 @@ mod intelligence_native_tests {
         assert!(r.find("context-trace-text").is_some());
     }
 }
+
+#[cfg(test)]
+mod p0_computer_keyboard_tests {
+    use super::*;
+    use crate::app::Dialog;
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    fn key(r: &mut Runtime<State>, k: Key) {
+        r.key(KeyEvent {
+            key: k,
+            mods: Mods::default(),
+        });
+        r.frame(0.);
+    }
+    fn focused(r: &Runtime<State>, k: &str) -> bool {
+        r.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
+    }
+    #[test]
+    fn computer_entry_tabs_activates_and_restores_focus_on_mobile_and_desktop() {
+        for width in [390., 1440.] {
+            let mut s = State::default();
+            s.bot_details();
+            let mut r = Runtime::new(s, view, (width, 900.), Env::new(false, 1.));
+            r.frame(0.);
+            assert!(
+                r.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("bot-computer-card") && e.focusable)
+            );
+            for _ in 0..80 {
+                if focused(&r, "bot-computer-card") {
+                    break;
+                }
+                key(&mut r, Key::Tab);
+            }
+            assert!(focused(&r, "bot-computer-card"));
+            key(&mut r, Key::Enter);
+            assert!(r.state.dialog == Dialog::BotComputer);
+            r.frame(0.);
+            assert!(focused(&r, "bot-back"));
+            key(&mut r, Key::Enter);
+            r.frame(0.);
+            assert!(r.state.dialog == Dialog::BotDetails);
+            assert!(focused(&r, "bot-computer-card"));
+            key(&mut r, Key::Text(" ".into()));
+            assert!(r.state.dialog == Dialog::BotComputer);
+        }
+    }
+}
