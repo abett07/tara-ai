@@ -843,12 +843,12 @@ impl crate::app::State {
 mod tests {
     use super::*;
     use crate::{app::State, runs::Decision, storage::Store};
-    fn fixture() -> (std::path::PathBuf, State, i64) {
+    fn fixture() -> (std::path::PathBuf, Box<State>, i64) {
         let p = std::env::temp_dir().join(format!(
             "tara-event-{}.sqlite",
             crate::native_session_auth::nonce().unwrap()
         ));
-        let mut s = State::from_store(Store::open(&p).unwrap()).unwrap();
+        let mut s = Box::new(State::from_store(Store::open(&p).unwrap()).unwrap());
         let chat = s.current().id;
         let store = s.store.as_mut().unwrap();
         store
@@ -1014,7 +1014,7 @@ mod tests {
         drop(s);
         std::fs::remove_file(p).unwrap();
     }
-    fn armed_fixture() -> (std::path::PathBuf, State, i64, Trigger) {
+    fn armed_fixture() -> (std::path::PathBuf, Box<State>, i64, Trigger) {
         let (p, mut s, chat) = fixture();
         let store = s.store.as_mut().unwrap();
         let g = store.personal().unwrap().remove(0);
@@ -1025,7 +1025,7 @@ mod tests {
         let t = arm(store, chat, &item);
         (p, s, chat, t)
     }
-    fn fired_fixture() -> (std::path::PathBuf, State, i64, Trigger) {
+    fn fired_fixture() -> (std::path::PathBuf, Box<State>, i64, Trigger) {
         let (p, mut s, chat, _) = armed_fixture();
         let store = s.store.as_mut().unwrap();
         let item = store.goal_tracking().unwrap().remove(0);

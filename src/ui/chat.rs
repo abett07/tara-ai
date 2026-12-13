@@ -177,13 +177,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .color(kit.c.danger.fg),
         );
     }
-    if state.notice().is_some()
-        && !state.busy()
-        && current
-            .messages
-            .last()
-            .is_some_and(|m| m.role == Role::User)
-    {
+    if state.can_retry_reply() {
         feedback = feedback.child(
             Button::new("Retry reply")
                 .variant(ButtonVariant::Outline)

@@ -82,7 +82,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     ] {
         tabs = tabs.child(
             icon_action(glyph, label)
-                .on_press(move |s: &mut State| {
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                     s.local_routines.clear_replacement();
                     s.clear_dispatch_review();
                     s.clear_share_withdrawal();
@@ -93,7 +93,9 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         s.refresh_deadline_inbox();
                     }
                     if i == 4 {
-                        s.open_computer()
+                        s.open_computer();
+                        s.computer_from_activity_tab = true;
+                        tx.focus_when_shown("bot-back", true);
                     } else {
                         s.schedule_inspection = None;
                         s.schedule_lifecycle = Default::default();
@@ -199,6 +201,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
             entries=entries.child(text(worker_status).font(kit.ty.small).wrap_anywhere())
                 .child(text("Supervisor status: systemctl --user status tara-proposal-worker.service. Stop or start the installed local proposal service with systemctl --user. No external operations execute headlessly.").font(kit.ty.small).wrap_anywhere());
+            entries = entries.child(crate::agent_stop::card(state, kit));
             entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
             entries = entries.child(
                 Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {

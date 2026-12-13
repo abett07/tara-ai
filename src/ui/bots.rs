@@ -34,10 +34,10 @@ fn header(name: &str, k: &Kit) -> El {
                     s.close_dialog();
                     if computer {
                         tx.focus_when_shown(
-                            if s.dialog == Dialog::BotDetails {
-                                "bot-computer-card"
-                            } else {
+                            if s.computer_from_activity_tab {
                                 "activity-tab-4"
+                            } else {
+                                "bot-computer-card"
                             },
                             true,
                         );

@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod agent_stop;
 mod app;
 #[allow(dead_code)]
 mod ats_backend;
 mod avatar3d;
 #[allow(dead_code)]
 mod avatar_frame_budget;
-#[allow(dead_code)]
 mod backend_worker;
 #[allow(dead_code)]
 mod benchmark_store;
@@ -17,6 +17,8 @@ mod composio_adapter;
 mod connector_backend;
 #[allow(dead_code)]
 mod local_ats;
+#[allow(dead_code)]
+mod notion_fixture;
 
 #[allow(dead_code)]
 mod connector_oauth;

@@ -1608,6 +1608,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
         body = body.child(crate::native_custom_safety::card(s, k));
         body = body.child(crate::native_independent_review::card(s, k));
+        body = body.child(crate::notion_fixture::card(s, k));
         let mut composio = col().key("composio-fixture-catalog").w_full().gap(8.);
         composio = composio.child(detail("Composio · synthetic direct-tool catalog", k));
         match crate::composio_adapter::fixture_catalog() {

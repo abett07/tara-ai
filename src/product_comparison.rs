@@ -119,6 +119,9 @@ fn normalized_specs(offer: &Offer) -> Option<BTreeMap<String, String>> {
     }
     let mut map = BTreeMap::new();
     for spec in &offer.specs {
+        if spec.key.len() > MAX_LABEL_BYTES || spec.value.len() > MAX_LABEL_BYTES {
+            return None;
+        }
         let key = spec.key.trim().to_ascii_lowercase();
         let value = spec.value.trim().to_string();
         if !label_valid(&key) || !label_valid(&value) {
@@ -145,8 +148,14 @@ pub fn compare(request: &ComparisonRequest, offers: &[Offer]) -> Result<Comparis
     if offers.is_empty() || offers.len() > MAX_OFFERS {
         return Err("offers must be 1..=256");
     }
+    if request.required_spec_keys.len() > MAX_SPECS {
+        return Err("required spec key count exceeds 64");
+    }
     let mut required: Vec<String> = Vec::new();
     for key in &request.required_spec_keys {
+        if key.len() > MAX_LABEL_BYTES {
+            return Err("required spec key exceeds 128 raw bytes");
+        }
         let key = key.trim().to_ascii_lowercase();
         if !label_valid(&key) || required.contains(&key) {
             return Err("required spec keys must be unique non-empty labels");

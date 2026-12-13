@@ -136,8 +136,18 @@ pub fn request_cancel(
     owner: i64,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    time(now)?;
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = request_cancel_in(&tx, run, owner, now)?;
+    tx.commit()?;
+    Ok(changed)
+}
+pub(crate) fn request_cancel_in(
+    tx: &rusqlite::Transaction<'_>,
+    run: i64,
+    owner: i64,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    time(now)?;
     let n = tx.execute(
         "UPDATE backend_worker_leases SET status='cancel_requested',last_at=?
         WHERE run_id=? AND status='running' AND last_at<=?
@@ -160,7 +170,6 @@ pub fn request_cancel(
             params![run, now],
         )?;
     }
-    tx.commit()?;
     Ok(n == 1)
 }
 

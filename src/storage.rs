@@ -208,6 +208,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if version == 11
+            && crate::agent_stop::ready(&self.0)?
             && workspace_owner_ready
             && specialist_ready
             && custom_safety_ready
@@ -368,6 +369,7 @@ impl Store {
         crate::deadline_inbox::migrate_monitor(&tx)?;
         crate::desktop_deadline_alert::migrate(&tx)?;
         crate::plans::migrate(&tx)?;
+        crate::agent_stop::migrate(&tx)?;
         if version < 11 {
             crate::runs::migrate_tools(&tx)?;
             // The legacy step-table replacement drops its attached stop guards.

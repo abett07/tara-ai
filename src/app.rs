@@ -119,6 +119,7 @@ struct StreamScope {
 }
 
 struct Pending {
+    generation: String,
     chat: i64,
     scope: StreamScope,
     stream: Stream,
@@ -242,6 +243,7 @@ pub struct State {
     pub bot_routine: TextEdit,
     pub bot_library: bool,
     pub computer_from_details: bool,
+    pub computer_from_activity_tab: bool,
     pub computer_notice: Option<String>,
     pub profile_fixture: crate::profile_fixture::Panel,
     pub computer_preview: Option<(i64, i64, rune::Pixels)>,
@@ -584,6 +586,8 @@ pub struct State {
     notice: Option<(i64, String)>,
     pub storage_error: Option<String>,
     pub settings_error: Option<String>,
+    pub notion_fixture: crate::notion_fixture::Panel,
+    pub agent_stop: crate::agent_stop::Panel,
     pending: Option<Pending>,
     pending_runs: Vec<PendingRun>,
     pub(crate) wake: Option<Waker>,
@@ -693,6 +697,7 @@ impl Default for State {
             bot_routine: TextEdit::default(),
             bot_library: false,
             computer_from_details: false,
+            computer_from_activity_tab: false,
             computer_notice: None,
             profile_fixture: Default::default(),
             computer_preview: None,
@@ -968,6 +973,8 @@ impl Default for State {
             notice: None,
             storage_error: None,
             settings_error: None,
+            notion_fixture: Default::default(),
+            agent_stop: Default::default(),
             pending: None,
             pending_runs: Vec::new(),
             wake: None,
@@ -1785,6 +1792,7 @@ impl State {
         }
         self.computer_notice = None;
         self.computer_from_details = self.dialog == Dialog::BotDetails;
+        self.computer_from_activity_tab = false;
         self.dialog = Dialog::BotComputer;
         self.refresh_profile_fixture();
     }
@@ -10260,6 +10268,89 @@ impl State {
         self.run_error=Some(if self.store.as_mut().unwrap().reconcile_worker(q.owner,&q,true,self.worker_stop_evidence.text.trim()).is_ok(){self.worker_reconcile_review=None;"Capacity released after owner-confirmed stop. Original outcome remains unknown; no retry."}else{"Reconciliation rejected: changed evidence or missing confirmation."}.into());
         self.refresh_runs();
     }
+    fn agent_stream_binding(&self, owner: i64) -> Option<String> {
+        self.pending
+            .as_ref()
+            .filter(|p| p.scope.owner == owner)
+            .map(|p| {
+                crate::library::digest(
+                    serde_json::to_string(&(p.chat, &p.generation, owner))
+                        .unwrap()
+                        .as_bytes(),
+                )
+            })
+    }
+    pub fn review_agent_stop(&mut self) {
+        self.agent_stop = Default::default();
+        if !self.live_allowed() || self.current().archived {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let owner = self.active_bot_id();
+        let chat = self.current().id;
+        let stream = self.agent_stream_binding(owner);
+        match self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::agent_stop::prepare(tx, owner, chat, stream, crate::runs::unix_now())
+        }) {
+            Ok(r) => self.agent_stop.review = Some(r),
+            Err(_) => {
+                self.agent_stop.notice =
+                    Some("No current work, or exact stop review unavailable.".into())
+            }
+        }
+        self.agent_stop.history =
+            crate::agent_stop::history(self.store.as_ref().unwrap().connection(), owner)
+                .unwrap_or_default();
+    }
+    pub fn confirm_agent_stop(&mut self, nonce: &str) {
+        let Some(r) = self.agent_stop.review.clone().filter(|r| r.nonce == nonce) else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.current().archived
+            || self.active_bot_id() != r.owner
+            || self.current().id != r.chat
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let stream = self.agent_stream_binding(r.owner);
+        match self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::agent_stop::confirm(
+                tx,
+                r.owner,
+                r.chat,
+                &r,
+                nonce,
+                stream,
+                crate::runs::unix_now(),
+            )
+        }) {
+            Ok(_) => {
+                if r.stream.is_some() {
+                    self.pending.take();
+                }
+                self.pending_runs
+                    .retain(|p| !r.targets.iter().any(|t| t.id == p.id));
+                self.agent_stop.review = None;
+                self.agent_stop.notice=Some("Exact selected-agent work cancelled or stop requested. Running outcomes remain unknown; no automatic replay. Other agents and future policies remain unchanged.".into());
+                self.refresh_runs();
+                self.agent_stop.history =
+                    crate::agent_stop::history(self.store.as_ref().unwrap().connection(), r.owner)
+                        .unwrap_or_default();
+            }
+            Err(_) => {
+                self.agent_stop.notice =
+                    Some("Stop rejected: scope, work or review changed. Review again.".into())
+            }
+        }
+    }
     pub fn can_stop_run(&self, id: i64) -> bool {
         self.pending_runs
             .iter()
@@ -10537,7 +10628,7 @@ impl State {
         message.reply_to = conversation.reply_to.take();
         conversation.messages.push(message);
         self.mark_dirty();
-        self.retry();
+        self.retry_inner();
         true
     }
 
@@ -10553,12 +10644,32 @@ impl State {
         Ok((&conversation.messages, &bot.instructions))
     }
 
+    pub fn can_retry_reply(&self) -> bool {
+        !self.current().archived
+            && !self.busy()
+            && !self.dispatch_is_paused()
+            && self.current().messages.last().is_some_and(|m| {
+                m.role == Role::User
+                    && !m.body.trim().is_empty()
+                    && !m.body.trim_start().starts_with('/')
+            })
+    }
+
     pub fn retry(&mut self) {
+        if self.can_retry_reply() {
+            self.retry_inner();
+        }
+    }
+
+    fn retry_inner(&mut self) {
         if self.dispatch_is_paused() {
             self.notice = Some((
                 self.current().id,
                 "Workspace dispatch paused. Resume explicitly in Activity.".into(),
             ));
+            return;
+        }
+        if self.current().archived {
             return;
         }
         self.sync_bot_profile();
@@ -10691,6 +10802,13 @@ impl State {
         let Some(scope) = self.stream_scope(id) else {
             return;
         };
+        let Ok(generation) = crate::native_session_auth::nonce() else {
+            self.notice = Some((
+                id,
+                "Stream identity unavailable; request not dispatched.".into(),
+            ));
+            return;
+        };
         match provider.start(&scoped_history, &context.instructions, self.wake.clone()) {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
@@ -10698,6 +10816,7 @@ impl State {
             }
             Ok(Completion::Streaming(stream)) => {
                 self.pending = Some(Pending {
+                    generation,
                     chat: id,
                     scope,
                     stream,
@@ -11183,6 +11302,7 @@ mod p0_stream_scope_tests {
             .push(Message::new(Role::User, "Synthetic request"));
         let len = s.current().messages.len();
         s.pending = Some(Pending {
+            generation: crate::native_session_auth::nonce().unwrap(),
             chat: id,
             scope: s.stream_scope(id).unwrap(),
             stream: crate::services::provider::fixture_stream(vec![]),
@@ -11224,6 +11344,36 @@ mod p0_stream_scope_tests {
             assert!(s.pending.is_none());
             assert!(s.notice.as_ref().unwrap().1.contains("discarded"));
         }
+    }
+    #[test]
+    fn unanswered_plain_turn_reopens_with_explicit_retry_only() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-retry-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        {
+            let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+            s.conversations[s.active]
+                .messages
+                .push(Message::new(Role::User, "Unanswered synthetic prompt"));
+            s.mark_dirty();
+            s.checkpoint();
+        }
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let n = s.current().messages.len();
+        assert!(s.can_retry_reply());
+        assert_eq!(s.current().messages.last().unwrap().role, Role::User);
+        assert!(!s.busy());
+        s.retry();
+        assert_eq!(s.current().messages.len(), n + 1);
+        s.retry();
+        assert_eq!(s.current().messages.len(), n + 1);
+        s.conversations[s.active]
+            .messages
+            .push(Message::new(Role::User, "/mcp-call synthetic"));
+        assert!(!s.can_retry_reply());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn terminal_completion_is_immutable_and_duplicate_retry_is_blocked() {

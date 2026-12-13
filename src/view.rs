@@ -3469,6 +3469,32 @@ mod p0_computer_keyboard_tests {
             .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
     }
     #[test]
+    fn activity_computer_restores_each_exact_launcher() {
+        for width in [390., 1440.] {
+            for launcher in ["bot-computer-card", "activity-tab-4"] {
+                let mut s = State::default();
+                s.show_activity = true;
+                s.mobile_pane = crate::app::MobilePane::Activity;
+                s.activity_tab = 0;
+                let mut r = Runtime::new(s, view, (width, 900.), Env::new(false, 1.));
+                r.frame(0.);
+                for _ in 0..100 {
+                    if focused(&r, launcher) {
+                        break;
+                    }
+                    key(&mut r, Key::Tab);
+                }
+                assert!(focused(&r, launcher), "{width} {launcher}");
+                key(&mut r, Key::Enter);
+                assert_eq!(r.state.dialog, Dialog::BotComputer);
+                assert!(focused(&r, "bot-back"));
+                key(&mut r, Key::Enter);
+                assert_eq!(r.state.dialog, Dialog::None);
+                assert!(focused(&r, launcher), "{width} {launcher}");
+            }
+        }
+    }
+    #[test]
     fn computer_entry_tabs_activates_and_restores_focus_on_mobile_and_desktop() {
         for width in [390., 1440.] {
             let mut s = State::default();
