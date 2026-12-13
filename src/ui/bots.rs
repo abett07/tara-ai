@@ -255,7 +255,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                     .on_press(State::open_profile)
                     .build(k)
                     .key("bot-more")
-                    .size(40.0, 40.0),
+                    .size(44.0, 44.0),
             ),
         )
         .child(
@@ -275,7 +275,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                                 .on_press(State::edit_bot)
                                 .build(k)
                                 .key("bot-edit")
-                                .h(38.0)
+                                .h(44.0)
                                 .radius(20.0)
                                 .fill(k.c.layer_01),
                         )
@@ -285,7 +285,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                                 .on_press(State::open_bot_chat)
                                 .build(k)
                                 .key("bot-chat")
-                                .h(38.0)
+                                .h(44.0)
                                 .radius(20.0),
                         ),
                 ),
@@ -298,11 +298,12 @@ pub fn details(s: &State, k: &Kit) -> El {
                     .map(|(i, label)| {
                         Button::new(label)
                             .variant(ButtonVariant::Ghost)
+                            .pressed(s.bot_library == (i == 1))
                             .on_press(move |s: &mut State| s.bot_library = i == 1)
                             .build(k)
                             .key(format!("bot-tab-{i}"))
                             .radius(20.0)
-                            .h(38.0)
+                            .h(44.0)
                             .fill(if s.bot_library == (i == 1) {
                                 k.c.layer_01
                             } else {
@@ -335,7 +336,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key(format!("bot-library-{i}"))
                     .w_full()
-                    .h(42.0)
+                    .h(44.0)
                     .justify_start()
                     .radius(14.0)
                     .fill(k.c.layer_01),

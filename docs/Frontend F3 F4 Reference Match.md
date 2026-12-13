@@ -16,3 +16,5 @@ Memory Markdown slice (muse2-memory-markdown, base d63bb5e): per-record Preview 
 Rev490 scoped Dot touch remainder: Timeline Review schedules/Inspect approvals, Goals category/toggle/remove and personal grant/edit/remove/archive controls raised to 44px outer hit areas; avatar export disabled copy now describes saved preset or custom image. No broader reference parity or hardware AT claim.
 
 Rev490 integrates Muse2 9a3ebe7: exact stored record revalidated under BEGIN IMMEDIATE through exclusive new-file creation. Settings revision fenced, not advanced. Existing export non-overwrite and owner/dialog scope retained. Actual stale picker retest required; no full parity claim.
+
+Bot details touch slice (muse2-bot-details-touch-44, base cc7500d): Bot settings 40x40 -> 44x44, Edit/Open chat/Activity-Library tabs 38 -> 44, bot Library rows 42 -> 44, Activity/Library tabs expose pressed state. Native bounds/toggled test bot_details_touch_targets_at_least_44. Screenshots/Dot retest and broader frontend parity remain Partial; counts unchanged, release HOLD.
