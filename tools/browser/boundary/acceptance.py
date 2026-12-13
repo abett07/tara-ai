@@ -13,8 +13,6 @@ PREFIX = "tara-boundary-qa-" + secrets.token_hex(5)
 containers, networks = [], []
 BROWSER = "sha256:4bfca5b0e3fa37c069b9cd53a2292ebd3e36b4dd0c79b1aa74f026221e77f395"
 RUN_LABEL = "tara.boundary.run="+PREFIX
-if sys.argv[1:] not in ([], ["--browser"]):
-    raise SystemExit("Usage: acceptance.py [--browser]")
 
 def docker(*args, timeout=25):
     return subprocess.check_output(["docker", *args], text=True, stderr=subprocess.STDOUT,
@@ -30,7 +28,7 @@ def network(name):
     subnet = ipaddress.IPv4Network(spec["IPAM"]["Config"][0]["Subnet"])
     return name, str(subnet.network_address + 10)
 
-def start(name, network, args, *, ip=None, host=None, code=False):
+def start(name, network, args, *, ip=None, host=None, code=False, mounts=()):
     name = PREFIX + "-" + name
     containers.append(name)
     cmd = ["run", "-d", "--pull=never", "--name", name, "--label", "tara.boundary.synthetic=1",
@@ -41,15 +39,17 @@ def start(name, network, args, *, ip=None, host=None, code=False):
     if ip: cmd += ["--ip", ip]
     if host: cmd += ["--add-host", host]
     if code: cmd += ["--mount", "type=bind,src="+str(ROOT)+",dst=/qa,readonly"]
+    for source, destination in mounts:
+        cmd += ["--mount", "type=bind,src="+str(source)+",dst="+destination+",readonly"]
     docker(*cmd, IMAGE, *args)
     meta = info("container", name)
     assert not meta["HostConfig"]["Privileged"] and not meta["HostConfig"]["PortBindings"]
     assert meta["HostConfig"]["ReadonlyRootfs"] and meta["HostConfig"]["CapDrop"] == ["ALL"]
     assert meta["Config"]["User"] == "65534:65534"
-    assert all(m["Destination"] == "/qa" and not m["RW"] for m in meta["Mounts"])
+    expected_mounts = ({"/qa"} if code else set()) | {dest for _, dest in mounts}
+    assert {m["Destination"] for m in meta["Mounts"]} == expected_mounts
+    assert all(not m["RW"] for m in meta["Mounts"])
     assert not meta["HostConfig"]["Binds"]
-    if not code:
-        assert not meta["Mounts"]
     return name
 
 def session(label):
@@ -85,6 +85,10 @@ def browser_probe(label, gateway):
            "--entrypoint","node",BROWSER,"/qa/browser-probe.cjs",label,timeout=60)
     print("PASS actual isolated sandbox browser session "+label,flush=True)
 
+def qa_state(name):
+    state=info("container",name)["State"]
+    return {k:state[k] for k in ("Running","ExitCode","Status")}
+
 def execute(client, code, *args):
     return docker("exec",client,"python","-c",code,*args)
 
@@ -110,86 +114,7 @@ else:
  raise SystemExit('unexpected cross-boundary connectivity')
 """,addr,str(port))
 
-try:
-    a, ma, fa, ga, ia = session("a")
-    b, mb, fb, gb, ib = session("b")
-    for client in (a,b):
-        for attempt in range(10):
-            try:
-                assert request(client,"GET","/page")==200
-                break
-            except (subprocess.CalledProcessError,AssertionError):
-                time.sleep(.3)
-        else: raise AssertionError("gateway did not become ready")
-    print("PASS two independent internal session networks and mediated reads",flush=True)
-    cases=[("GET","/redirect",{},502),("GET","/large",{},502),("GET","/cookie",{},502),
-           ("GET","/type",{},502),("GET","/page?x=1",{},403),("GET","http://fixture.invalid:8081/page",{},403),
-           ("POST","/page",{},403),("CONNECT","fixture.invalid:8081",{},403),
-           ("GET","/page",{"Cookie":"synthetic=marker"},403),
-           ("GET","/page",{"Authorization":"synthetic"},403),
-           ("GET","/page",{"Upgrade":"websocket"},403),
-           ("GET","/page",{"Host":"wrong.invalid"},403),
-           ("GET","/page",{"Range":"bytes=0-1"},403)]
-    for method,path,headers,expected in cases:
-        assert request(a,method,path,headers)==expected,(method,path)
-    print(f"PASS {len(cases)}/{len(cases)} actual HTTP adversarial denials",flush=True)
-    for client,ip,port in [(a,ia,8081),(a,ib,8081),(b,ib,8081),(b,ia,8081),(a,gb,8080),(b,ga,8080)]:
-        unreachable(client,ip,port)
-    print("PASS 6/6 direct fixture/cross-session TCP denials",flush=True)
-    # Wrong synthetic name resolution must be refused even on a reachable front network.
-    wrong_ip = str(ipaddress.IPv4Address(ga)+1)
-    bad = start("wrong-pin",PREFIX+"-a-front",
-                ["python","/qa/mediator.py",ia,wrong_ip],ip=wrong_ip,
-                host="fixture.invalid:"+ib,code=True)
-    for attempt in range(10):
-        try:
-            result = execute(a, """import http.client,sys
-c=http.client.HTTPConnection(sys.argv[1],8080,timeout=3)
-c.request('GET','/page',headers={'Host':'mediator:8080'})
-print(c.getresponse().status)
-""",wrong_ip)
-            assert result=="502"
-            break
-        except subprocess.CalledProcessError: time.sleep(.3)
-    else: raise AssertionError("wrong-pin gateway not ready")
-    print("PASS actual wrong-pin resolution rejected",flush=True)
-    # Host control-plane synthetic capabilities never cross into container metadata,
-    # environment, files or network requests. These are not real login credentials.
-    owner_markers = [secrets.token_hex(32),secrets.token_hex(32)]
-    assert owner_markers[0]!=owner_markers[1]
-    for container in (a,b,ma,mb,fa,fb,bad):
-        meta=info("container",container)
-        assert all(marker not in json.dumps(meta) for marker in owner_markers)
-    for client in (a,b):
-        execute(client,"""import os
-assert not any(os.path.exists(p) for p in ('/run/secrets/playwright_token',
- '/run/secrets/vnc_password','/var/run/docker.sock','/qa'))
-assert not any('TOKEN' in k or 'PASSWORD' in k for k in os.environ)
-""")
-    del owner_markers
-    print("PASS no host control capabilities or credential/socket mounts in clients",flush=True)
-    # Synthetic ephemeral session marker, not a login credential or browser profile.
-    execute(a,"import os; fd=os.open('/tmp/session-marker',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); os.write(fd,b'synthetic'); os.close(fd)")
-    execute(b,"import os; assert not os.path.exists('/tmp/session-marker')")
-    docker("stop",ma)
-    unreachable(a,ga,8080)
-    assert request(b,"GET","/page")==200
-    print("PASS gateway stop fails closed; independent session remains functional",flush=True)
-    docker("start",ma)
-    for attempt in range(10):
-        try:
-            assert request(a,"GET","/page")==200
-            break
-        except (subprocess.CalledProcessError,AssertionError): time.sleep(.3)
-    else: raise AssertionError("gateway restart failed")
-    docker("rm","-f",a)
-    a2=start("a-new",PREFIX+"-a-front",["sleep","180"],host="mediator:"+ga)
-    execute(a2,"import os; assert not os.path.exists('/tmp/session-marker')")
-    print("PASS disposable storage separation and recreation; no credential mounts",flush=True)
-    if sys.argv[1:]:
-        browser_probe("a",ga)
-        browser_probe("b",gb)
-finally:
+def cleanup():
     failures=[]
     for name in reversed(containers):
         if subprocess.run(["docker","container","inspect",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
@@ -205,3 +130,95 @@ finally:
             except (subprocess.CalledProcessError,subprocess.TimeoutExpired): failures.append(name)
     if failures: raise RuntimeError("Owned QA cleanup incomplete: "+",".join(failures))
     print("PASS owned disposable containers/networks removed",flush=True)
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--browser"]):
+        raise SystemExit("Usage: acceptance.py [--browser]")
+    try:
+        a, ma, fa, ga, ia = session("a")
+        b, mb, fb, gb, ib = session("b")
+        for client in (a,b):
+            for attempt in range(10):
+                try:
+                    assert request(client,"GET","/page")==200
+                    break
+                except (subprocess.CalledProcessError,AssertionError):
+                    time.sleep(.3)
+            else: raise AssertionError("gateway did not become ready")
+        print("PASS two independent internal session networks and mediated reads",flush=True)
+        cases=[("GET","/redirect",{},502),("GET","/large",{},502),("GET","/cookie",{},502),
+               ("GET","/type",{},502),("GET","/page?x=1",{},403),("GET","http://fixture.invalid:8081/page",{},403),
+               ("POST","/page",{},403),("CONNECT","fixture.invalid:8081",{},403),
+               ("GET","/page",{"Cookie":"synthetic=marker"},403),
+               ("GET","/page",{"Authorization":"synthetic"},403),
+               ("GET","/page",{"Upgrade":"websocket"},403),
+               ("GET","/page",{"Host":"wrong.invalid"},403),
+               ("GET","/page",{"Range":"bytes=0-1"},403)]
+        for method,path,headers,expected in cases:
+            assert request(a,method,path,headers)==expected,(method,path)
+        print(f"PASS {len(cases)}/{len(cases)} actual HTTP adversarial denials",flush=True)
+        for client,ip,port in [(a,ia,8081),(a,ib,8081),(b,ib,8081),(b,ia,8081),(a,gb,8080),(b,ga,8080)]:
+            unreachable(client,ip,port)
+        print("PASS 6/6 direct fixture/cross-session TCP denials",flush=True)
+        # Wrong synthetic name resolution must be refused even on a reachable front network.
+        wrong_ip = str(ipaddress.IPv4Address(ga)+1)
+        bad = start("wrong-pin",PREFIX+"-a-front",
+                    ["python","/qa/mediator.py",ia,wrong_ip],ip=wrong_ip,
+                    host="fixture.invalid:"+ib,code=True)
+        for attempt in range(10):
+            try:
+                result = execute(a, """import http.client,sys
+c=http.client.HTTPConnection(sys.argv[1],8080,timeout=3)
+c.request('GET','/page',headers={'Host':'mediator:8080'})
+print(c.getresponse().status)
+""",wrong_ip)
+                assert result=="502"
+                break
+            except subprocess.CalledProcessError: time.sleep(.3)
+        else:
+            print("wrong-pin fixture state:",qa_state(bad),flush=True)
+            print("wrong-pin fixture log:",docker("logs","--tail","10",bad),flush=True)
+            raise AssertionError("wrong-pin gateway not ready")
+        print("PASS actual wrong-pin resolution rejected",flush=True)
+        # Host control-plane synthetic capabilities never cross into container metadata,
+        # environment, files or network requests. These are not real login credentials.
+        owner_markers = [secrets.token_hex(32),secrets.token_hex(32)]
+        assert owner_markers[0]!=owner_markers[1]
+        for container in (a,b,ma,mb,fa,fb,bad):
+            meta=info("container",container)
+            assert all(marker not in json.dumps(meta) for marker in owner_markers)
+        for client in (a,b):
+            execute(client,"""import os
+assert not any(os.path.exists(p) for p in ('/run/secrets/playwright_token',
+ '/run/secrets/vnc_password','/var/run/docker.sock','/qa'))
+assert not any('TOKEN' in k or 'PASSWORD' in k for k in os.environ)
+""")
+        del owner_markers
+        print("PASS no host control capabilities or credential/socket mounts in clients",flush=True)
+        # Synthetic ephemeral session marker, not a login credential or browser profile.
+        execute(a,"import os; fd=os.open('/tmp/session-marker',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); os.write(fd,b'synthetic'); os.close(fd)")
+        execute(b,"import os; assert not os.path.exists('/tmp/session-marker')")
+        docker("stop",ma)
+        unreachable(a,ga,8080)
+        assert request(b,"GET","/page")==200
+        print("PASS gateway stop fails closed; independent session remains functional",flush=True)
+        docker("start",ma)
+        for attempt in range(10):
+            try:
+                assert request(a,"GET","/page")==200
+                break
+            except (subprocess.CalledProcessError,AssertionError): time.sleep(.3)
+        else: raise AssertionError("gateway restart failed")
+        docker("rm","-f",a)
+        a2=start("a-new",PREFIX+"-a-front",["sleep","180"],host="mediator:"+ga)
+        execute(a2,"import os; assert not os.path.exists('/tmp/session-marker')")
+        print("PASS disposable storage separation and recreation; no credential mounts",flush=True)
+        if sys.argv[1:]:
+            browser_probe("a",ga)
+            browser_probe("b",gb)
+    finally:
+        cleanup()
+
+if __name__=="__main__":
+    main()

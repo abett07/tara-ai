@@ -34,13 +34,13 @@ def resolve(pin):
         HOST, PORT, type=socket.SOCK_STREAM)]
     return checked_pin(pin, answers)
 
-def fetch(path, pin):
-    if path not in PATHS:
+def fetch(path, pin, *, connection=None, paths=PATHS):
+    if path not in paths:
         raise Denied()
     # Revalidate every request. Connect to the validated numeric address,
     # never re-resolve via HTTP client or follow a redirect.
     address = resolve(pin)
-    conn = http.client.HTTPConnection(address, PORT, timeout=2)
+    conn = (connection or (lambda address: http.client.HTTPConnection(address, PORT, timeout=2)))(address)
     try:
         conn.connect()
         if conn.sock.getpeername()[0] != address:
@@ -72,6 +72,9 @@ def fetch(path, pin):
 
 class Server(http.server.HTTPServer):
     request_queue_size = 4
+    paths = PATHS
+    def fetch(self, path):
+        return fetch(path, self.pin)
     def get_request(self):
         sock, addr = super().get_request()
         sock.settimeout(3)
@@ -87,14 +90,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
     def do_GET(self):
-        if (self.path not in PATHS or self.headers.get_all("Host") != [GATEWAY]
+        if (self.path not in self.server.paths or self.headers.get_all("Host") != [GATEWAY]
                 or any(self.headers.get_all(k) for k in ("Content-Length", "Transfer-Encoding",
                                                          "Upgrade", "Authorization", "Cookie",
                                                          "Proxy-Authorization", "Range"))):
             self.reject()
             return
         try:
-            body = fetch(self.path, self.server.pin)
+            body = self.server.fetch(self.path)
         except (Denied, OSError, http.client.HTTPException, ValueError):
             self.reject(502)
             return

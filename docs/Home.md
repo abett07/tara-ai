@@ -151,3 +151,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SkillLens Live Acceptance]] — six live paired runs, provider-reported tokens and provisional scores.
 
 - [[Isolated Browser Boundary]] — synthetic-only mediator, disposable network isolation and enforcing-profile candidate; external acceptance still blocked.
+
+- [[Synthetic TLS Boundary]] — fixed synthetic TLS upstream, wall deadlines and revocation fence.

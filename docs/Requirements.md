@@ -386,3 +386,5 @@ Current integrated candidate includes da5f655, 5dcd124, 6107d48 and 2117b39. Thi
 - SR-040/043–045/047–050/054/230/232/233/234/240: fixed synthetic boundary prototype integrated as isolated test tooling; actual HTTP/TCP negative checks and credential exclusion, no public egress. Enforcing candidate AppArmor profile compiles offline but actual attach rejected. No actual browser confinement, authenticated credential custody, live takeover or real employer submission acceptance. Prior production fixture network stays default-deny.
 
 Build-first directive: complete all source requirements/master-spec implementation with safe local tests per slice before broad independent test/review phase; no production deploy or real external actions without review/explicit approvals. See [[Progress]] and [[Isolated Browser Boundary]].
+
+SR-040/043–045/048–050/054/230/232/233/234/240 gain additional synthetic TLS boundary evidence only: exact fixture certificate/address identity, hard wall timeout and explicit host-controlled lease revocation. No general public TLS egress, durable authenticated session vault or requirement status-count change. See [[Synthetic TLS Boundary]].

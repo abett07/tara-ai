@@ -359,3 +359,7 @@ Full locked offline integration regression: 626/626 Rust (7 opt-in skipped: 3 li
 Muse's 262-requirement reconciliation remains C22/P125/M108/D7 (2026-12-12, Muse VM your_files/tara-reconciliation-2026-12-12/). No individual status reclassification or checkbox edits without requirement-level evidence. The 34-point Job Buddy register remains distinct and overlapping.
 
 D: OWN directs completion of all features/requirements/master-spec first, then broad independent testing/code review and release stabilization. Continue compilation, per-slice invariant/negative tests, evidence and commits throughout build phase. Never defer a safety enforcement gate in order to enable real actions. Do not activate unvalidated capabilities, spend new subscriptions, push or deploy to production without review/authorization. Build on integration/build-first using isolated SSD worktrees. See [[Development Process]], [[Master Spec]] and [[Requirements]].
+
+## P0 synthetic TLS and lease continuation
+
+Synthetic-only TLS upstream with exact address, hostname, explicit trust and certificate pin; hard request/response wall limits; host-controlled nonrenewable generation lease with pre/post-fetch checks and in-process revocation latch. Existing fixture transport unchanged in scope. No enforcing Chromium or external navigation; previous AppArmor attach blocker remains. See [[Synthetic TLS Boundary]]. Release HOLD.
