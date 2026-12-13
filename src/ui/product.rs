@@ -2440,8 +2440,8 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k),
                     );
             }
-            use crate::dashboard_store::{Kind, Size};
-            body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. If the table changes, edit and save the card to refresh it. No external service or automatic refresh.",k));
+            use crate::dashboard_store::{Aggregate, Kind, Size};
+            body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. Edit and save to refresh, or explicitly review a local refresh schedule. No external service.",k));
             if let Some((old, source)) = state
                 .dashboard_edit
                 .as_ref()
@@ -2489,6 +2489,45 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("dashboard-column-{i}")),
                     );
+                }
+                if state.dashboard_kind == Kind::Metric {
+                    body = body.child(p("Metric calculation", k));
+                    for aggregate in Aggregate::ALL {
+                        body = body.child(
+                            Button::new(aggregate.label())
+                                .variant(ButtonVariant::Outline)
+                                .pressed(state.dashboard_aggregate == aggregate)
+                                .on_press(move |s: &mut State| s.dashboard_aggregate = aggregate)
+                                .build(k)
+                                .key(format!("dashboard-aggregate-{aggregate:?}")),
+                        );
+                    }
+                }
+                if state.dashboard_kind == Kind::Bar {
+                    body = body.child(p("Chart label column (optional)", k)).child(
+                        Button::new("Row number")
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_label_column.is_none())
+                            .on_press(|s: &mut State| s.dashboard_label_column = None)
+                            .build(k)
+                            .key("dashboard-label-none"),
+                    );
+                    for (i, name) in source.data.columns.iter().enumerate() {
+                        if source.data.columns.iter().filter(|c| *c == name).count() != 1 {
+                            continue;
+                        }
+                        let label = name.clone();
+                        body = body.child(
+                            Button::new(name)
+                                .variant(ButtonVariant::Outline)
+                                .pressed(state.dashboard_label_column.as_ref() == Some(name))
+                                .on_press(move |s: &mut State| {
+                                    s.dashboard_label_column = Some(label.clone())
+                                })
+                                .build(k)
+                                .key(format!("dashboard-label-{i}")),
+                        );
+                    }
                 }
                 body = body
                     .child(
@@ -2550,17 +2589,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 .map(|v| format!("{}/{} done", v.done, v.total))
                                 .unwrap_or("Invalid".into()),
                             Kind::Metric | Kind::Bar => {
-                                let cells = t
-                                    .data
-                                    .rows
-                                    .iter()
-                                    .map(|r| vec![r[c].clone()])
-                                    .collect::<Vec<_>>();
-                                crate::grid_range_summary::summarize_range(&cells)
+                                crate::dashboard_store::numeric_summary(w, t)
                                     .ok()
-                                    .and_then(|v| v.sum)
-                                    .map(|n| format!("Sum {n:.3}"))
-                                    .unwrap_or("No numeric sum".into())
+                                    .and_then(|v| w.config.aggregate.value(&v))
+                                    .map(|n| format!("{} {n:.3}", w.config.aggregate.label()))
+                                    .unwrap_or("No numeric value".into())
                             }
                         }
                     } else {
@@ -2632,40 +2665,94 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             }
                         }
                         Kind::Metric | Kind::Bar => {
-                            let values = t
-                                .data
-                                .rows
-                                .iter()
-                                .map(|r| vec![r[c].clone()])
-                                .collect::<Vec<_>>();
-                            match crate::grid_range_summary::summarize_range(&values) {
+                            match crate::dashboard_store::numeric_summary(w, t) {
                                 Ok(v) => {
-                                    card=card.child(p(&format!("{} · numeric {} · blank {} · text {} · sum {:?} · mean {:?}",t.data.columns[c],v.numeric,v.missing,v.text,v.sum,v.mean),k));
-                                    if w.config.kind == Kind::Bar {
-                                        let scale = v
-                                            .min
-                                            .unwrap_or(0.)
-                                            .abs()
-                                            .max(v.max.unwrap_or(0.).abs())
-                                            .max(1.);
-                                        for (i, r) in t.data.rows.iter().take(limit).enumerate() {
-                                            if let Ok(n) = r[c].trim().parse::<f64>()
-                                                && n.is_finite()
-                                            {
-                                                card = card
-                                                    .child(p(&format!("Row {}: {n}", i + 1), k))
-                                                    .child(
-                                                        el().w(120. * (n.abs() / scale) as f32)
-                                                            .h(8.)
-                                                            .radius(4.)
-                                                            .fill(k.c.text_base),
-                                                    );
-                                            }
-                                        }
-                                        card = card.child(p(
-                                            "Magnitude bars; signed values shown above.",
+                                    let metric = w
+                                        .config
+                                        .aggregate
+                                        .value(&v)
+                                        .map(|n| n.to_string())
+                                        .unwrap_or("Unavailable".into());
+                                    card = card
+                                        .child(sub(
+                                            &format!("{}: {metric}", w.config.aggregate.label()),
+                                            k,
+                                        ))
+                                        .child(p(
+                                            &format!(
+                                                "{} · numeric {} · blank {} · text {}",
+                                                t.data.columns[c], v.numeric, v.missing, v.text
+                                            ),
                                             k,
                                         ));
+                                    if w.config.kind == Kind::Bar {
+                                        match crate::dashboard_store::bar_preview(w, t, limit) {
+                                            Ok(preview) => {
+                                                card=card.child(p("Signed bars · zero at center · common scale across all rows",k));
+                                                for r in preview.rows {
+                                                    if let Some(n) = r.value {
+                                                        let extent =
+                                                            (n.abs() / preview.scale) as f32 * 80.;
+                                                        card = card
+                                                            .child(p(
+                                                                &format!("{}: {n}", r.label),
+                                                                k,
+                                                            ))
+                                                            .child(
+                                                                row()
+                                                                    .center_y()
+                                                                    .gap(2.)
+                                                                    .child(
+                                                                        row()
+                                                                            .w(80.)
+                                                                            .justify_end()
+                                                                            .child(
+                                                                            el().w(if n < 0. {
+                                                                                extent
+                                                                            } else {
+                                                                                0.
+                                                                            })
+                                                                            .h(9.)
+                                                                            .fill(k.c.danger.fg),
+                                                                        ),
+                                                                    )
+                                                                    .child(
+                                                                        el().w(1.)
+                                                                            .h(15.)
+                                                                            .fill(k.c.text_muted),
+                                                                    )
+                                                                    .child(
+                                                                        el().w(if n > 0. {
+                                                                            extent
+                                                                        } else {
+                                                                            0.
+                                                                        })
+                                                                        .h(9.)
+                                                                        .fill(k.c.bg_accent),
+                                                                    ),
+                                                            );
+                                                    } else {
+                                                        card = card.child(p(
+                                                            &format!(
+                                                                "{}: no numeric value",
+                                                                r.label
+                                                            ),
+                                                            k,
+                                                        ));
+                                                    }
+                                                }
+                                                if preview.omitted > 0 {
+                                                    card = card.child(p(
+                                                        &format!(
+                                                            "{} more rows in source table",
+                                                            preview.omitted
+                                                        ),
+                                                        k,
+                                                    ));
+                                                }
+                                            }
+                                            Err(e) => card = card.child(p(e, k)),
+                                        }
                                     }
                                 }
                                 Err(e) => card = card.child(p(e, k)),
@@ -2765,7 +2852,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .as_ref()
                     .is_some_and(|(snap, _)| snap == w)
                 {
-                    card=card.child(p("Allow future versions of this exact local table and named column. No network; selected-agent app polling only. Manual card edits disable this policy.",k))
+                    card=card.child(p("Allow future versions of this exact local table, named value column and any unique chart label column. No network; selected-agent app polling only. Manual card edits disable this policy.",k))
                         .child(TextInput::new(&state.dashboard_refresh_interval).label("Interval seconds (60–86400)").width(None).on_edit(|s:&mut State|&mut s.dashboard_refresh_interval).build(k).key("refresh-interval"))
                         .child(Button::new("Enable reviewed local refresh").variant(ButtonVariant::Submit).on_press(State::save_dashboard_refresh).build(k).key("refresh-enable"))
                         .child(Button::new("Discard refresh review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.dashboard_refresh_review=None).build(k));

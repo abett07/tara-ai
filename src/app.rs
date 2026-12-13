@@ -339,6 +339,8 @@ pub struct State {
     pub dashboard_kind: crate::dashboard_store::Kind,
     pub dashboard_size: crate::dashboard_store::Size,
     pub dashboard_column: usize,
+    pub dashboard_aggregate: crate::dashboard_store::Aggregate,
+    pub dashboard_label_column: Option<String>,
     pub table_title: TextEdit,
     pub table_offset: usize,
     pub table_column_offset: usize,
@@ -604,6 +606,8 @@ impl Default for State {
             dashboard_kind: crate::dashboard_store::Kind::Table,
             dashboard_size: crate::dashboard_store::Size::M,
             dashboard_column: 0,
+            dashboard_aggregate: Default::default(),
+            dashboard_label_column: None,
             table_title: TextEdit::default(),
             table_offset: 0,
             table_column_offset: 0,
@@ -2043,6 +2047,8 @@ impl State {
         self.dashboard_size = old.map_or(Size::M, |w| w.config.size);
         self.dashboard_column =
             old.map_or(0, |w| w.config.column.min(source.data.columns.len() - 1));
+        self.dashboard_aggregate = old.map_or(Default::default(), |w| w.config.aggregate);
+        self.dashboard_label_column = old.and_then(|w| w.config.label_column.clone());
         self.dashboard_edit = Some((old.cloned(), source.clone()));
         self.space_filter = 0;
     }
@@ -2065,6 +2071,16 @@ impl State {
             kind: self.dashboard_kind,
             size: self.dashboard_size,
             column: self.dashboard_column,
+            aggregate: if self.dashboard_kind == crate::dashboard_store::Kind::Metric {
+                self.dashboard_aggregate
+            } else {
+                Default::default()
+            },
+            label_column: if self.dashboard_kind == crate::dashboard_store::Kind::Bar {
+                self.dashboard_label_column.clone()
+            } else {
+                None
+            },
         };
         let chat = self.current().id;
         self.table_notice = Some(

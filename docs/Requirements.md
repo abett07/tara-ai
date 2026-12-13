@@ -396,3 +396,5 @@ SR-031/055/062/069/072/234/235 gain partial template exchange and reviewed inert
 SR-031/055/072/234/235 gain partial reviewed AI agent-template generation pathway; synthetic completion only, no live generation acceptance or automatic grants. See [[AI Agent Draft]].
 
 SR-019/021 gain partial local linked conversation navigation evidence; no claim of group-chat, email-thread or Meta Threads connector parity. See [[Linked Side Chats]].
+
+SR-140/141/144/153 gain partial selected metric aggregation, labeled signed chart and schema-aware reviewed refresh evidence; no full dashboard parity or requirement reclassification. See [[Dashboard Metrics and Charts]].

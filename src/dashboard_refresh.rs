@@ -116,6 +116,7 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> 
     let pair = w.zip(t).filter(|(w, t)| {
         t.data.columns.get(w.config.column) == Some(&p.column_name)
             && t.revision >= w.source_revision
+            && dashboard_store::columns_match(&w.config, t)
     });
     if !crate::runs::owner_exists(tx, bot, p.chat)? {
         stop(tx, bot, &p)?;
@@ -139,6 +140,47 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> 
 mod tests {
     use super::*;
     #[test]
+    fn refresh_stops_when_reviewed_label_column_disappears() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0);INSERT INTO chats VALUES(10,0);").unwrap();
+        let tx = c.transaction().unwrap();
+        crate::dispatch_pause::migrate(&tx).unwrap();
+        table_store::migrate(&tx).unwrap();
+        dashboard_store::migrate(&tx).unwrap();
+        let mut d =
+            table_store::parse(r#"{"columns":["Value","Label"],"rows":[["2","A"]]}"#).unwrap();
+        table_store::save(&tx, 0, 10, None, "Local", &d).unwrap();
+        let t = table_store::list(&tx, 0).unwrap().remove(0);
+        let cfg = dashboard_store::Config {
+            title: "Chart".into(),
+            kind: dashboard_store::Kind::Bar,
+            size: dashboard_store::Size::M,
+            column: 0,
+            aggregate: Default::default(),
+            label_column: Some("Label".into()),
+        };
+        dashboard_store::save(&tx, 0, 10, None, &t, &cfg).unwrap();
+        let w = dashboard_store::list(&tx, 0).unwrap().remove(0);
+        configure(&tx, 0, 10, &w, None, 60, 100).unwrap();
+        d.rows[0][0] = "-3".into();
+        table_store::save(&tx, 0, 10, Some(&t), "Local", &d).unwrap();
+        assert!(tick(&tx, 0, 160).unwrap());
+        let t = table_store::list(&tx, 0).unwrap().remove(0);
+        let w = dashboard_store::list(&tx, 0).unwrap().remove(0);
+        assert_eq!(w.source_revision, 2);
+        assert_eq!(
+            dashboard_store::bar_preview(&w, &t, 3).unwrap().rows[0].value,
+            Some(-3.)
+        );
+        d.columns[1] = "Renamed".into();
+        table_store::save(&tx, 0, 10, Some(&t), "Local", &d).unwrap();
+        assert!(tick(&tx, 0, 220).unwrap());
+        assert!(!list(&tx, 0).unwrap()[0].active);
+        assert_eq!(dashboard_store::list(&tx, 0).unwrap()[0], w);
+        assert!(dashboard_store::source(&w, &table_store::list(&tx, 0).unwrap()).is_none());
+        tx.commit().unwrap();
+    }
+    #[test]
     fn refreshes_same_local_column_and_pauses_after_manual_edit() {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
@@ -154,6 +196,8 @@ mod tests {
             kind: dashboard_store::Kind::Metric,
             size: dashboard_store::Size::M,
             column: 0,
+            aggregate: dashboard_store::Aggregate::Sum,
+            label_column: None,
         };
         dashboard_store::save(&tx, 0, 10, None, &t, &config).unwrap();
         let w = dashboard_store::list(&tx, 0).unwrap().remove(0);

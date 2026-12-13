@@ -21,6 +21,45 @@ pub enum Size {
     M,
     L,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aggregate {
+    #[default]
+    Sum,
+    Mean,
+    Minimum,
+    Maximum,
+    NumericCount,
+}
+impl Aggregate {
+    pub const ALL: [Self; 5] = [
+        Self::Sum,
+        Self::Mean,
+        Self::Minimum,
+        Self::Maximum,
+        Self::NumericCount,
+    ];
+    fn is_default(&self) -> bool {
+        *self == Self::Sum
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sum => "Sum",
+            Self::Mean => "Mean",
+            Self::Minimum => "Minimum",
+            Self::Maximum => "Maximum",
+            Self::NumericCount => "Numeric count",
+        }
+    }
+    pub fn value(self, s: &crate::grid_range_summary::RangeSummary) -> Option<f64> {
+        match self {
+            Self::Sum => s.sum,
+            Self::Mean => s.mean,
+            Self::Minimum => s.min,
+            Self::Maximum => s.max,
+            Self::NumericCount => Some(s.numeric as f64),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -28,6 +67,10 @@ pub struct Config {
     pub kind: Kind,
     pub size: Size,
     pub column: usize,
+    #[serde(default, skip_serializing_if = "Aggregate::is_default")]
+    pub aggregate: Aggregate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_column: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Widget {
@@ -48,6 +91,14 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 fn validate(w: &Widget) -> rusqlite::Result<()> {
     if w.revision <= 0 || w.config.column >= 16 || w.config.title.trim() != w.config.title {
+        return Err(invalid());
+    }
+    if (w.config.kind != Kind::Metric && w.config.aggregate != Aggregate::Sum)
+        || (w.config.kind != Kind::Bar && w.config.label_column.is_some())
+        || w.config.label_column.as_ref().is_some_and(|n| {
+            n.trim().is_empty() || n.len() > 1024 || n.chars().any(char::is_control)
+        })
+    {
         return Err(invalid());
     }
     meta::validate_widget(&metadata(w)).map_err(|_| invalid())
@@ -109,7 +160,7 @@ pub fn save(
     if !crate::runs::owner_exists(tx, bot, chat)?
         || source.bot != bot
         || !table_store::list(tx, bot)?.contains(source)
-        || config.column >= source.data.columns.len()
+        || !columns_match(config, source)
     {
         return Err(invalid());
     }
@@ -215,12 +266,86 @@ pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, w: &Widget) -> rusqlite
     crate::dashboard_history::event(tx, bot, w.id, w.revision, "removed")?;
     Ok(())
 }
+pub(crate) fn columns_match(config: &Config, table: &Table) -> bool {
+    config.column < table.data.columns.len()
+        && config
+            .label_column
+            .as_ref()
+            .is_none_or(|name| table.data.columns.iter().filter(|c| *c == name).count() == 1)
+}
+pub fn numeric_summary(
+    w: &Widget,
+    t: &Table,
+) -> Result<crate::grid_range_summary::RangeSummary, &'static str> {
+    if source(w, std::slice::from_ref(t)).is_none() {
+        return Err("Stale or unavailable source.");
+    }
+    let cells = t
+        .data
+        .rows
+        .iter()
+        .map(|r| vec![r[w.config.column].clone()])
+        .collect::<Vec<_>>();
+    crate::grid_range_summary::summarize_range(&cells)
+}
+#[derive(Debug, PartialEq)]
+pub struct BarRow {
+    pub label: String,
+    pub value: Option<f64>,
+}
+#[derive(Debug, PartialEq)]
+pub struct BarPreview {
+    pub rows: Vec<BarRow>,
+    pub omitted: usize,
+    pub scale: f64,
+}
+pub fn bar_preview(w: &Widget, t: &Table, limit: usize) -> Result<BarPreview, &'static str> {
+    if w.config.kind != Kind::Bar || !(1..=12).contains(&limit) {
+        return Err("Invalid chart settings.");
+    }
+    let summary = numeric_summary(w, t)?;
+    let scale = summary
+        .min
+        .unwrap_or(0.)
+        .abs()
+        .max(summary.max.unwrap_or(0.).abs());
+    let scale = if scale == 0. { 1. } else { scale };
+    let label = w
+        .config
+        .label_column
+        .as_ref()
+        .and_then(|name| t.data.columns.iter().position(|c| c == name));
+    let rows = t
+        .data
+        .rows
+        .iter()
+        .take(limit)
+        .enumerate()
+        .map(|(i, r)| BarRow {
+            label: label
+                .map(|c| {
+                    if r[c].trim().is_empty() {
+                        format!("Row {} (blank label)", i + 1)
+                    } else {
+                        r[c].clone()
+                    }
+                })
+                .unwrap_or_else(|| format!("Row {}", i + 1)),
+            value: r[w.config.column].trim().parse::<f64>().ok(),
+        })
+        .collect();
+    Ok(BarPreview {
+        rows,
+        omitted: t.data.rows.len().saturating_sub(limit),
+        scale,
+    })
+}
 pub fn source<'a>(w: &Widget, tables: &'a [Table]) -> Option<&'a Table> {
     tables.iter().find(|t| {
         t.bot == w.bot
             && t.id == w.source
             && t.revision == w.source_revision
-            && w.config.column < t.data.columns.len()
+            && columns_match(&w.config, t)
     })
 }
 pub fn tracker(
@@ -261,6 +386,68 @@ pub fn tracker(
 mod tests {
     use super::*;
     #[test]
+    fn metric_aggregation_and_signed_bars_are_exact_and_revision_pinned() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        let tx = c.transaction().unwrap();
+        table_store::migrate(&tx).unwrap();
+        migrate(&tx).unwrap();
+        let d=table_store::parse(r#"{"columns":["Label","Value"],"rows":[["Loss","-4"],["Gain","2"],["Flat","0"],["Missing",""],["Text","unknown"],["Large","10"]]}"#).unwrap();
+        table_store::save(&tx, 0, 10, None, "Metrics", &d).unwrap();
+        let t = table_store::list(&tx, 0).unwrap().remove(0);
+        let legacy: Config =
+            serde_json::from_str(r#"{"title":"Legacy","kind":"Metric","size":"M","column":1}"#)
+                .unwrap();
+        assert_eq!(legacy.aggregate, Aggregate::Sum);
+        assert!(legacy.label_column.is_none());
+        let mut config = Config {
+            aggregate: Aggregate::Mean,
+            ..legacy
+        };
+        save(&tx, 0, 10, None, &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        let summary = numeric_summary(&w, &t).unwrap();
+        assert_eq!((summary.numeric, summary.missing, summary.text), (4, 1, 1));
+        assert_eq!(
+            Aggregate::ALL.map(|a| a.value(&summary)),
+            [Some(8.), Some(2.), Some(-4.), Some(10.), Some(4.)]
+        );
+        assert_eq!(w.config.aggregate.value(&summary), Some(2.));
+        assert_eq!(Aggregate::Mean.value(&Default::default()), None);
+        assert_eq!(Aggregate::NumericCount.value(&Default::default()), Some(0.));
+        config.kind = Kind::Bar;
+        assert!(save(&tx, 0, 10, Some(&w), &t, &config).is_err());
+        config.aggregate = Aggregate::Sum;
+        config.label_column = Some("Label".into());
+        save(&tx, 0, 10, Some(&w), &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        let chart = bar_preview(&w, &t, 5).unwrap();
+        assert_eq!(chart.scale, 10.);
+        assert_eq!(chart.omitted, 1);
+        assert_eq!(
+            chart.rows.iter().map(|r| r.value).collect::<Vec<_>>(),
+            vec![Some(-4.), Some(2.), Some(0.), None, None]
+        );
+        assert_eq!(chart.rows[0].label, "Loss");
+        assert!(bar_preview(&w, &t, 13).is_err());
+        let mut stale = t.clone();
+        stale.revision += 1;
+        assert!(bar_preview(&w, &stale, 5).is_err());
+        let mut other = t.clone();
+        other.bot = 1;
+        assert!(numeric_summary(&w, &other).is_err());
+        duplicate(&tx, 0, 10, &w).unwrap();
+        let copy = list(&tx, 0).unwrap().pop().unwrap();
+        assert_eq!(copy.config.label_column, Some("Label".into()));
+        let mut bad = t.clone();
+        bad.data.rows[5][1] = "NaN".into();
+        assert!(bar_preview(&w, &bad, 3).is_err());
+        config.label_column = Some("Missing column".into());
+        assert!(save(&tx, 0, 10, Some(&w), &t, &config).is_err());
+        tx.commit().unwrap();
+        assert_eq!(list(&c, 0).unwrap().len(), 2);
+    }
+    #[test]
     fn widget_source_revision_and_owner_are_explicit() {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO bots VALUES(0),(1); INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
@@ -276,6 +463,8 @@ mod tests {
             kind: Kind::Tracker,
             size: Size::M,
             column: 0,
+            aggregate: Aggregate::Sum,
+            label_column: None,
         };
         assert!(save(&tx, 1, 11, None, &t, &config).is_err());
         save(&tx, 0, 10, None, &t, &config).unwrap();

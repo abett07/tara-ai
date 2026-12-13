@@ -379,3 +379,7 @@ Explicit objective → separate reviewed Reason proposal → exact validated res
 ## P2 linked side chats
 
 Native linked child creation and return navigation, same-owner stable IDs, SQLite persistence and safe parent deletion detachment. No implicit transcript copying or cross-agent authority. See [[Linked Side Chats]].
+
+## P2 dashboard metrics and charts
+
+Existing Spaces cards support explicit metric aggregation and labeled signed bars, exact revision/owner checks, missing-value and omitted-row indicators, and local refresh stopping on changed label-column schema. No separate dashboard shell or external action. See [[Dashboard Metrics and Charts]].
