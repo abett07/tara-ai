@@ -238,6 +238,9 @@ pub fn preview(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Re
     if !grant.active || get(c, owner, grant.id)? != *grant {
         return Err(invalid());
     }
+    canonical_profile(c, grant)
+}
+fn canonical_profile(c: &Connection, grant: &Grant) -> rusqlite::Result<Review> {
     let provider: Option<(String, String)> = c
         .query_row(
             "SELECT provider,scope FROM connector_authorizations WHERE grant_id=?",
@@ -267,7 +270,13 @@ pub fn preview(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Re
     })
 }
 pub fn preview_gmail_inbox(c: &Connection, owner: i64, grant: &Grant) -> rusqlite::Result<Review> {
-    let profile = preview(c, owner, grant)?;
+    if !grant.active || get(c, owner, grant.id)? != *grant {
+        return Err(invalid());
+    }
+    canonical_inbox(c, grant)
+}
+fn canonical_inbox(c: &Connection, grant: &Grant) -> rusqlite::Result<Review> {
+    let profile = canonical_profile(c, grant)?;
     if profile.capability != "gmail.metadata-profile.read" {
         return Err(invalid());
     }
@@ -283,6 +292,15 @@ pub fn preview_calendar(
     if !grant.active || get(c, owner, grant.id)? != *grant {
         return Err(invalid());
     }
+    canonical_calendar(c, owner, grant, from, until)
+}
+fn canonical_calendar(
+    c: &Connection,
+    owner: i64,
+    grant: &Grant,
+    from: &str,
+    until: &str,
+) -> rusqlite::Result<Review> {
     let authorized:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM connector_authorizations WHERE grant_id=? AND provider='calendar' AND scope=?)",params![grant.id,crate::calendar_read_plan::SCOPE],|r|r.get(0))?;
     if !authorized {
         return Err(invalid());
@@ -342,6 +360,45 @@ fn current_review(c: &Connection, owner: i64, r: &Review) -> rusqlite::Result<Re
     } else {
         preview(c, owner, &r.grant)
     }
+}
+// Validate a historical row without treating a revoked or restricted grant
+// as present connectivity or allowing it to create another proposal.
+fn historical_review(
+    c: &Connection,
+    owner: i64,
+    grant_id: i64,
+    raw: &str,
+) -> rusqlite::Result<Review> {
+    if raw.len() > 8192 {
+        return Err(invalid());
+    }
+    let r: Review = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let current = get(c, owner, grant_id)?;
+    if r.grant.id != grant_id
+        || r.grant.owner != owner
+        || !r.grant.active
+        || r.grant.revision <= 0
+        || r.grant.revision > current.revision
+        || r.grant.binding != current.binding
+        || serde_json::to_string(&r).map_err(|_| invalid())? != raw
+    {
+        return Err(invalid());
+    }
+    let expected = match r.capability.as_str() {
+        "calendar.events.read" => {
+            let (a, b) = calendar_dates(&r)?;
+            canonical_calendar(c, owner, &r.grant, &a, &b)?
+        }
+        "gmail.inbox-metadata.read" => canonical_inbox(c, &r.grant)?,
+        "gmail.metadata-profile.read" | "github.public-profile.read" => {
+            canonical_profile(c, &r.grant)?
+        }
+        _ => return Err(invalid()),
+    };
+    if expected != r {
+        return Err(invalid());
+    }
+    Ok(r)
 }
 fn exact(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<String> {
     if current_review(tx, owner, r)? != *r {
@@ -427,6 +484,7 @@ pub struct Inventory {
     pub running: i64,
     pub completed: i64,
     pub unknown: i64,
+    queue_digest: String,
 }
 pub fn inventory(c: &Connection, owner: i64, g: &Grant) -> rusqlite::Result<Inventory> {
     if g.owner != owner || get(c, owner, g.id)? != *g {
@@ -448,7 +506,42 @@ pub fn inventory(c: &Connection, owner: i64, g: &Grant) -> rusqlite::Result<Inve
     ) {
         return Err(invalid());
     }
-    let (queued,running,completed,unknown)=c.query_row("SELECT count(CASE WHEN status IN('proposed','approved') THEN 1 END),count(CASE WHEN status='running' THEN 1 END),count(CASE WHEN status='completed' THEN 1 END),count(CASE WHEN status='unknown' THEN 1 END) FROM connector_read_reviews WHERE grant_id=? AND bot_id=?",params![g.id,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let mut q=c.prepare("SELECT id,bot_id,status,deadline,pause_revision FROM connector_read_reviews WHERE grant_id=? ORDER BY id LIMIT 1001")?;
+    let rows = q
+        .query_map([g.id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 1000
+        || rows.iter().any(|(id, bot, status, _, _)| {
+            *id <= 0
+                || *bot != owner
+                || !matches!(
+                    status.as_str(),
+                    "proposed" | "approved" | "running" | "completed" | "unknown" | "cancelled"
+                )
+        })
+    {
+        return Err(invalid());
+    }
+    let count = |states: &[&str]| {
+        rows.iter()
+            .filter(|r| states.contains(&r.2.as_str()))
+            .count() as i64
+    };
+    let (queued, running, completed, unknown) = (
+        count(&["proposed", "approved"]),
+        count(&["running"]),
+        count(&["completed"]),
+        count(&["unknown"]),
+    );
+    let queue_digest = crate::library::digest(&serde_json::to_vec(&rows).map_err(|_| invalid())?);
     Ok(Inventory {
         grant: g.clone(),
         provider,
@@ -459,6 +552,7 @@ pub fn inventory(c: &Connection, owner: i64, g: &Grant) -> rusqlite::Result<Inve
         running,
         completed,
         unknown,
+        queue_digest,
     })
 }
 pub fn toggle_read_restriction(
@@ -536,7 +630,7 @@ pub fn approve(tx: &Transaction<'_>, owner: i64, id: i64, r: &Review) -> rusqlit
     if pause.paused {
         return Err(invalid());
     }
-    let changed=tx.execute("UPDATE connector_read_reviews SET status='approved' WHERE id=? AND bot_id=? AND preview=? AND status='proposed' AND deadline>? AND pause_revision=?",params![id,owner,raw,crate::runs::unix_now(),pause.revision])?;
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='approved' WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='proposed' AND claim IS NULL AND result IS NULL AND deadline>? AND pause_revision=?",params![id,owner,r.grant.id,raw,crate::runs::unix_now(),pause.revision])?;
     if changed != 1 {
         return Err(invalid());
     }
@@ -558,7 +652,7 @@ fn claim_binding(
         return Err(invalid());
     }
     let claim = crate::native_session_auth::nonce().map_err(|_| invalid())?;
-    let changed=tx.execute("UPDATE connector_read_reviews SET status='running',claim=?,deadline=? WHERE id=? AND bot_id=? AND preview=? AND status='approved' AND deadline>? AND pause_revision=?",params![claim,crate::runs::unix_now()+30,id,owner,raw,crate::runs::unix_now(),pause.revision])?;
+    let changed=tx.execute("UPDATE connector_read_reviews SET status='running',claim=?,deadline=? WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='approved' AND claim IS NULL AND result IS NULL AND deadline>? AND pause_revision=?",params![claim,crate::runs::unix_now()+30,id,owner,r.grant.id,raw,crate::runs::unix_now(),pause.revision])?;
     if changed != 1 {
         return Err(invalid());
     }
@@ -594,17 +688,63 @@ pub fn claim_gmail(
     claim_binding(tx, owner, id, r, session.binding(), session.authorized())
 }
 fn valid_projection_receipt(raw: &str, max: u64) -> bool {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return false;
-    };
-    v.as_object().is_some_and(|o| o.len() == 3)
-        && v["count"].as_u64().is_some_and(|n| n <= max)
-        && v["more"].is_boolean()
-        && v["sha256"].as_str().is_some_and(|s| {
-            s.len() == 64
-                && s.bytes()
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Receipt {
+        count: u64,
+        more: bool,
+        sha256: String,
+    }
+    raw.len() <= 512
+        && serde_json::from_str::<Receipt>(raw).is_ok_and(|r| {
+            let _ = r.more;
+            r.count <= max
+                && r.sha256.len() == 64
+                && r.sha256
+                    .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         })
+}
+fn valid_projection(capability: &str, raw: &str) -> bool {
+    if raw.len() > 512 {
+        return false;
+    }
+    match capability {
+        "gmail.inbox-metadata.read" => valid_projection_receipt(raw, 5),
+        "calendar.events.read" => valid_projection_receipt(raw, 20),
+        "gmail.metadata-profile.read" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Profile {
+                profile_verified: bool,
+                messages_accessed: bool,
+            }
+            serde_json::from_str::<Profile>(raw)
+                .is_ok_and(|p| p.profile_verified && !p.messages_accessed)
+        }
+        "github.public-profile.read" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Profile {
+                id: u64,
+                login: String,
+                #[serde(default)]
+                source: Option<String>,
+            }
+            serde_json::from_str::<Profile>(raw).is_ok_and(|p| {
+                p.id > 0
+                    && !p.login.is_empty()
+                    && p.login.len() <= 64
+                    && p.login
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && p.source
+                        .as_deref()
+                        .is_none_or(|s| s == "https://api.github.com/user")
+            })
+        }
+        _ => false,
+    }
 }
 pub(crate) fn finish(
     tx: &Transaction<'_>,
@@ -631,7 +771,8 @@ pub(crate) fn finish_with_refresh(
     let still_active = deadline > crate::runs::unix_now()
         && revision == Some(pause.revision)
         && !pause.paused
-        && current_review(tx, owner, r).is_ok_and(|current| current == *r);
+        && current_review(tx, owner, r).is_ok_and(|current| current == *r)
+        && read_blocked(tx, &r.grant).is_ok_and(|v| !v);
     let attempt:Option<(i64,i64,i64,String)>=tx.query_row("SELECT grant_id,owner,grant_revision,status FROM connector_refresh_attempts WHERE read_id=?",[id],|v|Ok((v.get(0)?,v.get(1)?,v.get(2)?,v.get(3)?))).optional()?;
     if attempt.as_ref().is_some_and(|(g, o, rev, status)| {
         (*g, *o, *rev) != (r.grant.id, owner, r.grant.revision)
@@ -643,13 +784,7 @@ pub(crate) fn finish_with_refresh(
     let still_active = still_active
         && (attempt.is_none() || renewed && attempt.as_ref().is_some_and(|a| a.3 == "pending"));
     let (status, result) = match result {
-        Ok(value)
-            if still_active
-                && (r.capability != "gmail.inbox-metadata.read"
-                    || valid_projection_receipt(value, 5))
-                && (r.capability != "calendar.events.read"
-                    || valid_projection_receipt(value, 20)) =>
-        {
+        Ok(value) if still_active && valid_projection(&r.capability, value) => {
             ("completed", Some(value.as_str()))
         }
         _ => ("unknown", None),
@@ -695,16 +830,34 @@ impl crate::storage::Store {
             .collect()
     }
     pub fn connector_read_result(&self, owner: i64, id: i64) -> rusqlite::Result<ReadResult> {
-        self.connection().query_row(
-            "SELECT status,result FROM connector_read_reviews WHERE id=? AND bot_id=?",
-            params![id, owner],
-            |r| {
-                Ok(ReadResult {
-                    status: r.get(0)?,
-                    public_projection: r.get(1)?,
-                })
-            },
-        )
+        let (grant,raw,status,claim,result):(i64,String,String,Option<String>,Option<String>)=self.connection().query_row("SELECT grant_id,preview,status,claim,result FROM connector_read_reviews WHERE id=? AND bot_id=?",params![id,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        let r = historical_review(self.connection(), owner, grant, &raw)?;
+        let valid = match status.as_str() {
+            "completed" => {
+                claim.is_none()
+                    && result
+                        .as_ref()
+                        .is_some_and(|v| valid_projection(&r.capability, v))
+            }
+            "running" => {
+                claim.as_ref().is_some_and(|v| {
+                    v.len() == 32
+                        && v.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                }) && result.is_none()
+            }
+            "proposed" | "approved" | "cancelled" | "unknown" => {
+                claim.is_none() && result.is_none()
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(invalid());
+        }
+        Ok(ReadResult {
+            status,
+            public_projection: result,
+        })
     }
 
     pub fn register_connector(&mut self, owner: i64, session: &Session) -> rusqlite::Result<Grant> {
@@ -745,6 +898,134 @@ impl crate::storage::Store {
 mod tests {
     use super::*;
     use crate::{app::State, storage::Store};
+    #[test]
+    fn exact_connector_inventory_and_historical_receipt_integrity() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-connector-integrity-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let session = Session::synthetic();
+        let g = store.register_connector(0, &session).unwrap();
+        let other = store.register_connector(0, &Session::synthetic()).unwrap();
+        let r = preview(store.connection(), 0, &g).unwrap();
+        let id = store.propose_connector_read(0, &r).unwrap();
+        let before = inventory(store.connection(), 0, &g).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET status='cancelled' WHERE id=?",
+                [id],
+            )
+            .unwrap();
+        let id = store.propose_connector_read(0, &r).unwrap();
+        let after = inventory(store.connection(), 0, &g).unwrap();
+        assert_eq!(after.queued, before.queued);
+        assert_ne!(after, before);
+        assert!(
+            store
+                .intelligence_write(|tx| toggle_read_restriction(tx, 0, chat, &before))
+                .is_err()
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET grant_id=? WHERE id=?",
+                params![other.id, id],
+            )
+            .unwrap();
+        assert!(store.approve_connector_read(0, id, &r).is_err());
+        assert!(store.connector_read_result(0, id).is_err());
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET grant_id=? WHERE id=?",
+                params![g.id, id],
+            )
+            .unwrap();
+        store.approve_connector_read(0, id, &r).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET grant_id=? WHERE id=?",
+                params![other.id, id],
+            )
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| claim(tx, 0, id, &r, &session))
+                .is_err()
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET grant_id=? WHERE id=?",
+                params![g.id, id],
+            )
+            .unwrap();
+        let claim_token = store
+            .intelligence_write(|tx| claim(tx, 0, id, &r, &session))
+            .unwrap();
+        store
+            .intelligence_write(|tx| {
+                finish(
+                    tx,
+                    0,
+                    id,
+                    &r,
+                    &claim_token,
+                    &Ok(r#"{"id":1,"login":"synthetic","email":"private"}"#.into()),
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "unknown"
+        );
+        let id = store.propose_connector_read(0, &r).unwrap();
+        store.approve_connector_read(0, id, &r).unwrap();
+        let claim_token = store
+            .intelligence_write(|tx| claim(tx, 0, id, &r, &session))
+            .unwrap();
+        let receipt = r#"{"id":1,"login":"synthetic","source":"https://api.github.com/user"}"#;
+        store
+            .intelligence_write(|tx| finish(tx, 0, id, &r, &claim_token, &Ok(receipt.into())))
+            .unwrap();
+        store.revoke_connector(0, &g).unwrap();
+        assert_eq!(
+            store
+                .connector_read_result(0, id)
+                .unwrap()
+                .public_projection
+                .as_deref(),
+            Some(receipt)
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET result=? WHERE id=?",
+                params![r#"{"id":1,"id":2,"login":"synthetic"}"#, id],
+            )
+            .unwrap();
+        assert!(store.connector_read_result(0, id).is_err());
+        store
+            .connection()
+            .execute(
+                "UPDATE connector_read_reviews SET result=? WHERE id=?",
+                params![receipt, id],
+            )
+            .unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "completed"
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn scopes_ownership_revision_pause_revocation_and_one_use_are_fenced() {
         let path = std::env::temp_dir().join(format!(

@@ -639,3 +639,7 @@ Separate exact source/visibility review and confirmation, both-transition revisi
 ## Queue #49 — reviewed scoped project-status grants
 
 Exact source revision/recipient/chat and grant sequence, separate nonce-bound grant/revoke confirmation, no project body or automatic context transfer. See [[Reviewed Scoped Project Status Grants]].
+
+## Queue #51 — connector read receipt integrity
+
+Exact queue fingerprint, grant row fence and bounded typed historical receipt projection. See [[Connector Read Receipt Integrity]]. Parallel Codex #52–56 assignments in [[Build-first Queue rev75]].

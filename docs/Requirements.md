@@ -506,3 +506,5 @@ SR-023/030–031/247–248 gain partial template revision/origin consistency evi
 SR-214/242 and JB12/14/33 gain partial reviewed visibility-change evidence; no employer contact or status-count change.
 
 SR-008/017/019/025/082/247–248 gain partial reviewed project-status grant/revoke evidence; no authority expansion or status-count change.
+
+SR-074–076/087/234–241 gain partial local connector read integrity evidence. No provider authenticity or requirement-count change.

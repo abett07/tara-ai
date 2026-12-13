@@ -282,3 +282,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Saved Job Visibility]] — exact local unsave/restore review.
 
 - [[Reviewed Scoped Project Status Grants]] — exact local status-only grant and revoke review.
+
+- [[Build-first Queue rev75]] — lead and five disjoint Codex features.
+- [[Connector Read Receipt Integrity]] — exact local queue and historical receipt evidence.

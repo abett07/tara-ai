@@ -1,0 +1,7 @@
+# Connector read receipt integrity — queue #51
+
+The selected grant restriction review now binds bounded exact read row IDs/status/deadline/pause revisions via an internal digest as well as the displayed counts. Replacing a queued row with another at the same count invalidates the review. Malformed cross-owner inventory is rejected. The approval and claim updates require the exact grant foreign key and empty prior claim/result in addition to the canonical reviewed request. Completion checks current local read restriction.
+
+The local result accessor now validates historical grant identity, binding/revision and canonical request against the registered provider/scope, independent of present active eligibility. Valid historical evidence remains readable after revocation but is not authority to read again. Typed bounded completed projections: Gmail profile proof booleans, inbox/Calendar count-more-digest and GitHub public id/login with optional legacy source field. Unknown or cancelled states must not carry a result or claim. Extra/duplicate fields and malformed evidence fail closed. This is local consistency, not cryptographic evidence of provider origin. No new table or change to live scope, no raw token, message body or event details stored.
+
+Synthetic tests for equal-count stale review, grant mismatch before approval/claim, malformed completion, valid historical revocation and tampered read/reopen. Legacy malformed/noncanonical rows may be unreadable, not repaired. Independent native/security acceptance pending; no live permissions or deployment.
