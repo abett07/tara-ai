@@ -1606,6 +1606,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             body = body.child(detail("Local policy unavailable; reopen Connectors.", k));
         }
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
+        body = body.child(crate::native_custom_safety::card(s, k));
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
             let chat = s.current().id;
             body = body

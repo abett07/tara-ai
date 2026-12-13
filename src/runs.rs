@@ -474,6 +474,7 @@ pub fn migrate_tools(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 pub fn migrate_receipts(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     crate::connector_policy::migrate(tx)?;
     crate::security_preflight::migrate(tx)?;
+    crate::custom_safety_rule_store::migrate(tx)?;
     crate::dispatch_pause::migrate(tx)?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_run_approvals(
         run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),
@@ -620,6 +621,12 @@ pub fn insert_proposal(
         }
         None
     };
+    if operation.is_tool()
+        && crate::custom_safety_rule_store::check(tx, bot, chat, operation, payload)?
+            != crate::custom_safety_rules::Restriction::NoAdditionalDenial
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     if payload.len() > MAX_PAYLOAD {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -704,6 +711,10 @@ pub fn decide(
         "UPDATE agent_runs SET status=? WHERE id=?",
         params![next.key(), current.id],
     )?;
+    if next == Status::Approved && current.operation.is_tool() {
+        let approved = find(&tx, current.id)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        crate::custom_safety_rule_store::bind_approval(&tx, &approved, unix_now())?;
+    }
     event(&tx, current.id, next.key())?;
     if matches!(next, Status::Denied | Status::Revoked) {
         crate::plans::terminal(&tx, current.id, next)?;
@@ -827,6 +838,12 @@ pub fn execute_with_capacity(
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if run.operation.is_tool() && !tools_allowed {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Tools require a persistent user workspace.' WHERE id=?",[id])?;
+        event(&tx, id, "cancelled")?;
+        crate::plans::terminal(&tx, id, Status::Cancelled)?;
+    } else if run.operation.is_tool()
+        && crate::custom_safety_rule_store::consume_for_claim(&tx, &run, unix_now()).is_err()
+    {
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Custom safety binding missing, stale or denied; review a fresh proposal.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if let Some(result) = crate::search::cached(&tx, &run, at)? {
@@ -978,7 +995,7 @@ mod tests {
     use super::*;
     pub(super) fn fixture(path: &std::path::Path) -> Connection {
         let mut c = Connection::open(path).unwrap();
-        c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items(id INTEGER,section TEXT,body TEXT,done INTEGER); CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,name TEXT NOT NULL DEFAULT 'Fixture',instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
+        c.execute_batch("CREATE TABLE IF NOT EXISTS workspace_items(id INTEGER,section TEXT,body TEXT,done INTEGER); CREATE TABLE IF NOT EXISTS bots(id INTEGER PRIMARY KEY,name TEXT NOT NULL DEFAULT 'Fixture',instructions TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,bot_id INTEGER); CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY); CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,live INTEGER,base_url TEXT,model TEXT,chatgpt_client TEXT); INSERT OR IGNORE INTO bots(id) VALUES (0),(1); INSERT OR IGNORE INTO chats VALUES (10,0),(11,1); INSERT OR IGNORE INTO settings VALUES (1,0,'https://api.openai.com/v1','',NULL);").unwrap();
         if c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap()
             == 0

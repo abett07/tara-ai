@@ -541,6 +541,7 @@ pub struct State {
     briefing_poll_at: Option<Instant>,
     pub calendar_read: crate::calendar_read_plan::Panel,
     pub calendar_events: crate::native_calendar_event::Panel,
+    pub custom_safety: crate::native_custom_safety::Panel,
     pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
     pub schedule_edit_recurring: bool,
@@ -909,6 +910,7 @@ impl Default for State {
             calendar_notice: None,
             calendar_read: Default::default(),
             calendar_events: Default::default(),
+            custom_safety: Default::default(),
             schedule_edit_text: TextEdit::default(),
             schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
@@ -1156,6 +1158,7 @@ impl State {
         }
         state.checkpoint();
         state.refresh_calendar_events();
+        state.refresh_custom_safety();
         Ok(state)
     }
 
@@ -1796,6 +1799,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -3114,6 +3118,7 @@ impl State {
     pub fn clear_layout_history(&mut self) {
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.layout_history = None;
         self.layout_restore = None;
     }
@@ -3458,6 +3463,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -5553,6 +5559,7 @@ impl State {
         self.github_repo.replace_text("");
         self.connector_connected = false;
         self.open_section(Section::Connectors);
+        self.refresh_custom_safety();
         self.refresh_gmail();
     }
 
@@ -7829,6 +7836,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7952,6 +7960,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8205,6 +8214,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8280,6 +8290,7 @@ impl State {
         self.living_report.clear();
         self.arrangement.clear();
         self.calendar_events.clear();
+        self.custom_safety.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();
@@ -8982,6 +8993,7 @@ impl State {
     }
 
     pub(crate) fn refresh_runs(&mut self) {
+        self.refresh_custom_safety();
         self.preflight_policy = self.store.as_ref().and_then(|s| {
             crate::security_preflight::policy(s.connection(), self.active_bot_id()).ok()
         });

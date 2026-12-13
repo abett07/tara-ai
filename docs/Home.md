@@ -434,3 +434,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-144 Dashboard Arrangement Evidence]] — whole-dashboard personalization
 
 - [[SR-122 Local Event Planning Evidence]] — reviewed local appointment/event plans
+
+- [SR-238 Custom Safety Rule Evidence](SR-238%20Custom%20Safety%20Rule%20Evidence.md)

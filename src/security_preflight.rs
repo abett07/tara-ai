@@ -326,6 +326,12 @@ pub fn record(
     run: &Run,
     now: u64,
 ) -> rusqlite::Result<()> {
+    if run.operation.is_tool()
+        && crate::custom_safety_rule_store::check(tx, bot, chat, run.operation, &run.payload)?
+            != crate::custom_safety_rules::Restriction::NoAdditionalDenial
+    {
+        return Err(invalid());
+    }
     let p = policy(tx, bot)?;
     if !p.required
         || run.bot != bot

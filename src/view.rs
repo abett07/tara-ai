@@ -1784,6 +1784,53 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr238_native_deny_review_revokes_and_fences() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            use crate::{runs::{self, Decision, Operation, Status}, storage::Store};
+            use rune::accesskit::Action;
+            let dir = std::env::temp_dir().join(format!("tara-sr238-{}",crate::native_session_auth::nonce().unwrap()));
+            std::fs::create_dir(&dir).unwrap();
+            let db = dir.join("fixture.sqlite");
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            let bot=state.active_bot_id(); let chat=state.current().id;
+            let queued=state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
+            state.store.as_mut().unwrap().decide_run(bot,&queued,Decision::Approve).unwrap();
+            state.open_connectors();
+            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));
+            r.frame(0.);
+            let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.);};
+            activate(&mut r,"custom-safety-new");
+            r.state.custom_safety.input.replace_text(r#"[{"id":1,"action":"open_app","effect":"deny","resource":{"kind":"launcher","launcher":"calculator"}}]"#);
+            r.invalidate();r.frame(0.);
+            activate(&mut r,"custom-safety-review");
+            activate(&mut r,"custom-safety-save");
+            assert_eq!(r.state.custom_safety.policy.as_ref().unwrap().revision,1,"{:?}",r.state.custom_safety.notice);
+            assert_eq!(r.state.store.as_ref().unwrap().runs().unwrap().iter().find(|v|v.id==queued.id).unwrap().status,Status::Revoked);
+            assert!(r.state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"calculator",None)).is_err());
+            drop(r);
+            let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();
+            state.open_connectors();
+            assert_eq!(state.custom_safety.policy.as_ref().unwrap().revision,1);
+            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));
+            r.frame(0.);
+            activate(&mut r,"custom-safety-new");
+            r.state.custom_safety.input.replace_text("[]");
+            r.invalidate();r.frame(0.);
+            activate(&mut r,"custom-safety-review");activate(&mut r,"custom-safety-save");
+            assert_eq!(r.state.custom_safety.policy.as_ref().unwrap().revision,2);
+            let st=r.state.store.as_mut().unwrap();
+            assert_eq!(st.runs().unwrap().iter().find(|v|v.id==queued.id).unwrap().status,Status::Revoked);
+            let fresh=st.intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
+            st.decide_run(bot,&fresh,Decision::Approve).unwrap();
+            match st.execute_run().unwrap(){runs::Execution::Tool{run,..}=>assert_eq!(run.id,fresh.id),_=>panic!("expected exact claim only")};
+            let used:i64=st.connection().query_row("SELECT consumed FROM custom_safety_approval_bindings WHERE run_id=?",[fresh.id],|r|r.get(0)).unwrap();
+            assert_eq!(used,1);
+            assert!(!matches!(st.execute_run().unwrap(),runs::Execution::Tool{..}));
+            // Do not dispatch the returned claim; this fixture has no external effects.
+            drop(r);std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
+    #[test]
     fn sr122_native_local_event_edit_cancel_reopen() {
         // The full Activity renderer and multiple disposable State/Runtime
         // lifetimes exceed the 2 MiB libtest worker stack in debug builds.
