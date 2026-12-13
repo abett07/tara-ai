@@ -482,3 +482,5 @@ SR-214/242 and JB12/33 gain partial reviewed logical shortlist removal evidence.
 SR-006/024–025/234/243 gain partial exact reviewed explicit memory grant creation evidence. No historical disclosure recall or status-count change.
 
 SR-061–064/069/079/087–088 gain partial finite local routine inspection and reviewed stop evidence. No push delivery or status-count change.
+
+SR-044/046/234–235/238/240–241 gain partial registered website host restriction evidence. No browser-wide isolation, live destination verification or status-count change.

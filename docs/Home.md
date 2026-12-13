@@ -256,3 +256,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Explicit Memory Sharing]] — exact local source/recipient read-grant review.
 
 - [[Reviewed Local Routine History]] — bounded slot inspection and exact local stop.
+
+- [[Build-first Queue rev61]] — next five platform increments.
+- [[Reviewed Website Host Restrictions]] — registered launch/retrieval host eligibility.

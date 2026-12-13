@@ -37,7 +37,7 @@ pub fn catalog() -> [ConnectorCapability<'static>; 2] {
     ]
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient)); CREATE TABLE IF NOT EXISTS local_website_host_policy(bot_id INTEGER NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,host));")
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -207,6 +207,14 @@ pub fn permits_payload(
     if !permits(c, bot, op)? {
         return Ok(false);
     }
+    if matches!(op, Operation::OpenWebsite | Operation::FetchWebsite) {
+        let Some(host) = crate::tools::website_host(op, raw) else {
+            return Ok(false);
+        };
+        return Ok(!website_policies(c, bot)?
+            .iter()
+            .any(|p| p.host == host && p.blocked));
+    }
     if op == Operation::Delegate {
         let Some((recipient, chat)) = crate::tools::delegate_identity(raw) else {
             return Ok(false);
@@ -236,6 +244,119 @@ pub fn permits_payload(
             .any(|p| p.endpoint == url && p.name == name && p.blocked));
     }
     Ok(true)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebsitePolicy {
+    pub bot: i64,
+    pub host: String,
+    pub revision: i64,
+    pub blocked: bool,
+}
+fn canonical_host(raw: &str) -> rusqlite::Result<String> {
+    let url = crate::tools::website(raw).ok_or_else(invalid)?;
+    if url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.port().is_some()
+    {
+        return Err(invalid());
+    }
+    crate::tools::website_host(Operation::OpenWebsite, raw).ok_or_else(invalid)
+}
+pub fn website_policy(c: &Connection, bot: i64, raw: &str) -> rusqlite::Result<WebsitePolicy> {
+    if bot < 0 {
+        return Err(invalid());
+    }
+    let host = canonical_host(raw)?;
+    let stored: Option<(i64, i64)> = c
+        .query_row(
+            "SELECT revision,blocked FROM local_website_host_policy WHERE bot_id=? AND host=?",
+            params![bot, host],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (revision, blocked) = match stored {
+        None => (0, false),
+        Some((r, b)) if r > 0 && (0..=1).contains(&b) => (r, b == 1),
+        _ => return Err(invalid()),
+    };
+    Ok(WebsitePolicy {
+        bot,
+        host,
+        revision,
+        blocked,
+    })
+}
+pub fn website_policies(c: &Connection, bot: i64) -> rusqlite::Result<Vec<WebsitePolicy>> {
+    let mut q = c.prepare(
+        "SELECT host FROM local_website_host_policy WHERE bot_id=? ORDER BY host LIMIT 65",
+    )?;
+    let rows = q
+        .query_map([bot], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 64 {
+        return Err(invalid());
+    }
+    rows.into_iter()
+        .map(|host| {
+            let p = website_policy(c, bot, &format!("https://{host}/"))?;
+            if p.host != host || p.revision == 0 {
+                return Err(invalid());
+            }
+            Ok(p)
+        })
+        .collect()
+}
+pub fn toggle_website(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    p: &WebsitePolicy,
+) -> rusqlite::Result<usize> {
+    if p.bot != bot
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || website_policy(tx, bot, &format!("https://{}/", p.host))? != *p
+    {
+        return Err(invalid());
+    }
+    let rows = website_policies(tx, bot)?;
+    if p.revision == 0 && rows.len() >= 64 {
+        return Err(invalid());
+    }
+    let revision = p.revision.checked_add(1).ok_or_else(invalid)?;
+    tx.execute("INSERT INTO local_website_host_policy VALUES(?,?,?,?) ON CONFLICT(bot_id,host) DO UPDATE SET revision=excluded.revision,blocked=excluded.blocked",params![bot,p.host,revision,!p.blocked])?;
+    let mut q=tx.prepare("SELECT id,operation,payload,status FROM agent_runs WHERE bot_id=? AND operation IN ('open_website','fetch_website') AND status IN ('awaiting','approved')")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = 0;
+    for (id, op, raw, status) in rows {
+        if crate::tools::website_host(Operation::parse(&op)?, &raw).as_ref() != Some(&p.host) {
+            continue;
+        }
+        let next = if status == "approved" {
+            Status::Revoked
+        } else {
+            Status::Cancelled
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Local website host restriction changed; fresh proposal required.' WHERE id=? AND bot_id=? AND status=?",params![next.key(),id,bot,status])?!=1{return Err(invalid());}
+        runs::event(tx, id, next.key())?;
+        crate::plans::terminal(tx, id, next)?;
+        changed += 1;
+    }
+    Ok(changed)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipientPolicy {

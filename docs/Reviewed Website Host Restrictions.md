@@ -1,0 +1,7 @@
+# Reviewed registered website host restrictions — queue #41
+
+Connectors adds a selected-agent restriction for the exact normalized HTTPS host of registered website launch and public text retrieval. Enter an explicit HTTPS host root, review canonical host and current policy revision. Existing URL parser normalizes case, IDNA and IP literal representation; trailing DNS dots are collapsed. The rule covers all paths and allowed ports at that exact host, not its subdomains or aliases. At most 64 historical host policies per agent; malformed inventory denies eligibility. Existing URL validation, operation, approval, preflight and pause controls remain.
+
+Five-minute foreground owner/chat/exact-input review; both restrict and restore advance the revision and atomically cancel awaiting or revoke approved matching runs. Proposal, preflight, approval and claim use the same registered destination identity. Restoration does not revive old approvals. Already-dispatched effects may continue. No DNS lookup, website fetch, external launch or credential access performed by the policy itself. Direct UI links, external browser redirects/navigation/subresources and unrelated hosts are not confined by it. Not a firewall or verified browser egress boundary.
+
+Synthetic normalization, path/port scope, IDNA, wrong owner/chat, stale review, queued invalidation, independent approval and claim denial and malformed inventory checks. Additive table migration; matched app/worker required. Independent security/native acceptance remains open. No live permissions or deployment.

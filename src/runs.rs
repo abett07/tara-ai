@@ -1000,6 +1000,136 @@ mod tests {
         c
     }
     #[test]
+    fn website_host_restrictions_exact_scope_canonicalization_and_claim() {
+        use crate::connector_policy as p;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let a = propose(
+            &mut c,
+            0,
+            10,
+            Operation::OpenWebsite,
+            "https://EXAMPLE.com:8443/one",
+        )
+        .unwrap();
+        let b = propose(
+            &mut c,
+            0,
+            10,
+            Operation::FetchWebsite,
+            "https://example.com./two",
+        )
+        .unwrap();
+        let other = propose(
+            &mut c,
+            0,
+            10,
+            Operation::FetchWebsite,
+            "https://sub.example.com/",
+        )
+        .unwrap();
+        let foreign = propose(
+            &mut c,
+            1,
+            11,
+            Operation::OpenWebsite,
+            "https://example.com/",
+        )
+        .unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let old = p::website_policy(&c, 0, "https://EXAMPLE.COM./").unwrap();
+        assert_eq!(old.host, "example.com");
+        assert_eq!(
+            p::website_policy(&c, 0, "https://BÜCHER.example/")
+                .unwrap()
+                .host,
+            "xn--bcher-kva.example"
+        );
+        assert!(p::website_policy(&c, 0, "https://example.com/path").is_err());
+        assert!(p::website_policy(&c, 0, "https://user@example.com/").is_err());
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_website(&tx, 0, 11, &old).is_err());
+        assert_eq!(p::toggle_website(&tx, 0, 10, &old).unwrap(), 2);
+        assert!(p::toggle_website(&tx, 0, 10, &old).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        for id in [other.id, foreign.id] {
+            assert_eq!(
+                find(&c, id).unwrap().unwrap().status,
+                Status::AwaitingApproval
+            );
+        }
+        assert!(
+            propose(
+                &mut c,
+                0,
+                10,
+                Operation::OpenWebsite,
+                "https://example.com./different"
+            )
+            .is_err()
+        );
+        assert!(
+            propose(
+                &mut c,
+                0,
+                10,
+                Operation::FetchWebsite,
+                "https://example.com/path?x=2"
+            )
+            .is_err()
+        );
+        let blocked = p::website_policy(&c, 0, "https://example.com/").unwrap();
+        let tx = c.transaction().unwrap();
+        p::toggle_website(&tx, 0, 10, &blocked).unwrap();
+        tx.commit().unwrap();
+        let fresh = propose(
+            &mut c,
+            0,
+            10,
+            Operation::FetchWebsite,
+            "https://example.com/fresh",
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE local_website_host_policy SET blocked=1 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        assert!(decide(&mut c, 0, &fresh, Decision::Approve).is_err());
+        c.execute(
+            "UPDATE local_website_host_policy SET blocked=0 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE local_website_host_policy SET blocked=1 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        c.execute(
+            "INSERT INTO local_website_host_policy VALUES(0,'EXAMPLE.COM',1,1)",
+            [],
+        )
+        .unwrap();
+        assert!(
+            p::permits_payload(&c, 0, Operation::FetchWebsite, "https://other.example/").is_err()
+        );
+    }
+    #[test]
     fn delegation_recipient_restrictions_fence_exact_queued_and_fresh_handoffs() {
         use crate::connector_policy as p;
         let mut c = fixture(std::path::Path::new(":memory:"));

@@ -41,6 +41,17 @@ fn public_web(raw: &str) -> Option<Url> {
     }
     Some(u)
 }
+/// Exact registered website destination identity. URL parser normalizes
+/// IDNA, case and IP literals; DNS trailing dots do not create new identities.
+pub(crate) fn website_host(op: Operation, raw: &str) -> Option<String> {
+    let url = match op {
+        Operation::OpenWebsite => website(raw)?,
+        Operation::FetchWebsite => public_web(raw)?,
+        _ => return None,
+    };
+    let host = url.host_str()?.trim_end_matches('.');
+    (!host.is_empty() && host.len() <= 253).then(|| host.to_owned())
+}
 fn public_v4(ip: std::net::Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     // Conservative exclusion of non-global, documentation, benchmarking,

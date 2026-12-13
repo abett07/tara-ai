@@ -1421,6 +1421,49 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard recipient review").on_press(|s:&mut State|s.recipient_policy_review=None).build(k));
             }
         }
+        body=body.child(detail("Registered HTTPS host restrictions — both website launch and text retrieval, all paths and ports on this exact normalized host. Subdomains, other aliases, browser navigation and direct UI actions are not covered.",k))
+            .child(TextInput::new(&s.website_policy_input).label("HTTPS host root").width(None).on_edit(|s:&mut State|&mut s.website_policy_input).build(k).key("website-host-policy-input"))
+            .child(Button::new("Review exact website host restriction").on_press(State::review_website_policy).build(k).key("website-host-policy-review"));
+        for p in s
+            .website_policies
+            .iter()
+            .filter(|p| p.bot == s.active_bot_id())
+        {
+            let url = format!("https://{}/", p.host);
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} · r{} · {}",
+                        p.host,
+                        p.revision,
+                        if p.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Select host")
+                        .on_press(move |s: &mut State| {
+                            s.website_policy_review = None;
+                            s.website_policy_input.replace_text(&url);
+                        })
+                        .build(k)
+                        .key(format!("website-host-select-{}", p.host)),
+                );
+        }
+        if let Some((chat, p, _)) = &s.website_policy_review {
+            if *chat == s.current().id
+                && p.bot == s.active_bot_id()
+                && s.website_policy_input.text == format!("https://{}/", p.host)
+            {
+                body=body.child(detail(&format!("{} exact host {} for registered launch/retrieval. Both transitions invalidate matching queued decisions. No new permission or remote stop.",if p.blocked{"Restore eligibility for"}else{"Restrict"},p.host),k))
+                    .child(Button::new("Confirm reviewed host change").variant(ButtonVariant::Submit).on_press(State::save_website_policy).build(k).key("website-host-confirm"))
+                    .child(Button::new("Discard host review").on_press(|s:&mut State|s.website_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }

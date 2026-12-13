@@ -583,3 +583,11 @@ Exact accepted personal or owned agent memory, explicit recipient, five-minute c
 ## Queue #40 — reviewed local routine history
 
 Existing Activity finite routines expose exact bounded output receipts, missing-slot and next eligibility inspection, and reviewed stop with stale history fence. No external dispatch or backfill. See [[Reviewed Local Routine History]].
+
+## Build-first queue rev61 reconciliation
+
+Next five: registered HTTPS host restrictions; delegation preflight/batch consistency; application preparation evidence inspection; reviewed personal goal/preference grants; scheduled-task occurrence inspection. All source IDs retained without status reclassification. See [[Build-first Queue rev61]].
+
+## Queue #41 — reviewed website host restrictions
+
+Exact selected-agent normalized host restriction for registered launch/retrieval, matching queued invalidation and payload-bound checks. No browser-wide confinement or server contact. See [[Reviewed Website Host Restrictions]].
