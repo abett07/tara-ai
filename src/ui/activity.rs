@@ -525,59 +525,101 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .as_ref()
                     .is_some_and(|e| e.id == id && e.bot == schedule.bot)
                 {
-                    let preview = crate::schedule::preview(
-                        &state.schedule_edit_text.text,
-                        crate::runs::unix_now(),
-                        state.schedule_edit_recurring,
-                    );
-                    let label=match &preview{
-                        Ok(p)=>format!("Dry run only: {} in {} seconds after save. {}. No task or approval created. Payload: {}",p.operation.label(),p.due.saturating_sub(crate::runs::unix_now()),p.interval.map_or_else(||"One time".into(),|n|format!("Repeat every {n} seconds")),p.payload),
-                        Err(_)=>"Use seconds followed by note:, checklist: or reason:. Recurring minimum 60 seconds.".into()
-                    };
-                    let unchanged = state.schedule_edit.as_ref() == Some(schedule);
-                    card = card
-                        .child(
-                            TextInput::new(&state.schedule_edit_text)
-                                .label("Delay and proposal text")
-                                .width(None)
-                                .on_edit(|s: &mut State| &mut s.schedule_edit_text)
-                                .build(kit)
-                                .key(format!("schedule-{id}-edit-text")),
-                        )
-                        .child(
-                            Button::new(if state.schedule_edit_recurring {
-                                "Recurring · change to one time"
-                            } else {
-                                "One time · change to recurring"
-                            })
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut State| {
-                                s.schedule_edit_recurring = !s.schedule_edit_recurring
-                            })
-                            .build(kit)
-                            .key(format!("schedule-{id}-edit-repeat")),
-                        )
-                        .child(
-                            text(label)
-                                .font(kit.ty.small)
-                                .color(kit.c.text_base)
-                                .wrap_anywhere(),
-                        )
-                        .child(
-                            Button::new("Save future schedule")
-                                .variant(ButtonVariant::Submit)
-                                .disabled(preview.is_err() || !unchanged || !state.live_allowed())
-                                .on_press(State::save_schedule_edit)
-                                .build(kit)
-                                .key(format!("schedule-{id}-edit-save")),
-                        )
-                        .child(
+                    if state.cron_edit_raw.is_some() {
+                        card = card
+                            .child(
+                                TextInput::new(&state.schedule_edit_text)
+                                    .label(
+                                        "Cron expression | IANA zone | fold | operation: payload",
+                                    )
+                                    .width(None)
+                                    .on_edit(|s: &mut State| &mut s.schedule_edit_text)
+                                    .build(kit)
+                                    .key(format!("schedule-{id}-edit-text")),
+                            )
+                            .child(
+                                Button::new("Review exact named cron edit")
+                                    .variant(ButtonVariant::Outline)
+                                    .disabled(
+                                        !state.live_allowed()
+                                            || state.current().id != schedule.chat,
+                                    )
+                                    .on_press(State::review_cron_edit)
+                                    .build(kit)
+                                    .key(format!("schedule-{id}-cron-review")),
+                            );
+                        if let Some(r) = state
+                            .cron_edit_review
+                            .as_ref()
+                            .filter(|r| r.raw == state.schedule_edit_text.text)
+                        {
+                            card=card.child(text(format!("Reviewed rule: {} | {} | {}\nNext: {} · UTC {}\nExact payload: {}. Existing occurrences unchanged; new work still requires approval.",r.rule.expression,r.rule.zone,r.rule.fold.label(),r.label,r.due,r.payload)).font(kit.ty.small).wrap_anywhere())
+                                .child(Button::new("Save reviewed named cron").variant(ButtonVariant::Submit).press_on_return(true).on_press(State::save_schedule_edit).build(kit).key(format!("schedule-{id}-edit-save")));
+                        }
+                        card = card.child(
                             Button::new("Discard edit")
                                 .variant(ButtonVariant::Outline)
                                 .on_press(State::discard_schedule_edit)
                                 .build(kit)
                                 .key(format!("schedule-{id}-edit-discard")),
                         );
+                    } else {
+                        let preview = crate::schedule::preview(
+                            &state.schedule_edit_text.text,
+                            crate::runs::unix_now(),
+                            state.schedule_edit_recurring,
+                        );
+                        let label=match &preview{
+                        Ok(p)=>format!("Dry run only: {} in {} seconds after save. {}. No task or approval created. Payload: {}",p.operation.label(),p.due.saturating_sub(crate::runs::unix_now()),p.interval.map_or_else(||"One time".into(),|n|format!("Repeat every {n} seconds")),p.payload),
+                        Err(_)=>"Use seconds followed by note:, checklist: or reason:. Recurring minimum 60 seconds.".into()
+                    };
+                        let unchanged = state.schedule_edit.as_ref() == Some(schedule);
+                        card = card
+                            .child(
+                                TextInput::new(&state.schedule_edit_text)
+                                    .label("Delay and proposal text")
+                                    .width(None)
+                                    .on_edit(|s: &mut State| &mut s.schedule_edit_text)
+                                    .build(kit)
+                                    .key(format!("schedule-{id}-edit-text")),
+                            )
+                            .child(
+                                Button::new(if state.schedule_edit_recurring {
+                                    "Recurring · change to one time"
+                                } else {
+                                    "One time · change to recurring"
+                                })
+                                .variant(ButtonVariant::Outline)
+                                .on_press(|s: &mut State| {
+                                    s.schedule_edit_recurring = !s.schedule_edit_recurring
+                                })
+                                .build(kit)
+                                .key(format!("schedule-{id}-edit-repeat")),
+                            )
+                            .child(
+                                text(label)
+                                    .font(kit.ty.small)
+                                    .color(kit.c.text_base)
+                                    .wrap_anywhere(),
+                            )
+                            .child(
+                                Button::new("Save future schedule")
+                                    .variant(ButtonVariant::Submit)
+                                    .disabled(
+                                        preview.is_err() || !unchanged || !state.live_allowed(),
+                                    )
+                                    .on_press(State::save_schedule_edit)
+                                    .build(kit)
+                                    .key(format!("schedule-{id}-edit-save")),
+                            )
+                            .child(
+                                Button::new("Discard edit")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(State::discard_schedule_edit)
+                                    .build(kit)
+                                    .key(format!("schedule-{id}-edit-discard")),
+                            );
+                    }
                 }
             }
             if schedule.chat == state.current().id && !state.current().archived {

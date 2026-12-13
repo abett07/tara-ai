@@ -1649,6 +1649,10 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             "Live Composio is disabled. This is a synthetic allowlist and schema subset, not verified upstream discovery. Local MCP proposals use the shared durable run queue and exact individual approvals; writes need explicit write approval. No credential, live account, remote transport, subscription or paid fallback is enabled.",
             k,
         ));
+        composio = composio.child(detail("One bounded offline example: list synthetic Slack channels. Prepare a separate exact read approval; no socket, actual Slack account or write authority.",k))
+            .child(Button::new("Review synthetic Composio read").variant(ButtonVariant::Outline)
+                .press_on_return(true).disabled(!s.live_allowed() || s.current().archived)
+                .on_press(State::propose_composio_offline_read).build(k).key("composio-offline-read"));
         body = body.child(composio);
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
             let chat = s.current().id;

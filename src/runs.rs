@@ -603,7 +603,9 @@ pub fn insert_proposal(
     if payload.trim().is_empty() || payload.len() > MAX_PAYLOAD || !owner_exists(tx, bot, chat)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    if !crate::connector_policy::permits_payload(tx, bot, operation, payload)? {
+    if !crate::composio_adapter::offline_payload_allowed(operation, payload)
+        || !crate::connector_policy::permits_payload(tx, bot, operation, payload)?
+    {
         return Err(rusqlite::Error::InvalidQuery);
     }
     let tool_payload;
@@ -673,6 +675,11 @@ pub fn decide(
     if &current != snapshot
         || current.bot != active_bot
         || (matches!(decision, Decision::Approve) && !owner_exists(&tx, current.bot, current.chat)?)
+        || (matches!(decision, Decision::Approve)
+            && !crate::composio_adapter::offline_payload_allowed(
+                current.operation,
+                &current.payload,
+            ))
         || (matches!(decision, Decision::Approve)
             && !crate::local_event_trigger::can_dispatch(&tx, &current, unix_now())?)
         || (matches!(decision, Decision::Approve)
@@ -844,7 +851,8 @@ pub fn execute_with_capacity(
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Originating conversation or agent is unavailable.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
-    } else if !crate::security_preflight::permits(&tx, &run, at)?
+    } else if !crate::composio_adapter::offline_payload_allowed(run.operation, &run.payload)
+        || !crate::security_preflight::permits(&tx, &run, at)?
         || !crate::connector_policy::permits_payload(&tx, run.bot, run.operation, &run.payload)?
     {
         tx.execute("UPDATE agent_runs SET status='cancelled',error='Operation access restricted; review a fresh proposal after restoration.' WHERE id=?",[id])?;
@@ -910,6 +918,10 @@ pub fn execute_with_capacity(
             event(&tx, id, "running")?;
             let claimed = find(&tx, id)?.ok_or(rusqlite::Error::InvalidQuery)?;
             tx.commit()?;
+            if crate::composio_adapter::offline_endpoint(claimed.operation, &claimed.payload) {
+                crate::composio_adapter::finish_offline_read(conn, &claimed, &claim, at)?;
+                return Ok(Execution::Changed);
+            }
             return Ok(if claimed.operation.external() {
                 Execution::Tool {
                     run: Box::new(claimed),

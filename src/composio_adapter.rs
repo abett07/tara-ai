@@ -290,6 +290,50 @@ pub fn fixture_catalog() -> Result<Catalog, &'static str> {
 fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
+
+/// A reserved synthetic endpoint identity, never a socket destination.
+/// Only this exact empty-argument catalog read is supported in the native fixture.
+pub const OFFLINE_FIXTURE_ENDPOINT: &str = "http://127.0.0.1:1/mcp";
+pub const OFFLINE_FIXTURE_TOOL: &str = "SLACK_LIST_CHANNELS";
+pub fn offline_endpoint(op: Operation, raw: &str) -> bool {
+    crate::tools::mcp_endpoint(op, raw).as_deref() == Some(OFFLINE_FIXTURE_ENDPOINT)
+}
+pub fn offline_payload_allowed(op: Operation, raw: &str) -> bool {
+    if !offline_endpoint(op, raw) {
+        return true;
+    }
+    if op != Operation::McpCall {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    let Ok(catalog) = fixture_catalog() else {
+        return false;
+    };
+    let Some(tool) = catalog.tool(OFFLINE_FIXTURE_TOOL) else {
+        return false;
+    };
+    v == json!({"endpoint":OFFLINE_FIXTURE_ENDPOINT,"name":OFFLINE_FIXTURE_TOOL,
+                "arguments":{},"definition":tool.raw})
+}
+pub fn finish_offline_read(
+    c: &mut Connection,
+    run: &Run,
+    claim: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    if !offline_endpoint(run.operation, &run.payload)
+        || !offline_payload_allowed(run.operation, &run.payload)
+    {
+        return Err(invalid());
+    }
+    let scope = CallScope::from_running(c, run, claim, now)?;
+    let response = json!({"jsonrpc":"2.0","id":scope.request_id(),
+      "result":{"isError":false,"content":[{"type":"text","text":"Synthetic fixture: one local example channel. No account, network, or real Slack data."}]}});
+    finish(c, scope, &response, now)?;
+    Ok(())
+}
 fn call_definition(run: &Run) -> Result<(ToolDefinition, Value), &'static str> {
     if run.operation != Operation::McpCall || !crate::tools::valid(Operation::McpCall, &run.payload)
     {
@@ -635,6 +679,54 @@ mod tests {
             chat,
             now: runs::unix_now(),
         }
+    }
+    #[test]
+    fn offline_reserved_read_consumes_shared_approval_and_receipt_without_transport() {
+        let mut f = fixture();
+        let catalog = fixture_catalog().unwrap();
+        let r = propose(
+            &mut f.c,
+            0,
+            f.chat,
+            &catalog,
+            OFFLINE_FIXTURE_TOOL,
+            &json!({}),
+            OFFLINE_FIXTURE_ENDPOINT,
+        )
+        .unwrap();
+        assert_eq!(r.status, Status::AwaitingApproval);
+        assert!(matches!(
+            runs::execute_with_capacity(&mut f.c, f.now, true, 2).unwrap(),
+            runs::Execution::Idle
+        ));
+        assert!(approve(&mut f.c, 1, &r, &catalog, Access::Read).is_err());
+        approve(&mut f.c, 0, &r, &catalog, Access::Read).unwrap();
+        assert!(matches!(
+            runs::execute_with_capacity(&mut f.c, f.now, true, 2).unwrap(),
+            runs::Execution::Changed
+        ));
+        let done = runs::find(&f.c, r.id).unwrap().unwrap();
+        assert_eq!(done.status, Status::Completed);
+        let receipt: Value = serde_json::from_str(done.result.as_deref().unwrap()).unwrap();
+        assert_eq!(receipt["tool"], OFFLINE_FIXTURE_TOOL);
+        assert_eq!(receipt["outcome"], "completed");
+        assert!(approve(&mut f.c, 0, &r, &catalog, Access::Read).is_err());
+        assert!(
+            propose(
+                &mut f.c,
+                0,
+                f.chat,
+                &catalog,
+                "NOTION_CREATE_PAGE",
+                &json!({"parent":"p","title":"x"}),
+                OFFLINE_FIXTURE_ENDPOINT
+            )
+            .is_err()
+        );
+        assert!(!offline_payload_allowed(
+            Operation::McpList,
+            OFFLINE_FIXTURE_ENDPOINT
+        ));
     }
     const ENDPOINT: &str = "http://127.0.0.1:8765/mcp";
     fn proposal(f: &mut Fixture) -> Run {

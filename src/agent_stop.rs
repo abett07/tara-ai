@@ -46,6 +46,7 @@ pub struct Receipt {
 }
 #[derive(Default)]
 pub struct Panel {
+    pub owner: Option<i64>,
     pub review: Option<Review>,
     pub history: Vec<Receipt>,
     pub notice: Option<String>,
@@ -278,8 +279,10 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
    .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State|s.confirm_agent_stop(&nonce)).build(k).key("agent-stop-confirm"))
    .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State|s.agent_stop.review=None).build(k).key("agent-stop-discard"));
     }
-    if let Some(n) = &s.agent_stop.notice {
-        out = out.child(text(n).font(k.ty.small).wrap_anywhere());
+    if s.agent_stop.owner == Some(s.active_bot_id()) {
+        if let Some(n) = &s.agent_stop.notice {
+            out = out.child(text(n).font(k.ty.small).wrap_anywhere());
+        }
     }
     for r in s
         .agent_stop

@@ -177,6 +177,16 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .color(kit.c.danger.fg),
         );
     }
+    if state.live_allowed()
+        && state.provider.live
+        && !state.busy()
+        && current
+            .messages
+            .last()
+            .is_some_and(|m| m.role == Role::User)
+    {
+        feedback=feedback.child(text("Live Retry unavailable: previous dispatch may be uncertain. Review the prior response before sending new work.").font(kit.ty.small).wrap_anywhere());
+    }
     if state.can_retry_reply() {
         feedback = feedback.child(
             Button::new("Retry reply")

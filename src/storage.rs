@@ -1392,6 +1392,20 @@ impl Store {
         q.query_map([bot], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
     }
+    pub fn confirm_cron_edit(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        r: &crate::schedule::CronEditReview,
+        raw: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            crate::schedule::confirm_cron_edit(tx, bot, chat, r, raw, crate::runs::unix_now())
+        })
+    }
     pub fn edit_schedule(
         &mut self,
         bot: i64,
@@ -1567,12 +1581,46 @@ impl Store {
         tx.commit()?;
         Ok(children)
     }
+    pub fn propose_composio_offline_read(
+        &mut self,
+        bot: i64,
+        chat: i64,
+    ) -> rusqlite::Result<crate::runs::Run> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let c = crate::composio_adapter::fixture_catalog()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        crate::composio_adapter::propose(
+            &mut self.0,
+            bot,
+            chat,
+            &c,
+            crate::composio_adapter::OFFLINE_FIXTURE_TOOL,
+            &serde_json::json!({}),
+            crate::composio_adapter::OFFLINE_FIXTURE_ENDPOINT,
+        )
+    }
     pub fn decide_run(
         &mut self,
         bot: i64,
         run: &crate::runs::Run,
         decision: crate::runs::Decision,
     ) -> rusqlite::Result<()> {
+        if matches!(decision, crate::runs::Decision::Approve)
+            && crate::composio_adapter::offline_endpoint(run.operation, &run.payload)
+        {
+            let c = crate::composio_adapter::fixture_catalog()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            crate::composio_adapter::approve(
+                &mut self.0,
+                bot,
+                run,
+                &c,
+                crate::composio_adapter::Access::Read,
+            )?;
+            return Ok(());
+        }
         crate::runs::decide(&mut self.0, bot, run, decision)
     }
     pub fn execute_parallel_run(&mut self) -> rusqlite::Result<crate::runs::Execution> {

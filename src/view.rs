@@ -668,10 +668,20 @@ mod tests {
         ));
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let db = dir.join("fixture.sqlite");
-        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
-        state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
-        r.frame(0.);
+        #[inline(never)]
+        fn open_runtime(db: &std::path::Path) -> Box<Runtime<State>> {
+            let mut state = State::from_store(Store::open(db).unwrap()).unwrap();
+            state.open_section(Section::Spaces);
+            let mut r = Box::new(Runtime::new(
+                state,
+                view,
+                (1440., 5500.),
+                Env::new(false, 1.),
+            ));
+            r.frame(0.);
+            r
+        }
+        let mut r = open_runtime(&db);
         let draft = serde_json::json!({"title":"Synthetic rice recipe","ingredients":[{"name":"Rice","quantity":"1/2","unit":"cup"},{"name":"Water","quantity":null,"unit":"cup"}],"instructions":["Supplied instructions"],"servings":2});
         activate(&mut r, "recipe-plan-new-recipe");
         r.state.recipe_plan.input.replace_text(&draft.to_string());
@@ -768,10 +778,7 @@ mod tests {
             .unwrap()
             .clone();
         drop(r);
-        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
-        state.open_section(Section::Spaces);
-        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
-        r.frame(0.);
+        let mut r = open_runtime(&db);
         assert!(r.state.recipe_plan.rows.contains(&saved));
         assert!(r.state.recipe_plan.rows.contains(&recipe2));
         let mut foreign = saved.clone();

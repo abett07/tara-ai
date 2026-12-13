@@ -560,6 +560,8 @@ pub struct State {
     pub local_routines: crate::local_routine::Panel,
     pub fixture_events: crate::synthetic_event_ingress::Panel,
     pub schedule_edit: Option<crate::schedule::Schedule>,
+    pub cron_edit_raw: Option<String>,
+    pub cron_edit_review: Option<crate::schedule::CronEditReview>,
     pub calendar_dates: TextEdit,
     pub calendar_offset: TextEdit,
     pub calendar_task: TextEdit,
@@ -947,6 +949,8 @@ impl Default for State {
             local_routines: Default::default(),
             fixture_events: Default::default(),
             schedule_edit: None,
+            cron_edit_raw: None,
+            cron_edit_review: None,
             calendar_dates: TextEdit::default(),
             calendar_offset: TextEdit::default(),
             calendar_task: TextEdit::default(),
@@ -1221,6 +1225,7 @@ impl State {
         state.refresh_calendar_events();
         state.refresh_custom_safety();
         state.refresh_independent_review();
+        state.refresh_agent_stop_history();
         Ok(state)
     }
 
@@ -9253,7 +9258,20 @@ impl State {
             .map(|(_, message)| message.as_str())
     }
 
+    fn refresh_agent_stop_history(&mut self) {
+        let owner = self.active_bot_id();
+        if self.agent_stop.owner != Some(owner) {
+            self.agent_stop = Default::default();
+            self.agent_stop.owner = Some(owner);
+        }
+        self.agent_stop.history = self
+            .store
+            .as_ref()
+            .and_then(|s| crate::agent_stop::history(s.connection(), owner).ok())
+            .unwrap_or_default();
+    }
     pub(crate) fn refresh_runs(&mut self) {
+        self.refresh_agent_stop_history();
         self.refresh_custom_safety();
         self.refresh_independent_review();
         self.preflight_policy = self.store.as_ref().and_then(|s| {
@@ -9310,6 +9328,33 @@ impl State {
                 Err(_) => self.run_error = Some("Could not load durable runs.".into()),
             }
         }
+    }
+    pub fn propose_composio_offline_read(&mut self) {
+        if !self.live_allowed()
+            || self.current().archived
+            || self.section != Some(Section::Connectors)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .propose_composio_offline_read(bot, chat);
+        self.run_error = result
+            .err()
+            .map(|_| "Synthetic read unavailable; scope or policy changed.".into());
+        self.show_chat();
+        self.show_activity = true;
+        self.mobile_pane = MobilePane::Activity;
+        self.activity_tab = 1;
+        self.refresh_runs();
     }
     pub fn prepare_tool(&mut self, command: &str) {
         self.dialog = Dialog::None;
@@ -9627,6 +9672,33 @@ impl State {
             crate::runs::Operation::Reason => "reason",
             _ => return,
         };
+        self.cron_edit_raw = None;
+        self.cron_edit_review = None;
+        if let Some((_, raw)) = self
+            .schedule_cron_labels
+            .iter()
+            .find(|(id, _)| *id == expected.id)
+        {
+            if self.current().id != expected.chat || self.current().archived {
+                return;
+            }
+            let Ok(rule) = serde_json::from_str::<crate::schedule_cron::Rule>(raw) else {
+                self.run_error = Some("Named cron rule unavailable; no edit prepared.".into());
+                return;
+            };
+            let fold = match rule.fold {
+                crate::schedule_cron::Fold::Earlier => "earlier",
+                crate::schedule_cron::Fold::Later => "later",
+            };
+            self.schedule_edit_text.replace_text(format!(
+                "{} | {} | {} | {op}: {}",
+                rule.expression, rule.zone, fold, expected.payload
+            ));
+            self.cron_edit_raw = Some(raw.clone());
+            self.schedule_edit = Some(expected.clone());
+            self.run_error = None;
+            return;
+        }
         let delay = expected
             .interval
             .unwrap_or_else(|| expected.due.saturating_sub(crate::runs::unix_now()).max(1));
@@ -9639,7 +9711,42 @@ impl State {
     pub fn discard_schedule_edit(&mut self) {
         self.schedule_lifecycle = Default::default();
         self.schedule_edit = None;
+        self.cron_edit_raw = None;
+        self.cron_edit_review = None;
         self.schedule_edit_text.replace_text("");
+    }
+    pub fn review_cron_edit(&mut self) {
+        self.cron_edit_review = None;
+        let (Some(expected), Some(old)) =
+            (self.schedule_edit.as_ref(), self.cron_edit_raw.as_ref())
+        else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.current().archived
+            || self.current().id != expected.chat
+            || self.active_bot_id() != expected.bot
+        {
+            return;
+        }
+        match crate::schedule::prepare_cron_edit(
+            self.store.as_ref().unwrap().connection(),
+            expected.bot,
+            expected.chat,
+            expected,
+            old,
+            &self.schedule_edit_text.text,
+            crate::runs::unix_now(),
+        ) {
+            Ok(r) => {
+                self.cron_edit_review = Some(r);
+                self.run_error = None;
+            }
+            Err(_) => self.run_error = Some(
+                "Named cron edit unavailable: invalid rule, due or changed scope. Reopen review."
+                    .into(),
+            ),
+        }
     }
     pub fn save_schedule_edit(&mut self) {
         self.schedule_lifecycle = Default::default();
@@ -9653,12 +9760,27 @@ impl State {
         if self.dirty || self.storage_blocked {
             return;
         }
-        let result = self.store.as_mut().unwrap().edit_schedule(
-            expected.bot,
-            &expected,
-            &self.schedule_edit_text.text,
-            self.schedule_edit_recurring,
-        );
+        let result = if self.cron_edit_raw.is_some() {
+            if self.current().archived || self.current().id != expected.chat {
+                return;
+            }
+            let Some(review) = self.cron_edit_review.as_ref() else {
+                return;
+            };
+            self.store.as_mut().unwrap().confirm_cron_edit(
+                expected.bot,
+                expected.chat,
+                review,
+                &self.schedule_edit_text.text,
+            )
+        } else {
+            self.store.as_mut().unwrap().edit_schedule(
+                expected.bot,
+                &expected,
+                &self.schedule_edit_text.text,
+                self.schedule_edit_recurring,
+            )
+        };
         if result.is_ok() {
             self.discard_schedule_edit();
         }
@@ -10282,6 +10404,7 @@ impl State {
     }
     pub fn review_agent_stop(&mut self) {
         self.agent_stop = Default::default();
+        self.agent_stop.owner = Some(self.active_bot_id());
         if !self.live_allowed() || self.current().archived {
             return;
         }
@@ -10648,6 +10771,10 @@ impl State {
         !self.current().archived
             && !self.busy()
             && !self.dispatch_is_paused()
+            // No durable external dispatch-certainty receipt yet. An explicit
+            // replay to a live provider is therefore unavailable; local Mock
+            // reply can be safely regenerated from the same ordinary user tail.
+            && (!self.live_allowed() || !self.provider.live)
             && self.current().messages.last().is_some_and(|m| {
                 m.role == Role::User
                     && !m.body.trim().is_empty()

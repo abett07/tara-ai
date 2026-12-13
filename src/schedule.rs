@@ -561,6 +561,112 @@ pub fn edit(
     }
     Ok(())
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CronEditReview {
+    evidence: LifecycleEvidence,
+    pub raw: String,
+    pub rule: crate::schedule_cron::Rule,
+    pub operation: Operation,
+    pub payload: String,
+    pub due: u64,
+    pub label: String,
+    issued: u64,
+}
+pub fn prepare_cron_edit(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+    old_raw: &str,
+    raw: &str,
+    now: u64,
+) -> rusqlite::Result<CronEditReview> {
+    if now == 0
+        || now > MAX_TIMESTAMP
+        || expected.due <= now
+        || expected.interval.is_some()
+        || !matches!(expected.status.as_str(), "pending" | "paused")
+        || raw.len() > 8192
+    {
+        return Err(invalid());
+    }
+    let evidence = lifecycle_evidence(c, bot, chat, expected)?;
+    if evidence.rule.as_deref() != Some(old_raw)
+        || !evidence.resume_safe
+        || crate::zoned_calendar::rule(c, expected.id)?.is_some()
+    {
+        return Err(invalid());
+    }
+    let old = cron_rule(c, expected.id)?.ok_or_else(invalid)?;
+    if old
+        .next_after(expected.due as i64 - 1)
+        .map_err(|_| invalid())?
+        .due
+        != expected.due as i64
+    {
+        return Err(invalid());
+    }
+    let (rule, operation, payload) = parse_cron(raw)?;
+    let next = rule.next_after(now as i64).map_err(|_| invalid())?;
+    let due = u64::try_from(next.due).map_err(|_| invalid())?;
+    if due>MAX_TIMESTAMP || due<=now || c.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_occurrences WHERE schedule_id=? AND due IN (?,?))",params![expected.id,expected.due,due],|r|r.get::<_,bool>(0))? {return Err(invalid());}
+    Ok(CronEditReview {
+        evidence,
+        raw: raw.into(),
+        rule,
+        operation,
+        payload,
+        due,
+        label: next.label,
+        issued: now,
+    })
+}
+pub fn confirm_cron_edit(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    review: &CronEditReview,
+    raw: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    if raw != review.raw
+        || now < review.issued
+        || now >= review.issued.saturating_add(300)
+        || now >= review.due
+    {
+        return Err(invalid());
+    }
+    let old = review.evidence.rule.as_deref().ok_or_else(invalid)?;
+    let current = prepare_cron_edit(tx, bot, chat, &review.evidence.schedule, old, raw, now)?;
+    if current.evidence != review.evidence
+        || current.rule != review.rule
+        || current.operation != review.operation
+        || current.payload != review.payload
+        || current.due != review.due
+    {
+        return Err(invalid());
+    }
+    let encoded = serde_json::to_string(&review.rule).map_err(|_| invalid())?;
+    tx.execute_batch("SAVEPOINT cron_edit_exact")?;
+    let result = (|| {
+        if tx.execute(
+            "UPDATE schedule_cron_rules SET rule=? WHERE schedule_id=? AND rule=?",
+            params![encoded, review.evidence.schedule.id, old],
+        )? != 1
+        {
+            return Err(invalid());
+        }
+        if tx.execute("UPDATE scheduled_proposals SET due=?,operation=?,payload=? WHERE id=? AND bot_id=? AND chat_id=?",
+            params![review.due,review.operation.key(),review.payload,review.evidence.schedule.id,bot,chat])?!=1 {return Err(invalid());}
+        Ok(())
+    })();
+    if result.is_ok() {
+        tx.execute_batch("RELEASE cron_edit_exact")?;
+    } else {
+        tx.execute_batch("ROLLBACK TO cron_edit_exact; RELEASE cron_edit_exact")?;
+    }
+    result
+}
 // C101-D integration contract (lead owns State/UI/store files):
 // * Add `schedule_lifecycle: LifecycleUi` to State (Default); clear on selection,
 //   chat/agent/tab/navigation changes, archive and workspace reload.
@@ -2730,6 +2836,70 @@ mod tests {
         remove_fixture(path, c);
     }
 
+    #[test]
+    fn named_cron_edit_exact_review_future_and_stale_denial() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let tx = c.transaction().unwrap();
+        let existing = selected(&tx);
+        cancel(&tx, 0, existing.id).unwrap();
+        create_cron(&tx, 0, chat, "* * * * * | UTC | earlier | note: old", 1000).unwrap();
+        tx.commit().unwrap();
+        let s = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|s| s.payload == "old")
+            .unwrap();
+        let old: String = c
+            .query_row(
+                "SELECT rule FROM schedule_cron_rules WHERE schedule_id=?",
+                [s.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let raw = "*/5 * * * * | UTC | later | note: new";
+        let r = prepare_cron_edit(&c, 0, chat, &s, &old, raw, 1001).unwrap();
+        assert_eq!(r.due, 1200);
+        let tx = c.transaction().unwrap();
+        assert!(confirm_cron_edit(&tx, 1, chat, &r, raw, 1002).is_err());
+        assert!(
+            confirm_cron_edit(
+                &tx,
+                0,
+                chat,
+                &r,
+                "* * * * * | UTC | earlier | note: changed",
+                1002
+            )
+            .is_err()
+        );
+        confirm_cron_edit(&tx, 0, chat, &r, raw, 1002).unwrap();
+        tx.commit().unwrap();
+        let current = list(&c)
+            .unwrap()
+            .valid
+            .into_iter()
+            .find(|candidate| candidate.id == s.id && candidate.payload == "new")
+            .unwrap();
+        assert_eq!(current.due, 1200);
+        assert_eq!(
+            cron_rule(&c, current.id).unwrap().unwrap().fold,
+            crate::schedule_cron::Fold::Later
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [current.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        let tx = c.transaction().unwrap();
+        assert!(confirm_cron_edit(&tx, 0, chat, &r, raw, 1003).is_err());
+        tx.commit().unwrap();
+        remove_fixture(path, c);
+    }
     #[test]
     fn cron_command_and_rule_validation_are_strict() {
         for bad in [

@@ -1054,6 +1054,9 @@ pub async fn invoke(
         Operation::McpCall => mcp_payload(payload).ok_or("Invalid MCP call.")?,
         _ => return Err("Unregistered tool.".into()),
     };
+    if url.as_str() == crate::composio_adapter::OFFLINE_FIXTURE_ENDPOINT {
+        return Err("Synthetic Composio identity is not a network endpoint.".into());
+    }
     sdk_transport::run(op, url, name, args, definition, dispatch.clone()).await
 }
 
