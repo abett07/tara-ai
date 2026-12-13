@@ -519,3 +519,7 @@ Next five: Gmail header triage; supplied meeting notes; local invoice preparatio
 ## Queue #26 — reviewed Gmail header triage
 
 Exact completed read receipt and grant/chat scope, temporary manual review/draft-needed marks, explicit unread/unknown counts and partial batch. No headers persisted, message bodies or sending. See [[Reviewed Gmail Header Triage]].
+
+## Queue #27 — reviewed meeting reports
+
+Exact owned document excerpts and separately supplied action items, reviewed local structured report and durable revision provenance. No recording or assignments. See [[Reviewed Local Meeting Reports]].

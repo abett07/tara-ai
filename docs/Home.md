@@ -226,3 +226,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev46]] — next five communication and domain increments.
 - [[Reviewed Gmail Header Triage]] — exact temporary completed batch and local user marks.
+
+- [[Reviewed Local Meeting Reports]] — exact supplied notes and user action items.

@@ -368,6 +368,7 @@ pub struct State {
     pub table_grid: bool,
     pub content_plan: crate::content_plan::Panel,
     pub prospect_plan: crate::prospect_plan::Panel,
+    pub local_report: crate::reviewed_local_report::Panel,
     pub drive_sheet_fixture: crate::drive_sheet_fixture::Panel,
     pub domain_template: Option<crate::domain_tables::Template>,
     pub domain_input: TextEdit,
@@ -660,6 +661,7 @@ impl Default for State {
             table_grid: true,
             content_plan: Default::default(),
             prospect_plan: Default::default(),
+            local_report: Default::default(),
             drive_sheet_fixture: Default::default(),
             domain_template: None,
             domain_input: TextEdit::default(),
@@ -1576,6 +1578,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.local_report.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -1712,6 +1715,7 @@ impl State {
         self.grounded_report.receipts.clear();
         self.content_plan.receipts.clear();
         self.prospect_plan.receipts.clear();
+        self.local_report.receipts.clear();
         self.drive_sheet_fixture.receipts.clear();
         self.budget_report_receipts.clear();
         self.dashboard_widgets.clear();
@@ -1733,6 +1737,16 @@ impl State {
                 match crate::grounded_report::receipts(store.connection(),self.active_bot_id(),&v){
                     Ok(r)=>self.grounded_report.receipts=r,
                     Err(_)=>self.table_notice=Some("Evidence brief provenance unavailable; do not treat reports as source-verified.".into()),
+                }
+                match crate::reviewed_local_report::receipts(
+                    store.connection(),
+                    self.active_bot_id(),
+                    &v,
+                ) {
+                    Ok(r) => self.local_report.receipts = r,
+                    Err(_) => {
+                        self.table_notice = Some("Local report provenance unavailable.".into())
+                    }
                 }
                 self.structured_artifacts = v;
             } else {
@@ -5624,6 +5638,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.local_report.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5682,6 +5697,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.local_report.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5869,6 +5885,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.local_report.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -5886,6 +5903,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
+        self.local_report.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;

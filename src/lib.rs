@@ -297,6 +297,7 @@ mod meal_planner_template;
 mod prospect_plan;
 mod reviewed_budget;
 mod reviewed_cleaning;
+mod reviewed_local_report;
 mod study_tracker_template;
 mod table_clean;
 mod travel_planner_template;

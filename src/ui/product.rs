@@ -2460,6 +2460,14 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     ));
                 }
                 if let Some(v) = state
+                    .local_report
+                    .receipts
+                    .iter()
+                    .find(|v| v.artifact == r.id)
+                {
+                    body=body.child(p(&format!("Local {} report · {} · {} / {} source revisions current. No external verification.",v.kind,if v.original{"Original reviewed report"}else{"Edited since review"},v.current,v.links),k));
+                }
+                if let Some(v) = state
                     .budget_report_receipts
                     .iter()
                     .find(|v| v.artifact == r.id)
@@ -2753,6 +2761,72 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .on_press(|s: &mut State| s.domain_template = None)
                             .build(k),
                     );
+            }
+            body = body.child(sub("Reviewed local reports", k));
+            for &kind in crate::reviewed_local_report::Kind::ALL {
+                body = body.child(
+                    Button::new(kind.label())
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.begin_local_report(kind))
+                        .build(k)
+                        .key(format!("local-report-{}", kind.key())),
+                );
+            }
+            if let Some(kind) = state.local_report.kind {
+                body = body
+                    .child(p(kind.guidance(), k))
+                    .child(
+                        TextInput::new(&state.local_report.title)
+                            .label("Report title")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.local_report.title)
+                            .build(k)
+                            .key("local-report-title"),
+                    )
+                    .child(
+                        TextInput::new(&state.local_report.input)
+                            .label("Explicit local report input (JSON)")
+                            .width(None)
+                            .height(140.)
+                            .on_edit(|s: &mut State| &mut s.local_report.input)
+                            .build(k)
+                            .key("local-report-input"),
+                    );
+                for r in state
+                    .structured_artifacts
+                    .iter()
+                    .filter(|r| matches!(r.content, crate::structured_store::Content::Document(_)))
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Owned document #{} r{} · {}",
+                            r.id,
+                            r.revision,
+                            r.content.title()
+                        ),
+                        k,
+                    ));
+                }
+                body = body.child(
+                    Button::new("Review exact report")
+                        .on_press(State::review_local_report)
+                        .build(k)
+                        .key("local-report-review"),
+                );
+                if let Some((r, _)) = &state.local_report.review {
+                    body = body.child(p(&r.content.encode(), k)).child(
+                        Button::new("Save reviewed local report")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_local_report)
+                            .build(k)
+                            .key("local-report-save"),
+                    );
+                }
+                body = body.child(
+                    Button::new("Discard report")
+                        .on_press(|s: &mut State| s.local_report.clear_draft())
+                        .build(k),
+                );
             }
             body=body.child(sub("Local prospect and outreach preparation",k))
                 .child(p("Use supplied organization-level research and exact excerpts from saved documents. No contact discovery, external CRM, sending or scheduling.",k))
