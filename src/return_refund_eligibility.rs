@@ -18,9 +18,9 @@
 /// A validated calendar date (proleptic Gregorian, years 1970..=2100).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
-    pub year: i32,
-    pub month: u32,
-    pub day: u32,
+    year: i32,
+    month: u32,
+    day: u32,
 }
 
 fn is_leap(year: i32) -> bool {
@@ -202,7 +202,10 @@ pub struct Assessment {
 
 fn validate(order: &OrderFacts, policy: &PolicyFacts) -> Result<(), &'static str> {
     let name = order.item_name.trim();
-    if name.is_empty() || name.chars().count() > 120 || name.chars().any(char::is_control) {
+    if name.is_empty()
+        || name.chars().count() > 120
+        || order.item_name.chars().any(char::is_control)
+    {
         return Err("item name must be 1..=120 non-control characters");
     }
     if policy.window_days > 730 {
@@ -238,6 +241,9 @@ pub fn assess(
     validate(order, policy)?;
     if as_of < order.purchase_date {
         return Err("as-of date precedes purchase date");
+    }
+    if order.delivery_date.is_some_and(|delivery| delivery > as_of) {
+        return Err("delivery date follows as-of date");
     }
 
     let mut conditions: Vec<&'static str> = Vec::new();
@@ -334,7 +340,7 @@ pub fn assess(
         (Some(amount), Some(fee))
             if matches!(verdict, Verdict::Eligible | Verdict::EligibleWithConditions) =>
         {
-            Some(amount - amount * i64::from(fee) / 100)
+            Some(amount - ((i128::from(amount) * i128::from(fee)) / 100) as i64)
         }
         _ => None,
     };
@@ -680,6 +686,61 @@ mod tests {
                 date(2026, 11, 20),
                 &o,
                 &policy(),
+                Condition::Unopened,
+                Reason::ChangedMind
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn lead_sr198_large_minor_units_no_overflow() {
+        let mut o = order();
+        let mut p = policy();
+        o.amount_minor = Some(i64::MAX);
+        p.restocking_fee_percent = Some(50);
+        let a = assess(
+            date(2026, 11, 6),
+            &o,
+            &p,
+            Condition::Unopened,
+            Reason::ChangedMind,
+        )
+        .unwrap();
+        assert_eq!(a.estimated_refund_minor, Some(i64::MAX - i64::MAX / 2));
+        p.restocking_fee_percent = Some(100);
+        assert_eq!(
+            assess(
+                date(2026, 11, 6),
+                &o,
+                &p,
+                Condition::Unopened,
+                Reason::ChangedMind
+            )
+            .unwrap()
+            .estimated_refund_minor,
+            Some(0)
+        );
+    }
+    #[test]
+    fn lead_sr198_reject_future_delivery_and_raw_controls() {
+        let mut o = order();
+        let p = policy();
+        assert!(
+            assess(
+                date(2026, 11, 2),
+                &o,
+                &p,
+                Condition::Unopened,
+                Reason::ChangedMind
+            )
+            .is_err()
+        );
+        o.item_name = "\nSynthetic kettle".into();
+        assert!(
+            assess(
+                date(2026, 11, 6),
+                &o,
+                &p,
                 Condition::Unopened,
                 Reason::ChangedMind
             )
