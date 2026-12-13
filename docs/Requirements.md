@@ -526,3 +526,5 @@ SR-022/027–030/087/247–248 gain partial shared handoff provenance evidence. 
 SR-214/087 and JB11/12 gain partial exact local match evidence inspection. No requirement-count change or employer action.
 
 SR-006–008/024–025/243 gain partial local explicit grant inventory evidence. No authority expansion or requirement-count change.
+
+SR-040/048–050/087/240–241 gain partial synthetic computer-session history evidence; no live browser authority or requirement-count change.

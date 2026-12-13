@@ -1,0 +1,5 @@
+# Queue #61 — synthetic computer-session evidence history
+
+Existing Computer dialog offers explicit, owner-scoped read-only action inspection (256 records maximum, latest 32 displayed with total count). Current local profile, generation/revision progression, lease shape, action/status, fixed quarantined PDF bytes and digest, and new completion metadata digest must be consistent. Legacy completed rows without a bound digest are labeled legacy; no retroactive evidence. Running lease is local only, and expired/unknown outcome is never presented as completed. Raw request/receipt identifiers and file bytes are not displayed. Missing or malformed history is unavailable, not reconstructed. New completion digest is written in the same transaction as completed action and active profile; additive migration participates in readiness.
+
+Owner/current-chat scope and navigation reset are required. No historical stop event reconstruction, cryptographic remote attestation, real browsing or external closure assertion. Independent native/security acceptance pending. No new permissions, bridge activation, deployment or external operations.

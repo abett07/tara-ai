@@ -24,7 +24,8 @@ fn hex(v: &str, n: usize) -> bool {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS fixture_browser_profiles(owner INTEGER PRIMARY KEY,generation TEXT NOT NULL UNIQUE,revision INTEGER NOT NULL CHECK(revision>0),status TEXT NOT NULL CHECK(status IN ('pending','active','unknown','revoked')));
-    CREATE TABLE IF NOT EXISTS fixture_browser_actions(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,generation TEXT NOT NULL,revision INTEGER NOT NULL,rid TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN ('create','restore','download')),status TEXT NOT NULL CHECK(status IN ('running','completed','unknown')),receipt TEXT,bytes BLOB,sha256 TEXT);")?;
+    CREATE TABLE IF NOT EXISTS fixture_browser_actions(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,generation TEXT NOT NULL,revision INTEGER NOT NULL,rid TEXT NOT NULL UNIQUE,action TEXT NOT NULL CHECK(action IN ('create','restore','download')),status TEXT NOT NULL CHECK(status IN ('running','completed','unknown')),receipt TEXT,bytes BLOB,sha256 TEXT);
+    CREATE TABLE IF NOT EXISTS fixture_browser_action_evidence(action_id INTEGER PRIMARY KEY REFERENCES fixture_browser_actions(id),digest TEXT NOT NULL CHECK(length(digest)=64));")?;
     for column in ["lease_started", "lease_until"] {
         let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name=?)",[column],|r|r.get(0))?;
         if !present {
@@ -245,6 +246,166 @@ fn export_download(
     }
     crate::tools::export_bytes_new(path, &bytes)
 }
+// Local consistency evidence, not authenticated remote attestation.
+#[derive(serde::Serialize)]
+struct CompletionIdentity<'a> {
+    id: i64,
+    owner: i64,
+    generation: &'a str,
+    revision: i64,
+    request: &'a str,
+    action: &'a str,
+    started: Option<u64>,
+    until: Option<u64>,
+    receipt: &'a str,
+    sha256: Option<&'a str>,
+}
+impl CompletionIdentity<'_> {
+    fn digest(&self) -> rusqlite::Result<String> {
+        Ok(library::digest(
+            &serde_json::to_vec(self).map_err(|_| invalid())?,
+        ))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct HistoryRow {
+    id: i64,
+    generation: String,
+    revision: i64,
+    action: String,
+    status: String,
+    started: Option<u64>,
+    until: Option<u64>,
+    evidence: &'static str,
+}
+fn history(c: &Connection, owner: i64, chat: i64, now: u64) -> rusqlite::Result<Vec<HistoryRow>> {
+    if owner < 0 || !chat_valid(c, owner, chat)? {
+        return Err(invalid());
+    }
+    let mut q = c.prepare("SELECT a.id,a.generation,a.revision,a.rid,a.action,a.status,a.lease_started,a.lease_until,a.receipt,length(a.bytes),CASE WHEN length(a.bytes)=? THEN a.bytes END,a.sha256,e.digest FROM fixture_browser_actions a LEFT JOIN fixture_browser_action_evidence e ON e.action_id=a.id WHERE a.owner=? ORDER BY a.id LIMIT 257")?;
+    let mut rows = q.query(params![PDF.len(), owner])?;
+    let mut out: Vec<HistoryRow> = Vec::new();
+    let mut generations = std::collections::HashSet::new();
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get(0)?;
+        let generation: String = r.get(1)?;
+        let revision: i64 = r.get(2)?;
+        let rid: String = r.get(3)?;
+        let action: String = r.get(4)?;
+        let status: String = r.get(5)?;
+        let started: Option<u64> = r.get(6)?;
+        let until: Option<u64> = r.get(7)?;
+        let receipt: Option<String> = r.get(8)?;
+        let bytes_len: Option<i64> = r.get(9)?;
+        let bytes: Option<Vec<u8>> = r.get(10)?;
+        let sha: Option<String> = r.get(11)?;
+        let proof: Option<String> = r.get(12)?;
+        if out.len() >= 256
+            || id <= 0
+            || revision <= 0
+            || !hex(&generation, 32)
+            || !hex(&rid, 32)
+            || !matches!(action.as_str(), "create" | "restore" | "download")
+            || !matches!(status.as_str(), "running" | "completed" | "unknown")
+            || !matches!((started, until), (None, None) | (Some(_), Some(_)))
+            || matches!((started,until),(Some(a),Some(b)) if a==0 || a.checked_add(LEASE_SECONDS)!=Some(b))
+        {
+            return Err(invalid());
+        }
+        let new_generation = out.last().is_none_or(|p| p.generation != generation);
+        if new_generation {
+            if action != "create" || !generations.insert(generation.clone())
+                || c.query_row("SELECT EXISTS(SELECT 1 FROM fixture_browser_actions WHERE generation=? AND owner<>?)",params![generation,owner],|r|r.get::<_,bool>(0))?
+            { return Err(invalid()); }
+        } else if action == "create" {
+            return Err(invalid());
+        }
+        if let Some(p) = out.last() {
+            let increment = if new_generation { 2 } else { 1 };
+            if p.revision.checked_add(increment) != Some(revision)
+                || p.status == "running"
+                || (!new_generation && p.status != "completed")
+            {
+                return Err(invalid());
+            }
+        } else if revision != 1 {
+            return Err(invalid());
+        }
+        let evidence = if status == "completed" {
+            let receipt = receipt
+                .as_deref()
+                .filter(|v| hex(v, 32))
+                .ok_or_else(invalid)?;
+            if action == "download" {
+                if bytes.as_deref() != Some(PDF)
+                    || sha.as_deref() != Some(library::digest(PDF).as_str())
+                {
+                    return Err(invalid());
+                }
+            } else if bytes_len.is_some() || sha.is_some() {
+                return Err(invalid());
+            }
+            match proof {
+                Some(ref proof) => {
+                    let identity = CompletionIdentity {
+                        id,
+                        owner,
+                        generation: &generation,
+                        revision,
+                        request: &rid,
+                        action: &action,
+                        started,
+                        until,
+                        receipt,
+                        sha256: sha.as_deref(),
+                    };
+                    if started.is_none() || identity.digest()? != *proof {
+                        return Err(invalid());
+                    }
+                    "Local completion evidence consistent"
+                }
+                None => "Legacy completion record; no bound evidence digest",
+            }
+        } else {
+            if receipt.is_some() || bytes_len.is_some() || sha.is_some() || proof.is_some() {
+                return Err(invalid());
+            }
+            if status == "running" && matches!((started,until),(Some(a),Some(b)) if a<=now && now<b)
+            {
+                "Pending local lease; outcome not established"
+            } else {
+                "Outcome unknown; no completion evidence"
+            }
+        };
+        out.push(HistoryRow {
+            id,
+            generation,
+            revision,
+            action,
+            status,
+            started,
+            until,
+            evidence,
+        });
+    }
+    match (current(c, owner)?, out.last()) {
+        (None, None) => {}
+        (Some(p), Some(a))
+            if p.generation == a.generation
+                && ((p.revision == a.revision
+                    && matches!(
+                        (p.status.as_str(), a.status.as_str()),
+                        ("active", "completed") | ("pending", "running") | ("unknown", "unknown")
+                    ))
+                    || (p.status == "revoked"
+                        && a.status != "running"
+                        && a.revision.checked_add(1) == Some(p.revision))) => {}
+        _ => return Err(invalid()),
+    }
+    Ok(out)
+}
+
 fn preview(c: &Connection, owner: i64, action: Action) -> rusqlite::Result<Review> {
     if owner < 0
         || crate::dispatch_pause::get(c)?.paused
@@ -426,7 +587,24 @@ fn finish(tx: &Transaction<'_>, c: &Claim, result: Result<Value, ()>) -> rusqlit
     match v {
         Ok((receipt, bytes)) => {
             let sha = bytes.as_ref().map(|b| library::digest(b));
+            let digest = CompletionIdentity {
+                id: c.id,
+                owner: c.profile.owner,
+                generation: &c.profile.generation,
+                revision: c.profile.revision,
+                request: &c.rid,
+                action: c.action.key(),
+                started: Some(c.started),
+                until: Some(c.until),
+                receipt: &receipt,
+                sha256: sha.as_deref(),
+            }
+            .digest()?;
             tx.execute("UPDATE fixture_browser_actions SET status='completed',receipt=?,bytes=?,sha256=? WHERE id=?",params![receipt,bytes,sha,c.id])?;
+            tx.execute(
+                "INSERT INTO fixture_browser_action_evidence(action_id,digest) VALUES(?,?)",
+                params![c.id, digest],
+            )?;
             tx.execute(
                 "UPDATE fixture_browser_profiles SET status='active' WHERE owner=?",
                 [c.profile.owner],
@@ -487,11 +665,17 @@ pub struct Panel {
     lease: Option<Lease>,
     pending: Option<Pending>,
     pub notice: String,
+    pub history_scope: Option<(i64, i64)>,
 }
 fn enabled() -> bool {
     std::env::var("TARA_LOCAL_PROFILE_ENABLED").as_deref() == Ok("1")
 }
 impl State {
+    fn inspect_fixture_history(&mut self) {
+        if self.dialog == Dialog::BotComputer && !self.current().archived && self.store.is_some() {
+            self.profile_fixture.history_scope = Some((self.active_bot_id(), self.current().id));
+        }
+    }
     pub fn refresh_profile_fixture(&mut self) {
         let owner = self.active_bot_id();
         self.profile_fixture.owner = Some(owner);
@@ -846,6 +1030,56 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             .child(Button::new("Confirm reviewed local stop").variant(ButtonVariant::Submit).on_press(State::confirm_profile_stop).build(k).key("profile-fixture-stop-confirm"))
             .child(Button::new("Discard stop review").on_press(|s:&mut State|s.profile_fixture.stop_review=None).build(k));
     }
+    out = out.child(
+        Button::new("Inspect synthetic session history")
+            .variant(ButtonVariant::Outline)
+            .disabled(s.store.is_none() || s.current().archived)
+            .on_press(State::inspect_fixture_history)
+            .build(k)
+            .key("fixture-session-history"),
+    );
+    if s.dialog == Dialog::BotComputer
+        && !s.current().archived
+        && s.profile_fixture.history_scope == Some((s.active_bot_id(), s.current().id))
+    {
+        out = out.child(text("Local action records only. No live-session, remote closure, or real browsing proof. Historical stops are not reconstructed.").font(k.ty.small).wrap_anywhere());
+        match s.store.as_ref().ok_or_else(invalid).and_then(|db| {
+            history(
+                db.connection(),
+                s.active_bot_id(),
+                s.current().id,
+                crate::runs::unix_now(),
+            )
+        }) {
+            Ok(rows) => {
+                out = out.child(
+                    text(format!(
+                        "{} recorded actions · showing latest {}",
+                        rows.len(),
+                        rows.len().min(32)
+                    ))
+                    .font(k.ty.small),
+                );
+                for a in rows.iter().rev().take(32) {
+                    out=out.child(text(format!("Action #{} · generation {} r{} · {} / {} · {} · lease UTC epoch {:?}–{:?}",a.id,a.generation,a.revision,a.action,a.status,a.evidence,a.started,a.until)).font(k.ty.small).wrap_anywhere());
+                }
+            }
+            Err(_) => {
+                out = out.child(
+                    text("History unavailable: scope or stored evidence inconsistent.")
+                        .font(k.ty.small)
+                        .wrap_anywhere(),
+                );
+            }
+        }
+        out = out.child(
+            Button::new("Close session history")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| s.profile_fixture.history_scope = None)
+                .build(k)
+                .key("fixture-session-history-close"),
+        );
+    }
     for a in [Action::Create, Action::Restore, Action::Download] {
         out = out.child(
             Button::new(a.label())
@@ -952,6 +1186,123 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_session_history_scope_receipts_and_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-fixture-history-{}.sqlite",
+            native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let owner = state.active_bot_id();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        let mut ids = Vec::new();
+        for action in [Action::Create, Action::Restore, Action::Download] {
+            let r = preview(store.connection(), owner, action).unwrap();
+            let c = store.intelligence_write(|tx| claim(tx, owner, &r)).unwrap();
+            let pending = history(store.connection(), owner, chat, c.started).unwrap();
+            assert_eq!(
+                pending.last().unwrap().evidence,
+                "Pending local lease; outcome not established"
+            );
+            assert_eq!(
+                history(store.connection(), owner, chat, c.until)
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .evidence,
+                "Outcome unknown; no completion evidence"
+            );
+            let mut v = json!({"generation":c.profile.generation,"marker_verified":true,"offline":true,"closed":true,"receipt":{"id":"b".repeat(32),"request":c.rid,"agent":owner,"action":action.key(),"status":"completed","fixture_only":true}});
+            if action == Action::Download {
+                v["download"] = json!({"name":NAME,"size":PDF.len(),"sha256":library::digest(PDF),"bytes":base64::engine::general_purpose::STANDARD.encode(PDF)});
+            }
+            assert!(
+                store
+                    .intelligence_write(|tx| finish(tx, &c, Ok(v)))
+                    .unwrap()
+            );
+            ids.push(c.id);
+            let rows = history(store.connection(), owner, chat, c.started).unwrap();
+            assert_eq!(
+                rows.last().unwrap().evidence,
+                "Local completion evidence consistent"
+            );
+            let display = format!("{rows:?}");
+            assert!(!display.contains(&c.rid) && !display.contains(&"b".repeat(32)));
+        }
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE fixture_browser_actions SET receipt=? WHERE id=?",
+                    params!["c".repeat(32), ids[0]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(history(store.connection(), owner, chat, 0).is_err());
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE fixture_browser_actions SET receipt=? WHERE id=?",
+                    params!["b".repeat(32), ids[0]],
+                )?;
+                tx.execute(
+                    "DELETE FROM fixture_browser_action_evidence WHERE action_id=?",
+                    [ids[1]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            history(store.connection(), owner, chat, 0).unwrap()[1].evidence,
+            "Legacy completion record; no bound evidence digest"
+        );
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE fixture_browser_actions SET bytes=zeroblob(length(bytes)) WHERE id=?",
+                    [ids[2]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(history(store.connection(), owner, chat, 0).is_err());
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE fixture_browser_actions SET bytes=? WHERE id=?",
+                    params![PDF, ids[2]],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let p = current(store.connection(), owner).unwrap().unwrap();
+        store
+            .intelligence_write(|tx| revoke(tx, owner, &p))
+            .unwrap();
+        let r = preview(store.connection(), owner, Action::Create).unwrap();
+        let c = store.intelligence_write(|tx| claim(tx, owner, &r)).unwrap();
+        assert!(
+            !store
+                .intelligence_write(|tx| finish(tx, &c, Err(())))
+                .unwrap()
+        );
+        let rows = history(store.connection(), owner, chat, c.started).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_ne!(rows[0].generation, rows[3].generation);
+        assert_eq!(rows[3].evidence, "Outcome unknown; no completion evidence");
+        assert!(history(store.connection(), owner + 1, chat, 0).is_err());
+        assert!(history(store.connection(), owner, chat + 1, 0).is_err());
+        drop(store);
+        let reopened = crate::storage::Store::open(&path).unwrap();
+        assert_eq!(
+            history(reopened.connection(), owner, chat, c.started).unwrap(),
+            rows
+        );
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn fixture_lease_expiry_and_reviewed_stop_fence_generation_and_restart() {
         let path = std::env::temp_dir().join(format!(

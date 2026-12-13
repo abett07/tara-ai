@@ -679,3 +679,7 @@ Exact approved observation and current candidate revision, explicit per-term tit
 ## Queue #60 — scoped context grant inventory
 
 Metadata-only personal/agent scope, exact current eligibility/expiry/unavailable distinction, no disclosure of private source text. See [[Scoped Context Grant Inventory]].
+
+## Queue #61 — synthetic computer-session evidence history
+
+Scoped bounded local action history, completion consistency digest and explicit legacy/unknown distinctions. See [[Synthetic Computer Session History]].
