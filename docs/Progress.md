@@ -873,3 +873,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned structured observation blocks, as-of date, supplied chronology and status, refund amounts explicitly unknown when absent; inert reviewed report save. No merchant verification, carrier tracking, eligibility determination, return initiation, payments or refunds. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #99 — reviewed local event logistics draft
+
+Exact selected owned task blocks, explicit date and clock basis, same-resource overlap candidates and optional supplied invitation draft; unknown fields preserved, no availability, calendar write, booking, or sending. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

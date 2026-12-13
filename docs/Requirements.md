@@ -572,3 +572,5 @@ SR-023/030–031/087/242/247–248 gain partial reviewed source-side template co
 SR-180/187 gain partial local supplied-source customer-response preparation and reviewed save evidence. No external customer verification, sending, promises, refund or status-count change. See [[Reviewed Local Customer Response]].
 
 SR-197/198/187 gain partial local supplied-source order/return observation and reviewed save evidence. No live tracking, merchant verification, eligibility determination, refunds or return initiation; no status-count change. See [[Reviewed Local Order Return Observations]].
+
+SR-212/187 gain partial local exact-source event logistics and invitation draft evidence, with same-resource overlap candidates. No external availability, attendance, calendar write, sending, booking or status-count change. See [[Reviewed Local Event Logistics]].

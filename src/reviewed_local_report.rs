@@ -24,6 +24,7 @@ pub enum Kind {
     Sales,
     CustomerResponse,
     OrderReturn,
+    EventLogistics,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -37,6 +38,7 @@ impl Kind {
         Self::Sales,
         Self::CustomerResponse,
         Self::OrderReturn,
+        Self::EventLogistics,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -50,6 +52,7 @@ impl Kind {
             Self::Sales => "Local sales performance",
             Self::CustomerResponse => "Local customer response preparation",
             Self::OrderReturn => "Local order and return observations",
+            Self::EventLogistics => "Local event logistics draft",
         }
     }
     pub fn key(self) -> &'static str {
@@ -64,10 +67,14 @@ impl Kind {
             Self::Sales => "sales",
             Self::CustomerResponse => "customer_response",
             Self::OrderReturn => "order_return",
+            Self::EventLogistics => "event_logistics",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::EventLogistics => {
+                "JSON: event_alias, event_date (YYYY-MM-DD), clock_basis (explicit local label), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]), invitation_draft (supplied text or null). Each block: task_alias, resource_alias (or null), start/end (both HH:MM or null), status (planned/ready/blocked/unknown), note (or null). Flag overlapping time windows only for same explicit resource; unknown times/resources stay unknown. No attendance claims, calendar write, booking or invitation sending."
+            }
             Self::OrderReturn => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks) [{source_id,block_id,excerpt}]. Each block: order_alias, merchant_alias, observed (YYYY-MM-DD), currency, status (ordered/shipped/delivered/return_requested/returned/cancelled/unknown), expected_delivery, return_deadline (dates or null), refund_requested_minor, refund_received_minor (nonnegative integer or null). No real tracking IDs, credentials, merchant lookup, eligibility, return initiation, or payment."
             }
@@ -102,6 +109,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::EventLogistics => {
+                r#"{"event_alias":"Example event","event_date":"2027-03-01","clock_basis":"Example local clock","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"task_alias\":\"Setup\",\"resource_alias\":\"Room A\",\"start\":\"09:00\",\"end\":\"10:00\",\"status\":\"planned\",\"note\":null}"}],"invitation_draft":"Please save the proposed date; details are not confirmed."}"#
+            }
             Self::OrderReturn => {
                 r#"{"as_of":"2027-02-10","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"order_alias\":\"Example order\",\"merchant_alias\":\"Example merchant\",\"observed\":\"2027-02-01\",\"currency\":\"USD\",\"status\":\"delivered\",\"expected_delivery\":\"2027-02-01\",\"return_deadline\":\"2027-03-01\",\"refund_requested_minor\":null,\"refund_received_minor\":null}"}]}"#
             }
@@ -1334,6 +1344,184 @@ fn order_return(
     }
     Ok(links)
 }
+// Complete source blocks, not extracted or inferred claims.
+fn full_source<'a>(docs: &'a [Record], source: &CustomerSource) -> rusqlite::Result<&'a Record> {
+    if !valid(&source.excerpt, 2000, true) {
+        return Err(invalid());
+    }
+    let doc = docs
+        .iter()
+        .find(|d| d.id == source.source_id)
+        .ok_or_else(invalid)?;
+    let Content::Document(d) = &doc.content else {
+        return Err(invalid());
+    };
+    if !d
+        .blocks
+        .iter()
+        .any(|b| b.id == source.block_id && b.text == source.excerpt)
+    {
+        return Err(invalid());
+    }
+    Ok(doc)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventInput {
+    event_alias: String,
+    event_date: String,
+    clock_basis: String,
+    sources: Vec<CustomerSource>,
+    invitation_draft: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventTask {
+    task_alias: String,
+    resource_alias: Option<String>,
+    start: Option<String>,
+    end: Option<String>,
+    status: String,
+    note: Option<String>,
+}
+fn clock_minutes(s: &str) -> Option<u16> {
+    let b = s.as_bytes();
+    if b.len() != 5 || b[2] != b':' || [0, 1, 3, 4].iter().any(|&i| !b[i].is_ascii_digit()) {
+        return None;
+    }
+    let h = u16::from(b[0] - b'0') * 10 + u16::from(b[1] - b'0');
+    let m = u16::from(b[3] - b'0') * 10 + u16::from(b[4] - b'0');
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+fn event_logistics(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeSet;
+    let input: EventInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !valid(&input.event_alias, 100, false)
+        || !date(&input.event_date)
+        || !valid(&input.clock_basis, 100, false)
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+        || input
+            .invitation_draft
+            .as_ref()
+            .is_some_and(|s| !valid(s, 2000, true))
+    {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let task: EventTask = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&task.task_alias, 100, false)
+            || !aliases.insert(task.task_alias.clone())
+            || task
+                .resource_alias
+                .as_ref()
+                .is_some_and(|s| !valid(s, 100, false))
+            || !matches!(
+                task.status.as_str(),
+                "planned" | "ready" | "blocked" | "unknown"
+            )
+            || task.note.as_ref().is_some_and(|s| !valid(s, 512, true))
+        {
+            return Err(invalid());
+        }
+        let time = match (&task.start, &task.end) {
+            (None, None) => None,
+            (Some(a), Some(b)) => {
+                let a = clock_minutes(a).ok_or_else(invalid)?;
+                let b = clock_minutes(b).ok_or_else(invalid)?;
+                if a >= b {
+                    return Err(invalid());
+                }
+                Some((a, b))
+            }
+            _ => return Err(invalid()),
+        };
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((task, time, l, source.block_id));
+    }
+    rows.sort_by(|(a, at, _, _), (b, bt, _, _)| {
+        at.map(|t| t.0)
+            .unwrap_or(1440)
+            .cmp(&bt.map(|t| t.0).unwrap_or(1440))
+            .then(a.task_alias.cmp(&b.task_alias))
+    });
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL EVENT LOGISTICS DRAFT — {} · {} · {}. Supplied tasks and statuses only. No venue availability, attendance, booking, calendar write or sending is verified or performed.",
+            input.event_alias, input.event_date, input.clock_basis
+        ),
+    );
+    for (t, _, l, block) in &rows {
+        paragraph(
+            blocks,
+            format!(
+                "{} · supplied status {} · resource {} · {}–{} · {} · block #{}\nNote: {}",
+                t.task_alias,
+                t.status,
+                t.resource_alias.as_deref().unwrap_or("Unknown"),
+                t.start.as_deref().unwrap_or("Unknown"),
+                t.end.as_deref().unwrap_or("Unknown"),
+                reference(l),
+                block,
+                t.note.as_deref().unwrap_or("Unknown")
+            ),
+        );
+    }
+    let mut conflicts = vec![];
+    for (i, (a, at, _, _)) in rows.iter().enumerate() {
+        for (b, bt, _, _) in rows.iter().skip(i + 1) {
+            if let (Some(resource), Some((as_, ae)), Some((bs, be))) = (&a.resource_alias, at, bt) {
+                if b.resource_alias.as_ref() == Some(resource) && as_ < be && bs < ae {
+                    conflicts.push(format!(
+                        "{} / {} ({})",
+                        a.task_alias, b.task_alias, resource
+                    ));
+                }
+            }
+        }
+    }
+    let incomplete = rows
+        .iter()
+        .filter(|(t, time, _, _)| time.is_none() || t.resource_alias.is_none())
+        .count();
+    paragraph(
+        blocks,
+        format!(
+            "Supplied same-resource overlap pairs: {}. {} tasks lack a time window or resource; absence of a detected overlap is not clearance.",
+            conflicts.len(),
+            incomplete
+        ),
+    );
+    // Keep individual report blocks bounded even for a dense conflict graph.
+    for chunk in conflicts.chunks(8) {
+        paragraph(blocks, format!("Overlap candidates: {}", chunk.join("; ")));
+    }
+    if let Some(draft) = input.invitation_draft {
+        paragraph(
+            blocks,
+            format!("Supplied invitation draft — NOT SENT; not a confirmed event.\n{draft}"),
+        );
+    } else {
+        paragraph(blocks, "No invitation draft supplied.".into());
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1356,6 +1544,7 @@ pub fn preview(
         Kind::Sales => sales(&docs, raw, &mut blocks)?,
         Kind::CustomerResponse => customer_response(&docs, raw, &mut blocks)?,
         Kind::OrderReturn => order_return(&docs, raw, &mut blocks)?,
+        Kind::EventLogistics => event_logistics(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1679,6 +1868,96 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn event_logistics_exact_source_overlap_unknown_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-event-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let template: serde_json::Value =
+            serde_json::from_str(Kind::EventLogistics.example()).unwrap();
+        let first = template["sources"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut second: serde_json::Value = serde_json::from_str(&first).unwrap();
+        second["task_alias"] = "Sound check".into();
+        second["start"] = "09:30".into();
+        second["end"] = "10:30".into();
+        let second = second.to_string();
+        let third=serde_json::json!({"task_alias":"Cleanup","resource_alias":null,"start":null,"end":null,"status":"unknown","note":null}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic logistics".into(),
+            blocks: [first.clone(), second.clone(), third.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let raw=serde_json::json!({"event_alias":"Example","event_date":"2027-03-01","clock_basis":"Example local clock","sources":[{"source_id":doc.id,"block_id":1,"excerpt":first},{"source_id":doc.id,"block_id":2,"excerpt":second},{"source_id":doc.id,"block_id":3,"excerpt":third}],"invitation_draft":"Please save the proposed date."}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::EventLogistics, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("overlap pairs: 1")
+                && out.contains("1 tasks lack")
+                && out.contains("NOT SENT")
+                && out.contains("Setup / Sound check")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::EventLogistics,
+                "Review",
+                &raw.replace("09:30", "09:31")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::EventLogistics,
+                "Review",
+                &raw.replace("2027-03-01", "2027-02-30")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::EventLogistics, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::EventLogistics);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "event_logistics");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }
