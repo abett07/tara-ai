@@ -991,6 +991,43 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr207_native_exact_binding_recovery_denies_changed_source() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
+            use crate::{context_access::Kind,document_block_model::{BlockKind,Document,DocumentBlock},personal::Change,reviewed_file_export::GeneratedSource,storage::Store,structured_store::Content,workspace::Section};
+            use rune::accesskit::Action;
+            let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native {key}");r.frame(0.);};
+            let dir=std::env::temp_dir().join(format!("tara-sr207-recovery-{}",crate::native_session_auth::nonce().unwrap()));std::fs::create_dir(&dir).unwrap();
+            let db=dir.join("fixture.sqlite");let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let(bot,chat)=(state.active_bot_id(),state.current().id);
+            let st=state.store.as_mut().unwrap();st.create_personal(Kind::Goal,"Health","Synthetic private goal").unwrap();
+            let text=r#"{"id":"obs-a","session_id":"walk-a","date":"2026-12-14","actual":{"value":0,"unit":"seconds"}}"#;
+            let doc=Content::Document(Document{title:"Synthetic observation".into(),blocks:vec![DocumentBlock{id:1,kind:BlockKind::Paragraph,text:text.into()}]});
+            st.save_structured(bot,chat,None,&doc).unwrap();let source=st.structured_artifacts(bot).unwrap()[0].clone();
+            state.open_section(Section::Goals);let g=state.personal[0].clone();let scope=serde_json::json!({"goal_id":g.id,"goal_revision":g.revision,"space_id":null});
+            let draft=serde_json::json!({"scope":scope.clone(),"metric":"Supplied walk duration","target":{"value":1,"unit":"minutes"},"start":"2026-12-14","end":"2026-12-20","sessions":[{"id":"walk-a","date":"2026-12-14","activity":"Walk","planned":null}],"observations":[{"scope":scope,"id":"obs-a","session_id":"walk-a","date":"2026-12-14","actual":{"value":0,"unit":"seconds"},"source":{"document_id":source.id,"revision":source.revision,"block_id":1,"digest":crate::library::digest(text.as_bytes())}}]});
+            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+            activate(&mut r,&format!("fitness-open-{}",g.id));r.state.fitness_goal.input.replace_text(&draft.to_string());r.invalidate();r.frame(0.);
+            activate(&mut r,"fitness-review");activate(&mut r,"fitness-save");let old=r.state.fitness_goal.rows[0].clone();
+            r.state.change_personal(&g,Change::Edit("Edited private goal"));r.state.refresh_personal();r.invalidate();r.frame(0.);
+            let g2=r.state.personal[0].clone();assert!(g2.revision>g.revision);assert!(r.state.fitness_goal.rows.is_empty());
+            assert!(r.state.begin_generated_export(GeneratedSource::Fitness(old.clone()),"json").is_none());
+            // Revision of document changes, observation block is byte-identical.
+            let Content::Document(mut revised)=doc else{panic!()};revised.title="Changed title only".into();
+            let st=r.state.store.as_mut().unwrap();st.save_structured(bot,chat,Some(&source),&Content::Document(revised.clone())).unwrap();let source2=st.structured_artifacts(bot).unwrap()[0].clone();
+            r.state.refresh_personal();r.invalidate();r.frame(0.);
+            activate(&mut r,&format!("fitness-recover-{}",g.id));assert!(r.find("fitness-recover-confirm").is_some());activate(&mut r,"fitness-recover-confirm");
+            assert_eq!(r.state.fitness_goal.rows.len(),1,"{:?}",r.state.fitness_goal.notice);let next=r.state.fitness_goal.rows[0].clone();
+            assert_eq!(next.value.revision,old.value.revision+1);assert_eq!(next.value.plan.scope.goal_revision,g2.revision);assert_eq!(next.value.plan.observations[0].source.as_ref().unwrap().revision,source2.revision);assert_eq!(next.value.plan.progress().unwrap(),old.value.plan.progress().unwrap());assert_eq!(r.state.personal[0],g2);
+            if let Some(e)=std::env::var_os("TARA_EXPORT_FIXTURE_DIR"){std::fs::write(std::path::PathBuf::from(e).join("sr207-recovered.json"),next.export("json").unwrap()).unwrap();}
+            drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Goals);assert_eq!(state.fitness_goal.rows[0],next);
+            // Changed bytes deny recovery and export; no silent detachment or overwrite.
+            revised.blocks[0].text="Changed observation bytes".into();
+            state.store.as_mut().unwrap().save_structured(bot,chat,Some(&source2),&Content::Document(revised)).unwrap();state.refresh_personal();
+            let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);activate(&mut r,&format!("fitness-recover-{}",g.id));
+            assert!(r.find("fitness-recover-confirm").is_none());assert!(r.state.fitness_goal.rows.is_empty());assert!(r.state.begin_generated_export(GeneratedSource::Fitness(next),"json").is_none());assert!(r.state.runs.is_empty());
+            drop(r);std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
+    #[test]
     fn sr141_native_report_filter_refresh_reopen_export() {
         use crate::{
             artifact_table::ArtifactTable, reviewed_file_export::GeneratedSource, storage::Store,

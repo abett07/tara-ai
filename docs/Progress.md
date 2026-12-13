@@ -1101,3 +1101,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 C5 SR-055 native reviewed explicit absolute root and bounded exact registered SKILL.md inspection, hash/owner/source/version identity, stale file and restart denial. Typed runner selection, separate invocation/output reviews and claim/receipt contract tested with a synthetic stand-in only. Independent JSON receipt inspection PASS; no accepted installed runner or durable invocation ledger, no actual skill execution, SkillLens inactive. Retain P. Initial test-only lifetime compile failure corrected and retained. Dot planning C27/P120/M102/D13 (249 active); separate desk ledger remains unreconciled.
 
 Locked offline all-target check, focused13/13 and full1175/1175 (7 opt-in skipped) PASS. Independent acceptance pending.
+
+## Queue #137 — reviewed private fitness binding recovery
+
+SR-207 explicitly reviewed rebind to the current revision of the same private goal and exact unchanged owned observation bytes only. No completion, grant, observation value, Space inference or auto-recovery. Historical goal existence and exact plan row rechecked in transaction. Native goal/source revision change, recovery, reopen, stale export denial and changed-source rejection; independent JSON inspection PASS. Initial full gate exposed stack-size regressions in seven event-trigger tests; boxed new pending recovery review without altering test assertions. No classification change; independent acceptance pending.
+
+Locked offline all-target check, focused26/26 and full1176/1176 (7 opt-in skipped), formatting/diff checks PASS.

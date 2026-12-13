@@ -163,6 +163,86 @@ fn save(tx: &Transaction<'_>, r: &Review) -> rusqlite::Result<()> {
     .map_err(|_| invalid())?;
     Ok(())
 }
+/// An exact user-local recovery review. No data can be added or removed;
+/// only a still-current goal and identical source bytes may be rebound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Recovery {
+    bot: i64,
+    chat: i64,
+    goal: Record,
+    revision: i64,
+    old_raw: String,
+    old: Plan,
+    candidate: Plan,
+}
+fn recovery_preview(c: &Connection, bot: i64, chat: i64, g: &Record) -> Result<Recovery> {
+    current(c, bot, chat, g)?;
+    let (revision, old_raw): (i64, String) = c
+        .query_row(
+            "SELECT revision,body FROM local_fitness_goal_plans WHERE goal_id=?",
+            [g.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "Saved fitness plan unavailable.")?;
+    if revision <= 0 || old_raw.len() > 128 * 1024 {
+        return Err("Invalid saved plan.".into());
+    }
+    let old: Plan = serde_json::from_str(&old_raw).map_err(|_| "Invalid saved plan.")?;
+    old.progress()?;
+    if old.scope.goal_id != g.id
+        || old.scope.space_id.is_some()
+        || old.scope.goal_revision > g.revision
+    {
+        return Err("Foreign, future or Space-bound plan cannot be recovered here.".into());
+    }
+    let history = personal::history(c, bot, chat, g).map_err(|_| "Goal history unavailable.")?;
+    if !history.iter().any(|v| {
+        v.record.revision == old.scope.goal_revision
+            && v.record.kind == Kind::Goal
+            && !v.record.archived
+            && !v.record.done
+    }) {
+        return Err("Original active goal revision unavailable.".into());
+    }
+    let mut candidate = old.clone();
+    candidate.scope = scope(g);
+    let sources = structured_store::list(c, bot).map_err(|_| "Source inventory unavailable.")?;
+    for o in &mut candidate.observations {
+        o.scope = candidate.scope.clone();
+        if let Some(src) = &mut o.source {
+            let row = sources
+                .iter()
+                .find(|r| r.id == src.document_id && r.bot == bot && r.revision >= src.revision)
+                .ok_or("Original owned source unavailable.")?;
+            // Only an exact unchanged observation block may be rebound.
+            // A changed value, moved block, missing or foreign document is denied.
+            src.revision = row.revision;
+        }
+        verify_source(c, bot, o)?;
+    }
+    candidate.export_json()?;
+    if candidate == old {
+        return Err("Plan is already current.".into());
+    }
+    Ok(Recovery {
+        bot,
+        chat,
+        goal: g.clone(),
+        revision,
+        old_raw,
+        old,
+        candidate,
+    })
+}
+fn recover(tx: &Transaction<'_>, r: &Recovery) -> rusqlite::Result<()> {
+    if recovery_preview(tx, r.bot, r.chat, &r.goal).map_err(|_| invalid())? != *r {
+        return Err(invalid());
+    }
+    let next = r.revision.checked_add(1).ok_or_else(invalid)?;
+    let raw = r.candidate.export_json().map_err(|_| invalid())?;
+    if tx.execute("UPDATE local_fitness_goal_plans SET revision=?,body=? WHERE goal_id=? AND revision=? AND body=?",rusqlite::params![next,raw,r.goal.id,r.revision,r.old_raw])?!=1 {return Err(invalid());}
+    Ok(())
+}
 #[derive(Default)]
 pub struct Panel {
     pub rows: Vec<Saved>,
@@ -173,6 +253,7 @@ pub struct Panel {
     old: Option<Saved>,
     scope: Option<(i64, i64)>,
     review: Option<(Review, String, Instant)>,
+    recovery: Option<Box<(Recovery, String, Instant)>>,
 }
 impl Panel {
     pub fn clear(&mut self) {
@@ -180,6 +261,7 @@ impl Panel {
         self.old = None;
         self.scope = None;
         self.review = None;
+        self.recovery = None;
         self.input.replace_text("");
     }
 }
@@ -208,6 +290,59 @@ impl State {
                 }
             }
         }
+    }
+    pub fn review_fitness_recovery(&mut self, g: &Record) {
+        self.fitness_goal.clear();
+        let Some((bot, chat)) = self.fitness_scope() else {
+            return;
+        };
+        if !self.personal.contains(g) {
+            return;
+        }
+        let Some(db) = &self.store else {
+            return;
+        };
+        match recovery_preview(db.connection(), bot, chat, g).and_then(|r| {
+            Ok((
+                r,
+                crate::native_session_auth::nonce().map_err(|_| "Review nonce unavailable.")?,
+                Instant::now() + Duration::from_secs(300),
+            ))
+        }) {
+            Ok(v) => {
+                self.fitness_goal.recovery = Some(Box::new(v));
+                self.fitness_goal.notice = None;
+            }
+            Err(e) => self.fitness_goal.notice = Some(e),
+        }
+    }
+    pub fn confirm_fitness_recovery(&mut self, token: &str) {
+        if self
+            .fitness_goal
+            .recovery
+            .as_ref()
+            .is_none_or(|r| r.1 != token)
+        {
+            return;
+        }
+        let (r, _, until) = *self.fitness_goal.recovery.take().unwrap();
+        if Instant::now() >= until
+            || self.fitness_scope() != Some((r.bot, r.chat))
+            || !self.personal.contains(&r.goal)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| recover(tx, &r));
+        self.fitness_goal.notice=Some(if result.is_ok(){"Reviewed goal/source bindings updated. Observations, goal completion and grants unchanged."}else{"Recovery rejected; exact source or goal changed. Review again."}.into());
+        self.refresh_fitness_goal();
     }
     pub fn begin_fitness_goal(&mut self, g: &Record) {
         let Some((bot, chat)) = self.fitness_scope() else {
@@ -323,12 +458,31 @@ pub fn card(s: &State, k: &rune_kit::Kit, g: &Record) -> rune::El {
         return c;
     }
     if let Some((_, e)) = s.fitness_goal.blocked.iter().find(|(id, _)| *id == g.id) {
-        return c.child(
-            rune::text(format!("Fitness plan unavailable: {e}"))
-                .font(k.ty.small)
-                .color(k.c.text_base)
-                .wrap_anywhere(),
-        );
+        let snap = g.clone();
+        c=c.child(rune::text(format!("Fitness plan unavailable: {e}. Recovery is allowed only for the same goal and identical verified observation bytes.")).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
+            .child(Button::new("Review exact fitness binding recovery").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.review_fitness_recovery(&snap)).build(k).key(format!("fitness-recover-{}",g.id)));
+        if let Some((r, t, _)) = s.fitness_goal.recovery.as_deref() {
+            if r.goal == *g && (r.bot, r.chat) == (bot, chat) {
+                let token = t.clone();
+                let source_revisions = r
+                    .old
+                    .observations
+                    .iter()
+                    .zip(&r.candidate.observations)
+                    .filter_map(|(a, b)| {
+                        Some((
+                            a.id.clone(),
+                            a.source.as_ref()?.revision,
+                            b.source.as_ref()?.revision,
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                c=c.child(rune::text(format!("Exact plan r{} → next revision. Goal r{} → r{}; unchanged source block revisions {:?}. Sessions and actual observations unchanged. No completion or grant change.",r.revision,r.old.scope.goal_revision,r.candidate.scope.goal_revision,source_revisions)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
+                    .child(Button::new("Confirm exact binding recovery").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_fitness_recovery(&token)).build(k).key("fitness-recover-confirm"))
+                    .child(Button::new("Discard recovery").on_press(|s:&mut State|s.fitness_goal.clear()).build(k));
+            }
+        }
+        return c;
     }
     let snap = g.clone();
     c = c.child(
