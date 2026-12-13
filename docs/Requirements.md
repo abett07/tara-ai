@@ -576,3 +576,5 @@ SR-197/198/187 gain partial local supplied-source order/return observation and r
 SR-212/187 gain partial local exact-source event logistics and invitation draft evidence, with same-resource overlap candidates. No external availability, attendance, calendar write, sending, booking or status-count change. See [[Reviewed Local Event Logistics]].
 
 SR-213/187 gain partial local exact-source insurance term organization and reviewed save evidence. No provider lookup, coverage/eligibility determination, policy change, claim, advice or status-count change. See [[Reviewed Local Insurance Terms]].
+
+SR-216 gains partial local exact-source learning plan and reviewed save evidence with dependency ordering and explicit unknown durations. No grading, instruction generation, mastery claim, scheduling or status-count change. See [[Reviewed Local Learning Plan]].

@@ -362,3 +362,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Event Logistics]] — supplied event tasks and invitation draft
 
 - [[Reviewed Local Insurance Terms]] — supplied-source term organization
+
+- [[Build-first Queue rev145]] — next local lead batch
+- [[Reviewed Local Learning Plan]] — supplied dependency-ordered lessons

@@ -26,6 +26,7 @@ pub enum Kind {
     OrderReturn,
     EventLogistics,
     InsuranceTerms,
+    LearningPlan,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -41,6 +42,7 @@ impl Kind {
         Self::OrderReturn,
         Self::EventLogistics,
         Self::InsuranceTerms,
+        Self::LearningPlan,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -56,6 +58,7 @@ impl Kind {
             Self::OrderReturn => "Local order and return observations",
             Self::EventLogistics => "Local event logistics draft",
             Self::InsuranceTerms => "Local insurance term organization",
+            Self::LearningPlan => "Local learning plan",
         }
     }
     pub fn key(self) -> &'static str {
@@ -72,10 +75,14 @@ impl Kind {
             Self::OrderReturn => "order_return",
             Self::EventLogistics => "event_logistics",
             Self::InsuranceTerms => "insurance_terms",
+            Self::LearningPlan => "learning_plan",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::LearningPlan => {
+                "JSON: goal, daily_minutes (1–720), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: lesson_alias, activity, minutes (positive integer or null), prerequisites (lesson aliases), self_check (supplied question or null). Order only the explicit dependencies, reject cycles/missing prerequisites, show known minute subtotal and unknowns. No automatic scheduling, instruction generation, grading or mastery claim."
+            }
             Self::InsuranceTerms => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, policy_type, observed (YYYY-MM-DD), currency, premium_minor (nonnegative integer or null), premium_period (month/year/one_time or null), deductible_minor (nonnegative integer or null), coverage_excerpt, exclusions_excerpt, questions (strings or null). Supplied terms only; no eligibility, adequacy, recommendation, coverage verification or policy change."
             }
@@ -116,6 +123,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::LearningPlan => {
+                r#"{"goal":"Review example material","daily_minutes":60,"sources":[{"source_id":1,"block_id":1,"excerpt":"{\"lesson_alias\":\"Basics\",\"activity\":\"Review the supplied notes\",\"minutes\":30,\"prerequisites\":[],\"self_check\":\"Explain the main idea in your own words\"}"}]}"#
+            }
             Self::InsuranceTerms => {
                 r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example option\",\"policy_type\":\"Example category\",\"observed\":\"2027-02-20\",\"currency\":\"USD\",\"premium_minor\":12000,\"premium_period\":\"month\",\"deductible_minor\":null,\"coverage_excerpt\":\"Supplied coverage description\",\"exclusions_excerpt\":null,\"questions\":\"Confirm exclusions with provider\"}"}]}"#
             }
@@ -1647,6 +1657,142 @@ fn insurance_terms(
     paragraph(blocks,"No amounts have been annualized, combined or ranked. Missing exclusions do not mean no exclusions. A supplied premium or deductible does not establish actual coverage or total cost.".into());
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LearningInput {
+    goal: String,
+    daily_minutes: u32,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lesson {
+    lesson_alias: String,
+    activity: String,
+    minutes: Option<u32>,
+    prerequisites: Vec<String>,
+    self_check: Option<String>,
+}
+fn learning_plan(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: LearningInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !valid(&input.goal, 300, false)
+        || !(1..=720).contains(&input.daily_minutes)
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+    {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: Lesson = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        let unique = t.prerequisites.iter().collect::<BTreeSet<_>>();
+        if !valid(&t.lesson_alias, 100, false)
+            || !valid(&t.activity, 1000, true)
+            || t.minutes.is_some_and(|m| !(1..=1440).contains(&m))
+            || t.prerequisites.len() > 19
+            || unique.len() != t.prerequisites.len()
+            || t.prerequisites
+                .iter()
+                .any(|x| x == &t.lesson_alias || !valid(x, 100, false))
+            || t.self_check.as_ref().is_some_and(|s| !valid(s, 512, true))
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        if rows
+            .insert(t.lesson_alias.clone(), (t, l, source.block_id))
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    if rows
+        .values()
+        .any(|(t, _, _)| t.prerequisites.iter().any(|p| !rows.contains_key(p)))
+    {
+        return Err(invalid());
+    }
+    let mut done = BTreeSet::new();
+    let mut order = vec![];
+    while order.len() < rows.len() {
+        let next = rows
+            .iter()
+            .find(|(id, (t, _, _))| {
+                !done.contains(*id) && t.prerequisites.iter().all(|p| done.contains(p))
+            })
+            .map(|(id, _)| id.clone())
+            .ok_or_else(invalid)?;
+        done.insert(next.clone());
+        order.push(next);
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL LEARNING PLAN — supplied goal: {}. User-supplied daily budget: {} minutes. Dependency order only, lexical tie-break for independent lessons. No calendar assignment, grading, mastery inference, generated instruction or external access.",
+            input.goal, input.daily_minutes
+        ),
+    );
+    let mut known = 0u32;
+    let mut unknown = 0;
+    for (i, id) in order.iter().enumerate() {
+        let (t, l, block) = rows.get(id).ok_or_else(invalid)?;
+        if let Some(m) = t.minutes {
+            known = known.checked_add(m).ok_or_else(invalid)?;
+        } else {
+            unknown += 1;
+        }
+        paragraph(
+            blocks,
+            format!(
+                "{}. {} · {} · block #{}\nSupplied activity: {}\nPrerequisites: {}\nMinutes: {}{}\nSupplied self-check: {}",
+                i + 1,
+                id,
+                reference(l),
+                block,
+                t.activity,
+                if t.prerequisites.is_empty() {
+                    "None supplied".into()
+                } else {
+                    t.prerequisites.join(", ")
+                },
+                t.minutes.map(|m| m.to_string()).unwrap_or("Unknown".into()),
+                if t.minutes.is_some_and(|m| m > input.daily_minutes) {
+                    " · exceeds daily budget; requires separate planning"
+                } else {
+                    ""
+                },
+                t.self_check.as_deref().unwrap_or("Unknown")
+            ),
+        );
+    }
+    paragraph(
+        blocks,
+        format!(
+            "Known minute subtotal: {known}. Unknown-duration lessons: {unknown}. Budget-equivalent minimum for known minutes: {} days (ceiling of subtotal / budget; not an actual schedule). {}",
+            known.div_ceil(input.daily_minutes),
+            if unknown > 0 {
+                "Total duration remains unknown."
+            } else {
+                "All durations supplied; actual study time may differ."
+            }
+        ),
+    );
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1671,6 +1817,7 @@ pub fn preview(
         Kind::OrderReturn => order_return(&docs, raw, &mut blocks)?,
         Kind::EventLogistics => event_logistics(&docs, raw, &mut blocks)?,
         Kind::InsuranceTerms => insurance_terms(&docs, raw, &mut blocks)?,
+        Kind::LearningPlan => learning_plan(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -1994,6 +2141,84 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn learning_plan_orders_dependencies_rejects_cycles_and_saves_inert() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-learning-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"lesson_alias":"Z basics","activity":"Review notes","minutes":45,"prerequisites":[],"self_check":null}).to_string();
+        let b=serde_json::json!({"lesson_alias":"A practice","activity":"Practice","minutes":70,"prerequisites":["Z basics"],"self_check":"Explain result"}).to_string();
+        let c=serde_json::json!({"lesson_alias":"B review","activity":"Review","minutes":null,"prerequisites":["A practice"],"self_check":null}).to_string();
+        let cycle=serde_json::json!({"lesson_alias":"Z basics","activity":"Review notes","minutes":45,"prerequisites":["B review"],"self_check":null}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic lessons".into(),
+            blocks: [a.clone(), b.clone(), c.clone(), cycle.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"goal":"Example goal","daily_minutes":60,"sources":[mk(2,&b),mk(1,&a),mk(3,&c)]}).to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::LearningPlan, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(out.find("1. Z basics").unwrap() < out.find("2. A practice").unwrap());
+        assert!(
+            out.contains("Known minute subtotal: 115")
+                && out.contains("Unknown-duration lessons: 1")
+                && out.contains("exceeds daily budget")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad=serde_json::json!({"goal":"Example goal","daily_minutes":60,"sources":[mk(2,&b),mk(4,&cycle),mk(3,&c)]}).to_string();
+        assert!(preview(con, bot, chat, Kind::LearningPlan, "Review", &bad).is_err());
+        let bad =
+            serde_json::json!({"goal":"Example goal","daily_minutes":60,"sources":[mk(2,&b)]})
+                .to_string();
+        assert!(preview(con, bot, chat, Kind::LearningPlan, "Review", &bad).is_err());
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::LearningPlan,
+                "Review",
+                &raw.replace("Review notes", "Invented notes")
+            )
+            .is_err()
+        );
+        assert!(preview(con, bot + 1, chat, Kind::LearningPlan, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::LearningPlan);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "learning_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }
