@@ -348,3 +348,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Private Goal Item History]] — private goal item revisions
 
 - [[Reviewed Deadline Inbox Lifecycle]] — scoped reviewed local inbox transitions
+
+- [[Reviewed Desktop Alert History]] — local policy and claim evidence

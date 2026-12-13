@@ -87,6 +87,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     s.clear_share_withdrawal();
                     s.clear_fixture_stop();
                     s.clear_deadline_review();
+                    s.clear_desktop_alert_review();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }
@@ -1341,8 +1342,52 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .wrap_anywhere(),
             );
         }
-        entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle"))
+        entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Review enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle"))
         .child(text(format!("Desktop notification requests accepted: {} · unknown: {}. Generic message only; acceptance is not proof of display.",state.desktop_alert_counts.0,state.desktop_alert_counts.1)).font(kit.ty.small).wrap_anywhere());
+        if let Some((r, until)) = state.desktop_alert_review.as_ref().filter(|(r, _)| {
+            r.evidence.owner == state.active_bot_id() && r.evidence.chat == state.current().id
+        }) {
+            let nonce = r.nonce.clone();
+            entries=entries.child(text("Exact future-only generic desktop alert policy. No private text or remote delivery.").font(kit.ty.small).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm reviewed local desktop alert enable").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_desktop_alert_enable(&nonce)).build(kit)).child(Button::new("Discard alert review").on_press(State::clear_desktop_alert_review).build(kit));
+        }
+        entries = entries.child(
+            Button::new("Inspect desktop alert policy and delivery history")
+                .on_press(State::inspect_desktop_alert_history)
+                .build(kit)
+                .key("desktop-alert-history"),
+        );
+        if let Some((owner, chat, h)) = state
+            .desktop_alert_history
+            .as_ref()
+            .filter(|(b, c, _)| *b == state.active_bot_id() && *c == state.current().id)
+        {
+            let _ = (owner, chat);
+            entries=entries.child(text(format!("{} policy receipts; newest {} of {} claims. Missing transition revisions are legacy or supplementary history unavailable. Accepted means local request accepted, never proof of human receipt.",h.policy.len(),h.deliveries.len(),h.delivery_count)).font(kit.ty.small).wrap_anywhere());
+            for r in &h.policy {
+                entries = entries
+                    .child(
+                        text(format!(
+                            "Policy r{} · {} · UTC {} · SHA-256 {}",
+                            r.evidence.after.revision, r.evidence.action, r.at, r.digest
+                        ))
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    )
+                    .child(
+                        text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default())
+                            .font(kit.ty.small)
+                            .wrap_anywhere(),
+                    );
+            }
+            for d in &h.deliveries {
+                entries=entries.child(text(format!("Deadline #{} · {} · policy r{} pause r{} · monitor {:?} · UTC {} · source digest {}",d.item,d.status,d.policy_revision,d.pause_revision,d.monitor_revision,d.claimed_at,d.digest.as_deref().unwrap_or("legacy unknown"))).font(kit.ty.small).wrap_anywhere());
+            }
+            entries = entries.child(
+                Button::new("Close desktop alert history")
+                    .on_press(State::clear_desktop_alert_review)
+                    .build(kit),
+            );
+        }
         if let Some(note) = &state.deadline_notice {
             entries = entries.child(text(note).font(kit.ty.small).wrap_anywhere());
         }

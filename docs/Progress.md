@@ -849,3 +849,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact local read/dismiss nonce review and immutable metadata receipts, 200 active capacity recovered by dismissal, dedup against all retained occurrence identities; 4096 per owner and 65536 global retained cap, historical titles and desktop evidence retained, no physical erasure/reissue or new authority. Initial missing test import corrected; full rerun PASS.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #95 — reviewed desktop alert policy and delivery history
+
+Reviewed future-only enable binds exact current policy, monitor, pause, occurrence cursor and local history; safety disable separate even receipt failure; new claims exact monitor generation/item digest, no unknown replay or human delivery proof. Legacy provenance unknown, 256/16384 policy receipt cap and newest 200 claims display. No actual notification dispatch in tests, no new permission.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

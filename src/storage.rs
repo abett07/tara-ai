@@ -195,7 +195,9 @@ impl Store {
         let synthetic_stop_ready = crate::synthetic_event_ingress::stop_ready(&self.0)?;
         let tracking_history_ready = crate::goal_tracking::history_ready(&self.0)?;
         let deadline_lifecycle_ready = crate::deadline_inbox::lifecycle_ready(&self.0)?;
+        let desktop_history_ready = crate::desktop_deadline_alert::history_ready(&self.0)?;
         if version == 11
+            && desktop_history_ready
             && deadline_lifecycle_ready
             && tracking_history_ready
             && synthetic_stop_ready

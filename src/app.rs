@@ -293,6 +293,8 @@ pub struct State {
     pub deadline_history: Option<(i64, i64, Vec<crate::deadline_inbox::Transition>)>,
     pub deadline_monitor: Option<crate::deadline_inbox::Monitor>,
     pub desktop_alert_policy: Option<crate::desktop_deadline_alert::Policy>,
+    pub desktop_alert_review: Option<(crate::desktop_deadline_alert::EnableReview, Instant)>,
+    pub desktop_alert_history: Option<(i64, i64, crate::desktop_deadline_alert::History)>,
     pub desktop_alert_counts: (i64, i64),
     deadline_poll_at: Option<Instant>,
     pub deadline_notice: Option<String>,
@@ -681,6 +683,8 @@ impl Default for State {
             deadline_history: None,
             deadline_monitor: None,
             desktop_alert_policy: None,
+            desktop_alert_review: None,
+            desktop_alert_history: None,
             desktop_alert_counts: (0, 0),
             deadline_poll_at: None,
             deadline_notice: None,
@@ -1748,6 +1752,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
@@ -7543,6 +7548,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
@@ -7652,6 +7658,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
@@ -7891,6 +7898,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
@@ -7952,6 +7960,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
@@ -8053,6 +8062,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_desktop_alert_review();
         self.clear_deadline_review();
         self.clear_tracking_history();
         self.clear_fixture_stop();
