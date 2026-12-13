@@ -459,3 +459,7 @@ Optional reviewed current draft linkage in synthetic ATS manifests and history, 
 ## Queue #14 — scoped memory data controls
 
 Exact reviewed memory withdrawal with dependency recheck, queued-run cancellation/revocation and suppression tombstones; current-chat preparation metadata inspection and reviewed removal. No physical erasure or recall of historical provider data. See [[Reviewed Memory Data Controls]].
+
+## Queue #15 — reviewed local file export
+
+Library text/original exports bind exact source bytes, selected agent/chat, one-use picker/review and owned no-symlink destination directory identity. Separate confirm, exclusive private new file. No broad filesystem access or recursive operations. See [[Reviewed Local File Export]].

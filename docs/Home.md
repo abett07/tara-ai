@@ -199,3 +199,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Linked ATS Fixture Exercises]] — optional exact draft linkage and scoped recovery fences.
 
 - [[Reviewed Memory Data Controls]] — exact withdrawal dependencies and scoped preparation metadata removal.
+
+- [[Reviewed Local File Export]] — exact source/destination review and exclusive local copy.

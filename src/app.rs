@@ -174,6 +174,7 @@ pub struct State {
     pub library_rename: Option<(i64, i64, String)>,
     pub library_rename_text: TextEdit,
     pub library_selected: Option<i64>,
+    pub file_export: crate::reviewed_file_export::Panel,
     pub library_remove_confirm: Option<i64>,
     pub gmail: crate::gmail_native::Panel,
     pub connector_query: TextEdit,
@@ -475,6 +476,7 @@ impl Default for State {
             library_rename: None,
             library_rename_text: TextEdit::default(),
             library_selected: None,
+            file_export: Default::default(),
             library_remove_confirm: None,
             gmail: Default::default(),
             connector_query: TextEdit::default(),
@@ -1554,6 +1556,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;
         self.intelligence.preparation_review = None;
         self.intelligence.preparations.clear();
@@ -3063,6 +3066,7 @@ impl State {
     }
 
     pub fn open_library(&mut self) {
+        self.file_export = Default::default();
         self.library_rename = None;
         self.job_edit = None;
         self.job_field_edit = None;
@@ -3612,31 +3616,6 @@ impl State {
                 self.library_error =
                     Some("Import failed. Check storage and the 48-item limit per agent.".into())
             }
-        }
-    }
-    pub fn export_original_document(
-        &mut self,
-        bot: i64,
-        id: i64,
-        expected: &crate::library::OriginalInfo,
-        path: &std::path::Path,
-    ) {
-        if self.section != Some(Section::Library)
-            || self.library_media
-            || self.active_bot_id() != bot
-            || !self.live_allowed()
-        {
-            return;
-        }
-        let result = self.store.as_ref().unwrap().original_document(bot, id);
-        self.library_error = match result {
-            Ok(Some((info, body))) if &info == expected => {
-                crate::library::export_original(path, &body).err()
-            }
-            _ => Some("Original document changed or is unavailable; no file written.".into()),
-        };
-        if self.library_error.is_none() {
-            self.job_notice = Some("Original document exported locally.".into());
         }
     }
     pub fn begin_library_rename(&mut self, bot: i64, id: i64, old: &str) {
@@ -5510,6 +5489,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.file_export = Default::default();
         self.grounded_report = Default::default();
         self.scoped_suggestion_review = None;
         self.milestone_trigger_review = None;
@@ -5557,6 +5537,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.file_export = Default::default();
         self.grounded_report = Default::default();
         self.calendar_read = Default::default();
         self.project_sharing = Default::default();
@@ -5741,6 +5722,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;
         self.intelligence.preparation_review = None;
         self.intelligence.preparations.clear();

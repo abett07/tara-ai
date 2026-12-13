@@ -218,6 +218,7 @@ pub fn original(
     .transpose()
 }
 /// Explicit local export, never replace an existing file or symlink.
+#[cfg(test)]
 pub fn export_original(path: &Path, body: &[u8]) -> Result<(), String> {
     use std::io::Write;
     if body.is_empty() || body.len() > crate::resume::MAX_DOCUMENT {

@@ -39,6 +39,7 @@ mod records;
 mod responsibility_summary;
 mod resume;
 mod resume_review;
+mod reviewed_file_export;
 mod runs;
 mod schedule;
 mod search;

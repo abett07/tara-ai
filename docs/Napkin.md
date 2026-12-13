@@ -138,3 +138,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Event-triggered proposals must be atomically linked to the exact event, owner and scope. Recheck grant/revision/pause/expiry at approval and execution; no automatic external dispatch or replay after stop. Matching app and worker versions mandatory.
 
 - A local deterministic preflight receipt is a restriction, not a security certification or approval. Bind it to exact canonical run identity, policy and pause revisions; changing policy cancels old queued tool decisions in both directions.
+
+- A save-dialog selection is not an export approval. Recheck source digest and destination directory identity; use descriptor-relative exclusive creation and no-follow path traversal. Never claim rollback if a newly created file may be incomplete.

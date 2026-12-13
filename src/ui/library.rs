@@ -116,8 +116,10 @@ pub fn page(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(move |s: &mut State| {
                             s.library_media = media;
+                            s.file_export = Default::default();
                             s.library_selected = None;
                             s.library_remove_confirm = None;
+                            s.file_export = Default::default();
                         })
                         .build(k)
                         .key(if media {
@@ -216,44 +218,40 @@ pub fn page(s: &State, k: &Kit) -> El {
                     );
             }
 
+            use crate::reviewed_file_export::{self, Format};
             if let Some(original) = &entry.original {
-                let snapshot = original.clone();
+                card = card.child(detail(
+                    &format!(
+                        "Original retained locally: {} · {} bytes · SHA-256 {}",
+                        original.name, original.size, original.sha256
+                    ),
+                    k,
+                ));
+                if let Some(source) =
+                    reviewed_file_export::source_for_entry(entry, Format::Original)
+                {
+                    card = card.child(reviewed_file_export::button(source, k));
+                }
+            }
+            if let Some(source) = reviewed_file_export::source_for_entry(entry, Format::Text) {
                 card = card
                     .child(detail(
                         &format!(
-                            "Original retained locally: {} · {} bytes · SHA-256 prefix: {}",
-                            original.name,
-                            original.size,
-                            original.sha256.chars().take(12).collect::<String>()
+                            "Text snapshot: {} bytes · SHA-256 {}",
+                            source.size, source.sha256
                         ),
                         k,
                     ))
-                    .child(
-                        Button::new("Export original document")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                                let expected = snapshot.clone();
-                                tx.save_file(
-                                    rune::file_dialog::FileDialogOptions {
-                                        title: "Export original as a new local file".into(),
-                                        file_name: Some(expected.name.clone()),
-                                        ..Default::default()
-                                    },
-                                    move |s: &mut State, result, _| match result {
-                                        Ok(Some(path)) => {
-                                            s.export_original_document(bot, id, &expected, &path)
-                                        }
-                                        Ok(None) => {}
-                                        Err(_) => {
-                                            s.library_error =
-                                                Some("Save dialog unavailable.".into())
-                                        }
-                                    },
-                                );
-                            })
-                            .build(k)
-                            .key(format!("library-original-{id}")),
-                    );
+                    .child(reviewed_file_export::button(source, k));
+            }
+            if let Some(r) =
+                s.file_export.review.as_ref().filter(|r| {
+                    r.source.bot == bot && r.source.id == id && r.chat == s.current().id
+                })
+            {
+                card=card.child(detail(&format!("Review exact local export: {} · {} bytes · SHA-256 {} → {}. New private file only; no overwrite, no upload, no source modification.",r.source.name,r.source.size,r.source.sha256,r.destination.path.display()),k))
+                    .child(Button::new("Confirm exact export").variant(ButtonVariant::Submit).on_press(State::confirm_reviewed_file_export).build(k).key("library-export-confirm"))
+                    .child(Button::new("Discard export review").on_press(|s:&mut State|s.file_export=Default::default()).build(k));
             }
             if let Some(value) = &entry.text {
                 let preview = value.chars().take(1800).collect::<String>();

@@ -430,3 +430,5 @@ SR-026/027/028/247/248 gain partial local multi-agent membership and audience-sc
 SR-214 gains partial linked fixture lifecycle evidence only; no external application status. No status-count change.
 
 SR-006/024/025/243 gain reviewed logical withdrawal, dependency and exact scoped context-metadata controls. SR-007/008 remain partial; no broader inference or synchronization. No status-count change.
+
+SR-053/060 gain exact reviewed local Library export and destination confinement evidence; SR-052/240 broader computer access and revocation remain gated. No status-count change.
