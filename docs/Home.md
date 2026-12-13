@@ -239,3 +239,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local MCP Endpoint Restrictions]] — exact local destination restriction and reviewed policy.
 
 - [[Reviewed Agent Template Sharing]] — local reviewed immutable revision copies.
+
+- [[Reviewed Saved Job Shortlists]] — exact local saved listing comparison.

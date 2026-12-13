@@ -547,3 +547,7 @@ Exact selected-agent canonical loopback endpoint block/restore, matching queued 
 ## Queue #32 — reviewed agent template sharing
 
 Exact saved revision, selected recipient chat, five-minute review and atomic inert recipient copy with durable provenance. No grants or context transferred. See [[Reviewed Agent Template Sharing]].
+
+## Queue #33 — reviewed saved-job shortlists
+
+Selected saved listing/visibility and candidate revision bound to local lexical comparison, with exact review and durable receipt. No new searches or application action. See [[Reviewed Saved Job Shortlists]].

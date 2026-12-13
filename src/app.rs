@@ -150,6 +150,7 @@ pub struct State {
     pub search: TextEdit,
     pub library_entries: Vec<crate::library::Entry>,
     pub source_records: Vec<crate::records::Record>,
+    pub job_shortlist: crate::job_shortlist::Panel,
     pub job_visibility: std::collections::HashMap<i64, crate::job_saved::Visibility>,
     pub show_unsaved_jobs: bool,
     pub matching_jobs_only: bool,
@@ -464,6 +465,7 @@ impl Default for State {
             search: TextEdit::default(),
             library_entries: Vec::new(),
             source_records: Vec::new(),
+            job_shortlist: Default::default(),
             job_visibility: Default::default(),
             show_unsaved_jobs: false,
             matching_jobs_only: false,
@@ -1584,6 +1586,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5715,6 +5718,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5776,6 +5780,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5966,6 +5971,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
@@ -5986,6 +5992,7 @@ impl State {
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
         self.endpoint_policy_input.replace_text("");
+        self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();

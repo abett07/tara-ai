@@ -420,10 +420,43 @@ pub fn page(s: &State, k: &Kit) -> El {
             .min(records.len().saturating_sub(1) / 20 * 20);
         body=body.child(heading("Saved source records",k)).child(detail(&format!("{} matching public job listings · source snapshots, not verified availability",records.len()),k))
             .child(detail("In chat use /jobs search QUERY to discover boards, or /jobs greenhouse BOARD, /jobs lever BOARD, /jobs lever-eu BOARD, /jobs workable BOARD or /jobs ashby BOARD. Approve the read, then save the returned listings in Activity.",k));
+        body=body.child(detail(&format!("Reviewed shortlist: {} / 8 saved jobs selected. Exact current candidate skills used for lexical comparison only; matched terms copied into local report.",s.job_shortlist.selected.len()),k));
+        for v in &s.job_shortlist.selected {
+            body = body.child(detail(
+                &format!(
+                    "#{} · {} · source run #{}",
+                    v.record.id, v.record.title, v.record.run
+                ),
+                k,
+            ));
+        }
+        body = body
+            .child(
+                Button::new("Review shortlist comparison")
+                    .disabled(s.job_shortlist.selected.len() < 2)
+                    .on_press(State::review_shortlist)
+                    .build(k)
+                    .key("job-shortlist-review"),
+            )
+            .child(
+                Button::new("Clear shortlist")
+                    .on_press(|s: &mut State| s.job_shortlist = Default::default())
+                    .build(k),
+            );
+        if let Some((r, _)) = &s.job_shortlist.review {
+            body = body.child(detail(&r.content.encode(), k)).child(
+                Button::new("Save reviewed shortlist in Spaces")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(State::save_shortlist)
+                    .build(k)
+                    .key("job-shortlist-save"),
+            );
+        }
         for r in records.iter().skip(offset).take(20) {
             let record = (*r).clone();
             let visibility = s.job_visibility.get(&r.id).copied().unwrap_or_default();
             let visibility_record = record.clone();
+            let shortlist_record = record.clone();
             let overlap = s.job_data.candidate.as_ref().and_then(|c| {
                 if let Some(d) = &r.description {
                     crate::job_match::overlap(&r.title, Some(d), &c.facts[2])
@@ -484,6 +517,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                         k,
                     ))
                     .child(detail(&match_text,k))
+                    .child(Button::new(if s.job_shortlist.selected.iter().any(|v|v.record.id==r.id){"Remove from shortlist"}else{"Select for shortlist"}).disabled(visibility.hidden).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.toggle_shortlist(&shortlist_record,visibility)).build(k).key(format!("job-shortlist-{}",r.id)))
                     .child(if let Some(d)=&r.description{col().gap(4.).child(detail(if r.description_excerpt{"Source description excerpt"}else{"Source plain-text description"},k)).child(text(d).font(k.ty.small).color(k.c.text_base).wrap_anywhere())}else{col()})
                     .child(Button::new(if visibility.hidden{"Restore saved job"}else{"Unsave job"}).variant(ButtonVariant::Outline)
                         .on_press(move |s:&mut State|s.set_job_visibility(bot,&visibility_record,visibility,!visibility.hidden)).build(k).key(format!("job-visibility-{}",r.id)))

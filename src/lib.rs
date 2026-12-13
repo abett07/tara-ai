@@ -28,6 +28,7 @@ mod intelligence;
 mod intelligence_app;
 mod job_match;
 mod job_saved;
+mod job_shortlist;
 mod job_store;
 pub mod jobs;
 mod library;

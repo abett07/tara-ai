@@ -426,7 +426,7 @@ pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<
     let (sql,blocked):( &str,bool)=match &kind{
         RemovalKind::CandidateHistory=>(
             "SELECT id,facts FROM job_candidate_versions ORDER BY id",
-            c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts) OR EXISTS(SELECT 1 FROM job_candidate_extractions) OR EXISTS(SELECT 1 FROM local_ats_transfers) OR EXISTS(SELECT 1 FROM agent_runs WHERE payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[],|r|r.get(0))?,
+            c.query_row("SELECT EXISTS(SELECT 1 FROM job_application_drafts) OR EXISTS(SELECT 1 FROM job_candidate_extractions) OR EXISTS(SELECT 1 FROM local_job_shortlist_receipts) OR EXISTS(SELECT 1 FROM local_ats_transfers) OR EXISTS(SELECT 1 FROM agent_runs WHERE payload LIKE 'TARA_RESUME_EXTRACT_V1 %' AND status IN('awaiting','approved','running'))",[],|r|r.get(0))?,
         ),
         RemovalKind::ResumeSelections=>(
             "SELECT id,json_array(library_id,name,sha256) FROM job_resume_versions WHERE bot_id=?1 ORDER BY id",

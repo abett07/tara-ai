@@ -466,3 +466,5 @@ SR-148/203–205 gain partial supplied-ingredient aggregation and local shopping
 SR-074/234–235/238–241 gain partial exact registered local MCP destination restriction evidence. No network isolation, OAuth revocation or new tool authority. No status-count change.
 
 SR-021/030–031/247–248 gain partial local reviewed template-copy evidence. No ownership transfer, tenant sharing or status-count change.
+
+SR-214 and JB02–06/14/33 gain partial reviewed local saved-job comparison evidence. Candidate history retains dependent report fence; no status-count change.
