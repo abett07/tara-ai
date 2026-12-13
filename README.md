@@ -6,28 +6,27 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the integrated application code checkpoint is `56e7f08` (following source-only browser QA fixture commit `0294f0f`) on `integration/build-first`. Release remains HOLD.
+As of 2026-12-13 (CST), the integrated application checkpoint is `8e98895` on `integration/build-first`. Release remains HOLD.
 
 | Item | Verified status |
 |---|---|
-| Rust library regression | **1352 passed**, 0 failed, 7 ignored, default test-thread stack |
-| Locked offline check / Node / doc / native | PASS; Node 32/32; exact archive SHA-256 `d1463a0c59f51272d9104f93042c304ed82c57b5c9351d2387cc3436cb5ab556` |
+| Rust library regression | **1355 passed**, 0 failed, 7 ignored, default test-thread stack |
+| Locked offline check / Node / doc / native build | PASS; Node 32/32; exact archive SHA-256 `e4d2350e08c669dcef43921b8583ace26aede49c6d7a652867768099a853d917` |
+| M1 | Durable predispatch claim and exact no-dispatch receipt; native cold Retry creates a new receipt without duplicate user, ambiguous claim blocks retry after restart. Contradictory legacy unavailable warning remains; successful live Retry not qualified |
+| M4 | Latest elapsed eligible named slot repair; focused 2/2, native 4/4; separate actual scheduler kill/restart with seeded unknown 4/4, no replay/resume authority. Not an actual external mid-effect crash |
+| M2 / Orbit | Retained enforcing Chromium synthetic authenticated transport 10/10; current exact native desktop authenticated frame displayed. Desktop observation and mobile session assertions blocked; no full native takeover/resume or external login qualified |
+| I1 | Retained earlier local model inference proof; current GPU/context/cancel rerun not started (heavy-work guard exit75). No concurrency or resource-limit bypass |
+| M3 / Gmail / I2 | Live Composio read/revoke not verified; prior official Gmail consent returned no new grant; Groq free-plan confirmation, pinned catalog and strict routing policy retained, no actual free inference/cost receipt or paid fallback |
+| G1 / G2 / G3 / A1 | Full in-flight stop isolation, actual mid-effect crash, positive native AI Builder and real authenticated Orbit, OS motion/minimize and physical resource gates remain open |
 | Recovered originals | 26 inactive packages, 703 unique parts, 682 original file hashes verified; 4832 mocked passes, 5 skipped |
-| Memory Markdown | Muse2 9a3ebe7 authoritative locked export repair, actual native 23/23 across six width/theme cases; MEMORY-MD-STALE-01 and LOCK-02 now PASS |
-| Frontend controls | Timeline/Goals scoped actual native 15/15, six width/theme cases; 44px outer controls, Timeline padding hit, avatar disabled-export copy corrected. Full reference parity not qualified |
-| SR106 | Original-preserving inactive repair overlay, 307/307 mock tests (302 original plus 5 adversarial); deep-copy inbound view, atomic durable consumer journal, unknown outcomes require reconciliation; no automatic replay |
-| I2 | Pinned OmniRoute v3.8.55 isolated startup/auth/strict policy PASS retained. Groq free-plan owner confirmation recorded; pinned free catalog and usage adapter verified. Automated key-handling step was blocked, no key or actual positive inference verified; no paid fallback |
-| Live connector | Fresh official native Gmail metadata-only consent reopened with isolated test DB; no new owner-approved grant returned. No profile or mailbox data accessed; no copied production grants |
-| Orbit | Actual enforcing Chromium synthetic authenticated transport PASS (10 checks), no actual external login or production policy change |
-| Remaining SRs | SR108 14/36, parts15–36 missing; 106 original absent (new repair overlay), 107/125/225/226/229 originals absent; SR125 existing Outlook prototype reuse, VM handoff still not delivered |
+| SR106 | Original-preserving inactive overlay 307/307 mocked tests; unknown consumer outcomes require reviewed reconciliation, no automatic replay |
+| Remaining SRs | SR108 14/36, parts15–36 missing; SR106/107/125/225/226/229 originals absent. SR106 repair is new source, not a recovered original |
 | Production | `3c1153c` unchanged; no deployment |
 | Release | **HOLD** |
 
-Memory export holds BEGIN IMMEDIATE from authoritative record/settings revision check through exclusive file creation, without advancing settings revision. Exact native stale-picker mutation and competing-writer probes both denied file creation. All existing owner/scope/no-overwrite behavior retained. SR106 repair is new source, not reconstructed Grok code; original SR105 hashes intact and repair applies only to verified disposable copy. Pending/running/unknown consumer receipts survive cold restart without blind replay; native reviewed reconciliation and live mailbox authorization remain open.
+M1 records an immutable, exact owner/chat/transcript/scope/request/generation claim before starting the provider. Only a known synchronous predispatch failure authorizes an explicit retry. Unknown, asynchronous, stopped and legacy ambiguous attempts are not replayed. Exact-pin native evidence confirms the cold retry and denial paths; it also identifies a contradictory UI warning still requiring repair. M4 binds the latest elapsed eligible recurrence instant, including timezone folds/gaps, while preserving outstanding approvals and rejecting duplicate or invalid occurrences.
 
-Groq Free tier was chosen for further eligible account verification because exact pinned OmniRoute catalog includes hard-stop metadata and registered usage fetcher; live quota and exact route still required. Official console opened, owner Free-plan confirmation recorded, no key handled or stored by the coordinator. Automated local key-handling tool call was blocked and not retried. Complete owner-controlled credential entry through official UI only. Never enable paid fallback or native reserved gateway admission until qualified. Gateway inspection list is not proof of strict actual dispatch.
-
-The scoped Chromium candidate changes only the disposable seccomp copy for nested namespace chroot; parent capability/kernel checks and AppArmor/NNP/seccomp remain required, no unconfined profile or host policy change. Real external authenticated account custody is separate from synthetic transport proof. All previous independent strict P0 verdicts on 932483e remain 0/10. Muse1 fresh 16:53 audit confirms current integrated gates, Memory and touch scoped fixes, SR106 mock scope; exact current full Dot+Muse1 acceptance has not been established. Historical ledger C29/P118/M102/D13 (262 IDs, 249 active), Batch10 2/10, P0 0/10, no unsupported credit. See evidence/owner-mega-rev490/ for exact gates, native receipts, provider onboarding solution and remaining ten-lane matrix.
+Previous exact-pin Memory Markdown authoritative locked export 23/23 and Timeline/Goals control checks 15/15 remain retained, not new current-pin acceptance. Current Muse1 17:14 review independently rehashed the executable and inspected M1/M4/full-gate evidence; no fresh independent rerun was performed. Dot's last full ten-lane matrix is on 56e7f08; the current full independent retest is not complete. Strict primary credit remains 0/10. No unsupported full closure or recovered-source claim. See evidence/owner-mega-rev511/ for current receipts, gates, register/hash checks and remaining lane matrix.
 
 The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred out of 262 original requirements. Owner scope reconciliation moved six excluded IDs from Missing to Deferred (249 active). The owner planning roll-forward after Batch A/B and two accepted Batch 10 credits (SR-138, SR-204) is **29 completed, 118 partial, 102 missing, 13 deferred**; Batch 10 **2/10** and primary lane closure **0/10**. These are planning counts, not a newly reconciled independent per-ID ledger. No additional credit is inferred from the integrations or engineering test totals. The separate 34-point Job Buddy matrix is not added to the original requirement count.
 
