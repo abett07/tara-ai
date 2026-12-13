@@ -6,7 +6,7 @@ use crate::{
     workspace::Section,
 };
 use rune::TextEdit;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 fn invalid() -> rusqlite::Error {
@@ -3195,26 +3195,122 @@ pub struct Receipt {
     pub original: bool,
     pub links: usize,
     pub current: usize,
+    pub retained_original: bool,
+    pub retained_links: usize,
+}
+fn digest_valid(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+// Historical metadata digests use canonical typed JSON; retained storage snapshots
+// also have a separate digest over the exact stored bytes. Check both independently.
+fn retained_document(
+    c: &Connection,
+    bot: i64,
+    docs: &[Record],
+    id: i64,
+    revision: i64,
+    expected: &str,
+) -> rusqlite::Result<bool> {
+    let Some(doc) = docs.iter().find(|d| d.id == id) else {
+        // A foreign artifact or orphan history is corruption, not a missing source.
+        if c.query_row("SELECT EXISTS(SELECT 1 FROM local_structured_artifacts WHERE id=?1) OR EXISTS(SELECT 1 FROM local_structured_versions WHERE artifact_id=?1)",[id],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+        return Ok(false);
+    };
+    if doc.bot != bot || revision > doc.revision || !matches!(doc.content, Content::Document(_)) {
+        return Err(invalid());
+    }
+    let current_raw: String = c.query_row(
+        "SELECT content FROM local_structured_artifacts WHERE id=? AND bot_id=? AND revision=?",
+        params![id, bot, doc.revision],
+        |r| r.get(0),
+    )?;
+    let current:(i64,String,String)=c.query_row("SELECT bot_id,content,digest FROM local_structured_versions WHERE artifact_id=? AND revision=?",params![id,doc.revision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if current.0 != bot
+        || current.1 != current_raw
+        || !digest_valid(&current.2)
+        || crate::library::digest(current.1.as_bytes()) != current.2
+    {
+        return Err(invalid());
+    }
+    let bounds:(i64,i64,i64)=c.query_row("SELECT count(*),min(revision),max(revision) FROM local_structured_versions WHERE artifact_id=?",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    if bounds.0 <= 0
+        || bounds.0 > structured_store::HISTORY_LIMIT as i64
+        || bounds.1 <= 0
+        || bounds.2 != doc.revision
+        || bounds
+            .2
+            .checked_sub(bounds.1)
+            .and_then(|n| n.checked_add(1))
+            != Some(bounds.0)
+    {
+        return Err(invalid());
+    }
+    let foreign: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_structured_versions WHERE artifact_id=? AND bot_id<>?)",
+        params![id, bot],
+        |r| r.get(0),
+    )?;
+    if foreign {
+        return Err(invalid());
+    }
+    // Legacy migration can only seed the revision actually present, not earlier ones.
+    if revision < bounds.1 {
+        return Ok(false);
+    }
+    let row:(i64,String,String)=c.query_row("SELECT bot_id,content,digest FROM local_structured_versions WHERE artifact_id=? AND revision=?",params![id,revision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    let content = Content::parse(&row.1).map_err(|_| invalid())?;
+    if row.0 != bot
+        || !matches!(content, Content::Document(_))
+        || !digest_valid(&row.2)
+        || crate::library::digest(row.1.as_bytes()) != row.2
+        || crate::library::digest(content.encode().as_bytes()) != expected
+    {
+        return Err(invalid());
+    }
+    Ok(true)
 }
 pub fn receipts(c: &Connection, bot: i64, docs: &[Record]) -> rusqlite::Result<Vec<Receipt>> {
-    let mut q=c.prepare("SELECT artifact_id,kind,content_digest,links,link_count FROM local_reviewed_report_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 65")?;
+    if structured_store::list(c, bot)? != docs {
+        return Err(invalid());
+    }
+    // Include receipts pointing to this owner's artifacts even if their stored owner was altered.
+    let mut q=c.prepare("SELECT r.artifact_id,r.bot_id,r.chat_id,r.kind,r.input_digest,r.content_digest,r.links,r.link_count FROM local_reviewed_report_receipts r LEFT JOIN local_structured_artifacts a ON a.id=r.artifact_id WHERE r.bot_id=?1 OR a.bot_id=?1 ORDER BY r.artifact_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, usize>(4)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, usize>(7)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if rows.len() > 64 {
+    if rows.len() > 32 {
         return Err(invalid());
     }
     let mut out = vec![];
-    for (id, kind, digest, raw, n) in rows {
-        if !Kind::ALL.iter().any(|k| k.key() == kind) || raw.len() > 16384 || n > 40 {
+    for (id, owner, chat, kind, input_digest, digest, raw, n) in rows {
+        let doc = docs.iter().find(|d| d.id == id).ok_or_else(invalid)?;
+        let chat_owner: Option<i64> = c
+            .query_row("SELECT bot_id FROM chats WHERE id=?", [chat], |r| r.get(0))
+            .optional()?;
+        if id <= 0
+            || owner != bot
+            || doc.bot != bot
+            || chat <= 0
+            || chat_owner.is_some_and(|o| o != bot)
+            || !Kind::ALL.iter().any(|k| k.key() == kind)
+            || !digest_valid(&input_digest)
+            || !digest_valid(&digest)
+            || raw.len() > 16384
+            || n > 40
+        {
             return Err(invalid());
         }
         let links: Vec<Link> = serde_json::from_str(&raw).map_err(|_| invalid())?;
@@ -3222,33 +3318,34 @@ pub fn receipts(c: &Connection, bot: i64, docs: &[Record]) -> rusqlite::Result<V
         if links.len() != n
             || links.iter().any(|l| {
                 l.id <= 0
+                    || l.id >= id
                     || l.revision <= 0
-                    || l.digest.len() != 64
-                    || !l
-                        .digest
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    || !digest_valid(&l.digest)
                     || !seen.insert(l.id)
             })
         {
             return Err(invalid());
         }
-        let original = docs.iter().any(|d| {
-            d.id == id
-                && d.bot == bot
-                && d.revision == 1
-                && crate::library::digest(d.content.encode().as_bytes()) == digest
-        });
-        let current = links
-            .iter()
-            .filter(|l| docs.iter().any(|d| d.bot == bot && link(d) == **l))
-            .count();
+        let retained_original = retained_document(c, bot, docs, id, 1, &digest)?;
+        let original = retained_original && doc.revision == 1;
+        let mut retained_links = 0;
+        let mut current = 0;
+        for l in &links {
+            if retained_document(c, bot, docs, l.id, l.revision, &l.digest)? {
+                retained_links += 1;
+                if docs.iter().any(|d| d.bot == bot && link(d) == *l) {
+                    current += 1;
+                }
+            }
+        }
         out.push(Receipt {
             artifact: id,
             kind,
             original,
             links: n,
             current,
+            retained_original,
+            retained_links,
         });
     }
     Ok(out)
@@ -3540,6 +3637,86 @@ mod tests {
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn report_provenance_retained_revisions_and_tamper() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-report-provenance-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut st = Store::open(&path).unwrap();
+        let mut s = State::from_store(st).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let src = Content::Document(Document {
+            title: "Synthetic notes".into(),
+            blocks: vec![DocumentBlock {
+                id: 1,
+                kind: BlockKind::Paragraph,
+                text: "Supplied evidence".into(),
+            }],
+        });
+        st = s.store.take().unwrap();
+        st.save_structured(bot, chat, None, &src).unwrap();
+        let source = st.structured_artifacts(bot).unwrap().remove(0);
+        let raw=serde_json::json!({"source_id":source.id,"excerpts":[{"block_id":1,"text":"Supplied evidence"}],"actions":[]}).to_string();
+        let r = preview(st.connection(), bot, chat, Kind::Meeting, "Review", &raw).unwrap();
+        let report = st.intelligence_write(|tx| save(tx, bot, chat, &r)).unwrap();
+        let docs = st.structured_artifacts(bot).unwrap();
+        let receipt = receipts(st.connection(), bot, &docs).unwrap().remove(0);
+        assert!(
+            receipt.original
+                && receipt.retained_original
+                && receipt.retained_links == 1
+                && receipt.current == 1
+        );
+        let mut edited = src.clone();
+        if let Content::Document(d) = &mut edited {
+            d.title = "Edited source".into();
+        }
+        st.save_structured(bot, chat, Some(&source), &edited)
+            .unwrap();
+        let old = docs.iter().find(|d| d.id == report).unwrap();
+        let mut edited_report = old.content.clone();
+        if let Content::Document(d) = &mut edited_report {
+            d.title = "Edited report".into();
+        }
+        st.save_structured(bot, chat, Some(old), &edited_report)
+            .unwrap();
+        let current = st.structured_artifacts(bot).unwrap();
+        let receipt = receipts(st.connection(), bot, &current).unwrap().remove(0);
+        assert!(
+            !receipt.original
+                && receipt.retained_original
+                && receipt.retained_links == 1
+                && receipt.current == 0
+        );
+        assert!(receipts(st.connection(), bot, &docs).is_err());
+        // Simulate a legacy current-only baseline: pre-baseline history is unavailable, not verified.
+        st.connection()
+            .execute_batch("DROP TRIGGER structured_versions_no_delete")
+            .unwrap();
+        st.connection()
+            .execute(
+                "DELETE FROM local_structured_versions WHERE artifact_id=? AND revision=1",
+                [source.id],
+            )
+            .unwrap();
+        let receipt = receipts(st.connection(), bot, &current).unwrap().remove(0);
+        assert!(receipt.retained_original && receipt.retained_links == 0 && receipt.current == 0);
+        // Receipt metadata syntax and historical digest mismatch are fail-closed.
+        st.connection()
+            .execute(
+                "UPDATE local_reviewed_report_receipts SET content_digest=? WHERE artifact_id=?",
+                params!["a".repeat(64), report],
+            )
+            .unwrap();
+        assert!(receipts(st.connection(), bot, &current).is_err());
+        st.connection().execute("UPDATE local_reviewed_report_receipts SET content_digest=?,input_digest=? WHERE artifact_id=?",params![crate::library::digest(r.content.encode().as_bytes()),"z".repeat(64),report]).unwrap();
+        assert!(receipts(st.connection(), bot, &current).is_err());
+        drop(st);
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

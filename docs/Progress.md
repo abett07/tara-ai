@@ -945,3 +945,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned habit source rows, explicit bounded date window, separate planned/unknown/absent observations and consecutive evidenced dates across calendar boundaries; inert reviewed save. Registered retained habit_summary module after initial compile failure, full rerun PASS including its three existing tests. No health claims, completion mutation, reminders or dispatch. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #116 — reviewed local report historical provenance
+
+Exact owner receipt and retained document/source snapshot digest checks; distinguish current, retained historical, and unavailable pre-baseline evidence; fail closed on detected corruption. Native Spaces labels updated, no re-attestation or erasure guarantee. No changes to reserved Codex modules; requirement classifications unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

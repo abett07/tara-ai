@@ -2886,7 +2886,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .iter()
                     .find(|v| v.artifact == r.id)
                 {
-                    body=body.child(p(&format!("Local {} report · {} · {} / {} source revisions current. No external verification.",v.kind,if v.original{"Original reviewed report"}else{"Edited since review"},v.current,v.links),k));
+                    body=body.child(p(&format!("Local {} report · {} · original snapshot {} · {} / {} source revisions current · {} / {} exact historical source snapshots retained. No external verification.",v.kind,if v.original{"Original reviewed report"}else{"Edited since review"},if v.retained_original{"matches receipt"}else{"unavailable (not verified)"},v.current,v.links,v.retained_links,v.links),k));
                 }
                 if let Some(v) = state
                     .budget_report_receipts

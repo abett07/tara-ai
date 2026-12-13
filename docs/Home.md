@@ -387,3 +387,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Household Responsibilities]] — supplied responsibility observations
 
 - [[Reviewed Local Habit Observations]] — supplied habit evidence and calendar gaps
+
+- [[Build-first Queue rev165]] — reviewed-report provenance hardening
+- [[Reviewed Local Report Provenance]] — retained versus current evidence

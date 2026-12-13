@@ -1,0 +1,5 @@
+# Reviewed Local Report Provenance
+
+The native Spaces receipt projection verifies owned current artifact inventory, receipt owner and metadata syntax, the exact stored snapshot digest, and the canonical typed document digest originally recorded in the report receipt. For source references, the linked revision must predate the report identity and match retained evidence; a changed current revision is not treated as current verification. Receipt corruption fails closed. Source or original snapshots older than a current-only legacy baseline may be unavailable; absence does not establish tampering or verification. This does not authenticate arbitrary database rewrites or recover missing history, and input digest syntax is checked without retaining or reconstructing the original raw input.
+
+The UI distinguishes original current reports from edited reports and independently labels matching or unavailable retained original snapshots and current versus retained historical source counts. No re-attestation, deletion, provider verification or new authority. Physical erasure, retention policy and independent acceptance remain open.
