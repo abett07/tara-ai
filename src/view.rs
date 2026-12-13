@@ -3602,6 +3602,19 @@ mod intelligence_native_tests {
             "Remember {}",
             height_of(&r, "Remember")
         );
+        for label in [
+            "Agent private",
+            "Personal private",
+            "Suggest from this chat",
+            "Stop extraction",
+            "Inspect explicit context-grant inventory",
+        ] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} {}",
+                height_of(&r, label)
+            );
+        }
     }
 }
 
