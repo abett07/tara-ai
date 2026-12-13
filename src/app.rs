@@ -1610,6 +1610,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
@@ -4561,6 +4562,7 @@ impl State {
         self.refresh_projects();
     }
     pub fn begin_project(&mut self, p: Option<&crate::project_record::ProjectRecord>) {
+        self.project_sharing.clear_reviews();
         let bot = self.active_bot_id();
         if !self.live_allowed()
             || self.section != Some(Section::Goals)
@@ -5993,6 +5995,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.job_evidence = None;
@@ -6293,6 +6296,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -6357,6 +6361,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.history_menu = false;
         if self.busy() {

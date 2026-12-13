@@ -504,3 +504,5 @@ SR-053/060/091/134–137/234 gain partial reviewed generated artifact/table expo
 SR-023/030–031/247–248 gain partial template revision/origin consistency evidence. No authority transfer or status-count change.
 
 SR-214/242 and JB12/14/33 gain partial reviewed visibility-change evidence; no employer contact or status-count change.
+
+SR-008/017/019/025/082/247–248 gain partial reviewed project-status grant/revoke evidence; no authority expansion or status-count change.

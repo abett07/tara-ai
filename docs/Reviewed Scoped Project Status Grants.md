@@ -1,0 +1,7 @@
+# Reviewed scoped project-status grants — queue #49
+
+Goals now requires a separate five-minute nonce-bound confirmation for granting or revoking read-only project status. The grant review binds exact current project snapshot, source agent/chat, recipient and durable project-grant sequence. The revoke review binds exact historical grant identity and current projected status, source agent/chat and sequence. Confirmation consumes its token and transactionally rechecks the snapshot. Both reject stale scope, archived chat, expired review or changed project/grant evidence. A new grant creation advances the sequence; even a grant/revoke/regrant cycle cannot reuse the old review. Other grant creations conservatively invalidate outstanding reviews. Existing active grants are not implicitly changed.
+
+Recipient projection remains restricted to title, state and due date for the exact current source project revision. It never includes objective, commitments, memory or automatic model context. Project edits invalidate previous status access; stale grants may be separately reviewed for revocation. No automatic handoff, authority expansion or remote disclosure. Earlier viewed status cannot be recalled. Bounded grant inventory rejects malformed identities/status. No migration.
+
+Synthetic tests exercise exact scope, no disclosure before confirmation, wrong token, expiry, navigation, grant/revoke/regrant replay, project edit invalidation and reopen. Independent native/security acceptance remains pending. No live permissions or deployment.

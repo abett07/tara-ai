@@ -635,3 +635,7 @@ Complete canonical revision chain and exact shared ancestor link validation; edi
 ## Queue #48 — reviewed saved-job visibility
 
 Separate exact source/visibility review and confirmation, both-transition revision fence, retained source and pinned drafts. See [[Reviewed Saved Job Visibility]].
+
+## Queue #49 — reviewed scoped project-status grants
+
+Exact source revision/recipient/chat and grant sequence, separate nonce-bound grant/revoke confirmation, no project body or automatic context transfer. See [[Reviewed Scoped Project Status Grants]].
