@@ -1454,6 +1454,61 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr049_native_takeover_resume_denied_and_reopen() {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                use crate::{desktop_session_status::takeover_review::BLOCKED, storage::Store};
+                use rune::accesskit::Action;
+                let dir = std::env::temp_dir().join(format!(
+                    "tara-sr049-{}",
+                    crate::native_session_auth::nonce().unwrap()
+                ));
+                std::fs::create_dir(&dir).unwrap();
+                let db = dir.join("fixture.sqlite");
+                for _ in 0..2 {
+                    let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+                    state.open_computer();
+                    let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+                    r.frame(0.);
+                    assert!(r.find("browser-handoff-status").is_some());
+                    let before = r.state.current().messages.len();
+                    for (key, command) in [
+                        ("browser-takeover-prepare", "/browser takeover"),
+                        ("browser-resume-prepare", "/browser resume"),
+                    ] {
+                        assert!(r.accessibility_action(key, Action::Click, None));
+                        r.frame(0.);
+                        assert_eq!(r.state.current().draft.text.trim(), command);
+                        assert!(!r.state.send_draft());
+                        assert_eq!(r.state.run_error.as_deref(), Some(BLOCKED));
+                        assert!(r.state.runs.is_empty());
+                        assert!(r.state.store.as_ref().unwrap().runs().unwrap().is_empty());
+                        assert_eq!(r.state.current().messages.len(), before);
+                        assert!(r.state.computer_live.is_none());
+                        // Denial preserves the user's draft. Explicitly clear it
+                        // before preparing a distinct command, as the UI requires.
+                        assert_eq!(r.state.current().draft.text.trim(), command);
+                        let i = r.state.active;
+                        r.state.conversations[i].draft.replace_text("");
+                        r.state.mark_dirty();
+                        r.state.open_computer();
+                        r.invalidate();
+                        r.frame(0.);
+                    }
+                    let i = r.state.active;
+                    r.state.conversations[i].draft.replace_text("");
+                    r.state.mark_dirty();
+                    r.state.checkpoint();
+                    drop(r);
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    #[test]
     fn sr045_native_semantic_browser_commands_fail_closed_without_trusted_worker() {
         use crate::storage::Store;
         use std::os::unix::fs::DirBuilderExt;

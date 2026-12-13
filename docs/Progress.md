@@ -1065,3 +1065,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 B4 SR-238 seven registered durable tool operations only, native review/revoke/reopen/one-use claim, no real dispatch. Legacy run fixture schema corrected; all tests pass, no safety relaxation. Wider scope and installed worker acceptance remain open; retain P. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #131 — reviewed browser takeover resume contract and native denial
+
+B5 SR-049 exact typed handoff review, native prepare/deny/reopen, no dispatch. Initial draft-preservation fixture corrected, retained failure. No trusted worker, durable controller ledger or actual enforcing isolation; retain P. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

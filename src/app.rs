@@ -8838,6 +8838,20 @@ impl State {
             }
             return done;
         }
+        if prompt == "/browser takeover" || prompt == "/browser resume" {
+            use crate::desktop_session_status::takeover_review::{Handoff, native_request};
+            let direction = if prompt == "/browser takeover" {
+                Handoff::TakeoverByOwner
+            } else {
+                Handoff::ResumeAgent
+            };
+            let msg = native_request(direction)
+                .expect_err("unavailable worker must deny handoff")
+                .to_owned();
+            self.run_error = Some(msg.clone());
+            self.notice = Some((self.current().id, msg));
+            return false;
+        }
         if prompt == "/browser action" || prompt.starts_with("/browser action ") {
             // There is no registered trusted semantic worker or durable action-claim ledger.
             // Do not silently route an automated action command to a provider or existing MCP.

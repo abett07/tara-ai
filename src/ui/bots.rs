@@ -539,6 +539,11 @@ pub fn computer(s: &State, k: &Kit) -> El {
             .child(p(crate::native_browser_action::STATUS,k))
             .child(p("Existing human-only inert click and fixed synthetic form validation are separate. No agent semantic-action approval, dispatch or result is available.",k)))
 
+        .child(col().gap(5.).w_full().key("browser-handoff-status")
+            .child(title("Reviewed browser takeover and resume — blocked",k))
+            .child(p(crate::desktop_session_status::takeover_review::BLOCKED,k))
+            .child(Button::new("Prepare takeover request").disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_tool("/browser takeover")).build(k).key("browser-takeover-prepare"))
+            .child(Button::new("Prepare agent resume request").disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_tool("/browser resume")).build(k).key("browser-resume-prepare")))
         .child(preview)
         .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview"))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
