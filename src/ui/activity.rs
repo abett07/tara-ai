@@ -187,7 +187,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .press_on_return(true)
                     .on_press(|s: &mut State| s.activity_tab = 1)
                     .build(kit)
-                    .key("timeline-inspect-approvals"),
+                    .key("timeline-inspect-approvals")
+                    .h(44.0),
             );
             let now = crate::runs::unix_now();
             let next = state
@@ -220,7 +221,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .press_on_return(true)
                                 .on_press(|s: &mut State| s.activity_tab = 1)
                                 .build(kit)
-                                .key("timeline-review-schedules"),
+                                .key("timeline-review-schedules")
+                                .h(44.0),
                         ),
                 );
             }

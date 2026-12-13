@@ -737,7 +737,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
             Button::new(if state.profile.pixels.is_some() {
                 "Export avatar image"
             } else {
-                "Export unavailable · choose custom image"
+                "Export unavailable · save a preset or choose an image"
             })
             .disabled(state.profile.pixels.is_none())
             .variant(ButtonVariant::Ghost)

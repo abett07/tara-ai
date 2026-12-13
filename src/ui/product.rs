@@ -469,7 +469,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .build(k)
                 .key(format!("goal-category-{i}"))
                 .w_full()
-                .h(42.0)
+                .h(44.0)
                 .justify_start(),
         );
     }
@@ -497,7 +497,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         Button::new(if item.done { "Done" } else { "In progress" })
                             .on_press(move |s: &mut State| s.toggle_workspace_item(id))
                             .build(k)
-                            .key(format!("goal-toggle-{id}")),
+                            .key(format!("goal-toggle-{id}"))
+                            .h(44.0),
                     )
                     .child(p(&item.body, k).grow(1.0))
                     .child(
@@ -505,7 +506,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .on_press(move |s: &mut State| s.remove_workspace_item(id))
                             .build(k)
                             .key(format!("goal-remove-{id}"))
-                            .size(26.0, 26.0),
+                            .size(44.0, 44.0),
                     ),
             );
         }
@@ -768,7 +769,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.change_personal(&archive, Change::Archive))
                     .build(k)
-                    .key(format!("personal-archive-{id}")),
+                    .key(format!("personal-archive-{id}"))
+                    .h(44.0),
             );
             let edit = record.clone();
             let remove = record.clone();
@@ -779,7 +781,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         Button::new("Edit")
                             .on_press(move |s: &mut State| s.edit_personal(&edit))
                             .build(k)
-                            .key(format!("personal-edit-{id}")),
+                            .key(format!("personal-edit-{id}"))
+                            .h(44.0),
                     )
                     .child(
                         Button::new("Remove")
@@ -788,7 +791,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                 s.change_personal(&remove, Change::Remove)
                             })
                             .build(k)
-                            .key(format!("personal-remove-{id}")),
+                            .key(format!("personal-remove-{id}"))
+                            .h(44.0),
                     ),
             );
             for bot in &state.bots {
@@ -806,14 +810,15 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         s.review_personal_grant(&snap, recipient, !allowed)
                     })
                     .build(k)
-                    .key(format!("personal-grant-{}-{}", id, recipient)),
+                    .key(format!("personal-grant-{}-{}", id, recipient))
+                    .h(44.0),
                 );
             }
             if let Some((r, _)) = state.personal_grant_review.as_ref().filter(|(r, _)| {
                 r.record == *record && r.owner == active && r.chat == state.current().id
             }) {
                 card=card.child(p(&format!("{} agent #{} read access to exact personal record #{} r{}: {} · {}. Agent-wide future eligible context; no tool authorization. Existing plan/context fences apply. Earlier disclosed data is not recalled.",if r.allow{"Grant"}else{"Revoke"},r.recipient,record.id,record.revision,record.category,record.body),k))
-                    .child(Button::new("Confirm reviewed grant change").variant(ButtonVariant::Submit).on_press(State::confirm_personal_grant).build(k).key("personal-grant-confirm"))
+                    .child(Button::new("Confirm reviewed grant change").variant(ButtonVariant::Submit).on_press(State::confirm_personal_grant).build(k).key("personal-grant-confirm").h(44.0))
                     .child(Button::new("Discard grant review").on_press(|s:&mut State|s.personal_grant_review=None).build(k));
             }
             if record.kind == Kind::Goal {
