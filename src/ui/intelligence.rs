@@ -153,14 +153,55 @@ pub fn soul(s: &State, k: &Kit) -> El {
     if s.intelligence.preview
         && let Some(d) = s.draft_soul()
     {
-        body = body.child(
-            text(d.markdown())
-                .key("soul-preview-text")
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .w_full()
-                .wrap(),
-        );
+        let title = if d.name.trim().is_empty() {
+            "Soul"
+        } else {
+            d.name.trim()
+        };
+        let mut document = col()
+            .w_full()
+            .gap(8.0)
+            .padding(16.0)
+            .radius(12.0)
+            .fill(k.c.layer_01)
+            .child(
+                text(title)
+                    .font(k.ty.body_medium)
+                    .color(k.c.text_base)
+                    .w_full()
+                    .wrap_anywhere()
+                    .key("soul-preview-title"),
+            );
+        for (index, (label, value)) in [
+            ("Role", &d.role),
+            ("Purpose", &d.purpose),
+            ("Personality", &d.personality),
+            ("Communication style", &d.style),
+            ("Values", &d.values),
+            ("Behavioral instructions", &d.instructions),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let empty = value.trim().is_empty();
+            document = document
+                .child(
+                    text(label)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .key(format!("soul-preview-heading-{index}")),
+                )
+                .child(
+                    text(if empty { "Not set." } else { value.trim() })
+                        .font(k.ty.ui)
+                        .color(if empty { k.c.text_muted } else { k.c.text_base })
+                        .w_full()
+                        .wrap_anywhere()
+                        .key(format!("soul-preview-body-{index}")),
+                );
+        }
+        body = body.child(document.key("soul-preview-text"));
     }
     frame("Soul", body, k)
 }

@@ -3646,6 +3646,11 @@ mod intelligence_native_tests {
         assert!(r.find("soul-preview-text").is_none());
         click(&mut r, "soul-preview");
         assert!(r.find("soul-preview-text").is_some());
+        assert!(r.find("soul-preview-title").is_some());
+        for i in 0..6 {
+            assert!(r.find(&format!("soul-preview-heading-{i}")).is_some());
+            assert!(r.find(&format!("soul-preview-body-{i}")).is_some());
+        }
         let md = r.state.draft_soul().expect("draft soul").markdown();
         assert!(md.contains("## Role"), "{md}");
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
