@@ -364,6 +364,7 @@ pub struct State {
     pub table_column_offset: usize,
     pub table_grid: bool,
     pub content_plan: crate::content_plan::Panel,
+    pub drive_sheet_fixture: crate::drive_sheet_fixture::Panel,
     pub domain_template: Option<crate::domain_tables::Template>,
     pub domain_input: TextEdit,
     pub table_column: usize,
@@ -651,6 +652,7 @@ impl Default for State {
             table_column_offset: 0,
             table_grid: true,
             content_plan: Default::default(),
+            drive_sheet_fixture: Default::default(),
             domain_template: None,
             domain_input: TextEdit::default(),
             table_column: 0,
@@ -1564,6 +1566,7 @@ impl State {
     pub fn choose_bot(&mut self, id: i64) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.drive_sheet_fixture.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -1696,11 +1699,18 @@ impl State {
         self.structured_artifacts.clear();
         self.grounded_report.receipts.clear();
         self.content_plan.receipts.clear();
+        self.drive_sheet_fixture.receipts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
         self.dashboard_refresh_policies.clear();
         self.dashboard_layout = None;
         if let Some(store) = &self.store {
+            match crate::drive_sheet_fixture::receipts(store.connection(), self.active_bot_id()) {
+                Ok(v) => self.drive_sheet_fixture.receipts = v,
+                Err(_) => {
+                    self.table_notice = Some("Synthetic fixture provenance unavailable.".into())
+                }
+            }
             if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
                 match crate::grounded_report::receipts(store.connection(),self.active_bot_id(),&v){
                     Ok(r)=>self.grounded_report.receipts=r,
@@ -5579,6 +5589,7 @@ impl State {
     pub fn open_section(&mut self, section: Section) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.drive_sheet_fixture.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5632,6 +5643,7 @@ impl State {
     pub fn show_chat(&mut self) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.drive_sheet_fixture.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5814,6 +5826,7 @@ impl State {
     pub fn new_conversation(&mut self) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.drive_sheet_fixture.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.section = None;
@@ -5826,6 +5839,7 @@ impl State {
     pub fn open_conversation(&mut self, index: usize) {
         self.connector_read_policy_review = None;
         self.content_plan.clear_draft();
+        self.drive_sheet_fixture.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;

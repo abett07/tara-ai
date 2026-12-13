@@ -215,3 +215,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev41]] — next five connector and domain increments.
 - [[Connector Grant Read Restrictions]] — local grant inventory and revision-fenced read restriction.
+
+- [[Synthetic Drive and Sheets Import]] — explicit synthetic fixture projection and reviewed local adoption.

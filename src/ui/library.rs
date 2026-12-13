@@ -1361,6 +1361,42 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo"))
                 .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||crate::github_public::destination(&s.github_repo.text).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
         }
+        if query.is_empty() || "google drive sheets synthetic fixture".contains(&query) {
+            body=body.child(text("Drive / Sheets — synthetic fixture import only").font(k.ty.ui_medium))
+                .child(detail("No Google connection. Enter a synthetic document or table envelope; review and save locally to Spaces.",k))
+                .child(Button::new("Prepare synthetic fixture import").disabled(!s.live_allowed()).on_press(State::begin_drive_sheet_fixture).build(k).key("fixture-import-begin"));
+            if s.drive_sheet_fixture.open {
+                body=body.child(detail("Required fixture_id starts synthetic-, positive revision, payload kind drive_document with title/paragraphs, or sheets_table with title/columns/rows (strings only). No formulas or remote fields.",k))
+                    .child(TextInput::new(&s.drive_sheet_fixture.input).label("Synthetic fixture JSON").width(None).height(140.).on_edit(|s:&mut State|&mut s.drive_sheet_fixture.input).build(k).key("fixture-import-input"))
+                    .child(Button::new("Review exact local import").on_press(State::review_drive_sheet_fixture).build(k).key("fixture-import-review"));
+                if let Some((r, _)) = &s.drive_sheet_fixture.review {
+                    body=body.child(detail(&format!("Synthetic fixture {} r{} · source SHA-256 {} · no remote read. Exact reviewed projection:",r.fixture,r.revision,r.digest),k));
+                    match &r.projected {
+                        crate::drive_sheet_fixture::Projection::Doc(d) => {
+                            body = body.child(detail(&d.encode(), k))
+                        }
+                        crate::drive_sheet_fixture::Projection::Table(t, d) => {
+                            body = body.child(detail(
+                                &format!("{}\n{}", t, crate::table_store::encode(d)),
+                                k,
+                            ))
+                        }
+                    }
+                    body = body.child(
+                        Button::new("Confirm synthetic import")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_drive_sheet_fixture)
+                            .build(k)
+                            .key("fixture-import-save"),
+                    );
+                }
+                body = body.child(
+                    Button::new("Discard fixture")
+                        .on_press(|s: &mut State| s.drive_sheet_fixture.clear_draft())
+                        .build(k),
+                );
+            }
+        }
         body = body.child(detail("AI provider", k));
         if query.is_empty() || "chatgpt openai ai provider".contains(&query) {
             body = body.child(

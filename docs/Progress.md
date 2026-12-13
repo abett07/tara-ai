@@ -495,3 +495,7 @@ Next five: connector grant inventory/read restriction; synthetic Drive/Sheets pr
 ## Queue #21 — connector grant read restrictions
 
 Owner-scoped grant inventory with explicit historical evidence labels; exact reviewed local block/restore invalidates queued read reviews and holds dispatched outcomes unknown. Renewal quarantine preserved; no OAuth scope or credential change. See [[Connector Grant Read Restrictions]].
+
+## Queue #22 — synthetic Drive/Sheets import
+
+Existing Connectors and Spaces support strict bounded synthetic document/table fixture import with exact separate review, durable source and projection digests, duplicate denial and edited-content disclosure. No Google API adapter or authorization. See [[Synthetic Drive and Sheets Import]].

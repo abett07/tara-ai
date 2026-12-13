@@ -2438,6 +2438,27 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("structured-open-{}", r.id)),
                     );
+                if let Some(v) = state
+                    .drive_sheet_fixture
+                    .receipts
+                    .iter()
+                    .find(|v| v.kind == "drive_document" && v.id == r.id)
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Synthetic fixture {} r{} · {} · source digest {}",
+                            v.fixture,
+                            v.revision,
+                            if v.original {
+                                "original projection"
+                            } else {
+                                "edited or unavailable"
+                            },
+                            v.digest
+                        ),
+                        k,
+                    ));
+                }
                 if let Some(receipt) = state
                     .grounded_report
                     .receipts
@@ -3308,6 +3329,27 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .to_lowercase()
                     .contains(&state.search.text.trim().to_lowercase())
         }) {
+            if let Some(v) = state
+                .drive_sheet_fixture
+                .receipts
+                .iter()
+                .find(|v| v.kind == "sheets_table" && v.id == table.id)
+            {
+                body = body.child(p(
+                    &format!(
+                        "Synthetic fixture {} r{} · {} · source digest {}",
+                        v.fixture,
+                        v.revision,
+                        if v.original {
+                            "original projection"
+                        } else {
+                            "edited or unavailable"
+                        },
+                        v.digest
+                    ),
+                    k,
+                ));
+            }
             let edit = table.clone();
             if let Some(r) = state
                 .content_plan
