@@ -655,3 +655,7 @@ Selected owned draft and preparation evidence snapshots, separate nonce-bound co
 ## C75-C / queue #54 — reviewed routine replacement
 
 Exact original snapshot and distinct future schedule, atomic stop/create, bounded lineage, scope and navigation fences. See [[Reviewed Routine Replacement]].
+
+## C75-D / queue #55 — reviewed local Calendar agenda
+
+Selected projected rows, explicit all selection, exact local preview/nonce-bound confirmation and durable receipt; no provider sync. See [[Reviewed Calendar Agenda]].

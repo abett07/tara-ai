@@ -264,6 +264,119 @@ pub fn analyze(plan: &Plan, page: &Page) -> Result<Analysis, ()> {
     }
     Ok(out)
 }
+/// Project only explicitly chosen zero-based indexes; `all` is a separate opt-in,
+/// including for an empty page. Provider identifiers and paging data stay out.
+pub fn agenda_document(
+    plan: &Plan,
+    page: &Page,
+    indexes: &[usize],
+    all: bool,
+) -> Result<crate::structured_store::Content, ()> {
+    use crate::document_block_model::{BlockKind, Document, DocumentBlock};
+    let analysis = analyze(plan, page)?;
+    if (all && !indexes.is_empty())
+        || (!all && indexes.is_empty())
+        || indexes.windows(2).any(|w| w[0] >= w[1])
+        || indexes.iter().any(|i| *i >= page.items.len())
+    {
+        return Err(());
+    }
+    let selected: Vec<usize> = if all {
+        (0..page.items.len()).collect()
+    } else {
+        indexes.to_vec()
+    };
+    let mut blocks = Vec::new();
+    let mut push = |text: String| {
+        blocks.push(DocumentBlock {
+            id: blocks.len() as i64 + 1,
+            kind: BlockKind::Paragraph,
+            text,
+        });
+    };
+    push(format!(
+        "Historical local agenda · reviewed UTC window {}T00:00:00Z to {}T00:00:00Z (exclusive). {} of {} projected rows explicitly selected.",
+        plan.from,
+        plan.until,
+        selected.len(),
+        page.items.len()
+    ));
+    push(format!(
+        "{}. Only this returned primary-calendar page is represented; completeness and free time are unknown. Other calendars and transparency were not retrieved. Editable historical export; edits do not synchronize with the provider.",
+        if analysis.more {
+            "Partial page: more events were not fetched"
+        } else {
+            "No further-page indicator in this response; this is not a completeness guarantee"
+        }
+    ));
+    if selected.is_empty() {
+        push("No events in this returned page. This does not establish availability or a complete calendar.".into());
+    }
+    for &i in &selected {
+        let e = &page.items[i];
+        push(format!(
+            "Projected row #{}\nTitle: {}\nStatus: {}\n{}: {} — {} (end exclusive)",
+            i + 1,
+            e.summary.as_deref().unwrap_or("Title unavailable"),
+            e.status.as_deref().unwrap_or("Unknown (not supplied)"),
+            if e.start.date.is_some() {
+                "All-day civil dates; timezone boundary unknown"
+            } else {
+                "Timed interval (validated absolute instants)"
+            },
+            e.start
+                .date_time
+                .as_ref()
+                .or(e.start.date.as_ref())
+                .ok_or(())?,
+            e.end.date_time.as_ref().or(e.end.date.as_ref()).ok_or(())?
+        ));
+    }
+    let mut overlaps = 0;
+    for pair in &analysis.pairs {
+        if selected.contains(&pair.first) && selected.contains(&pair.second) {
+            overlaps += 1;
+            if overlaps > 20 {
+                continue;
+            }
+            push(format!(
+                "Rows #{} and #{}: {}{}.",
+                pair.first + 1,
+                pair.second + 1,
+                match pair.kind {
+                    OverlapKind::Timed => "timed overlap inside reviewed UTC window",
+                    OverlapKind::CivilDates =>
+                        "all-day civil-date overlap; actual timezone boundary unknown",
+                },
+                if pair.tentative {
+                    "; tentative or unknown status"
+                } else {
+                    ""
+                }
+            ));
+        }
+    }
+    if overlaps > 20 {
+        push(format!(
+            "{} further overlapping pairs omitted from these notes.",
+            overlaps - 20
+        ));
+    }
+    let timed = selected
+        .iter()
+        .filter(|&&i| page.items[i].start.date_time.is_some())
+        .count();
+    push(format!(
+        "Selected rows: {overlaps} advisory overlap(s); {} mixed all-day/timed pair(s) unassessed because all-day timezone boundaries are unknown. No free/busy inference. Status absent means unknown.",
+        timed * (selected.len() - timed)
+    ));
+    let content = crate::structured_store::Content::Document(Document {
+        title: format!("Local Calendar agenda · {} to {}", plan.from, plan.until),
+        blocks,
+    });
+    content.validate().map_err(|_| ())?;
+    Ok(content)
+}
 #[derive(Default)]
 pub struct Panel {
     pub connector: crate::calendar_connector::Connector,
@@ -349,6 +462,58 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agenda_explicit_selection_empty_partial_and_private_field_exclusion() {
+        let plan = prepare(0, "2027-01-01", "2027-01-05", 1, 100).unwrap();
+        let page = project_response(&plan, br#"{"nextPageToken":"PRIVATE_PAGE_TOKEN","items":[{"id":"PRIVATE_EVENT_ID_1","summary":"Excluded title","status":"confirmed","start":{"dateTime":"2027-01-02T10:00:00Z"},"end":{"dateTime":"2027-01-02T11:00:00Z"}},{"id":"PRIVATE_EVENT_ID_2","summary":"Exact selected title","status":"tentative","start":{"date":"2027-01-02"},"end":{"date":"2027-01-03"}},{"id":"PRIVATE_EVENT_ID_3","start":{"dateTime":"2027-01-02T10:30:00Z"},"end":{"dateTime":"2027-01-02T11:30:00Z"}}]}"#).unwrap();
+        assert!(agenda_document(&plan, &page, &[], false).is_err());
+        for invalid in [vec![3], vec![1, 1], vec![2, 0]] {
+            assert!(agenda_document(&plan, &page, &invalid, false).is_err());
+        }
+        assert!(agenda_document(&plan, &page, &[0], true).is_err());
+        let doc = agenda_document(&plan, &page, &[1, 2], false)
+            .unwrap()
+            .encode();
+        for expected in [
+            "Exact selected title",
+            "tentative",
+            "2027-01-02",
+            "2027-01-03",
+            "2027-01-02T10:30:00Z",
+            "Partial page",
+            "1 mixed all-day/timed",
+            "Unknown (not supplied)",
+            "UTC window",
+        ] {
+            assert!(doc.contains(expected), "{expected}");
+        }
+        for excluded in [
+            "Excluded title",
+            "PRIVATE_EVENT",
+            "PRIVATE_PAGE",
+            "attendees",
+            "description",
+            "location",
+        ] {
+            assert!(!doc.contains(excluded), "{excluded}");
+        }
+        let all = agenda_document(&plan, &page, &[], true).unwrap().encode();
+        assert!(all.contains("Excluded title"));
+        assert!(all.contains("timed overlap"));
+        let empty = project_response(
+            &plan,
+            br#"{"items":[],"nextPageToken":"PRIVATE_PAGE_TOKEN"}"#,
+        )
+        .unwrap();
+        assert!(agenda_document(&plan, &empty, &[], false).is_err());
+        let doc = agenda_document(&plan, &empty, &[], true).unwrap().encode();
+        assert!(doc.contains("No events in this returned page"));
+        assert!(doc.contains("Partial page"));
+        assert!(!doc.contains("PRIVATE_PAGE_TOKEN"));
+        let mut invalid = plan.clone();
+        invalid.end += 1;
+        assert!(agenda_document(&invalid, &page, &[0], false).is_err());
+    }
     #[test]
     fn conflict_analysis_absolute_instants_civil_dates_partial_page_and_touching_edges() {
         let plan = prepare(0, "2027-01-01", "2027-01-05", 1, 100).unwrap();
