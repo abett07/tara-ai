@@ -440,3 +440,5 @@ SR-073/076/077/119/124/241 gain partial native durable renewal attempt/quarantin
 SR-121/123/124 gain partial local Calendar overlap analysis; SR-122 event mutation remains gated. No status-count change.
 
 SR-126–130/134–135 gain partial multi-source evidence comparison and local document attribution. No claim verification or external fetching. No status-count change.
+
+SR-143/154/155/165/167/168 gain partial reviewed local content planning and revision-link evidence; no campaign execution, platform analytics or social publication. No status-count change.

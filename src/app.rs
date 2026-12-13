@@ -362,6 +362,7 @@ pub struct State {
     pub table_offset: usize,
     pub table_column_offset: usize,
     pub table_grid: bool,
+    pub content_plan: crate::content_plan::Panel,
     pub domain_template: Option<crate::domain_tables::Template>,
     pub domain_input: TextEdit,
     pub table_column: usize,
@@ -647,6 +648,7 @@ impl Default for State {
             table_offset: 0,
             table_column_offset: 0,
             table_grid: true,
+            content_plan: Default::default(),
             domain_template: None,
             domain_input: TextEdit::default(),
             table_column: 0,
@@ -1558,6 +1560,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -1689,6 +1692,7 @@ impl State {
         self.documents.clear();
         self.structured_artifacts.clear();
         self.grounded_report.receipts.clear();
+        self.content_plan.receipts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
         self.dashboard_refresh_policies.clear();
@@ -1719,7 +1723,20 @@ impl State {
                 self.dashboard_widgets = v;
             }
             match store.tables(self.active_bot_id()) {
-                Ok(t) => self.tables = t,
+                Ok(t) => {
+                    match crate::content_plan::receipts(
+                        store.connection(),
+                        self.active_bot_id(),
+                        &t,
+                    ) {
+                        Ok(r) => self.content_plan.receipts = r,
+                        Err(_) => self.table_notice = Some(
+                            "Local content-plan provenance unavailable; treat links as unreviewed."
+                                .into(),
+                        ),
+                    }
+                    self.tables = t;
+                }
                 Err(_) => self.table_notice = Some("Unable to read local tables.".into()),
             }
         }
@@ -5495,6 +5512,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5546,6 +5564,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5726,6 +5745,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.section = None;
@@ -5736,6 +5756,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.content_plan.clear_draft();
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;

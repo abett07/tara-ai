@@ -285,6 +285,7 @@ mod dispatch_pause;
 mod briefing_sections;
 mod budget_variance;
 mod content_calendar_template;
+mod content_plan;
 mod dashboard_card_duplicate;
 mod domain_tables;
 mod expense_tracker_template;

@@ -210,3 +210,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Calendar Conflict Review]] — exact local advisory overlap analysis of an already reviewed page.
 
 - [[Multi-source Evidence Briefs]] — exact individually selected source excerpts and ordered provenance.
+
+- [[Reviewed Local Content Plans]] — exact dated planning rows and reviewed document-revision links.

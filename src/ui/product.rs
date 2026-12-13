@@ -2709,6 +2709,53 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k),
                     );
             }
+            body=body.child(sub("Reviewed content plan",k))
+                .child(p("Plan dates, channels, responsible roles and optional exact saved document links. No publication, calendar scheduling or task assignment.",k))
+                .child(Button::new("Create reviewed content plan").variant(ButtonVariant::Outline).on_press(State::begin_content_plan).build(k).key("content-plan-begin"));
+            if state.content_plan.open {
+                body=body.child(p("Rows: title, channel, date (YYYY-MM-DD), role, status (draft or reviewed), optional draft_id (saved document ID). Reviewed rows require a document. Status is planning metadata only.",k))
+                    .child(TextInput::new(&state.content_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.content_plan.title).build(k).key("content-plan-title"))
+                    .child(TextInput::new(&state.content_plan.input).label("Explicit content plan rows (JSON)").width(None).height(130.).on_edit(|s:&mut State|&mut s.content_plan.input).build(k).key("content-plan-input"));
+                for r in state.structured_artifacts.iter().filter(|r| {
+                    r.bot == state.active_bot_id()
+                        && matches!(r.content, crate::structured_store::Content::Document(_))
+                }) {
+                    body = body.child(p(
+                        &format!(
+                            "Available document #{} r{} · {}",
+                            r.id,
+                            r.revision,
+                            r.content.title()
+                        ),
+                        k,
+                    ));
+                }
+                body = body.child(
+                    Button::new("Review exact content plan")
+                        .on_press(State::review_content_plan)
+                        .build(k)
+                        .key("content-plan-review"),
+                );
+                if let Some((r, _)) = &state.content_plan.review {
+                    body=body.child(p(&format!("Reviewed {} · {} rows · {} exact document links. All rows shown below; no publication authority.",r.title,r.table.rows.len(),r.links.len()),k));
+                    for (i, row) in r.table.rows.iter().enumerate() {
+                        body = body.child(p(&format!("{} · {}", i + 1, row.join(" · ")), k));
+                    }
+                    body = body.child(
+                        Button::new("Save reviewed local content plan")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(State::save_content_plan)
+                            .build(k)
+                            .key("content-plan-save"),
+                    );
+                }
+                body = body.child(
+                    Button::new("Discard content plan")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.content_plan.clear_draft())
+                        .build(k),
+                );
+            }
             use crate::dashboard_store::{Aggregate, Kind, Size};
             body=body.child(sub("Local dashboard cards",k)).child(p("Cards use a saved table revision. Edit and save to refresh, or explicitly review a local refresh schedule. No external service.",k));
             if let Some((old, source)) = state
@@ -3262,6 +3309,14 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .contains(&state.search.text.trim().to_lowercase())
         }) {
             let edit = table.clone();
+            if let Some(r) = state
+                .content_plan
+                .receipts
+                .iter()
+                .find(|r| r.table == table.id)
+            {
+                body=body.child(p(&format!("Content planning table #{} · {} · {} / {} linked document revisions current. Not a publication or assignment record.",table.id,if r.original{"Original reviewed plan"}else{"Edited since review; links are historical"},r.current,r.links),k));
+            }
             for format in ["xlsx", "docx", "pdf"] {
                 let snap = table.clone();
                 body = body.child(

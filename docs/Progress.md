@@ -483,3 +483,7 @@ Temporary exact completed-page analysis: absolute timed overlaps, civil-date ove
 ## Queue #19 — multi-source evidence briefs
 
 One to four distinct owned approved completed sources, exact separate excerpts, user-authored comparison, atomic ordered source provenance and original/content-digest labels. No live retrieval or factual certification. See [[Multi-source Evidence Briefs]].
+
+## Queue #20 — reviewed local content plans
+
+Existing Spaces tables support exact reviewed dates, channel, responsible role, planning status and optional saved document revision/digest linkage. Bounded local projection, stale link and edited table disclosure, no publishing or task assignment. See [[Reviewed Local Content Plans]].
