@@ -478,3 +478,5 @@ SR-074/234–235/238–241 gain partial exact registered MCP tool restriction ev
 SR-022/027–030/235/247 gain partial registered handoff restriction evidence. No cross-agent authority, remote recall or status-count change.
 
 SR-214/242 and JB12/33 gain partial reviewed logical shortlist removal evidence. No physical erasure or status-count change.
+
+SR-006/024–025/234/243 gain partial exact reviewed explicit memory grant creation evidence. No historical disclosure recall or status-count change.

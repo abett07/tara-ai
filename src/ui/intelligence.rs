@@ -268,20 +268,59 @@ Five-minute review. Local save only; controlled live benchmark required before r
                         .key(format!("memory-{id}-reject")),
                 );
         }
-        if s.intelligence.personal
-            && m.status == "accepted"
-            && !s
-                .intelligence
-                .memory_grants
-                .iter()
-                .any(|g| g.memory == id && g.recipient == s.active_bot_id())
-        {
+        if m.status == "accepted" {
+            let snap = m.clone();
             actions = actions.child(
-                button("Share with this agent")
-                    .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, true))
+                button("Select for reviewed memory sharing")
+                    .on_press(move |s: &mut State| s.select_memory_share(&snap))
                     .build(k)
                     .key(format!("memory-{id}-share")),
             );
+            if s.intelligence.memory_share_source.as_ref() == Some(m) {
+                actions=actions.child(text("Choose an exact recipient agent. Read grant applies to that agent's eligible future context across its conversations; no transfer of ownership or tool permissions.").font(k.ty.small).wrap_anywhere());
+                for b in s.bots.iter().filter(|b| {
+                    !matches!(m.owner,crate::context_access::Owner::Agent(id) if id==b.id)
+                        && !s
+                            .intelligence
+                            .memory_grants
+                            .iter()
+                            .any(|g| g.memory == m.id && g.recipient == b.id)
+                }) {
+                    let recipient = b.id;
+                    actions = actions.child(
+                        button(&format!(
+                            "Review share to {} #{}",
+                            b.profile.name, recipient
+                        ))
+                        .on_press(move |s: &mut State| s.review_memory_share(recipient))
+                        .build(k)
+                        .key(format!("memory-share-target-{recipient}")),
+                    );
+                }
+                if let Some((r, _)) = s
+                    .intelligence
+                    .memory_share_review
+                    .as_ref()
+                    .filter(|(r, _)| r.memory == *m)
+                {
+                    let name = s
+                        .bots
+                        .iter()
+                        .find(|b| b.id == r.recipient)
+                        .map(|b| b.profile.name.as_str())
+                        .unwrap_or("Unknown agent");
+                    actions=actions.child(text(format!("Grant {name} #{} explicit read access to memory #{} r{} (no expiry until separately limited/revoked). Exact topic: {}\nExact content: {}\nSHA-256 {}",r.recipient,m.id,m.revision,m.topic,m.body,r.digest)).font(k.ty.small).wrap_anywhere())
+                        .child(button("Confirm reviewed memory share").on_press(State::confirm_memory_share).build(k).key("memory-share-confirm"));
+                }
+                actions = actions.child(
+                    button("Discard share review")
+                        .on_press(|s: &mut State| {
+                            s.intelligence.memory_share_source = None;
+                            s.intelligence.memory_share_review = None;
+                        })
+                        .build(k),
+                );
+            }
         }
         if m.status == "accepted" {
             let grants = s

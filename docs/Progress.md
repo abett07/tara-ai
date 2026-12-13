@@ -575,3 +575,7 @@ Exact source-to-recipient restriction with both-transition queued invalidation a
 ## Queue #38 — reviewed shortlist data rights
 
 Owned shortlist document and creation receipt removal through exact revision/scope review; typed dependent links deny removal. Original job, candidate and run records preserved. See [[Reviewed Shortlist Data Rights]].
+
+## Queue #39 — reviewed explicit memory sharing
+
+Exact accepted personal or owned agent memory, explicit recipient, five-minute content/revision review and durable grant-sequence replay fence. Existing expiry/revoke preserved; no automatic sharing. See [[Reviewed Explicit Memory Sharing]].

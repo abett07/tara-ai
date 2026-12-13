@@ -252,3 +252,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Delegation Recipient Restrictions]] — exact local handoff recipient eligibility.
 
 - [[Reviewed Shortlist Data Rights]] — exact local shortlist removal and dependency fence.
+
+- [[Reviewed Explicit Memory Sharing]] — exact local source/recipient read-grant review.

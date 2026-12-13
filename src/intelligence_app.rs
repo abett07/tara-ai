@@ -17,6 +17,8 @@ pub struct IntelligenceUi {
     pub preview: bool,
     pub memories: Vec<Memory>,
     pub memory_grants: Vec<intelligence::MemoryGrant>,
+    pub memory_share_source: Option<Memory>,
+    pub memory_share_review: Option<(intelligence::ShareReview, std::time::Instant)>,
     pub memory_limit_review: Option<(i64, i64, intelligence::MemoryGrant, u64, std::time::Instant)>,
     pub memory_grant_review: Option<(i64, i64, intelligence::MemoryGrant, std::time::Instant)>,
     pub personal: bool,
@@ -131,6 +133,8 @@ impl State {
         }
     }
     pub fn open_memories(&mut self) {
+        self.intelligence.memory_share_source = None;
+        self.intelligence.memory_share_review = None;
         if !self.intelligence_ready() {
             return;
         }
@@ -155,6 +159,8 @@ impl State {
         }
     }
     pub fn clear_memory_draft(&mut self) {
+        self.intelligence.memory_share_source = None;
+        self.intelligence.memory_share_review = None;
         self.intelligence.memory_grant_review = None;
         self.intelligence.memory_limit_review = None;
         self.intelligence.withdrawal_review = None;
@@ -477,18 +483,62 @@ impl State {
             .intelligence_write(|tx| intelligence::revoke_exact_memory_grant(tx, &expected));
         self.memory_result(result);
     }
-    pub fn share_memory_with_active(&mut self, id: i64, revision: i64, allow: bool) {
-        let bot = self.active_bot_id();
-        if !self.intelligence_ready() {
+    pub fn select_memory_share(&mut self, m: &Memory) {
+        self.intelligence.memory_share_review = None;
+        self.intelligence.memory_share_source = None;
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || self.current().archived
+            || m.owner != self.memory_owner()
+            || m.status != "accepted"
+        {
             return;
         }
-        let owner = self.memory_owner();
-        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
-            if intelligence::get(tx, id)?.owner != owner {
-                return Err(rusqlite::Error::InvalidQuery);
-            }
-            intelligence::set_share(tx, id, revision, bot, allow)
-        });
+        self.refresh_memories();
+        if self.intelligence.memories.contains(m) {
+            self.intelligence.memory_share_source = Some(m.clone());
+        }
+    }
+    pub fn review_memory_share(&mut self, recipient: i64) {
+        self.intelligence.memory_share_review = None;
+        if !self.live_allowed() || self.dialog != Dialog::Memories || self.current().archived {
+            return;
+        }
+        let Some(m) = self.intelligence.memory_share_source.as_ref() else {
+            return;
+        };
+        if m.owner != self.memory_owner() {
+            return;
+        }
+        match intelligence::preview_share(self.store.as_ref().unwrap().connection(),self.active_bot_id(),self.current().id,m,recipient){
+            Ok(r)=>self.intelligence.memory_share_review=Some((r,std::time::Instant::now()+std::time::Duration::from_secs(300))),
+            Err(_)=>self.intelligence.error=Some("Memory changed, recipient unavailable, or an explicit grant already exists (including expired grants).".into()),
+        }
+    }
+    pub fn confirm_memory_share(&mut self) {
+        let Some((r, until)) = self.intelligence.memory_share_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || self.current().archived
+            || self.active_bot_id() != r.source_bot
+            || self.current().id != r.chat
+            || r.memory.owner != self.memory_owner()
+            || self.intelligence.memory_share_source.as_ref() != Some(&r.memory)
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::confirm_share(tx, r.source_bot, r.chat, &r));
         self.memory_result(result);
     }
     pub fn remember_from_chat(&mut self, body: &str) -> bool {
@@ -964,6 +1014,120 @@ mod tests {
 mod review_regressions {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn reviewed_memory_share_exact_revision_recipient_and_replay() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-memory-share-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let id = s
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::create(tx, Owner::User, "Garden", "Synthetic mint fact", None)
+            })
+            .unwrap();
+        s.intelligence.personal = true;
+        s.open_memories();
+        let m = s.intelligence.memories[0].clone();
+        s.select_memory_share(&m);
+        s.review_memory_share(bot + 1);
+        assert!(s.intelligence.memory_share_review.is_none());
+        s.review_memory_share(bot);
+        let old = s
+            .intelligence
+            .memory_share_review
+            .as_ref()
+            .unwrap()
+            .0
+            .clone();
+        assert!(
+            intelligence::retrieve(s.store.as_ref().unwrap().connection(), bot, "mint", 4096)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(
+            intelligence::preview_share(
+                s.store.as_ref().unwrap().connection(),
+                bot,
+                chat + 1,
+                &m,
+                bot
+            )
+            .is_err()
+        );
+        s.confirm_memory_share();
+        let store = s.store.as_mut().unwrap();
+        let grant = intelligence::memory_grants(store.connection(), Owner::User)
+            .unwrap()
+            .remove(0);
+        assert_eq!(grant.memory, id);
+        assert!(
+            intelligence::retrieve(store.connection(), bot, "mint", 4096)
+                .unwrap()
+                .0
+                .contains("Synthetic mint fact")
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::confirm_share(tx, bot, chat, &old))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| intelligence::revoke_exact_memory_grant(tx, &grant))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| intelligence::confirm_share(tx, bot, chat, &old))
+                .is_err()
+        );
+        s.refresh_memories();
+        s.select_memory_share(&m);
+        s.review_memory_share(bot);
+        assert!(s.intelligence.memory_share_review.is_some());
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                intelligence::edit(tx, id, m.revision, "Garden", "Synthetic revised mint fact")
+            })
+            .unwrap();
+        s.confirm_memory_share();
+        assert!(
+            intelligence::memory_grants(s.store.as_ref().unwrap().connection(), Owner::User)
+                .unwrap()
+                .is_empty()
+        );
+        s.refresh_memories();
+        let updated = s.intelligence.memories[0].clone();
+        s.select_memory_share(&updated);
+        s.review_memory_share(bot);
+        s.confirm_memory_share();
+        let store = s.store.as_mut().unwrap();
+        let grant = intelligence::memory_grants(store.connection(), Owner::User)
+            .unwrap()
+            .remove(0);
+        store
+            .intelligence_write(|tx| {
+                intelligence::limit_exact_memory_grant(tx, &grant, crate::runs::unix_now() + 60)
+            })
+            .unwrap();
+        assert!(intelligence::preview_share(store.connection(), bot, chat, &updated, bot).is_err());
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let grants =
+            intelligence::memory_grants(s.store.as_ref().unwrap().connection(), Owner::User)
+                .unwrap();
+        assert_eq!(grants.len(), 1);
+        assert!(grants[0].expires_at.is_some());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn temporary_context_enforces_same_serialized_soul_limit() {
         let mut s = State::default();

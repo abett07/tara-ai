@@ -743,6 +743,74 @@ pub struct MemoryGrant {
     pub owner: Owner,
     pub expires_at: Option<u64>,
 }
+/// Explicit reviewed creation of one new recipient read grant. The grant
+/// sequence is a conservative replay fence, including grant-then-revoke.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareReview {
+    pub source_bot: i64,
+    pub chat: i64,
+    pub memory: Memory,
+    pub recipient: i64,
+    pub digest: String,
+    sequence: i64,
+}
+pub fn preview_share(
+    c: &Connection,
+    source_bot: i64,
+    chat: i64,
+    m: &Memory,
+    recipient: i64,
+) -> rusqlite::Result<ShareReview> {
+    if !matches!(m.owner, Owner::User) && m.owner != Owner::Agent(source_bot) {
+        return Err(invalid());
+    }
+    if m.status!="accepted"||get(c,m.id)?!=*m||matches!(m.owner,Owner::Agent(id) if id==recipient)||!bot_exists(c,recipient)?||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON bots.id=chats.bot_id WHERE chats.id=? AND bots.id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,source_bot],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+    let grants = memory_grants(c, m.owner)?;
+    if grants.len() >= 1000
+        || grants
+            .iter()
+            .any(|g| g.memory == m.id && g.recipient == recipient)
+    {
+        return Err(invalid());
+    }
+    let sequence = c.query_row(
+        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='context_read_grants'),0)",
+        [],
+        |r| r.get::<_, i64>(0),
+    )?;
+    if sequence < 0 {
+        return Err(invalid());
+    }
+    Ok(ShareReview {
+        source_bot,
+        chat,
+        memory: m.clone(),
+        recipient,
+        digest: crate::library::digest(
+            serde_json::to_vec(&(m.id, m.revision, &m.topic, &m.body))
+                .map_err(|_| invalid())?
+                .as_slice(),
+        ),
+        sequence,
+    })
+}
+pub fn confirm_share(
+    tx: &Transaction<'_>,
+    source_bot: i64,
+    chat: i64,
+    r: &ShareReview,
+) -> rusqlite::Result<()> {
+    if preview_share(tx, source_bot, chat, &r.memory, r.recipient)? != *r {
+        return Err(invalid());
+    }
+    set_share(tx, r.memory.id, r.memory.revision, r.recipient, true)?;
+    if context_access::grant_id(tx, &r.memory.resource(), r.recipient)?
+        .is_none_or(|id| id <= r.sequence)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 pub fn memory_grants(c: &Connection, owner: Owner) -> rusqlite::Result<Vec<MemoryGrant>> {
     validate_owner(c, owner)?;
     let mut q=c.prepare("SELECT g.grant_id,g.resource_id,g.revision,g.bot_id,g.expires_at FROM context_read_grants g JOIN memories m ON m.id=g.resource_id AND m.revision=g.revision JOIN bots b ON b.id=g.bot_id WHERE g.kind='memory' AND m.owner=? AND m.status='accepted' ORDER BY g.resource_id,g.bot_id LIMIT 1001")?;
