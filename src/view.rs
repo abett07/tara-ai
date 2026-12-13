@@ -3656,6 +3656,41 @@ mod intelligence_native_tests {
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
     #[test]
+    fn input_touch_targets_at_least_44() {
+        // TextInput a11y bounds report the text line (22px), not the
+        // control box. Prove 44px height by tapping 21px below center:
+        // inside a 44px box (half 22), outside the old 40px box (half 20),
+        // then typing must land in the field.
+        fn tap_below_center(r: &mut Runtime<State>, key: &str) {
+            let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            r.pointer_move(x, y + 21.0);
+            r.pointer_down(x, y + 21.0);
+            r.pointer_up(x, y + 21.0);
+            for _ in 0..3 {
+                r.frame(0.1);
+            }
+        }
+        fn type_now(r: &mut Runtime<State>, value: &str) {
+            r.key(KeyEvent {
+                key: Key::Text(value.into()),
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+        }
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        tap_below_center(&mut r, "message-input");
+        type_now(&mut r, "hi");
+        assert_eq!(r.state.current().draft.text, "hi");
+        r.state.open_section(crate::workspace::Section::Search);
+        r.invalidate();
+        r.frame(0.0);
+        tap_below_center(&mut r, "global-search-input");
+        type_now(&mut r, "ab");
+        assert_eq!(r.state.search.text, "ab");
+    }
+    #[test]
     fn memory_markdown_preview_toggles_exact_record() {
         let s = State::from_store(Store::memory().unwrap()).unwrap();
         let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
