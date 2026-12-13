@@ -265,3 +265,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local Application Evidence Inspection]] — exact local draft and synthetic receipt inspection.
 
 - [[Reviewed Personal Context Grants]] — exact goal/preference sharing and revocation.
+
+- [[Scheduled Task Occurrence Inspection]] — bounded stored proposal and approval evidence.

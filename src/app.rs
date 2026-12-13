@@ -424,6 +424,7 @@ pub struct State {
     pub dispatch_pause: Option<crate::dispatch_pause::Pause>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
+    pub schedule_inspection: Option<crate::schedule::Inspection>,
     pub local_routines: crate::local_routine::Panel,
     pub fixture_events: crate::synthetic_event_ingress::Panel,
     pub schedule_edit: Option<crate::schedule::Schedule>,
@@ -731,6 +732,7 @@ impl Default for State {
             dispatch_pause: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
+            schedule_inspection: None,
             local_routines: Default::default(),
             fixture_events: Default::default(),
             schedule_edit: None,
@@ -1602,6 +1604,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
@@ -5963,6 +5966,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.job_evidence = None;
         self.stop_gmail_local();
@@ -6032,6 +6036,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.schedule_inspection = None;
         self.personal_grant_review = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
@@ -6208,6 +6213,7 @@ impl State {
         self.mark_dirty();
     }
     pub fn open_owned_chat(&mut self, owner: i64, id: i64) {
+        self.schedule_inspection = None;
         if self.active_bot_id() != owner {
             return;
         }
@@ -6897,6 +6903,13 @@ impl State {
             }
             if let Ok(schedules) = store.schedules() {
                 self.schedules = schedules.valid;
+                if self
+                    .schedule_inspection
+                    .as_ref()
+                    .is_some_and(|v| !self.schedules.contains(&v.schedule))
+                {
+                    self.schedule_inspection = None;
+                }
                 self.unreadable_schedules = schedules.unreadable;
             }
             match store.runs_checked() {

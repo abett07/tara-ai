@@ -1,0 +1,7 @@
+# Scheduled-task occurrence inspection — queue #45
+
+Activity Approvals offers an explicit read-only inspection of the exact selected owned schedule, current viewing chat and stored occurrence links in a consistent SQLite read transaction. Displays total committed links and the newest 32 by run ID, each with recorded due time, linked operation, stored run status and separate exact stored approval-receipt match. Reject stale/foreign/quarantined schedule snapshots and malformed or cross-scope occurrence links. A legacy latest-run pointer without a matching occurrence link yields unavailable evidence, not a fabricated record. Older rows outside the bounded view are counted but not individually validated.
+
+Next-slot inspection uses the current recorded due time, schedule status, workspace pause, originating scope, named recurrence identity and unresolved named-recurrence outcome, and outstanding prior review/run. Existing scheduler behavior is unchanged: coalesced gaps are not receipts, new proposals require fresh approval, no automatic retries or delivery guarantees. Archived chat status is not cancellation. Snapshot explicitly timestamps the inspection; re-inspect for current run status. Navigation or a changed schedule clears it.
+
+Synthetic genuine scheduler/approval transitions, coalescing, bounded history, pause, stale and cross-scope denial, restart and tampered occurrence checks. No new service, external dispatch or live permission. Independent native/security acceptance pending; no deployment.

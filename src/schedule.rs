@@ -200,6 +200,215 @@ fn scan(c: &Connection, active_only: bool) -> rusqlite::Result<ScheduleList> {
 pub fn list(c: &Connection) -> rusqlite::Result<ScheduleList> {
     scan(c, false)
 }
+/// Read-only projection of the most recent committed occurrence links.
+const HISTORY_LIMIT: usize = 32;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OccurrenceEvidence {
+    pub due: u64,
+    pub run: i64,
+    pub operation: Operation,
+    pub status: runs::Status,
+    pub approval: &'static str,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspection {
+    pub schedule: Schedule,
+    pub viewing_chat: i64,
+    pub inspected_at: u64,
+    pub total: usize,
+    pub occurrences: Vec<OccurrenceEvidence>,
+    pub next: String,
+}
+pub fn inspect(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    expected: &Schedule,
+    now: u64,
+) -> rusqlite::Result<Inspection> {
+    if expected.bot != bot
+        || !runs::owner_exists(c, bot, chat)?
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid());
+    }
+    let current=c.query_row("SELECT id,bot_id,chat_id,due,operation,payload,status,run_id,interval_secs FROM scheduled_proposals WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM schedule_quarantine WHERE schedule_id=?)",params![expected.id,bot,expected.id],row)?;
+    if current != *expected {
+        return Err(invalid());
+    }
+    let total: usize = c.query_row(
+        "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+        [current.id],
+        |r| r.get(0),
+    )?;
+    let mut q=c.prepare("SELECT due,run_id FROM scheduled_occurrences WHERE schedule_id=? ORDER BY run_id DESC LIMIT ?")?;
+    let links = q
+        .query_map(params![current.id, HISTORY_LIMIT], |r| {
+            Ok((r.get::<_, u64>(0)?, r.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if links.len() != total.min(HISTORY_LIMIT) || links.first().map(|(_, id)| *id) != current.run {
+        return Err(invalid());
+    }
+    let mut occurrences = Vec::with_capacity(links.len());
+    for (due, id) in links {
+        let r = runs::find(c, id)?.ok_or_else(invalid)?;
+        if due == 0
+            || due > MAX_TIMESTAMP
+            || id <= 0
+            || r.bot != bot
+            || r.chat != current.chat
+            || !matches!(
+                r.operation,
+                Operation::DraftNote | Operation::DraftChecklist | Operation::Reason
+            )
+            || !r.operation.valid_payload(&r.payload)
+        {
+            return Err(invalid());
+        }
+        let has_receipt: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_run_approvals WHERE run_id=?)",
+            [id],
+            |row| row.get(0),
+        )?;
+        let approval = if runs::approval_matches(c, &r)? {
+            "Exact stored approval receipt"
+        } else if has_receipt {
+            "Stored approval receipt does not match"
+        } else {
+            "No approval receipt"
+        };
+        occurrences.push(OccurrenceEvidence {
+            due,
+            run: id,
+            operation: r.operation,
+            status: r.status,
+            approval,
+        });
+    }
+    let latest = occurrences.first();
+    let next = if current.status != "pending" {
+        match current.status.as_str() {
+            "paused" => "Schedule paused",
+            "cancelled" => "Schedule cancelled",
+            "failed" => "Schedule failed",
+            "proposed" => "One-time proposal already created",
+            _ => "Schedule unavailable",
+        }
+        .into()
+    } else if now == 0 || now > MAX_TIMESTAMP {
+        "Clock unavailable or unsupported".into()
+    } else if !runs::owner_exists(c, bot, current.chat)? {
+        "Originating chat/agent unavailable".into()
+    } else if crate::dispatch_pause::get(c)?.paused {
+        "Workspace dispatch paused".into()
+    } else {
+        let rule = crate::zoned_calendar::rule(c, current.id);
+        match rule {
+            Err(rusqlite::Error::InvalidQuery) => {
+                "Named recurrence unreadable; no eligibility asserted".into()
+            }
+            Err(e) => return Err(e),
+            Ok(rule) => {
+                let due = current.due;
+                let recurring = current.interval.is_some() || rule.is_some();
+                let invalid_rule = rule.as_ref().is_some_and(|r| {
+                    current.interval.is_some()
+                        || !r.next_after(due as i64 - 1).is_ok_and(|o| {
+                            o.due as u64 == due
+                                && crate::zoned_calendar::validate_identity(r, bot, current.id, &o)
+                                    .is_ok()
+                        })
+                });
+                let unresolved = if rule.is_some()
+                    && latest.is_some_and(|r| r.status == runs::Status::OutcomeUnknown)
+                {
+                    !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=?)",[current.run.unwrap()],|r|r.get::<_,bool>(0))?
+                } else {
+                    false
+                };
+                let outstanding = recurring
+                    && latest.is_some_and(|r| {
+                        matches!(
+                            r.status,
+                            runs::Status::AwaitingApproval
+                                | runs::Status::Approved
+                                | runs::Status::Running
+                        )
+                    });
+                // The worker coalesces overdue intervals, never promises a tick.
+                let time = if now < due {
+                    format!("Next recorded due UTC epoch {due} (not yet due)")
+                } else {
+                    format!("Recorded due UTC epoch {due} reached")
+                };
+                if invalid_rule {
+                    "Named recurrence identity invalid; no eligibility asserted".into()
+                } else if unresolved {
+                    format!("{time}; named recurrence held by unresolved prior unknown outcome")
+                } else if outstanding {
+                    format!(
+                        "{time}; new proposal held while prior review/run remains outstanding; worker may coalesce"
+                    )
+                } else {
+                    format!(
+                        "{time}; {} fresh approval required",
+                        if now < due {
+                            "future proposal only;"
+                        } else {
+                            "eligible for proposal on worker tick;"
+                        }
+                    )
+                }
+            }
+        }
+    };
+    Ok(Inspection {
+        schedule: current,
+        viewing_chat: chat,
+        inspected_at: now,
+        total,
+        occurrences,
+        next,
+    })
+}
+impl crate::app::State {
+    pub fn inspect_schedule_occurrences(&mut self, s: &Schedule) {
+        self.schedule_inspection = None;
+        if !self.live_allowed()
+            || self.current().archived
+            || self.active_bot_id() != s.bot
+            || self.activity_tab != 1
+        {
+            return;
+        }
+        let result = (|| {
+            let tx = self
+                .store
+                .as_ref()
+                .ok_or_else(invalid)?
+                .connection()
+                .unchecked_transaction()?;
+            let v = inspect(
+                &tx,
+                self.active_bot_id(),
+                self.current().id,
+                s,
+                runs::unix_now(),
+            )?;
+            tx.commit()?;
+            Ok::<_, rusqlite::Error>(v)
+        })();
+        match result{
+            Ok(v)=>self.schedule_inspection=Some(v),
+            Err(_)=>self.run_error=Some("Schedule or occurrence evidence unavailable, changed or incomplete. No history or next eligibility inferred.".into()),
+        }
+    }
+}
 /// Replace only future proposal fields using the complete reviewed snapshot.
 /// Existing runs, approvals and occurrence history are never rewritten.
 pub fn edit(
@@ -737,6 +946,80 @@ mod tests {
         cancel(&tx, 0, recurring.id).unwrap();
         tx.commit().unwrap();
         assert!(!tick(&mut c, 9999).unwrap());
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn occurrence_inspection_exact_history_approval_scope_and_bounds() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-occurrence-inspect-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let chat = state.current().id;
+        drop(state);
+        let mut c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let tx = c.transaction().unwrap();
+        create(&tx, 0, chat, "60 note: Synthetic schedule", 1000, true).unwrap();
+        tx.commit().unwrap();
+        let first = list(&c).unwrap().valid.remove(0);
+        let h = inspect(&c, 0, chat, &first, 1001).unwrap();
+        assert_eq!(h.total, 0);
+        assert!(h.next.contains("not yet due"));
+        assert!(inspect(&c, 1, chat, &first, 1001).is_err());
+        assert!(inspect(&c, 0, chat + 1, &first, 1001).is_err());
+        tick(&mut c, 1060).unwrap();
+        let current = list(&c).unwrap().valid.remove(0);
+        assert!(inspect(&c, 0, chat, &first, 1060).is_err());
+        let h = inspect(&c, 0, chat, &current, 1060).unwrap();
+        assert_eq!(h.total, 1);
+        assert_eq!(h.occurrences[0].status, runs::Status::AwaitingApproval);
+        assert_eq!(h.occurrences[0].approval, "No approval receipt");
+        assert!(h.next.contains("outstanding"));
+        let run = runs::find(&c, current.run.unwrap()).unwrap().unwrap();
+        runs::decide(&mut c, 0, &run, runs::Decision::Approve).unwrap();
+        let h = inspect(&c, 0, chat, &current, 1060).unwrap();
+        assert_eq!(h.occurrences[0].approval, "Exact stored approval receipt");
+        assert!(matches!(
+            runs::execute_one(&mut c, 1061).unwrap(),
+            runs::Execution::Changed
+        ));
+        assert_eq!(
+            inspect(&c, 0, chat, &current, 1062).unwrap().occurrences[0].status,
+            runs::Status::Completed
+        );
+        // 33 actual recorded links, not fabricated slots. A gap in due time is not a receipt.
+        for _ in 1..33 {
+            let s = list(&c).unwrap().valid.remove(0);
+            tick(&mut c, s.due + 120).unwrap();
+            let s = list(&c).unwrap().valid.remove(0);
+            let r = runs::find(&c, s.run.unwrap()).unwrap().unwrap();
+            runs::decide(&mut c, 0, &r, runs::Decision::Deny).unwrap();
+        }
+        let s = list(&c).unwrap().valid.remove(0);
+        let h = inspect(&c, 0, chat, &s, s.due - 1).unwrap();
+        assert_eq!(h.total, 33);
+        assert_eq!(h.occurrences.len(), 32);
+        assert_eq!(h.occurrences[0].status, runs::Status::Denied);
+        assert_eq!(h.occurrences[0].run, s.run.unwrap());
+        let tx = c.transaction().unwrap();
+        let p = crate::dispatch_pause::get(&tx).unwrap();
+        crate::dispatch_pause::set(&tx, p, true).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            inspect(&c, 0, chat, &s, s.due).unwrap().next,
+            "Workspace dispatch paused"
+        );
+        drop(c);
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(inspect(&c, 0, chat, &s, s.due).unwrap().total, 33);
+        c.execute(
+            "UPDATE agent_runs SET chat_id=? WHERE id=?",
+            params![chat + 1, s.run.unwrap()],
+        )
+        .unwrap();
+        assert!(inspect(&c, 0, chat, &s, s.due).is_err());
         drop(c);
         std::fs::remove_file(path).unwrap();
     }

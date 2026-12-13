@@ -84,6 +84,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     if i == 4 {
                         s.open_computer()
                     } else {
+                        s.schedule_inspection = None;
                         s.activity_tab = i
                     }
                 })
@@ -360,6 +361,38 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap_anywhere(),
                 )
                 .child(text(&schedule.payload).font(kit.ty.ui).wrap_anywhere());
+            let inspect = schedule.clone();
+            card = card.child(
+                Button::new("Inspect recorded occurrences")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.inspect_schedule_occurrences(&inspect))
+                    .build(kit)
+                    .key(format!("schedule-inspect-{id}")),
+            );
+            if let Some(v) = state
+                .schedule_inspection
+                .as_ref()
+                .filter(|v| v.schedule == *schedule && v.viewing_chat == state.current().id)
+            {
+                card=card.child(text(format!("Read-only snapshot at UTC epoch {} · originating chat #{} · {} recorded links ({} shown, newest first).",v.inspected_at,v.schedule.chat,v.total,v.occurrences.len())).font(kit.ty.small).wrap_anywhere())
+                    .child(text(&v.next).font(kit.ty.small).wrap_anywhere());
+                for r in &v.occurrences {
+                    card = card.child(
+                        text(format!(
+                            "Due UTC epoch {} · run #{} · {} · stored status: {} · {}",
+                            r.due,
+                            r.run,
+                            r.operation.label(),
+                            r.status.label(),
+                            r.approval
+                        ))
+                        .font(kit.ty.small)
+                        .wrap_anywhere(),
+                    );
+                }
+                card=card.child(text("Only committed links shown. Missing slots may have coalesced; no generation, delivery or retry inferred. Inspect again for updated status.").font(kit.ty.small).wrap_anywhere())
+                    .child(Button::new("Close occurrence inspection").on_press(|s:&mut State|s.schedule_inspection=None).build(kit));
+            }
             if let Some(run) = schedule.run {
                 card = card.child(
                     text(format!("Latest review: #{run} · retained in Activity"))

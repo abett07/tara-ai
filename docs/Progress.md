@@ -603,3 +603,7 @@ Exact draft snapshot, separate current input and field readiness, bounded reset 
 ## Queue #44 — reviewed personal goal/preference grants
 
 Separate recipient/revision/grant review and confirmation, durable replay fence and existing plan/context invalidation. See [[Reviewed Personal Context Grants]].
+
+## Queue #45 — scheduled-task occurrence inspection
+
+Exact selected schedule and bounded committed occurrence history, linked approval receipts and next due/hold snapshot. No missing receipt fabrication or automatic retry. See [[Scheduled Task Occurrence Inspection]].
