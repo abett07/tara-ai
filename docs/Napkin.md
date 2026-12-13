@@ -125,3 +125,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - Memory-derived skills need durable source revision and exact selection binding through approval, dispatch and completion; block manual promotion bypass and unsupported recursive extraction. Historical retention is not erasure.
 
 - Existing foreground proposal progression consent does not grant unattended worker progression. Require a distinct expiring policy; unknown outcomes never qualify for retry. Synthesis requires exact shared excerpts and isolated context.
+
+- A completed provider event may expose usage; capture only bounded model/count fields. Missing counts are unknown, not estimates. A rubric tie is not evidence of improvement; no activation.

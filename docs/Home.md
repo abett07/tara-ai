@@ -147,3 +147,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Memory Skill]] — reviewed source-bound conversion and controlled SkillLens activation/reuse.
 
 - [[Reviewed Routine Coordination]] — finite local outputs, supervised dependency progression, reviewed failure recovery and batch synthesis.
+
+- [[SkillLens Live Acceptance]] — six live paired runs, provider-reported tokens and provisional scores.

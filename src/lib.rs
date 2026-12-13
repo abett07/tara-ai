@@ -695,3 +695,6 @@ mod desktop_deadline_alert;
 mod memory_skill;
 
 mod local_routine;
+
+#[cfg(test)]
+mod skilllens_live_acceptance;

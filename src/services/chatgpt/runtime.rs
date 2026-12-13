@@ -376,6 +376,43 @@ async fn operate(
     }
 }
 
+/// Bounded provider-reported terminal metadata, not inferred token counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct TerminalUsage {
+    pub model: Option<String>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+impl TerminalUsage {
+    fn read(v: &Value) -> Self {
+        let model = v["model"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._:/".contains(&b))
+            })
+            .map(str::to_owned);
+        let token = |key: &str| v["usage"][key].as_u64().filter(|n| *n <= 100_000_000);
+        let mut out = Self {
+            model,
+            input_tokens: token("input_tokens"),
+            output_tokens: token("output_tokens"),
+            total_tokens: token("total_tokens"),
+        };
+        if let (Some(a), Some(b), Some(t)) = (out.input_tokens, out.output_tokens, out.total_tokens)
+        {
+            if a.checked_add(b) != Some(t) {
+                out.input_tokens = None;
+                out.output_tokens = None;
+                out.total_tokens = None;
+            }
+        }
+        out
+    }
+}
 // A narrow parser: only completed Responses events constitute a successful turn.
 #[derive(Default)]
 struct ResponsesParser {
@@ -384,6 +421,7 @@ struct ResponsesParser {
     total: usize,
     completed: bool,
     known_failure: bool,
+    usage: TerminalUsage,
 }
 impl ResponsesParser {
     fn push(&mut self, chunk: &[u8], emit: &mut impl FnMut(String)) -> Result<(), String> {
@@ -417,6 +455,7 @@ impl ResponsesParser {
                         Some("response.completed")
                             if packet["response"]["status"] == "completed" && !self.completed =>
                         {
+                            self.usage = TerminalUsage::read(&packet["response"]);
                             self.completed = true
                         }
                         Some("response.failed" | "response.incomplete" | "error") => {
@@ -554,7 +593,7 @@ async fn read_inference_stream(
     mut response: reqwest::Response,
     dispatch: &AtomicU8,
     mut emit: impl FnMut(String),
-) -> Result<(), String> {
+) -> Result<TerminalUsage, String> {
     if !response.status().is_success() {
         dispatch.store(2, Ordering::Release);
         return Err(unexpected_response(response).await);
@@ -591,15 +630,28 @@ async fn read_inference_stream(
     if probe.is_some() {
         return Err("ChatGPT stream ended before SSE framing was verified.".into());
     }
-    parser.finish()
+    let usage = parser.usage.clone();
+    parser.finish()?;
+    Ok(usage)
 }
 pub async fn inference(
+    client_id: &str,
+    body: &Value,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+    dispatch: &AtomicU8,
+    emit: impl FnMut(String),
+) -> Result<(), String> {
+    inference_observed(client_id, body, cancel, dispatch, emit)
+        .await
+        .map(|_| ())
+}
+pub async fn inference_observed(
     client_id: &str,
     body: &Value,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     dispatch: &AtomicU8,
     mut emit: impl FnMut(String),
-) -> Result<(), String> {
+) -> Result<TerminalUsage, String> {
     use tokio::sync::oneshot::error::TryRecvError;
     if !matches!(cancel.try_recv(), Err(TryRecvError::Empty)) {
         return Err("Response stopped.".into());
@@ -650,6 +702,24 @@ pub async fn inference(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn terminal_usage_preserves_only_bounded_reported_metadata() {
+        let v = json!({"model":"gpt-fixture","usage":{"input_tokens":10,"output_tokens":20,"total_tokens":30},"id":"ignore"});
+        let r = TerminalUsage::read(&v);
+        assert_eq!(r.model.as_deref(), Some("gpt-fixture"));
+        assert_eq!(r.input_tokens, Some(10));
+        assert_eq!(r.output_tokens, Some(20));
+        assert_eq!(r.total_tokens, Some(30));
+        let bad = TerminalUsage::read(
+            &json!({"model":"bad model","usage":{"input_tokens":10,"output_tokens":20,"total_tokens":31}}),
+        );
+        assert_eq!(bad, TerminalUsage::default());
+        assert_eq!(TerminalUsage::read(&json!({})), TerminalUsage::default());
+        let mut p = ResponsesParser::default();
+        p.push(b"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-fixture\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20,\"total_tokens\":30}}}\n\n",&mut |_|{}).unwrap();
+        assert_eq!(p.usage, r);
+        assert!(p.finish().is_ok());
+    }
     #[test]
     fn missing_content_type_requires_sse_prefix_and_terminal() {
         let mut prefix = SsePrefix::default();
