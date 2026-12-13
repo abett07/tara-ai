@@ -261,3 +261,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Website Host Restrictions]] — registered launch/retrieval host eligibility.
 
 - [[Delegation Preflight Consistency]] — exact handoff preflight and batch recipient policy fences.
+
+- [[Local Application Evidence Inspection]] — exact local draft and synthetic receipt inspection.

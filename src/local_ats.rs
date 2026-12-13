@@ -782,6 +782,17 @@ mod tests {
             draft.field_review.revision
         );
         let id = store.intelligence_write(|tx| propose(tx, &m)).unwrap();
+        let evidence = j::preparation_evidence(store.connection(), 0, chat, &draft).unwrap();
+        assert!(
+            evidence.source_current
+                && evidence.resume_current
+                && evidence.candidate_current
+                && evidence.reviewed
+        );
+        assert_eq!(evidence.fixtures.len(), 1);
+        assert!(evidence.fixtures[0].exact_current_inputs && !evidence.fixtures[0].review_verified);
+        assert!(j::preparation_evidence(store.connection(), 1, chat, &draft).is_err());
+        assert!(j::preparation_evidence(store.connection(), 0, chat + 1, &draft).is_err());
         assert!(blocks_draft(store.connection(), 0, draft.id, false).unwrap());
         assert!(!blocks_draft(store.connection(), 0, other.id, false).unwrap());
         assert_eq!(
@@ -807,6 +818,12 @@ mod tests {
                 .is_err()
         );
         let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        assert!(
+            !j::preparation_evidence(store.connection(), 0, chat, &draft)
+                .unwrap()
+                .fixtures[0]
+                .exact_current_inputs
+        );
         store.cancel_job(0, &draft).unwrap();
         let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
         assert!(j::recovery(store.connection(), 0, &draft).is_err());
@@ -834,6 +851,132 @@ mod tests {
             .intelligence_write(|tx| propose(tx, &unlinked))
             .unwrap();
         assert!(j::recovery(store.connection(), 0, &other).is_err());
+    }
+    #[test]
+    fn linked_evidence_validates_stored_proof_and_unknown() {
+        use crate::{
+            job_store::{self as j, FieldAction as A},
+            runs::{self, Decision, Execution, Operation},
+        };
+        let (mut store, chat) = setup();
+        let candidate = store.job_snapshot(0).unwrap().candidate.unwrap();
+        let resume = store.job_snapshot(0).unwrap().resume.unwrap();
+        let url = crate::records::Source::command("lever demo").unwrap().url;
+        let run = store
+            .intelligence_write(|tx| {
+                runs::insert_proposal(tx, 0, chat, Operation::FetchWebsite, &url, None)
+            })
+            .unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        let Execution::Tool {
+            run,
+            claim: source_claim,
+        } = store.execute_run().unwrap()
+        else {
+            panic!("expected local synthetic claim")
+        };
+        let data = json!([{"id":"a","text":"Synthetic A","categories":{},"hostedUrl":"https://example.com/a"},{"id":"b","text":"Synthetic B","categories":{},"hostedUrl":"https://example.com/b"}]);
+        let result = format!(
+            "Source: {}\nUntrusted retrieved text (not rendered or executed):\n{}",
+            run.payload, data
+        );
+        store
+            .finish_run(run.id, &source_claim, &Ok(result), false)
+            .unwrap();
+        let done = store.runs().unwrap().remove(0);
+        store.save_source(0, &done).unwrap();
+        let sources = store.source_records(0).unwrap();
+        for source in &sources {
+            store
+                .prepare_job(0, source, candidate.id, resume.id)
+                .unwrap();
+        }
+        let draft = store.job_snapshot(0).unwrap().drafts[0].clone();
+        assert!(draft_link(store.connection(), 0, &draft).is_err());
+        store
+            .change_job_fields(
+                0,
+                &draft,
+                A::Add {
+                    key: "Fixture note".into(),
+                    required: false,
+                },
+            )
+            .unwrap();
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        store.change_job_fields(0, &draft, A::Review).unwrap();
+        let draft = j::current_draft(store.connection(), 0, draft.id).unwrap();
+        let _other = store
+            .job_snapshot(0)
+            .unwrap()
+            .drafts
+            .into_iter()
+            .find(|d| d.id != draft.id)
+            .unwrap();
+        let mut m = store
+            .intelligence_write(|tx| prepare(tx, 0, chat, &fake_detection(), answers()))
+            .unwrap();
+        let legacy = serde_json::to_string(&m).unwrap();
+        assert!(!legacy.contains("draft_link"));
+        let legacy_parsed: Manifest = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(legacy_parsed.digest(), m.digest());
+        store
+            .intelligence_write(|tx| bind_draft(tx, &mut m, &draft))
+            .unwrap();
+        assert_eq!(
+            m.draft_link.as_ref().unwrap().field_revision,
+            draft.field_review.revision
+        );
+        let id = store.intelligence_write(|tx| propose(tx, &m)).unwrap();
+        let evidence = j::preparation_evidence(store.connection(), 0, chat, &draft).unwrap();
+        assert!(
+            evidence.source_current
+                && evidence.resume_current
+                && evidence.candidate_current
+                && evidence.reviewed
+        );
+        assert_eq!(evidence.fixtures.len(), 1);
+        assert!(evidence.fixtures[0].exact_current_inputs && !evidence.fixtures[0].review_verified);
+        assert!(j::preparation_evidence(store.connection(), 1, chat, &draft).is_err());
+        assert!(j::preparation_evidence(store.connection(), 0, chat + 1, &draft).is_err());
+
+        store
+            .intelligence_write(|tx| approve(tx, id, &m, "review", None))
+            .unwrap();
+        let (rid, _) = store
+            .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "review"))
+            .unwrap();
+        let v = json!({"manifest":m.digest(),"outbound_bytes_verified":true,"external_submission":false,"fields":m.fields(),"original":{"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256},"review":"b".repeat(64),"receipt":{"request":rid,"agent":0,"action":"review","fixture_only":true,"status":"completed","id":"c".repeat(32)}});
+        store
+            .intelligence_write(|tx| finish(tx, id, &m, &rid, "review", &v))
+            .unwrap();
+        let ev = j::preparation_evidence(store.connection(), 0, chat, &draft).unwrap();
+        assert!(
+            ev.fixtures[0].review_verified
+                && !ev.fixtures[0].submit_verified
+                && !ev.fixtures[0].unknown
+        );
+        store
+            .intelligence_write(|tx| approve(tx, id, &m, "submit", Some(&"b".repeat(64))))
+            .unwrap();
+        let (_rid, _) = store
+            .intelligence_write(|tx| claim(tx, id, &m, &"a".repeat(64), "submit"))
+            .unwrap();
+        store.intelligence_write(|tx| quarantine(tx, 0)).unwrap();
+        let ev = j::preparation_evidence(store.connection(), 0, chat, &draft).unwrap();
+        assert!(
+            ev.fixtures[0].review_verified
+                && ev.fixtures[0].unknown
+                && !ev.fixtures[0].submit_verified
+        );
+        store
+            .connection()
+            .execute(
+                "UPDATE local_ats_actions SET receipt='{}' WHERE transfer=? AND action='review'",
+                [id],
+            )
+            .unwrap();
+        assert!(j::preparation_evidence(store.connection(), 0, chat, &draft).is_err());
     }
     #[test]
     fn exact_approvals_claims_pause_and_unknown_are_durable_fences() {
@@ -976,4 +1119,151 @@ pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<History>> {
             link: m.draft_link,
         })
         .collect())
+}
+
+/// Sanitized historical local evidence. No session, answer values, or raw receipts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftEvidence {
+    pub id: i64,
+    pub status: String,
+    pub field_revision: i64,
+    pub candidate: i64,
+    pub resume: i64,
+    pub exact_current_inputs: bool,
+    pub review_verified: bool,
+    pub submit_verified: bool,
+    pub unknown: bool,
+}
+pub fn draft_evidence(
+    c: &Connection,
+    owner: i64,
+    d: &job_store::Draft,
+) -> rusqlite::Result<(Vec<DraftEvidence>, usize)> {
+    if d.bot != owner || job_store::current_draft(c, owner, d.id)? != *d {
+        return Err(invalid());
+    }
+    let mut out = vec![];
+    let mut unlinked = 0;
+    for (id, status, m) in transfer_rows(c, owner)? {
+        let Some(l) = m.draft_link.as_ref() else {
+            unlinked += 1;
+            continue;
+        };
+        if l.draft != d.id {
+            continue;
+        }
+        let mut q=c.prepare("SELECT action,request,status,receipt FROM local_ats_actions WHERE transfer=? ORDER BY action LIMIT 3")?;
+        let rows = q
+            .query_map([id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > 2 {
+            return Err(invalid());
+        }
+        let mut reviewed = false;
+        let mut submitted = false;
+        let mut unknown = false;
+        let mut review_state = None;
+        let mut submit_state = None;
+        let mut latest = None;
+        for (action, rid, state, receipt) in &rows {
+            if !hex(rid, 32) {
+                return Err(invalid());
+            }
+            match action.as_str() {
+                "review" => review_state = Some(state.as_str()),
+                "submit" => submit_state = Some(state.as_str()),
+                _ => return Err(invalid()),
+            }
+            match state.as_str() {
+                "claimed" | "unknown" => {
+                    if receipt.is_some() {
+                        return Err(invalid());
+                    }
+                    unknown = true;
+                }
+                "completed" => {
+                    let raw = receipt
+                        .as_ref()
+                        .filter(|v| v.len() <= 32768)
+                        .ok_or_else(invalid)?;
+                    let v: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+                    if v["manifest"] != m.digest() {
+                        return Err(invalid());
+                    }
+                    if action == "review" {
+                        verify_transport(&v, rid, "review", owner).map_err(|_| invalid())?;
+                        if v["outbound_bytes_verified"] != true
+                            || v["external_submission"] != false
+                            || v["fields"] != json!(m.fields())
+                            || v["original"]
+                                != json!({"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256})
+                            || !v["review"].as_str().is_some_and(|s| hex(s, 64))
+                        {
+                            return Err(invalid());
+                        }
+                        reviewed = true;
+                    } else {
+                        if v["receipt"]["action"] == "reconcile" {
+                            let r = v["receipt"]["request"]
+                                .as_str()
+                                .filter(|s| hex(s, 32))
+                                .ok_or_else(invalid)?;
+                            verify_transport(&v, r, "reconcile", owner).map_err(|_| invalid())?;
+                        } else {
+                            verify_transport(&v, rid, "submit", owner).map_err(|_| invalid())?;
+                        }
+                        submission_proof(&m, &v)?;
+                        submitted = true;
+                    }
+                    latest = Some(raw.clone());
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        let valid = match status.as_str() {
+            "proposed" | "review_approved" => rows.is_empty(),
+            "review_claimed" => review_state == Some("claimed") && submit_state.is_none(),
+            "reviewed" | "submit_approved" => reviewed && submit_state.is_none(),
+            "submit_claimed" => reviewed && submit_state == Some("claimed"),
+            "submitted" => reviewed && submitted,
+            "unknown" => {
+                (review_state == Some("unknown") && submit_state.is_none())
+                    || (reviewed && submit_state == Some("unknown"))
+            }
+            "cancelled" => submit_state.is_none() && (review_state.is_none() || reviewed),
+            _ => false,
+        };
+        let stored: Option<String> = c.query_row(
+            "SELECT receipt FROM local_ats_transfers WHERE id=? AND owner=?",
+            params![id, owner],
+            |r| r.get(0),
+        )?;
+        if !valid || stored != latest {
+            return Err(invalid());
+        }
+        out.push(DraftEvidence {
+            id,
+            status,
+            field_revision: l.field_revision,
+            candidate: m.candidate,
+            resume: m.resume,
+            exact_current_inputs: l.source_record == d.record_id
+                && l.source_run == d.source_run
+                && l.field_revision == d.field_review.revision
+                && l.fields_sha256 == job_store::field_digest(d)
+                && m.candidate == d.candidate_version
+                && m.resume == d.resume_version,
+            review_verified: reviewed,
+            submit_verified: submitted,
+            unknown,
+        });
+    }
+    Ok((out, unlinked))
 }

@@ -753,6 +753,32 @@ fn job_panel(s: &State, k: &Kit) -> El {
             ));
         }
 
+        let snap = draft.clone();
+        card = card.child(
+            Button::new("Inspect local preparation evidence")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.inspect_job_evidence(&snap))
+                .build(k)
+                .key(format!("job-evidence-{}", draft.id)),
+        );
+        if let Some(v) = s
+            .job_evidence
+            .as_ref()
+            .filter(|v| v.owner == bot && v.chat == s.current().id && v.draft == draft.id)
+        {
+            card=card.child(detail(&format!("Local inspection snapshot · {} · candidate #{} ({}) · resume #{} ({}) · source #{} ({}) · listing {}. Fields r{}: {} entered field definitions; {} required answers missing/unconfirmed; {}. No employer submission evidence.",v.status,v.candidate,if v.candidate_current{"current"}else{"missing or stale"},v.resume,if v.resume_current{"current and available"}else{"missing or stale"},v.source_run,if v.source_current{"current saved observation"}else{"missing or stale"},if v.visible{"visible"}else{"unsaved or missing"},v.field_revision,v.fields,v.missing,if v.reviewed{"locally reviewed"}else{"not reviewed"}),k));
+            for r in &v.revisions {
+                card = card.child(detail(r, k));
+            }
+            if v.fixtures.is_empty() {
+                card = card.child(detail("No linked fixture receipt records.", k));
+            }
+            for h in &v.fixtures {
+                card=card.child(detail(&format!("Synthetic exercise #{} · {} · candidate #{} resume #{} fields r{} · {} · {} · {}. Never employer submission.",h.id,h.status,h.candidate,h.resume,h.field_revision,if h.exact_current_inputs{"matches pinned draft revision"}else{"historical or changed draft revision"},if h.review_verified{"validated stored fixture review proof"}else{"no verified review receipt"},if h.submit_verified{"validated stored fixture-only submission proof"}else if h.unknown{"pending or unknown outcome"}else{"no verified fixture submission receipt"}),k));
+            }
+            card=card.child(detail(&format!("{} unlinked fixture record(s) not attributed to this draft. Inspection is local historical metadata, not live site verification.",v.unlinked),k))
+                .child(Button::new("Close evidence inspection").on_press(|s:&mut State|s.job_evidence=None).build(k));
+        }
         if !current || draft.status == crate::jobs::Status::Cancelled {
             if let Some((chat, r, _)) = s
                 .job_recovery

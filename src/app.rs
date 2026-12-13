@@ -159,6 +159,7 @@ pub struct State {
     pub job_edit: Option<CandidateEdit>,
     pub job_field_edit: Option<JobFieldEdit>,
     pub job_notice: Option<String>,
+    pub job_evidence: Option<crate::job_store::PreparationEvidence>,
     pub external_job_review: crate::external_job_review::Panel,
     pub ats_reviews: Vec<crate::ats_backend::ReviewRecord>,
     pub local_ats: crate::local_ats_native::Panel,
@@ -482,6 +483,7 @@ impl Default for State {
             job_edit: None,
             job_field_edit: None,
             job_notice: None,
+            job_evidence: None,
             external_job_review: Default::default(),
             ats_reviews: Vec::new(),
             local_ats: Default::default(),
@@ -3194,6 +3196,7 @@ impl State {
         self.job_notice = None;
         self.job_cancel_confirm = None;
         self.job_recovery = None;
+        self.job_evidence = None;
         self.job_removal = None;
         self.dialog = Dialog::None;
         self.library_query.replace_text("");
@@ -3207,6 +3210,7 @@ impl State {
         self.refresh_library();
     }
     pub fn refresh_library(&mut self) {
+        self.job_evidence = None;
         self.refresh_external_job_reviews();
         self.ats_reviews.clear();
         self.ats_preview = None;
@@ -3652,11 +3656,13 @@ impl State {
         self.job_edit = None;
         self.job_field_edit = None;
         self.job_recovery = None;
+        self.job_evidence = None;
         self.refresh_library();
         self.job_notice=Some(if result.is_ok(){"Reviewed local records removed. Files, run history, backups and external copies are not erased."}else{"Deletion rejected: dependency or exact reviewed records changed."}.into());
     }
     pub fn review_job_recovery(&mut self, bot: i64, draft: &crate::job_store::Draft) {
         self.job_recovery = None;
+        self.job_evidence = None;
         self.job_removal = None;
         if !self.job_write_ready(bot) || self.current().archived {
             return;
@@ -3701,6 +3707,7 @@ impl State {
         let result = self.store.as_mut().unwrap().cancel_job(bot, draft);
         self.job_cancel_confirm = None;
         self.job_recovery = None;
+        self.job_evidence = None;
         self.job_removal = None;
         if result.is_ok() {
             self.job_field_edit = None;
@@ -5945,6 +5952,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.job_evidence = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -6268,6 +6276,7 @@ impl State {
         self.job_notice = None;
         self.job_cancel_confirm = None;
         self.job_recovery = None;
+        self.job_evidence = None;
         self.job_removal = None;
         self.library_entries.clear();
         self.library_selected = None;

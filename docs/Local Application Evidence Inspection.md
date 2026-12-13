@@ -1,0 +1,7 @@
+# Local application preparation evidence inspection — queue #43
+
+Existing Library offers a read-only exact selected draft inspection from a consistent SQLite read transaction. Current pinned candidate/resume/source observation and listing visibility are separately checked, with field revision, missing/unconfirmed required count and reviewed flag. Up to twenty retained preparation resets show prior and replacement revision IDs. Linked local ATS manifests and recorded action/parent receipts are checked for exact owner, manifest digest, action/request identity, field/original-byte proof and valid fixture submission shape. Unknown and pending outcomes are not treated as failure or success. Unlinked legacy records counted but not attributed to the draft. No answers, raw receipt, session credential or original file bytes copied into the inspector. Inspection is a snapshot, not live verification; refresh or navigation clears it. No preparation, approval, retry, transport or submission action performed.
+
+Synthetic linked evidence, scope and stale revisions, verified stored fixture review, unknown submit and tampered receipt rejection. No actual employer receipt or independent native acceptance. No live permissions or deployment.
+
+Initial compile failure: synthetic source claim binding shadowed ATS claim function. Corrected before full regression. Dedicated inspection test exercises known review proof and unknown submit; actual linked submit/reconciliation inspection and native acceptance remain open.

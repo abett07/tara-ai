@@ -809,3 +809,116 @@ pub fn snapshot(conn: &Connection, bot: i64) -> rusqlite::Result<Snapshot> {
         drafts: drafts(conn, bot)?,
     })
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreparationEvidence {
+    pub owner: i64,
+    pub chat: i64,
+    pub draft: i64,
+    pub title: String,
+    pub status: String,
+    pub source_run: i64,
+    pub candidate: i64,
+    pub resume: i64,
+    pub field_revision: i64,
+    pub field_digest: String,
+    pub source_current: bool,
+    pub candidate_current: bool,
+    pub resume_current: bool,
+    pub visible: bool,
+    pub missing: usize,
+    pub fields: usize,
+    pub reviewed: bool,
+    pub revisions: Vec<String>,
+    pub fixtures: Vec<crate::local_ats::DraftEvidence>,
+    pub unlinked: usize,
+}
+pub fn preparation_evidence(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    d: &Draft,
+) -> rusqlite::Result<PreparationEvidence> {
+    if d.bot!=owner||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?||current_draft(c,owner,d.id)?!=*d{return Err(invalid());}
+    let candidate_current = candidate(c)?.is_some_and(|v| v.id == d.candidate_version);
+    let resume_current =
+        resume_row(c, owner)?.is_some_and(|v| v.id == d.resume_version && v.available);
+    let source_current = records::list(c, owner)?.iter().any(|r| {
+        r.id == d.record_id
+            && r.run == d.source_run
+            && r.bot == owner
+            && r.board == d.board
+            && r.title == d.title
+            && r.url == d.destination
+    });
+    let visible = crate::job_saved::visible(c, owner, d.record_id)?;
+    let mut q=c.prepare("SELECT field_revision,old_candidate,old_resume,old_source,old_status,new_candidate,new_resume,new_source FROM job_preparation_revisions WHERE draft_id=? ORDER BY field_revision LIMIT 21")?;
+    let revisions=q.query_map([d.id],|r|{
+        let rev:i64=r.get(0)?;let old:String=r.get(4)?;
+        if rev<=0||rev>d.field_review.revision||!matches!(old.as_str(),"queued"|"cancelled"){return Err(invalid());}
+        Ok(format!("Reset at fields r{rev}: candidate #{} → #{}, resume #{} → #{}, source run #{} → #{}; previous local state {old}",r.get::<_,i64>(1)?,r.get::<_,i64>(5)?,r.get::<_,i64>(2)?,r.get::<_,i64>(6)?,r.get::<_,i64>(3)?,r.get::<_,i64>(7)?))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if revisions.len() > 20 {
+        return Err(invalid());
+    }
+    let (fixtures, unlinked) = crate::local_ats::draft_evidence(c, owner, d)?;
+    Ok(PreparationEvidence {
+        owner,
+        chat,
+        draft: d.id,
+        title: d.title.clone(),
+        status: if d.status == jobs::Status::Queued {
+            "Queued locally"
+        } else {
+            "Cancelled locally"
+        }
+        .into(),
+        source_run: d.source_run,
+        candidate: d.candidate_version,
+        resume: d.resume_version,
+        field_revision: d.field_review.revision,
+        field_digest: field_digest(d),
+        source_current,
+        candidate_current,
+        resume_current,
+        visible,
+        missing: d.field_review.missing(),
+        fields: d.field_review.fields.len(),
+        reviewed: d.field_review.reviewed,
+        revisions,
+        fixtures,
+        unlinked,
+    })
+}
+impl crate::app::State {
+    pub fn inspect_job_evidence(&mut self, d: &Draft) {
+        self.job_evidence = None;
+        if !self.live_allowed()
+            || self.section != Some(crate::workspace::Section::Library)
+            || self.library_media
+            || self.current().archived
+            || d.bot != self.active_bot_id()
+        {
+            return;
+        }
+        let result = (|| {
+            let tx = self
+                .store
+                .as_ref()
+                .ok_or_else(invalid)?
+                .connection()
+                .unchecked_transaction()?;
+            let v = preparation_evidence(&tx, self.active_bot_id(), self.current().id, d)?;
+            tx.commit()?;
+            Ok::<_, rusqlite::Error>(v)
+        })();
+        match result {
+            Ok(v) => self.job_evidence = Some(v),
+            Err(_) => {
+                self.job_notice = Some(
+                    "Application evidence unavailable or changed. No completion inferred.".into(),
+                )
+            }
+        }
+    }
+}

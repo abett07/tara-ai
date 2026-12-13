@@ -486,3 +486,5 @@ SR-061–064/069/079/087–088 gain partial finite local routine inspection and 
 SR-044/046/234–235/238/240–241 gain partial registered website host restriction evidence. No browser-wide isolation, live destination verification or status-count change.
 
 SR-022/027–029/234–238/247 gain partial local preflight and batch recipient consistency evidence; no independent security-agent or status-count change.
+
+SR-214/087 and JB14/18–24/33–34 gain partial local preparation evidence inspection. No actual employer submission or status-count change.

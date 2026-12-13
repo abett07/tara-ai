@@ -595,3 +595,7 @@ Exact selected-agent normalized host restriction for registered launch/retrieval
 ## Queue #42 — delegation preflight and batch restriction consistency
 
 Canonical handoff round-trip, recipient policy revision snapshots, explicit fresh enable after restoration and dedicated restricted automation regression. See [[Delegation Preflight Consistency]].
+
+## Queue #43 — local application evidence inspection
+
+Exact draft snapshot, separate current input and field readiness, bounded reset metadata and validated linked fixture evidence; no real submission inference. See [[Local Application Evidence Inspection]].
