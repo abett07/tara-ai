@@ -6,18 +6,18 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `fa2deba` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `9ac0811` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–131 integrated; next Batch C ledger-confirmed closure attempts queued; independent acceptance pending |
-| Rust full regression | **1128 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#131) | **18 passed** |
+| Implementation queue | #1–136 integrated; Batch C 5/5 integrated; independent acceptance pending |
+| Rust full regression | **1175 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#136) | **13 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
-These results are from the build-first integration gates, not certification of all functionality. The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Owner/Muse scope reconciliation (STATE rev204) treats SR-157 and SR-256–260 as Missing→Deferred: **22 completed, 125 partial, 102 missing, 13 deferred; 249 active requirements**. These six owner exclusions are not implementation completion; the original audit IDs remain. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
+These results are from the build-first integration gates, not certification of all functionality. The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Owner/Muse scope reconciliation (STATE rev204) treats SR-157 and SR-256–260 as Missing→Deferred: **22 completed, 125 partial, 102 missing, 13 deferred; 249 active requirements**. These six owner exclusions are not implementation completion; the original audit IDs remain. Dot independently audited Batch A/B evidence and accepted SR-141, SR-142, SR-144, SR-210 and SR-216 as Completed. The planning roll-forward is **27 completed, 120 partial, 102 missing, 13 deferred** (249 active). Dot’s separately reproducible desk rows (22/139/93/8) use a different basis; the newer exact Muse per-ID ledger remains unavailable, so the planning counts are not a reconciled independent row ledger. No Batch C reclassification is inferred. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
 See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev180.md).
 
@@ -111,6 +111,11 @@ Selected agent instructions and authorized context are data for the configured p
 | #129 | SR-122 local event planning | `303fea8` | 1109/1109 |
 | #130 | SR-238 bounded custom denial rules | `c0743af` | 1120/1120 |
 | #131 | SR-049 reviewed browser handoff contract and native denial | `fa2deba` | 1128/1128 |
+| #132 | SR-153 native reviewed inventory dashboard | `a76f987` | 1139/1139 |
+| #133 | SR-209 native reviewed travel research and source receipts | `4c40968` | 1150/1150 |
+| #134 | SR-236 independent review requirement and approval fence | `13d59a9` | 1159/1159 |
+| #135 | SR-029 bounded specialist dispatch and claim receipts | `72c6e50` | 1166/1166 |
+| #136 | SR-055 reviewed local skill inventory and invocation denial | `9ac0811` | 1175/1175 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
@@ -118,9 +123,11 @@ All listed full regressions had seven opt-in tests skipped. The #69 patch was in
 
 Previous five Codex slices: [SR-138 pitch decks](docs/SR-138%20Pitch%20Deck%20Closure%20Evidence.md), [SR-151 calculator](docs/SR-151%20Calculator%20Closure%20Evidence.md), [SR-203 local grocery/cart](docs/SR-203%20Grocery%20Cart%20Closure%20Evidence.md), [SR-204 recipe/weekly plans](docs/SR-204%20Recipe%20Plan%20Closure%20Evidence.md) and [SR-207 fitness goals](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md). External merchant cart, broader custom interfaces, physical UI/file-picker and stale fitness goal recovery remain open.
 
-Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evidence.md), [SR-210 itineraries](docs/SR-210%20Itinerary%20Evidence.md), [SR-216 learning plans](docs/SR-216%20Personalized%20Learning%20Plan%20Evidence.md), [SR-164 GitHub](docs/SR-164%20GitHub%20Contract%20Evidence.md) and [SR-045 browser input](docs/SR-045%20Browser%20Action%20Contract%20Evidence.md). First three have disposable native headless lifecycle and independent export inspection; GitHub is a synthetic claim/receipt workflow, not provider execution; browser input contract is integrated with native fail-closed denial, not a functioning automated browser worker. External GitHub identity/private/ref/write access, trusted semantic browser worker evidence and enforcing security remain blocked. No requirement reclassification inferred. Batch B integrated as described below; C remains gated. [Owner scope exclusions](docs/Owner%20Scope%20Deferrals%20rev204.md) apply to all active queues.
+Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evidence.md), [SR-210 itineraries](docs/SR-210%20Itinerary%20Evidence.md), [SR-216 learning plans](docs/SR-216%20Personalized%20Learning%20Plan%20Evidence.md), [SR-164 GitHub](docs/SR-164%20GitHub%20Contract%20Evidence.md) and [SR-045 browser input](docs/SR-045%20Browser%20Action%20Contract%20Evidence.md). First three have disposable native headless lifecycle and independent export inspection; GitHub is a synthetic claim/receipt workflow, not provider execution; browser input contract is integrated with native fail-closed denial, not a functioning automated browser worker. External GitHub identity/private/ref/write access, trusted semantic browser worker evidence and enforcing security remain blocked. Dot subsequently accepted the three local native slices as Completed; the GitHub and browser slices remain Partial. Batch B and C integrated as described below. [Owner scope exclusions](docs/Owner%20Scope%20Deferrals%20rev204.md) apply to all active queues.
 
-Batch B: [SR-142 living pages](docs/SR-142%20Living%20Page%20Evidence.md), [SR-144 personalized dashboards](docs/SR-144%20Dashboard%20Arrangement%20Evidence.md), [SR-122 local events](docs/SR-122%20Local%20Event%20Planning%20Evidence.md), [SR-238 custom deny rules](docs/SR-238%20Custom%20Safety%20Rule%20Evidence.md) and [SR-049 browser handoff](docs/SR-049%20Browser%20Handoff%20Evidence.md). B1/B2 local native lifecycles and independent export inspection; B3 local event receipts, no provider write; B4 bounded denial on registered durable tool operations only, no new grants or OS enforcement; B5 typed handoff contract and native denial only, no trusted worker or real handoff. No independent reclassification or deployment. Physical native acceptance remains outstanding. Batch C follows verified B integration/push. Owner future provider/CLI and adaptable local inference plans remain parked.
+Batch B: [SR-142 living pages](docs/SR-142%20Living%20Page%20Evidence.md), [SR-144 personalized dashboards](docs/SR-144%20Dashboard%20Arrangement%20Evidence.md), [SR-122 local events](docs/SR-122%20Local%20Event%20Planning%20Evidence.md), [SR-238 custom deny rules](docs/SR-238%20Custom%20Safety%20Rule%20Evidence.md) and [SR-049 browser handoff](docs/SR-049%20Browser%20Handoff%20Evidence.md). B1/B2 local native lifecycles and independent export inspection; B3 local event receipts, no provider write; B4 bounded denial on registered durable tool operations only, no new grants or OS enforcement; B5 typed handoff contract and native denial only, no trusted worker or real handoff. Dot subsequently accepted B1/B2 as Completed; B3/B4/B5 remain Partial. No deployment. Physical native acceptance remains outstanding. Owner future provider/CLI and adaptable local inference plans remain parked.
+
+Batch C: [SR-153 inventory dashboard](docs/SR-153%20Inventory%20Dashboard%20Evidence.md), [SR-209 travel research](docs/SR-209%20Travel%20Research%20Evidence.md), [SR-236 independent review](docs/SR-236%20Independent%20Review%20Evidence.md), [SR-029 specialist dispatch](docs/SR-029%20Specialist%20Execution%20Evidence.md) and [SR-055 installed skills](docs/SR-055%20Installed%20Skill%20Evidence.md). C1 local native inventory lifecycle; C2 supplied/approved-page evidence only; C3 independent review requirement and fail-closed approval, no independent executor; C4 exact shared claim/finish/cancel receipts with synthetic outcomes, no overlapping live provider work; C5 explicitly reviewed local inventory inspection and invocation contract fixtures, no accepted local runner or durable invocation ledger. Actual live execution/installed-worker acceptance remains outstanding. No Batch C completion claim; independent acceptance pending.
 
 ## Evidence and release gates
 
