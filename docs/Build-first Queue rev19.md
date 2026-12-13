@@ -1,5 +1,7 @@
 # Build-first queue — STATE rev19 reconciliation
 
+> Scope overlay (STATE rev204): SR-157 and SR-256–260 are parked and excluded from all active queues. Preserve historical routing below for audit only; see [[Owner Scope Deferrals rev204]].
+
 Baseline integration/build-first ea05788 (645/645 Rust, seven opt-in skipped). Source: current Master Spec, AGENT_PLATFORM, complete 262-row Requirements register, overlapping 34-point JOB_BUDDY_PARITY, Progress and STATE rev19. This is an engineering queue reconciliation, not new independent per-ID acceptance or a completion percentage. The prior Muse C22/P125/M108/D7 is retained as reported; Muse's VM per-ID ledger is not locally available, so no individual reclassification is asserted. Original checkboxes and source wording unchanged. Each original SR appears exactly once in the primary routing appendix; overlap/dependencies remain. Job Buddy adds no unique-count inflation.
 
 ## Next five implementation slices in Master Spec delivery order

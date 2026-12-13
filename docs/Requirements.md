@@ -596,3 +596,8 @@ SR-146/183 gain partial local exact-source expense/refund observation and review
 SR-206/080 gain partial exact-source local household responsibility reporting evidence; no assignment, completion, monitoring or classification change. See [[Reviewed Local Household Responsibilities]].
 
 SR-145 gains partial exact-source habit observation and reviewed save evidence, separate from planned habit tables. No inferred failures, health claims, automatic completion, reminders or classification change. See [[Reviewed Local Habit Observations]].
+
+
+## Owner scope overlay — STATE rev204
+
+SR-157 and SR-256–260 are Deferred/excluded from active delivery and release targets. Original source wording retained; see [[Owner Scope Deferrals rev204]]. Owner/Muse planning counts C22/P125/M102/D13, active249; historical independent counts unchanged as historical evidence.

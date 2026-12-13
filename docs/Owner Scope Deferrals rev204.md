@@ -1,0 +1,5 @@
+# Owner scope reconciliation — STATE rev202–204
+
+The owner parks SR-157 (Grok Imagine ecosystem image/video integration), SR-256 (dedicated portable Muse Charm hardware access), SR-257 (Charm voice/camera), SR-258 (Charm cellular/Wi-Fi/Bluetooth), SR-259 (Charm fingerprint authentication) and SR-260 (Meta AI glasses integration). All six are Deferred, excluded from active implementation and release targets until explicitly reopened. Other media, voice, security, connectivity or hardware requirements remain unaffected.
+
+Muse directed Missing→Deferred reconciliation for these six IDs; the prior per-ID ledger entries were not individually available to the lead. Current planning counts C22/P125/M102/D13, 262 original source IDs, 249 active. Historical independent baseline C22/P125/M108/D7 preserved. Conditional target after 20 independently accepted Partial→Completed transitions C42/P105/M102/D13. No implementation acceptance or completion inferred. Keep all original IDs/wording for traceability; this note supersedes their historical routing in rev19. Batch A/B/C IDs unchanged, no swaps.

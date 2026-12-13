@@ -6,18 +6,18 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `0edc3eb` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `0a9bf83` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–121 integrated; next 15 ledger-confirmed partial closure attempts queued; independent acceptance pending |
-| Rust full regression | **1018 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#109) | **61 passed** |
+| Implementation queue | #1–126 integrated; next Batch B/C ledger-confirmed closure attempts queued; independent acceptance pending |
+| Rust full regression | **1069 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#126) | **25 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
-These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
+These results are from the build-first integration gates, not certification of all functionality. The historical independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Owner/Muse scope reconciliation (STATE rev204) treats SR-157 and SR-256–260 as Missing→Deferred: **22 completed, 125 partial, 102 missing, 13 deferred; 249 active requirements**. These six owner exclusions are not implementation completion; the original audit IDs remain. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
 See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev180.md).
 
@@ -101,12 +101,19 @@ Selected agent instructions and authorized context are data for the configured p
 | #107 | SR-203 local grocery/cart draft | `76adaf6` | 1005/1005 |
 | #108 | SR-204 recipe revisions and weekly plans | `03d98a2` | 1011/1011 |
 | #109 | SR-207 private fitness goal tracking | `0edc3eb` | 1018/1018 |
+| #122 | SR-141 interactive dashboard selections | `832f448` | 1031/1031 |
+| #123 | SR-210 local itinerary planning | `cce6a6a` | 1040/1040 |
+| #124 | SR-216 personalized learning plan | `43b9df0` | 1050/1050 |
+| #125 | SR-164 typed GitHub review contract | `3579d80` | 1054/1054 |
+| #126 | SR-045 semantic browser action contract and native deny gate | `0a9bf83` | 1069/1069 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
 ### Current batch — integrated, independent acceptance pending
 
-Five ledger-confirmed Partial requirements received Codex patches and serial lead integration with disposable native headless accessibility-action lifecycle tests and independent exported artifact inspection. See [SR-138 pitch decks](docs/SR-138%20Pitch%20Deck%20Closure%20Evidence.md), [SR-151 calculator](docs/SR-151%20Calculator%20Closure%20Evidence.md), [SR-203 local grocery/cart](docs/SR-203%20Grocery%20Cart%20Closure%20Evidence.md), [SR-204 recipe/weekly plans](docs/SR-204%20Recipe%20Plan%20Closure%20Evidence.md) and [SR-207 fitness goals](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md). External merchant cart remains absent, finite calculator scope and actual physical UI/file-picker QA remain bounded, fitness Space links and stale-goal recovery remain open. Native fixture evidence is not live provider acceptance. All classifications remain unchanged pending independent verdicts. The next 15 confirmed Partial IDs are queued in three gated batches; external/security blockers are not waived.
+Previous five Codex slices: [SR-138 pitch decks](docs/SR-138%20Pitch%20Deck%20Closure%20Evidence.md), [SR-151 calculator](docs/SR-151%20Calculator%20Closure%20Evidence.md), [SR-203 local grocery/cart](docs/SR-203%20Grocery%20Cart%20Closure%20Evidence.md), [SR-204 recipe/weekly plans](docs/SR-204%20Recipe%20Plan%20Closure%20Evidence.md) and [SR-207 fitness goals](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md). External merchant cart, broader custom interfaces, physical UI/file-picker and stale fitness goal recovery remain open.
+
+Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evidence.md), [SR-210 itineraries](docs/SR-210%20Itinerary%20Evidence.md), [SR-216 learning plans](docs/SR-216%20Personalized%20Learning%20Plan%20Evidence.md), [SR-164 GitHub](docs/SR-164%20GitHub%20Contract%20Evidence.md) and [SR-045 browser input](docs/SR-045%20Browser%20Action%20Contract%20Evidence.md). First three have disposable native headless lifecycle and independent export inspection; GitHub is a synthetic claim/receipt workflow, not provider execution; browser input contract is integrated with native fail-closed denial, not a functioning automated browser worker. External GitHub identity/private/ref/write access, trusted semantic browser worker evidence and enforcing security remain blocked. No requirement reclassification inferred. B/C remain serially gated. [Owner scope exclusions](docs/Owner%20Scope%20Deferrals%20rev204.md) apply to all active queues.
 
 ## Evidence and release gates
 

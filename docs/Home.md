@@ -426,3 +426,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-164 GitHub Contract Evidence]] — typed metadata and identity scope
 
 - [[SR-045 Browser Action Contract Evidence]] — bounded semantic contract, native denial
+
+- [[Owner Scope Deferrals rev204]] — six owner-excluded source requirements and active counts
