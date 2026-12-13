@@ -1,0 +1,7 @@
+# Durable agent template library — queue #2b
+
+Agent Builder review can save the exact normalized template as a local immutable revision, independently of creating an agent. The selected agent owns its library. Load a listed exact revision into editable fields, review, and save a new revision only if the base remains latest. A historical revision can be explicitly detached and saved as a new template. Strict portable schema validation remains mandatory; proposed capability IDs and schedules are retained as inert data, not copied to the new agent identity or activated. Loading replaces unsaved draft fields (UI says so). File import creates a separate draft rather than updating a selected library base.
+
+Limits: 32 templates, 256 total revisions per agent, 32 KiB per encoded template. Save uses the existing workspace revision transaction, exact owner/chat, five-minute review, exact draft and base, and nonarchived source. Unchanged/stale updates reject; no overwrite of earlier revision. Library tables are additive. No cross-agent sharing, deletion/pruning, grant, schedule deployment, provider call or production migration. Export remains the explicit portable sharing path. Independent visual and physical picker QA remain open.
+
+Evidence: SSD evidence/lead-template-library/. Tests cover review requirement, revision history, SQLite restart, stale base rejection, save-as-new, owner isolation and identity-only creation.

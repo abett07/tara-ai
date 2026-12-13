@@ -395,3 +395,7 @@ Selected-agent seven-operation restriction layer, exact review and transactional
 ## Queue #2a — agent directory visibility
 
 Hide/unhide noncurrent agents via the native Bots directory, persist visibility across reopen without altering history or execution authority. See [[Agent Directory Visibility]].
+
+## Queue #2b — durable template library
+
+Native Agent Builder stores bounded immutable reviewed local template revisions. Exact base revision fencing, save-as-new and owner-scoped reopen; no execution grants. See [[Durable Agent Template Library]].

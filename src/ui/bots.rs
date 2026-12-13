@@ -564,7 +564,7 @@ pub fn builder(s: &State, k: &Kit) -> El {
                 .child(p(&if review.draft.proposed_tool_ids.is_empty() {"None".into()} else {review.draft.proposed_tool_ids.join(", ")},k))
                 .child(title("Proposed schedule (not deployed)",k))
                 .child(p(review.draft.schedule_description.as_deref().unwrap_or("None"),k))
-                .child(p("Create saves only identity and an empty chat. Export the reviewed template to retain proposed capabilities and schedule. No actions are authorized. Review expires in five minutes.",k))
+                .child(p("Create saves only identity and an empty chat. Save a local template revision or export to retain proposals. No actions are authorized. Review expires in five minutes.",k))
                 .child({
                     let snapshot=review.clone();
                     Button::new("Export reviewed template").on_press(move |_:&mut State,tx:&mut rune::Tx|{
@@ -581,6 +581,9 @@ pub fn builder(s: &State, k: &Kit) -> El {
                         .build(k)
                         .key("agent-builder-confirm"),
                 )
+                .child(Button::new(if s.agent_builder.library_base.is_some(){"Save new template revision"}else{"Save to template library"})
+                    .disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(State::save_agent_template_revision)
+                    .build(k).key("agent-template-save"))
                 .child(
                     Button::new("Edit draft")
                         .on_press(State::revise_agent_builder)
@@ -673,6 +676,40 @@ pub fn builder(s: &State, k: &Kit) -> El {
                     .build(k)
                     .key("agent-builder-review"),
             );
+    }
+    if s.dialog == Dialog::AgentBuilder && s.live_allowed() {
+        body=body.child(title("Saved templates · selected agent",k))
+            .child(p("Loading replaces the current draft. Revisions are retained; no tools or schedules are activated.",k));
+        if let Some(base) = &s.agent_builder.library_base {
+            body = body
+                .child(p(
+                    &format!("Editing template #{} v{}", base.id, base.revision),
+                    k,
+                ))
+                .child(
+                    Button::new("Save as a separate template instead")
+                        .on_press(State::detach_agent_template_revision)
+                        .build(k)
+                        .key("agent-template-detach"),
+                );
+        }
+        let instance = s.agent_builder.instance;
+        for version in &s.agent_builder.library {
+            let snap = version.clone();
+            body = body.child(
+                Button::new(format!(
+                    "{} · #{} v{}",
+                    version.draft.name, version.id, version.revision
+                ))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.load_agent_template_revision(instance, &snap))
+                .build(k)
+                .key(format!(
+                    "agent-template-load-{}-{}",
+                    version.id, version.revision
+                )),
+            );
+        }
     }
     frame("agent-builder", body, k)
 }

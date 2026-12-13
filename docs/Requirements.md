@@ -402,3 +402,5 @@ SR-140/141/144/153 gain partial selected metric aggregation, labeled signed char
 SR-234/235/238/239/241: registered tool proposal restrictions implemented and developer-tested; see [[Build-first Queue rev19]]. SR-089 gains rev18 same-agent linked side-chat evidence; no Meta Threads claim. Original checkbox/status counts unchanged.
 
 SR-033 gains developer-tested local directory hide/unhide evidence; no deletion or change to execution authority. See [[Agent Directory Visibility]]. No status-count change.
+
+SR-031 gains durable agent-owned reviewed template library/revision history evidence; external sharing/permission setup still separate. See [[Durable Agent Template Library]]. No status-count change.

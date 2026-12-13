@@ -701,3 +701,4 @@ mod skilllens_live_acceptance;
 
 mod agent_builder;
 mod agent_template_draft;
+mod agent_template_library;

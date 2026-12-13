@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 pub struct Panel {
     pub instance: u64,
     pub ai_objective: TextEdit,
+    pub library: Vec<crate::agent_template_library::Revision>,
+    pub library_base: Option<crate::agent_template_library::Revision>,
     pub name: TextEdit,
     pub objective: TextEdit,
     pub instructions: TextEdit,
@@ -24,6 +26,8 @@ impl Default for Panel {
         Self {
             instance: NEXT.fetch_add(1, Ordering::Relaxed),
             ai_objective: TextEdit::default(),
+            library: Vec::new(),
+            library_base: None,
             name: TextEdit::default(),
             objective: TextEdit::default(),
             instructions: TextEdit::default(),
@@ -70,6 +74,7 @@ pub struct Review {
     owner: i64,
     chat: i64,
     expires: Instant,
+    library_base: Option<crate::agent_template_library::Revision>,
 }
 impl Draft {
     fn checked(panel: &Panel) -> Result<Self, &'static str> {
@@ -135,7 +140,7 @@ impl Draft {
         value.draft.validate()?;
         Ok(value.draft)
     }
-    fn encode(&self) -> Result<String, &'static str> {
+    pub(crate) fn encode(&self) -> Result<String, &'static str> {
         self.validate()?;
         let value = serde_json::to_string_pretty(&Portable {
             schema_version: 1,
@@ -161,6 +166,7 @@ impl State {
         }
         self.agent_builder = Panel::default();
         self.dialog = Dialog::AgentBuilder;
+        self.refresh_agent_template_library();
     }
     pub fn request_agent_builder_ai(&mut self) {
         if self.dialog != Dialog::AgentBuilder || !self.live_allowed() || self.current().archived {
@@ -238,6 +244,7 @@ impl State {
         self.agent_builder.notice =
             Some("AI draft only. Edit and review before creating an agent.");
         self.dialog = Dialog::AgentBuilder;
+        self.refresh_agent_template_library();
     }
     pub fn preview_agent_builder(&mut self) {
         if self.dialog != Dialog::AgentBuilder {
@@ -251,6 +258,7 @@ impl State {
                     owner: self.active_bot_id(),
                     chat: self.current().id,
                     expires: Instant::now() + Duration::from_secs(300),
+                    library_base: self.agent_builder.library_base.clone(),
                 });
                 self.agent_builder.notice = None;
                 self.dialog = Dialog::AgentBuilderReview;
@@ -300,10 +308,106 @@ impl State {
                     .schedule
                     .replace_text(draft.schedule_description.unwrap_or_default());
                 self.agent_builder.review = None;
+                self.agent_builder.library_base = None;
                 self.agent_builder.notice =
                     Some("Imported as editable data only. Review before creating.");
             }
             Err(error) => self.agent_builder.notice = Some(error),
+        }
+    }
+    pub fn refresh_agent_template_library(&mut self) {
+        self.agent_builder.library = self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                crate::agent_template_library::versions(s.connection(), self.active_bot_id()).ok()
+            })
+            .unwrap_or_default();
+    }
+    pub fn load_agent_template_revision(
+        &mut self,
+        instance: u64,
+        expected: &crate::agent_template_library::Revision,
+    ) {
+        if self.dialog != Dialog::AgentBuilder
+            || self.agent_builder.instance != instance
+            || expected.owner != self.active_bot_id()
+            || self.current().archived
+            || !self.live_allowed()
+        {
+            return;
+        }
+        self.refresh_agent_template_library();
+        if !self.agent_builder.library.contains(expected) {
+            self.agent_builder.notice = Some("Template revision unavailable.");
+            return;
+        }
+        let draft = expected.draft.clone();
+        self.agent_builder.name.replace_text(draft.name);
+        self.agent_builder.objective.replace_text(draft.objective);
+        self.agent_builder
+            .instructions
+            .replace_text(draft.instructions);
+        self.agent_builder
+            .tools
+            .replace_text(draft.proposed_tool_ids.join(", "));
+        self.agent_builder
+            .schedule
+            .replace_text(draft.schedule_description.unwrap_or_default());
+        self.agent_builder.library_base = Some(expected.clone());
+        self.agent_builder.instance = Panel::default().instance;
+        self.agent_builder.review = None;
+        self.agent_builder.notice = Some(
+            "Loaded exact revision. Saving an update requires the latest revision; older revisions may be saved as a new template.",
+        );
+    }
+    pub fn detach_agent_template_revision(&mut self) {
+        if self.dialog == Dialog::AgentBuilder {
+            self.agent_builder.library_base = None;
+            self.agent_builder.review = None;
+        }
+    }
+    pub fn save_agent_template_revision(&mut self) {
+        let Some(review) = self.agent_builder.review.clone() else {
+            return;
+        };
+        if self.dialog != Dialog::AgentBuilderReview
+            || !self.live_allowed()
+            || self.current().archived
+            || review.owner != self.active_bot_id()
+            || review.chat != self.current().id
+            || Instant::now() >= review.expires
+            || Draft::checked(&self.agent_builder).ok().as_ref() != Some(&review.draft)
+            || self.agent_builder.library_base != review.library_base
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::agent_template_library::save(
+                tx,
+                review.owner,
+                review.chat,
+                review.library_base.as_ref(),
+                &review.draft,
+            )
+        });
+        match result {
+            Ok(saved) => {
+                self.agent_builder.library_base = Some(saved);
+                self.agent_builder.review = None;
+                self.dialog = Dialog::AgentBuilder;
+                self.agent_builder.notice =
+                    Some("Reviewed template revision saved. No agent or grant created.");
+                self.refresh_agent_template_library();
+            }
+            Err(_) => {
+                self.agent_builder.notice =
+                    Some("Template save rejected: stale revision, unchanged draft or capacity.")
+            }
         }
     }
     pub fn export_agent_template(&mut self, snapshot: &Review, path: &Path) {
@@ -363,6 +467,72 @@ mod tests {
         s.agent_builder
             .instructions
             .replace_text("Keep sources. Ask before acting.");
+    }
+    #[test]
+    fn template_library_review_revisions_reopen_and_stale_edit() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-template-library-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let bots = s.bots.len();
+        draft(&mut s);
+        s.agent_builder.tools.replace_text("draft_note");
+        s.agent_builder.schedule.replace_text("Weekly review");
+        s.save_agent_template_revision();
+        assert!(s.agent_builder.library.is_empty());
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        let v1 = s.agent_builder.library[0].clone();
+        assert_eq!(v1.revision, 1);
+        assert_eq!(s.bots.len(), bots);
+        assert!(s.runs.is_empty());
+        s.agent_builder
+            .instructions
+            .replace_text("Cite supplied records.");
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        let v2 = s.agent_builder.library[0].clone();
+        assert_eq!(v2.revision, 2);
+        assert_eq!(v2.id, v1.id);
+        assert_eq!(s.agent_builder.library[1], v1);
+        s.load_agent_template_revision(s.agent_builder.instance, &v1);
+        s.agent_builder.instructions.replace_text("Stale change.");
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        assert!(s.dialog == Dialog::AgentBuilderReview);
+        assert_eq!(s.agent_builder.library.len(), 2);
+        s.revise_agent_builder();
+        s.detach_agent_template_revision();
+        s.preview_agent_builder();
+        s.save_agent_template_revision();
+        assert_eq!(s.agent_builder.library.len(), 3);
+        assert_ne!(s.agent_builder.library[0].id, v1.id);
+        s.close_dialog();
+        drop(s);
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.active_bot_id(), owner);
+        s.open_bots();
+        s.open_agent_builder();
+        assert_eq!(s.agent_builder.library.len(), 3);
+        assert!(s.agent_builder.library.contains(&v1));
+        assert!(s.agent_builder.library.contains(&v2));
+        s.load_agent_template_revision(s.agent_builder.instance, &v2);
+        s.preview_agent_builder();
+        s.confirm_agent_builder();
+        assert_eq!(s.bots.len(), bots + 1);
+        assert!(!s.bots.last().unwrap().instructions.contains("draft_note"));
+        assert!(s.bots.last().unwrap().routine.is_empty() && s.runs.is_empty());
+        s.checkpoint();
+        s.open_bots();
+        s.open_agent_builder();
+        assert!(s.agent_builder.library.is_empty());
+        s.load_agent_template_revision(s.agent_builder.instance, &v1);
+        assert!(s.agent_builder.name.text.is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
     }
     #[test]
     fn agent_visibility_persists_without_deleting_or_changing_authority() {
