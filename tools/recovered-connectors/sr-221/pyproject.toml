@@ -1,0 +1,9 @@
+[project]
+name = "tara-notion"
+version = "0.1.0"
+description = "T.A.R.A. SR-221 (assumed scope): read-first Notion connector, approval-gated local-draft writes (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_notion"]

@@ -1,0 +1,9 @@
+[project]
+name = "tara-rcs"
+version = "0.1.0"
+description = "T.A.R.A. SR-103 (assumed scope): opt-in, privacy-first RCS connector over Google RCS Business Messaging (RBM) with approval-gated drafts, webhook dedupe and a typed refusal for on-device sending (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_rcs"]

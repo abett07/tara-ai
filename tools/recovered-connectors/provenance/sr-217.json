@@ -1,0 +1,91 @@
+{
+  "requirement": "217",
+  "name": "code",
+  "parts": [
+    {
+      "part": 1,
+      "line": 13,
+      "message_sha256": "8a5f061410307c4218da0b5550327d3eb1286f801afd016007f7a3e9fb6abbaa"
+    },
+    {
+      "part": 2,
+      "line": 14,
+      "message_sha256": "d440bba56b2cfd64c94874f94a8dc8810eadf20733a0e08e8e6904cd1f64526b"
+    },
+    {
+      "part": 3,
+      "line": 15,
+      "message_sha256": "87a05bcf256300ff0bf115768683c8946c75af6256341d494ebd30abe6e18c10"
+    },
+    {
+      "part": 4,
+      "line": 16,
+      "message_sha256": "d57ad761192aebd4177f688a64dd3cfddcbb93f223fa0f720ed5752fa911bafb"
+    },
+    {
+      "part": 5,
+      "line": 17,
+      "message_sha256": "eafaddf06bafe431375a37113352b0a015b074688da05f8af68052a3a0d70253"
+    },
+    {
+      "part": 6,
+      "line": 18,
+      "message_sha256": "1841c8cdc31146fe2947c30965d5029d7f196a6b17354a131fa4689fbdb3f6f5"
+    },
+    {
+      "part": 7,
+      "line": 19,
+      "message_sha256": "bdf763c1e52c0606da334a8db7326a53b331570564dd4519a9bdcc7c7a39e115"
+    },
+    {
+      "part": 8,
+      "line": 20,
+      "message_sha256": "f37058016a3580d5f3825de4eea159ce1bc422d639b7ff9aa692f11ca32300cd"
+    },
+    {
+      "part": 9,
+      "line": 21,
+      "message_sha256": "0035352a451334656ec6058d8e1496c1970a2cf5c9eafe627967d92c66f62940"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 223,
+      "sha256": "079c3c2943d97d16f21d88712e73f2be6f585eabbf1d63b2fa6b617e00e987bb"
+    },
+    "tara_drive/__init__.py": {
+      "bytes": 832,
+      "sha256": "6697d40fbd411ebca46e51f24bad0feaacb5124ceeb4f40be073738b7f94e055"
+    },
+    "tara_drive/errors.py": {
+      "bytes": 727,
+      "sha256": "76058d0f2b165f5be25497b181692cf74e72bfccdaddbe7ea19621ea409b6366"
+    },
+    "tara_drive/redact.py": {
+      "bytes": 894,
+      "sha256": "8c249e059be9977518bea37bd3735e5f2033525228647e473faa958140e8ab7a"
+    },
+    "tara_drive/http.py": {
+      "bytes": 7433,
+      "sha256": "52c5937d2034e7a0204b5fcde9c0b3a0e0afed162088ee3fc3d3df1a05c3593f"
+    },
+    "tara_drive/tools.py": {
+      "bytes": 5291,
+      "sha256": "fbc4ed08a96bb775afae01c3011ed27e4aab187eb57b4a15a7c3985181db23c7"
+    },
+    "tara_drive/registry.py": {
+      "bytes": 2526,
+      "sha256": "21708b80a7c2a2efdbc1d7ef79c4554c44fb80f9a1882ad847c0a30f8741a228"
+    },
+    "tests/test_drive.py": {
+      "bytes": 20047,
+      "sha256": "27e1f0480112ff28517ffa6c50100106148ee80d478895cdbef3b5301ddd0e0b"
+    },
+    "README.md": {
+      "bytes": 4590,
+      "sha256": "b150f328fd40c5ad5ddf40e6babd50b8ac91f618953f0db8bf1173ce3b5c9397"
+    }
+  },
+  "sender_hash_manifest_verified": false,
+  "sender_instructed_empty_files": []
+}

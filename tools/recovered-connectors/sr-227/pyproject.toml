@@ -1,0 +1,9 @@
+[project]
+name = "tara-vanta"
+version = "0.1.0"
+description = "T.A.R.A. SR-227 (assumed scope): opt-in, privacy-first, read-first Vanta compliance connector (REST API, OAuth client-credentials through a token provider, stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_vanta"]

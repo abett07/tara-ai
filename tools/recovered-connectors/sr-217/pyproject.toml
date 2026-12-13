@@ -1,0 +1,9 @@
+[project]
+name = "tara-drive"
+version = "0.1.0"
+description = "T.A.R.A. SR-217: read-only Google Drive connector slice (stdlib only)"
+requires-python = ">=3.8"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_drive"]
