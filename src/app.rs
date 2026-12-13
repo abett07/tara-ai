@@ -1207,8 +1207,10 @@ impl State {
             std::thread::spawn(move || {
                 let mut elapsed_ms = 0u64;
                 loop {
-                    std::thread::sleep(Duration::from_millis(83));
-                    elapsed_ms += 83;
+                    std::thread::sleep(Duration::from_millis(
+                        crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS,
+                    ));
+                    elapsed_ms += crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS;
                     let (Some(_clock), Some(flag)) = (clock.upgrade(), ticking.upgrade()) else {
                         break;
                     };
@@ -1395,10 +1397,10 @@ impl State {
             self.avatar_live_started = now;
             self.avatar_last_frame = None;
         }
-        if self
-            .avatar_last_frame
-            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(83))
-        {
+        if self.avatar_last_frame.is_some_and(|t| {
+            now.duration_since(t)
+                < Duration::from_millis(crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS)
+        }) {
             return false;
         }
         self.avatar_last_frame = Some(now);
