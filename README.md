@@ -6,20 +6,20 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `e067dad` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `ed84074` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–90 integrated; independent acceptance pending |
-| Rust full regression | **946 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#90) | **65 passed** |
+| Implementation queue | #1–92 integrated; independent acceptance pending |
+| Rust full regression | **953 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#92) | **12 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
 
 These results are from the build-first integration gates, not certification of all functionality. The last independent source-requirement reconciliation (2026-12-12) classified 22 completed, 125 partial, 108 missing and 7 deferred, out of 262 original requirements. Subsequent implementations have not been independently reclassified. The overlapping 34-point Job Buddy matrix is tracked separately, not added to the requirement count.
 
-See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev119.md).
+See the [Master Spec](docs/Master%20Spec.md), [requirements register](docs/Requirements.md), [Job Buddy parity matrix](docs/JOB_BUDDY_PARITY.md), [Progress](docs/Progress.md) and [current build-first queue](docs/Build-first%20Queue%20rev127.md).
 
 ## Implemented capabilities and boundaries
 
@@ -32,10 +32,10 @@ The following are integrated capabilities with varying levels of local, syntheti
 | Team coordination | Explicit recipient handoffs, group discussion and membership with immutable audience lifecycle receipts, reviewed result sharing and local excerpt withdrawal, ordered plans with reviewed permanent stop receipts, supervised dependency batches, bounded retries, synthesis and permanent batch stop. Independent recipient work is not recalled. |
 | Memory and personal context | Scoped private memory, reviewed suggestions, explicit sharing and expiry, grant inventory, revision history and reviewed restoration, private goals/preferences with immutable revision history and reviewed restoration, and project revision restoration and scoped status grants. No automatic sharing or resurrection of suppressed memory. |
 | Jobs | Saved public source records and discovery, candidate/resume preparation and reviewed resume selection history/restoration, local match evidence, candidate revision restoration, reviewed shortlists, reviewed visibility history, local application tracking, reviewed local preparation cancellation and synthetic ATS review/receipt workflows. No automatic employer submission or real authenticated browser acceptance. |
-| Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing and reviewed permanent milestone-trigger stop, briefing and dashboard refresh lifecycle. Scheduling does not confer approval for external actions. |
+| Scheduling and routines | Reviewed scheduled proposals and exact pause/resume/cancel receipts, finite local note/checklist routines, durable occurrence and replacement history, future-only routine hold/resume, local event routing and reviewed permanent milestone-trigger and synthetic fixture source stops, briefing and dashboard refresh lifecycle. Scheduling does not confer approval for external actions. |
 | Connectors | Trusted loopback MCP with exact endpoint/tool restrictions; Gmail metadata and Calendar read-only lifecycle/history with bounded receipt checks; synthetic Drive/Sheets projection. No general write permission, automatic cloud sync or broad live connector parity. |
 | Artifacts and dashboards | Reviewed local Library copy removal/dependency receipts, plain-document revision history/restoration, local structured documents/decks, tables and formulas with immutable history and reviewed restoration, reviewed copies and exports, bounded revision history and restoration, dashboard metrics, filters, reviewed layout and configuration restoration, and refresh history. Native PDF/Office export paths have bounded implementation; independent acceptance remains open. |
-| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries and campaign performance using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
+| Domain workflows | Reviewed local evidence reports, meetings, content plans, budgets, invoices, prospect and product comparisons, grocery aggregation, bill comparisons, travel itineraries campaign performance and exact-source sales performance using explicitly supplied inputs. No automatic live monitoring, outreach, bookings or purchases. |
 | Permissions and security | Default-deny registered operations, exact one-use approvals, immediate workspace pause and reviewed resume receipts, selected-agent operation/resource restrictions, reviewed local preflight policy transitions and durable queue evidence. These are not an OS sandbox or independent security-agent attestation. |
 | Computer/browser | Synthetic fixture session leases/history and isolated HTTP/TLS mediator prototypes with deny tests. Real external browser/OS isolation, enforcing profile acceptance, public egress and credential custody remain blocked. |
 
@@ -70,12 +70,14 @@ Selected agent instructions and authorized context are data for the configured p
 | #86 | Reviewed permanent milestone-trigger stop | `37fb424` | 922/922 |
 | #89 | Reviewed dashboard layout revision restoration | `db335eb` | 939/939 |
 | #90 | Reviewed local application preparation cancellation | `e067dad` | 946/946 |
+| #91 | Reviewed exact-source local sales performance | `0b637d2` | 950/950 |
+| #92 | Reviewed permanent synthetic source stop | `ed84074` | 953/953 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
-### Current batch — integrated, independent acceptance pending
+### Current batch — accepted lead sub-batch; remaining work pending
 
-The lead slice and five disjoint Codex assignments in the [build-first queue](docs/Build-first%20Queue%20rev119.md) passed locked offline all-target checks, focused tests and sequential full regressions. The queue note records assignments, while the table records actual integration order. Local stop/withdrawal receipts are not proof of recall or external cancellation; local job-draft cancellation does not withdraw an actual employer application. History bounds and current-only legacy baselines remain. Dashboard layout restoration requires exact surviving widget identities; no new authority, dispatch or live connection is established by these controls.
+The [build-first queue](docs/Build-first%20Queue%20rev127.md) records six assignments. Codex quota prevented all five initial deliveries. The lead completed #91 and took over #92; both passed sequential locked offline all-target, focused and full regression gates. #93–96 remain pending. Source-only safety fencing is distinct from a reviewed linked-run cancellation; neither recalls completed effects. Sales comparisons use explicitly supplied owned document observations, not verified ledger or CRM records. No new external authority, dispatch or live connection is established.
 
 ## Evidence and release gates
 
