@@ -1122,12 +1122,14 @@ impl State {
     }
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
+        self.local_routines.clear_replacement();
         self.history_return_focus = trigger;
         self.mobile_pane = MobilePane::History;
         tx.focus_when_shown("history-search", true);
     }
 
     pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
+        self.local_routines.clear_replacement();
         self.mobile_pane = MobilePane::Chat;
         tx.focus_when_shown(self.history_return_focus, true);
     }
@@ -1404,6 +1406,7 @@ impl State {
         }
     }
     pub fn open_computer(&mut self) {
+        self.local_routines.clear_replacement();
         self.computer_preview = None;
         let bot = self.active_bot_id();
         if let Some(r) = self.runs.iter().find(|r| {
@@ -1610,6 +1613,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.local_routines.clear_replacement();
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -5995,6 +5999,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.local_routines.clear_replacement();
         self.project_sharing.clear_reviews();
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -6068,6 +6073,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.local_routines.clear_replacement();
         self.job_visibility_review = None;
         self.schedule_inspection = None;
         self.personal_grant_review = None;
@@ -6269,6 +6275,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.local_routines.clear_replacement();
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -6296,6 +6303,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.local_routines.clear_replacement();
         self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
@@ -6361,6 +6369,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.local_routines.clear_replacement();
         self.project_sharing.clear_reviews();
         self.stop_gmail_local();
         self.history_menu = false;
@@ -7318,6 +7327,7 @@ impl State {
                 .is_none_or(|s| s.dispatch_pause().map_or(true, |p| p.paused))
     }
     fn stop_local_streams(&mut self) {
+        self.local_routines.clear_replacement();
         self.local_routines.preview = None;
         self.stop_gmail_local();
         self.calendar_read.preview = None;

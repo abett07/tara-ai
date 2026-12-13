@@ -11,6 +11,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let handheld = layout.handheld;
     let close = icon_action(kit.glyph.close, "Close details")
         .on_press(move |s: &mut State| {
+            s.local_routines.clear_replacement();
             if handheld {
                 s.mobile_pane = MobilePane::Chat;
             } else {
@@ -78,6 +79,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         tabs = tabs.child(
             icon_action(glyph, label)
                 .on_press(move |s: &mut State| {
+                    s.local_routines.clear_replacement();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }

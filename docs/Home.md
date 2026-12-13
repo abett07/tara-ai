@@ -289,3 +289,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Discussion Reply Evidence]] — C75-A / #52 scoped history and reply metadata.
 
 - [[Reviewed Local Application Tracker]] — C75-B / #53 exact local preparation report.
+
+- [[Reviewed Routine Replacement]] — C75-C / #54 future-only exact local replacement.

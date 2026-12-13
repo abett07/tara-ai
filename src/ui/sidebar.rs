@@ -359,6 +359,7 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let mobile = layout.handheld;
     let chats = icon_action(&widgets::CHAT, "Conversations")
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+            s.local_routines.clear_replacement();
             if s.section.take().is_some() {
                 s.mobile_pane = MobilePane::Chat;
                 return;
@@ -390,6 +391,7 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         );
     let activity = icon_action(&widgets::NOTE, "Activity")
         .on_press(move |s: &mut State| {
+            s.local_routines.clear_replacement();
             s.section = None;
             if mobile {
                 s.mobile_pane = if s.mobile_pane == MobilePane::Activity {

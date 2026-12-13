@@ -651,3 +651,7 @@ Bounded historical membership, audience and source proof checks; native reply me
 ## C75-B / queue #53 — reviewed local application tracker
 
 Selected owned draft and preparation evidence snapshots, separate nonce-bound confirmation, editable Spaces document and local receipt inventory. See [[Reviewed Local Application Tracker]].
+
+## C75-C / queue #54 — reviewed routine replacement
+
+Exact original snapshot and distinct future schedule, atomic stop/create, bounded lineage, scope and navigation fences. See [[Reviewed Routine Replacement]].
