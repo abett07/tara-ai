@@ -1216,6 +1216,9 @@ impl State {
         state.next_id = state.next_id.max(schedules.max_chat.saturating_add(1));
         state.schedules = schedules.valid;
         state.unreadable_schedules = schedules.unreadable;
+        state.schedule_cron_labels = store
+            .schedule_cron_labels(state.active_bot_id())
+            .map_err(|e| e.to_string())?;
         state.store = Some(store);
         if state.current().archived {
             state.new_conversation();
@@ -9678,8 +9681,22 @@ impl State {
             crate::runs::Operation::Reason => "reason",
             _ => return,
         };
-        self.cron_edit_raw = None;
-        self.cron_edit_review = None;
+        self.discard_schedule_edit();
+        // Cached labels are presentation only: a cold or stale cache must
+        // never downgrade a named rule to the ordinary interval editor.
+        let labels = match self
+            .store
+            .as_ref()
+            .unwrap()
+            .schedule_cron_labels(expected.bot)
+        {
+            Ok(labels) => labels,
+            Err(_) => {
+                self.run_error = Some("Schedule rule unavailable; no edit prepared.".into());
+                return;
+            }
+        };
+        self.schedule_cron_labels = labels;
         if let Some((_, raw)) = self
             .schedule_cron_labels
             .iter()
@@ -11357,6 +11374,49 @@ mod provider_context_tests {
     }
 }
 
+#[cfg(test)]
+mod named_cron_cold_reopen_tests {
+    use super::*;
+
+    #[inline(never)]
+    fn reopen(path: &std::path::Path) -> Box<State> {
+        Box::new(State::from_store(Store::open(path).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn cold_reopen_named_cron_editor_uses_exact_persisted_rule() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-cron-reopen-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = reopen(&path);
+        let command = "/cron 20 14 * * * | America/Chicago | later | note: QA revised schedule";
+        s.conversations[s.active].draft.replace_text(command);
+        assert!(s.send_draft());
+        s.checkpoint();
+        assert_eq!(s.schedules.len(), 1);
+        let before = s.schedules[0].clone();
+        let rule = s.schedule_cron_labels[0].clone();
+        drop(s);
+        let mut s = reopen(&path);
+        assert_eq!(s.schedule_cron_labels, vec![rule.clone()]);
+        assert_eq!(s.schedules, vec![before.clone()]);
+        s.schedule_cron_labels.clear();
+        s.start_schedule_edit(&before);
+        assert_eq!(s.cron_edit_raw.as_ref(), Some(&rule.1));
+        assert_eq!(
+            s.schedule_edit_text.text,
+            "20 14 * * * | America/Chicago | later | note: QA revised schedule"
+        );
+        s.review_cron_edit();
+        assert!(s.cron_edit_review.is_some());
+        s.discard_schedule_edit();
+        assert_eq!(s.schedules, vec![before]);
+        assert!(s.runs.is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+}
 #[cfg(test)]
 mod p0_workspace_scope_tests {
     use super::*;
