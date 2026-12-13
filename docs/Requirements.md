@@ -508,3 +508,5 @@ SR-214/242 and JB12/14/33 gain partial reviewed visibility-change evidence; no e
 SR-008/017/019/025/082/247–248 gain partial reviewed project-status grant/revoke evidence; no authority expansion or status-count change.
 
 SR-074–076/087/234–241 gain partial local connector read integrity evidence. No provider authenticity or requirement-count change.
+
+SR-029/030/087/247/248 gain partial scoped discussion history and reply metadata evidence. No new sharing or execution authority, no requirement-count change.

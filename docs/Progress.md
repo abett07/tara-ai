@@ -643,3 +643,7 @@ Exact source revision/recipient/chat and grant sequence, separate nonce-bound gr
 ## Queue #51 — connector read receipt integrity
 
 Exact queue fingerprint, grant row fence and bounded typed historical receipt projection. See [[Connector Read Receipt Integrity]]. Parallel Codex #52–56 assignments in [[Build-first Queue rev75]].
+
+## C75-A / queue #52 — discussion reply evidence
+
+Bounded historical membership, audience and source proof checks; native reply metadata and approval status inspection. See [[Discussion Reply Evidence]].

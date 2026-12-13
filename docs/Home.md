@@ -285,3 +285,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev75]] — lead and five disjoint Codex features.
 - [[Connector Read Receipt Integrity]] — exact local queue and historical receipt evidence.
+
+- [[Discussion Reply Evidence]] — C75-A / #52 scoped history and reply metadata.

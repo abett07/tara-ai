@@ -810,6 +810,50 @@ pub fn builder(s: &State, k: &Kit) -> El {
 pub fn discussions(s: &State, k: &Kit) -> El {
     use crate::group_discussion::Change;
     let d = &s.discussions;
+    // Revalidate at render too: cached selection/status must not survive a scope change.
+    let fresh = (|| {
+        let c = s
+            .store
+            .as_ref()
+            .ok_or(rusqlite::Error::InvalidQuery)?
+            .connection();
+        if s.current().archived || d.scope != Some((s.active_bot_id(), s.current().id)) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let groups = crate::group_discussion::list(c, s.active_bot_id(), s.current().id)?;
+        if groups != d.groups {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        if let Some(g) = &d.selected {
+            if !groups.contains(g) {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            let rows = crate::group_discussion::messages(c, s.active_bot_id(), s.current().id, g)?;
+            if rows != d.messages {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            if let Some(id) = d.inspected_message {
+                let replies = crate::group_discussion::reply_history(
+                    c,
+                    s.active_bot_id(),
+                    s.current().id,
+                    g,
+                    id,
+                )?;
+                if replies != d.replies {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            }
+        }
+        Ok(())
+    })();
+    if fresh.is_err() || d.history_unavailable {
+        return frame("group-discussions", col().gap(12.)
+            .child(header("Group discussions", k))
+            .child(p("Discussion history unavailable: scope or stored evidence could not be validated.", k))
+            .child(Button::new("Refresh discussion history").on_press(State::refresh_discussions).build(k)), k);
+    }
+
     let name = |id| {
         s.bots
             .iter()
@@ -914,6 +958,28 @@ pub fn discussions(s: &State, k: &Kit) -> El {
                 ),
                 k,
             ));
+            let snap = g.clone();
+            let id = m.id;
+            body = body.child(
+                Button::new("Inspect reply status and approval evidence")
+                    .on_press(move |s: &mut State| s.inspect_discussion_replies(&snap, id))
+                    .build(k)
+                    .key(format!("discussion-history-{id}")),
+            );
+            if d.inspected_message == Some(id) {
+                if d.replies.is_empty() {
+                    body = body.child(p("No recorded reply proposals for this message.", k));
+                }
+                for reply in &d.replies {
+                    body = body.child(p(&format!(
+                        "{} · chat #{} · run #{} · recorded membership r{} · {} · exact approval receipt: {}{}",
+                        name(reply.bot), reply.chat, reply.run, reply.revision, reply.status.label(),
+                        if reply.exact_approval { "verified" } else { "absent or mismatched" },
+                        if reply.historical_member { " · removed member (historical only)" } else { "" }
+                    ), k));
+                }
+                body = body.child(p("Status and approval are separate evidence. Private reply text is not shared. Historical records grant no visibility or execution authority.", k));
+            }
             if g.active && (m.bot, m.chat) == (s.active_bot_id(), s.current().id) {
                 for &(b, c) in &g.members {
                     if b == m.bot || !m.audience.contains(&(b, c)) {
