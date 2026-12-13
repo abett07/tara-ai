@@ -375,3 +375,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev153]] — lead scope separate from reserved Codex modules
 - [[Reviewed Local Appointment Preparation]] — supplied local appointment observations
+
+- [[Reviewed Local Travel Options]] — supplied local travel observations

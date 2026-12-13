@@ -915,3 +915,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact supplied appointment observations and questions, explicit date/clock basis, same-date and same-clock noncancelled overlap candidates and unknown fields; inert reviewed save. No medical advice, live provider verification, booking, calendar write or reminder scheduling. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #111 — reviewed local travel option observations
+
+Exact supplied owned travel option blocks, as-of date and same-category/scope/currency known range; unknown totals and terms preserved, no cross-group ranking or live verification. Inert reviewed save, no booking or payment. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

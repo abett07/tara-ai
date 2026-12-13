@@ -31,6 +31,7 @@ pub enum Kind {
     FitnessObservations,
     GiftPlan,
     AppointmentPlan,
+    TravelOptions,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -51,6 +52,7 @@ impl Kind {
         Self::FitnessObservations,
         Self::GiftPlan,
         Self::AppointmentPlan,
+        Self::TravelOptions,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -71,6 +73,7 @@ impl Kind {
             Self::FitnessObservations => "Local fitness activity observations",
             Self::GiftPlan => "Local gift and occasion plan",
             Self::AppointmentPlan => "Local appointment preparation",
+            Self::TravelOptions => "Local travel option observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -92,10 +95,14 @@ impl Kind {
             Self::FitnessObservations => "fitness_observations",
             Self::GiftPlan => "gift_plan",
             Self::AppointmentPlan => "appointment_plan",
+            Self::TravelOptions => "travel_options",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::TravelOptions => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, category (flight/lodging/transport/other), comparison_group (same intended scope), description, observed (YYYY-MM-DD), currency, total_minor (integer or null), terms (supplied text or null), questions (supplied text or null). Group exact category/scope/currency only; unknown costs not zero. No live lookup, availability, ranking across unlike options, booking or payment."
+            }
             Self::AppointmentPlan => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: appointment_alias, date (YYYY-MM-DD or null), clock_basis (string or null), start/end (both HH:MM or null), status (proposed/confirmed/cancelled/unknown), preparation (supplied note or null), questions (supplied text or null). Supplied status only; no booking, medical advice, reminders or sending."
             }
@@ -151,6 +158,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::TravelOptions => {
+                r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example stay\",\"category\":\"lodging\",\"comparison_group\":\"Same two-night stay\",\"description\":\"Supplied lodging option\",\"observed\":\"2027-02-20\",\"currency\":\"USD\",\"total_minor\":20000,\"terms\":null,\"questions\":\"Verify taxes and cancellation terms\"}"}]}"#
+            }
             Self::AppointmentPlan => {
                 r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"appointment_alias\":\"Example visit\",\"date\":\"2027-03-02\",\"clock_basis\":\"Example local clock\",\"start\":\"09:00\",\"end\":\"09:30\",\"status\":\"proposed\",\"preparation\":null,\"questions\":\"Confirm arrival instructions\"}"}]}"#
             }
@@ -2389,6 +2399,123 @@ fn appointment_plan(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TravelOptionsInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TravelOption {
+    option_alias: String,
+    category: String,
+    comparison_group: String,
+    description: String,
+    observed: String,
+    currency: String,
+    total_minor: Option<i64>,
+    terms: Option<String>,
+    questions: Option<String>,
+}
+fn travel_options(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: TravelOptionsInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut groups: BTreeMap<(String, String, String), Vec<(TravelOption, Link, i64)>> =
+        BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: TravelOption = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.option_alias, 100, false)
+            || !aliases.insert(t.option_alias.clone())
+            || !matches!(
+                t.category.as_str(),
+                "flight" | "lodging" | "transport" | "other"
+            )
+            || !valid(&t.comparison_group, 120, false)
+            || !valid(&t.description, 700, true)
+            || !date(&t.observed)
+            || t.observed > input.as_of
+            || !currency(&t.currency)
+            || t.total_minor.is_some_and(|n| n < 0)
+            || [&t.terms, &t.questions]
+                .into_iter()
+                .flatten()
+                .any(|s| !valid(s, 700, true))
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        groups
+            .entry((
+                t.category.clone(),
+                t.comparison_group.clone(),
+                t.currency.clone(),
+            ))
+            .or_default()
+            .push((t, l, source.block_id));
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL TRAVEL OPTION OBSERVATIONS — as of {} (supplied date). Selected owned source rows only, not live prices, availability or verified comparable terms. Totals in supplied currency minor units. No provider lookup, recommendation, booking, payment or guarantee.",
+            input.as_of
+        ),
+    );
+    for ((category, group, currency), mut rows) in groups {
+        rows.sort_by(|(a, _, _), (b, _, _)| a.option_alias.cmp(&b.option_alias));
+        let known = rows
+            .iter()
+            .filter_map(|(t, _, _)| t.total_minor)
+            .collect::<Vec<_>>();
+        paragraph(
+            blocks,
+            format!(
+                "Supplied comparison group: {category} · {group} · {currency}. {} options, {} unknown totals. Known supplied range: {} to {}. Group labels do not verify identical taxes, dates, restrictions or inclusions.",
+                rows.len(),
+                rows.len() - known.len(),
+                display(known.iter().min().copied().map(i128::from)),
+                display(known.iter().max().copied().map(i128::from))
+            ),
+        );
+        for (t, l, block) in rows {
+            paragraph(
+                blocks,
+                format!(
+                    "{} · supplied observation {} · {} · block #{}\nDescription: {}\nSupplied total: {}\nSupplied terms: {}\nQuestions: {}",
+                    t.option_alias,
+                    t.observed,
+                    reference(&l),
+                    block,
+                    t.description,
+                    display(t.total_minor.map(i128::from)),
+                    t.terms.as_deref().unwrap_or("Unknown"),
+                    t.questions
+                        .as_deref()
+                        .unwrap_or("None supplied; not evidence of completeness")
+                ),
+            );
+        }
+    }
+    paragraph(blocks,"No cross-currency conversion, cross-group ranking, package sum or live availability check. Verify all terms independently before booking.".into());
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2418,6 +2545,7 @@ pub fn preview(
         Kind::FitnessObservations => fitness_observations(&docs, raw, &mut blocks)?,
         Kind::GiftPlan => gift_plan(&docs, raw, &mut blocks)?,
         Kind::AppointmentPlan => appointment_plan(&docs, raw, &mut blocks)?,
+        Kind::TravelOptions => travel_options(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2821,6 +2949,96 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn travel_options_exact_sources_separate_groups_unknown_and_save() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-travel-options-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"option_alias":"A","category":"lodging","comparison_group":"Two nights","description":"Supplied option","observed":"2027-02-20","currency":"USD","total_minor":20000,"terms":null,"questions":"Confirm taxes"}).to_string();
+        let mut b: serde_json::Value = serde_json::from_str(&a).unwrap();
+        b["option_alias"] = "B".into();
+        b["total_minor"] = serde_json::Value::Null;
+        let b = b.to_string();
+        let mut c: serde_json::Value = serde_json::from_str(&a).unwrap();
+        c["option_alias"] = "C".into();
+        c["currency"] = "EUR".into();
+        c["total_minor"] = 10000.into();
+        let c = c.to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic travel options".into(),
+            blocks: [a.clone(), b.clone(), c.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw = serde_json::json!({"as_of":"2027-03-01","sources":[mk(1,&a),mk(2,&b),mk(3,&c)]})
+            .to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::TravelOptions, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("USD. 2 options, 1 unknown totals")
+                && out.contains("EUR. 1 options, 0 unknown totals")
+                && out.contains("20000 to 20000")
+                && out.contains("Supplied total: Unknown")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::TravelOptions,
+                "Review",
+                &raw.replace("20000", "20001")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::TravelOptions,
+                "Review",
+                &raw.replace("2027-03-01", "2027-02-19")
+            )
+            .is_err()
+        );
+        assert!(preview(con, bot + 1, chat, Kind::TravelOptions, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::TravelOptions);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "travel_options");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);

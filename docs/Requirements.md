@@ -586,3 +586,5 @@ SR-147/207 gain partial local exact-source fitness activity observation and revi
 SR-215 gains partial local exact-source gift and occasion planning evidence with same-currency budget comparisons and supplied lead-time date calculations. No availability, delivery promise, reminder creation, purchase or status-count change. See [[Reviewed Local Gift Plan]].
 
 SR-208/122 gain partial local supplied appointment preparation and reviewed save evidence, without medical advice, live verification, booking, calendar writes or classification change. See [[Reviewed Local Appointment Preparation]].
+
+SR-209/211 gain partial exact-source local travel option organization and reviewed save evidence; no live search, booking, availability verification or classification change. See [[Reviewed Local Travel Options]].
