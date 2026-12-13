@@ -8837,7 +8837,15 @@ impl State {
             }
         }
         if let Some(raw) = prompt.strip_prefix("/github repo ") {
-            let Some(url) = crate::github_public::destination(raw) else {
+            let Some(review) = raw.trim().split_once('/').and_then(|(owner, repo)| {
+                crate::github_public::connector::repository_review(
+                    owner,
+                    repo,
+                    None,
+                    crate::github_public::connector::Action::RepositoryMetadata,
+                )
+                .ok()
+            }) else {
                 self.notice = Some((
                     self.current().id,
                     "Use /github repo OWNER/REPO for a public repository.".into(),
@@ -8847,7 +8855,7 @@ impl State {
             if !self.live_allowed() {
                 return false;
             }
-            return self.propose_run(crate::runs::Operation::FetchWebsite, &url, &prompt);
+            return self.propose_run(review.operation(), review.destination(), &prompt);
         }
         if let Some(raw) = prompt.strip_prefix("/jobs ") {
             let Some(source) = crate::records::Source::command(raw) else {

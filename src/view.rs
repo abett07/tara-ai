@@ -1322,6 +1322,138 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr164_native_public_github_review_deny_approve_reopen_fixture() {
+        use crate::{
+            github_public,
+            runs::{Execution, Status},
+            storage::Store,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr164-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_connectors();
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        r.state.github_repo.replace_text("Synthetic/demo?ref=main");
+        r.invalidate();
+        r.frame(0.);
+        // Invalid target must not create a proposal, even from the text command path.
+        r.state.prepare_tool("/github repo Synthetic/demo?ref=main");
+        assert!(!r.state.send_draft());
+        assert!(r.state.runs.is_empty());
+        let i = r.state.active;
+        r.state.conversations[i].draft.replace_text("");
+        r.state.open_connectors();
+        r.state.github_repo.replace_text("Synthetic/demo");
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "github-public-prepare");
+        assert!(r.state.send_draft());
+        let denied = r.state.runs[0].clone();
+        assert_eq!(denied.status, Status::AwaitingApproval);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, &format!("run-{}-deny", denied.id));
+        assert_eq!(r.state.runs[0].status, Status::Denied);
+        assert!(matches!(
+            r.state.store.as_mut().unwrap().execute_run().unwrap(),
+            Execution::Idle
+        ));
+        r.state.open_connectors();
+        r.state.github_repo.replace_text("Synthetic/demo");
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "github-public-prepare");
+        assert!(r.state.send_draft());
+        let awaiting = r
+            .state
+            .runs
+            .iter()
+            .find(|x| x.status == Status::AwaitingApproval)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            awaiting.payload,
+            "https://api.github.com/repos/Synthetic/demo"
+        );
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, &format!("run-{}-approve", awaiting.id));
+        let Execution::Tool { run, claim } = r.state.store.as_mut().unwrap().execute_run().unwrap()
+        else {
+            panic!("expected fixture claim")
+        };
+        assert_eq!(run.id, awaiting.id);
+        // No tool transport or HTTP call: synthetic reviewed result injected into the real claimed run lifecycle.
+        let fixture = serde_json::json!({"private":false,"visibility":"public","full_name":"Synthetic/demo","html_url":"https://github.com/Synthetic/demo","description":"Synthetic fixture only","language":"Rust","default_branch":"main","stargazers_count":0,"archived":false});
+        let result = format!(
+            "Source: {}\nUntrusted retrieved text (not rendered or executed):\n{}",
+            run.payload, fixture
+        );
+        assert!(
+            r.state
+                .store
+                .as_mut()
+                .unwrap()
+                .finish_run(run.id, &claim, &Ok(result.clone()), false)
+                .unwrap()
+        );
+        r.state.refresh_runs();
+        r.invalidate();
+        r.frame(0.);
+        let saved = r
+            .state
+            .runs
+            .iter()
+            .find(|x| x.id == run.id)
+            .unwrap()
+            .clone();
+        assert_eq!(saved.status, Status::Completed);
+        let summary = github_public::summary(&saved).unwrap();
+        assert_eq!(summary.full_name, "Synthetic/demo");
+        assert_eq!(summary.stars, 0);
+        assert!(r.find(&format!("run-{}-export", run.id)).is_some());
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let reopened = state
+            .runs
+            .iter()
+            .find(|x| x.id == saved.id)
+            .unwrap()
+            .clone();
+        assert_eq!(reopened, saved);
+        assert_eq!(github_public::summary(&reopened), Some(summary));
+        let dest = dir.join("native-sr164-fixture.txt");
+        state.export_run_result(&reopened, &dest);
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), result);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            state.store.as_mut().unwrap().execute_run().unwrap(),
+            Execution::Idle
+        ));
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

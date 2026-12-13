@@ -2000,6 +2000,18 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                         ),
                         k,
                     ));
+                if v.provider == "github" {
+                    let preview = s.store.as_ref().and_then(|db| {
+                        crate::github_public::connector::account_review(
+                            db.connection(),
+                            s.active_bot_id(),
+                            &v.grant,
+                            crate::github_public::connector::Action::AccountIdentity,
+                        )
+                        .ok()
+                    });
+                    body=body.child(detail(&match preview{Some(r)=>format!("Available identity review shape: {} {} · {}. No native transient OAuth session is connected; this is not an executable approval.",r.method,r.destination,r.disclosure),None=>"GitHub account identity review unavailable or locally restricted.".into()},k));
+                }
                 let grant = v.grant.clone();
                 body = body.child(
                     Button::new("Inspect local read history")
@@ -2093,9 +2105,9 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         if query.is_empty() || "github public repository metadata".contains(&query) {
             body=body.child(col().w_full().gap(7.).padding(12.).radius(14.).fill(k.c.layer_01)
                 .child(text("GitHub public repositories").font(k.ty.ui_medium))
-                .child(detail("Read-only public REST metadata via existing reviewed HTTPS retrieval. No account login, private access or write permission.",k))
+                .child(detail("Exact GET public repository metadata via existing reviewed HTTPS retrieval. No ref selection, account login, private access or write permission.",k))
                 .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo"))
-                .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||crate::github_public::destination(&s.github_repo.text).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
+                .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||s.github_repo.text.trim().split_once('/').and_then(|(owner,repo)|crate::github_public::connector::repository_review(owner,repo,None,crate::github_public::connector::Action::RepositoryMetadata).ok()).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
         }
         if query.is_empty() || "google drive sheets synthetic fixture".contains(&query) {
             body=body.child(text("Drive / Sheets — synthetic fixture import only").font(k.ty.ui_medium))

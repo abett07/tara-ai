@@ -1126,9 +1126,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             if let Some(repo) = crate::github_public::summary(run) {
                 card = card
                     .child(
-                        text(format!("Public repository snapshot · {}", repo.full_name))
-                            .font(kit.ty.ui_medium)
-                            .wrap_anywhere(),
+                        text(format!(
+                            "Public repository snapshot (historical, untrusted metadata) · {}",
+                            repo.full_name
+                        ))
+                        .font(kit.ty.ui_medium)
+                        .wrap_anywhere(),
                     )
                     .child(text(repo.url).font(kit.ty.small).wrap_anywhere())
                     .child(

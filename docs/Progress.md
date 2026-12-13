@@ -1029,3 +1029,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Batch A3 SR-216 typed personalized goal, preference, budget, prerequisites and explicit observed progress. Native headless create/edit/save/reopen/reviewed export, cycle/stale/foreign denial and independent JSON inspection PASS. No inferred mastery, grading or enrollment; physical UI/OS picker and Muse verdict pending. C22/P125/M102/D13 unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #125 — typed GitHub public repository review contract
+
+Batch A4 SR-164 exact public metadata and account-review contract; native headless review/deny/approve/claim/synthetic receipt/reopen/export and independent parser PASS, no transport. Live identity/retrieval, private/ref/file/write operations remain absent or unverified; keep P, Muse verdict pending. C22/P125/M102/D13 unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
