@@ -2001,6 +2001,89 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         if state.space_filter == 1 {
             use crate::structured_store::Content;
             body=body.child(sub("Structured documents and presentations",k)).child(p("Typed blocks and slides, saved revisions, DOCX, Unicode PDF using installed fonts, editable ODP and slides-only PPTX. Speaker notes are included in ODP, not PDF/PPTX.",k));
+            use crate::grounded_report::{self, Mode};
+            body=body.child(sub("Create a reviewed evidence brief",k)).child(p("Select a completed approved public-text retrieval from this chat. Only an exact selected excerpt is copied. User notes are unverified; no new retrieval or inference.",k));
+            for run in state
+                .runs
+                .iter()
+                .filter(|r| {
+                    r.bot == state.active_bot_id()
+                        && r.chat == state.current().id
+                        && grounded_report::body(r).is_some()
+                })
+                .take(12)
+            {
+                let snap = run.clone();
+                body = body.child(
+                    Button::new(format!("Select source run #{}", run.id))
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.select_report_source(&snap))
+                        .build(k)
+                        .key(format!("grounded-report-source-{}", run.id)),
+                );
+            }
+            if let Some(source) = state
+                .grounded_report
+                .source
+                .as_ref()
+                .filter(|r| r.bot == state.active_bot_id() && r.chat == state.current().id)
+            {
+                body = body
+                    .child(p(&format!("Source #{} · {}", source.id, source.payload), k))
+                    .child(p(
+                        &format!(
+                            "Source preview (first 4000 characters): {}",
+                            grounded_report::body(source)
+                                .unwrap_or("")
+                                .chars()
+                                .take(4000)
+                                .collect::<String>()
+                        ),
+                        k,
+                    ));
+                for mode in [Mode::Research, Mode::Market, Mode::Competitor] {
+                    body = body.child(
+                        Button::new(mode.label())
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.grounded_report.mode == mode)
+                            .on_press(move |s: &mut State| {
+                                s.grounded_report.mode = mode;
+                                s.grounded_report.review = None;
+                            })
+                            .build(k),
+                    );
+                }
+                body = body
+                    .child(
+                        TextInput::new(&state.grounded_report.excerpt)
+                            .label("Exact excerpt (up to 2000 bytes)")
+                            .width(None)
+                            .height(100.)
+                            .on_edit(|s: &mut State| &mut s.grounded_report.excerpt)
+                            .build(k)
+                            .key("grounded-report-excerpt"),
+                    )
+                    .child(
+                        TextInput::new(&state.grounded_report.note)
+                            .label("Optional user interpretation — unverified")
+                            .width(None)
+                            .height(90.)
+                            .on_edit(|s: &mut State| &mut s.grounded_report.note)
+                            .build(k)
+                            .key("grounded-report-note"),
+                    )
+                    .child(
+                        Button::new("Review evidence brief")
+                            .on_press(State::review_grounded_report)
+                            .build(k)
+                            .key("grounded-report-review"),
+                    );
+                if let Some((r, _)) = &state.grounded_report.review {
+                    body=body.child(p(&format!("Reviewed {} · source #{} · completed {} UTC. Exact excerpt: {}. User-authored interpretation (unverified): {}",r.mode.label(),r.source.id,r.completed,r.excerpt,r.note),k))
+                        .child(Button::new("Save exact reviewed document").variant(ButtonVariant::Submit).on_press(State::save_grounded_report).build(k).key("grounded-report-save"))
+                        .child(Button::new("Discard report review").on_press(|s:&mut State|s.grounded_report.review=None).build(k));
+                }
+            }
             for deck in [false, true] {
                 body = body.child(
                     Button::new(if deck {
@@ -2285,6 +2368,25 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("structured-open-{}", r.id)),
                     );
+                if let Some(receipt) = state
+                    .grounded_report
+                    .receipts
+                    .iter()
+                    .find(|v| v.artifact == r.id)
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Created from reviewed source run #{} · {}",
+                            receipt.source,
+                            if receipt.original {
+                                "original reviewed document"
+                            } else {
+                                "edited since review; current content not source-verified"
+                            }
+                        ),
+                        k,
+                    ));
+                }
                 for &format in if deck {
                     &["pdf", "basic-pdf", "odp", "pptx"][..]
                 } else {

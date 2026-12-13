@@ -489,7 +489,7 @@ fn approval_digest(run: &Run) -> ring::digest::Digest {
     let snapshot = json!({"id":run.id,"bot":run.bot,"chat":run.chat,"operation":run.operation.key(),"target":run.operation.target(),"payload":run.payload,"context":run.context.as_ref().map(ReasonContext::encode)});
     ring::digest::digest(&ring::digest::SHA256, snapshot.to_string().as_bytes())
 }
-pub(crate) fn approval_matches(tx: &Transaction<'_>, run: &Run) -> rusqlite::Result<bool> {
+pub(crate) fn approval_matches(tx: &Connection, run: &Run) -> rusqlite::Result<bool> {
     let digest: Option<Option<Vec<u8>>> = tx
         .query_row(
             "SELECT CASE WHEN typeof(snapshot_digest)='blob' AND length(snapshot_digest)=32 THEN snapshot_digest END FROM agent_run_approvals WHERE run_id=?",

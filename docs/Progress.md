@@ -435,3 +435,7 @@ Gmail/Calendar foreground read review binds exact local credential revision and 
 ## Queue #9 — dashboard filters and layout controls
 
 Existing Spaces cards save exact named-column row equality, shared compact/full projections and filter-aware refresh fences. Native move/resize nudge preview with explicit save. See [[Dashboard Filters and Layout Controls]].
+
+## Queue #10 — grounded evidence briefs
+
+Native Spaces creates exact reviewed single-source research/market/competitor evidence notes from owned completed public-text retrievals. Durable creation provenance, original versus edited revision distinction, no source verification or new retrieval. See [[Grounded Evidence Briefs]].

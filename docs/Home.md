@@ -188,3 +188,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Connector Lifecycle]] — exact local credential and revocation review fences.
 
 - [[Dashboard Filters and Layout Controls]] — exact local filters and validated layout preview controls.
+
+- [[Grounded Evidence Briefs]] — reviewed historical public-text excerpts into existing structured documents.

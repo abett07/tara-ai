@@ -702,6 +702,7 @@ mod skilllens_live_acceptance;
 mod agent_builder;
 mod agent_template_draft;
 mod agent_template_library;
+mod grounded_report;
 mod group_discussion;
 mod local_event_trigger;
 mod scoped_proactive;

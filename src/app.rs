@@ -310,6 +310,7 @@ pub struct State {
     pub artifact_title: String,
     pub tables: Vec<crate::table_store::Table>,
     pub documents: Vec<crate::document_store::Document>,
+    pub grounded_report: crate::grounded_report::Panel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
     pub structured_input: TextEdit,
@@ -603,6 +604,7 @@ impl Default for State {
             artifact_title: "Garden planning notes".into(),
             tables: Vec::new(),
             documents: Vec::new(),
+            grounded_report: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
             structured_input: TextEdit::default(),
@@ -1548,6 +1550,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.grounded_report = Default::default();
         if let Some(index) = self
             .conversations
             .iter()
@@ -1669,12 +1672,16 @@ impl State {
         self.tables.clear();
         self.documents.clear();
         self.structured_artifacts.clear();
+        self.grounded_report.receipts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
         self.dashboard_refresh_policies.clear();
         self.dashboard_layout = None;
         if let Some(store) = &self.store {
             if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
+                self.grounded_report.receipts =
+                    crate::grounded_report::receipts(store.connection(), self.active_bot_id(), &v)
+                        .unwrap_or_default();
                 self.structured_artifacts = v;
             } else {
                 self.table_notice = Some("Unable to load structured artifacts.".into());
@@ -5482,6 +5489,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.grounded_report = Default::default();
         self.scoped_suggestion_review = None;
         self.milestone_trigger_review = None;
         self.clear_memory_skill();
@@ -5527,6 +5535,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.grounded_report = Default::default();
         self.calendar_read = Default::default();
         self.project_sharing = Default::default();
         self.external_job_review = Default::default();
@@ -5709,6 +5718,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.grounded_report = Default::default();
         self.scoped_suggestions.clear();
         self.scoped_suggestion_review = None;
         self.milestone_trigger_review = None;
