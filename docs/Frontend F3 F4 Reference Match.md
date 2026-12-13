@@ -17,4 +17,4 @@ Rev490 scoped Dot touch remainder: Timeline Review schedules/Inspect approvals, 
 
 Rev490 integrates Muse2 9a3ebe7: exact stored record revalidated under BEGIN IMMEDIATE through exclusive new-file creation. Settings revision fenced, not advanced. Existing export non-overwrite and owner/dialog scope retained. Actual stale picker retest required; no full parity claim.
 
-Sidebar touch targets: demo Main chat (36px) and Garden club channel (38px) rows raised to the 44px TOUCH_TARGET; native bounds test sidebar_touch_targets_at_least_44. Partial retained; Dot remeasure/screenshots pending, no full parity claim.
+- Catalog touch 44 (Muse2 Lane F): marketplace/divisions Back 40x40, divisions selector 40 and division rows 42 raised to TOUCH_TARGET 44; native bounds test in src/ui/catalog.rs covers Marketplace + MarketplaceDivisions. Dot remeasure/screenshots pending; Partial.
