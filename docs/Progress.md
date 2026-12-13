@@ -663,3 +663,7 @@ Selected projected rows, explicit all selection, exact local preview/nonce-bound
 ## C75-E / queue #56 — reviewed dashboard refresh lifecycle
 
 Exact review/interval/stop confirmation, epoch fences and bounded durable local tick metadata; no provider access. See [[Reviewed Dashboard Refresh History]].
+
+## Queue #57 — reviewed Library text-read restrictions
+
+Exact owned imported text and policy snapshot, both-transition queue invalidation; see [[Reviewed Library Read Restrictions]] and [[Build-first Queue rev82]].

@@ -1000,6 +1000,63 @@ mod tests {
         c
     }
     #[test]
+    fn library_read_restriction_fences_exact_file_and_both_transitions() {
+        use crate::connector_policy as p;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        for (bot, name) in [(0, "first"), (0, "second"), (1, "foreign")] {
+            c.execute("INSERT INTO local_library(bot_id,name,kind,body,width,height) VALUES(?,?,'text',?,0,0)",params![bot,name,name.as_bytes()]).unwrap();
+        }
+        let a = propose(&mut c, 0, 10, Operation::ReadLibrary, "1").unwrap();
+        let b = propose(&mut c, 0, 10, Operation::ReadLibrary, "1").unwrap();
+        let other = propose(&mut c, 0, 10, Operation::ReadLibrary, "2").unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let old = p::library_policy(&c, 0, 1).unwrap();
+        assert!(p::library_policy(&c, 1, 1).is_err());
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_library(&tx, 0, 11, &old).is_err());
+        assert_eq!(p::toggle_library(&tx, 0, 10, &old).unwrap(), 2);
+        assert!(p::toggle_library(&tx, 0, 10, &old).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        assert_eq!(
+            find(&c, other.id).unwrap().unwrap().status,
+            Status::AwaitingApproval
+        );
+        assert!(propose(&mut c, 0, 10, Operation::ReadLibrary, "1").is_err());
+        assert!(!p::permits_payload(&c, 0, Operation::ReadLibrary, &a.payload).unwrap());
+        let blocked = p::library_policy(&c, 0, 1).unwrap();
+        c.execute("UPDATE local_library SET name='renamed' WHERE id=1", [])
+            .unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_library(&tx, 0, 10, &blocked).is_err());
+        tx.rollback().unwrap();
+        let blocked = p::library_policy(&c, 0, 1).unwrap();
+        let tx = c.transaction().unwrap();
+        p::toggle_library(&tx, 0, 10, &blocked).unwrap();
+        tx.commit().unwrap();
+        let fresh = propose(&mut c, 0, 10, Operation::ReadLibrary, "1").unwrap();
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE local_library_read_policy SET blocked=1 WHERE library_id=1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        assert!(propose(&mut c, 1, 11, Operation::ReadLibrary, "3").is_ok());
+    }
+    #[test]
     fn desktop_launcher_restrictions_exact_scope_and_claim() {
         use crate::connector_policy as p;
         let mut c = fixture(std::path::Path::new(":memory:"));

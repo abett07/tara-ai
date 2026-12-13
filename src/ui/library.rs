@@ -122,6 +122,7 @@ pub fn page(s: &State, k: &Kit) -> El {
                             s.file_export = Default::default();
                             s.library_selected = None;
                             s.library_remove_confirm = None;
+                            s.library_read_policy_review = None;
                             s.file_export = Default::default();
                         })
                         .build(k)
@@ -257,6 +258,38 @@ pub fn page(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard export review").on_press(|s:&mut State|s.file_export=Default::default()).build(k));
             }
             if let Some(value) = &entry.text {
+                let policy = s.store.as_ref().and_then(|store| {
+                    crate::connector_policy::library_policy(store.connection(), bot, id).ok()
+                });
+                if let Some(p) = policy {
+                    card = card
+                        .child(detail(
+                            if p.blocked {
+                                "Registered text-read proposals restricted for this file."
+                            } else {
+                                "No extra registered text-read restriction for this file."
+                            },
+                            k,
+                        ))
+                        .child(
+                            Button::new(if p.blocked {
+                                "Review restoring text-read eligibility"
+                            } else {
+                                "Review restricting text-read proposals"
+                            })
+                            .on_press(move |s: &mut State| s.review_library_read_policy(id))
+                            .build(k)
+                            .key(format!("library-policy-{id}")),
+                        );
+                    if let Some((chat, r, until)) = &s.library_read_policy_review {
+                        if *chat == s.current().id && *r == p {
+                            let token = *until;
+                            card=card.child(detail(&format!("Exact file #{} · {} · SHA-256 {} · policy r{}. Both changes invalidate queued registered reads; manual attachment, export, and already completed results are unaffected.",p.id,p.name,p.sha256,p.revision),k))
+                                .child(Button::new("Confirm reviewed text-read restriction change").on_press(move|s:&mut State|s.confirm_library_read_policy(token)).build(k).key("library-policy-confirm"))
+                                .child(Button::new("Discard restriction review").on_press(|s:&mut State|s.library_read_policy_review=None).build(k));
+                        }
+                    }
+                }
                 let preview = value.chars().take(1800).collect::<String>();
                 card = card
                     .child(detail(&preview, k))
@@ -268,6 +301,10 @@ pub fn page(s: &State, k: &Kit) -> El {
                     )
                     .child(
                         Button::new("Prepare approved read")
+                            .disabled(s.store.as_ref().is_none_or(|store| {
+                                crate::connector_policy::library_policy(store.connection(), bot, id)
+                                    .map_or(true, |p| p.blocked)
+                            }))
                             .variant(ButtonVariant::Outline)
                             .on_press(move |s: &mut State| s.prepare_library_read(id))
                             .build(k)

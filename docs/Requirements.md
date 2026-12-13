@@ -518,3 +518,5 @@ SR-087/088/234–241 gain partial local routine replacement and lineage evidence
 SR-074–076/087/091/234–241 gain partial local Calendar agenda artifact evidence; no additional connector permission or status-count change.
 
 SR-087/091/234–241 gain partial reviewed local dashboard refresh and history evidence; no additional authority or status-count change.
+
+SR-053/234–235/238/240–241 gain partial registered Library read restriction evidence. No OS permission or requirement-count change.

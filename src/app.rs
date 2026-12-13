@@ -179,6 +179,7 @@ pub struct State {
     pub library_selected: Option<i64>,
     pub file_export: crate::reviewed_file_export::Panel,
     pub library_remove_confirm: Option<i64>,
+    pub library_read_policy_review: Option<(i64, crate::connector_policy::LibraryPolicy, Instant)>,
     pub gmail: crate::gmail_native::Panel,
     pub connector_query: TextEdit,
     pub github_repo: TextEdit,
@@ -506,6 +507,7 @@ impl Default for State {
             library_selected: None,
             file_export: Default::default(),
             library_remove_confirm: None,
+            library_read_policy_review: None,
             gmail: Default::default(),
             connector_query: TextEdit::default(),
             github_repo: TextEdit::default(),
@@ -1122,6 +1124,7 @@ impl State {
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.history_return_focus = trigger;
@@ -1131,6 +1134,7 @@ impl State {
 
     pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.mobile_pane = MobilePane::Chat;
@@ -1410,6 +1414,7 @@ impl State {
     }
     pub fn open_computer(&mut self) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.computer_preview = None;
@@ -1619,6 +1624,7 @@ impl State {
     }
     pub fn choose_bot(&mut self, id: i64) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -3872,6 +3878,67 @@ impl State {
             self.library_error = Some("Could not remove this file.".into());
         }
     }
+    pub fn review_library_read_policy(&mut self, id: i64) {
+        self.library_read_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Library)
+            || self.library_media
+            || self.current().archived
+            || self.library_selected != Some(id)
+        {
+            return;
+        }
+        if let Ok(p) = crate::connector_policy::library_policy(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            id,
+        ) {
+            self.library_read_policy_review = Some((
+                self.current().id,
+                p,
+                Instant::now() + Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn confirm_library_read_policy(&mut self, token: Instant) {
+        if self
+            .library_read_policy_review
+            .as_ref()
+            .map(|(_, _, until)| *until)
+            != Some(token)
+        {
+            return;
+        }
+        let Some((chat, p, until)) = self.library_read_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Library)
+            || self.library_media
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != p.bot
+            || self.library_selected != Some(p.id)
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result =
+            self.store.as_mut().unwrap().intelligence_write(|tx| {
+                crate::connector_policy::toggle_library(tx, p.bot, chat, &p)
+            });
+        self.refresh_runs();
+        self.library_error = Some(match result {
+            Ok(n) => format!(
+                "Registered text-read restriction changed; {n} queued decisions invalidated. Manual attachment and other workflows are separate."
+            ),
+            Err(_) => "Source or restriction changed; review again.".into(),
+        });
+    }
     pub fn prepare_library_read(&mut self, id: i64) {
         if self.section == Some(Section::Library)
             && self
@@ -6084,6 +6151,7 @@ impl State {
 
     pub fn open_section(&mut self, section: Section) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -6160,6 +6228,7 @@ impl State {
 
     pub fn show_chat(&mut self) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.job_visibility_review = None;
@@ -6365,6 +6434,7 @@ impl State {
     }
     pub fn new_conversation(&mut self) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.stop_gmail_local();
@@ -6395,6 +6465,7 @@ impl State {
 
     pub fn open_conversation(&mut self, index: usize) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -6463,6 +6534,7 @@ impl State {
     }
     pub fn archive_current(&mut self) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.project_sharing.clear_reviews();
@@ -7423,6 +7495,7 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.local_routines.clear_replacement();
+        self.library_read_policy_review = None;
         self.dashboard_refresh_review = None;
         self.dashboard_refresh_history = None;
         self.local_routines.preview = None;

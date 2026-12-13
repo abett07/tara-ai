@@ -295,3 +295,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Calendar Agenda]] — C75-D / #55 exact historical local agenda copy.
 
 - [[Reviewed Dashboard Refresh History]] — C75-E / #56 reviewed policy and actual tick history.
+
+- [[Build-first Queue rev82]] — next five in Master Spec order.
+- [[Reviewed Library Read Restrictions]] — #57 exact local text-read eligibility.

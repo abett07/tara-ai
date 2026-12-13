@@ -37,7 +37,7 @@ pub fn catalog() -> [ConnectorCapability<'static>; 2] {
     ]
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient)); CREATE TABLE IF NOT EXISTS local_website_host_policy(bot_id INTEGER NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,host)); CREATE TABLE IF NOT EXISTS local_launcher_policy(bot_id INTEGER NOT NULL,launcher TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,launcher));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient)); CREATE TABLE IF NOT EXISTS local_website_host_policy(bot_id INTEGER NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,host)); CREATE TABLE IF NOT EXISTS local_library_read_policy(bot_id INTEGER NOT NULL,library_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,library_id)); CREATE TABLE IF NOT EXISTS local_launcher_policy(bot_id INTEGER NOT NULL,launcher TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,launcher));")
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -206,6 +206,16 @@ pub fn permits_payload(
 ) -> rusqlite::Result<bool> {
     if !permits(c, bot, op)? {
         return Ok(false);
+    }
+    if op == Operation::ReadLibrary {
+        let Some(id) = library_identity(raw) else {
+            return Ok(false);
+        };
+        return match library_policy(c, bot, id) {
+            Ok(p) => Ok(!p.blocked),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(e) => Err(e),
+        };
     }
     if op == Operation::OpenApp {
         if crate::tools::app_id(raw).is_none() {
@@ -802,4 +812,115 @@ pub fn toggle(
         crate::plans::terminal(tx, *id, next)?;
     }
     Ok(pending.len())
+}
+
+// Scope is one imported text identity and the registered ReadLibrary operation.
+// Display, explicit user attachment and other reviewed workflows are separate.
+fn library_identity(raw: &str) -> Option<i64> {
+    if let Ok(id) = raw.parse::<i64>() {
+        return (id > 0).then_some(id);
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Snapshot {
+        id: i64,
+        name: String,
+        sha256: String,
+    }
+    let v: Snapshot = serde_json::from_str(raw).ok()?;
+    (v.id > 0
+        && !v.name.is_empty()
+        && v.sha256.len() == 64
+        && v.sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(v.id)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryPolicy {
+    pub bot: i64,
+    pub id: i64,
+    pub name: String,
+    pub sha256: String,
+    pub revision: i64,
+    pub blocked: bool,
+}
+pub fn library_policy(c: &Connection, bot: i64, id: i64) -> rusqlite::Result<LibraryPolicy> {
+    if bot < 0 || id <= 0 {
+        return Err(invalid());
+    }
+    let (name, body): (String, Vec<u8>) = c.query_row(
+        "SELECT name,body FROM local_library WHERE bot_id=? AND id=? AND kind='text'",
+        params![bot, id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if name.is_empty()
+        || name.len() > 480
+        || body.len() > crate::library::MAX_TEXT
+        || std::str::from_utf8(&body).is_err()
+    {
+        return Err(invalid());
+    }
+    let row:Option<(i64,i64)>=c.query_row("SELECT revision,blocked FROM local_library_read_policy WHERE bot_id=? AND library_id=?",params![bot,id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (revision, blocked) = match row {
+        None => (0, false),
+        Some((rev, b)) if rev > 0 && matches!(b, 0 | 1) => (rev, b == 1),
+        _ => return Err(invalid()),
+    };
+    Ok(LibraryPolicy {
+        bot,
+        id,
+        name,
+        sha256: crate::library::digest(&body),
+        revision,
+        blocked,
+    })
+}
+pub fn toggle_library(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    p: &LibraryPolicy,
+) -> rusqlite::Result<usize> {
+    if p.bot != bot
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || library_policy(tx, bot, p.id)? != *p
+    {
+        return Err(invalid());
+    }
+    let rev = p.revision.checked_add(1).ok_or_else(invalid)?;
+    // Bounded active inventory: deletion retires the restriction with the non-reusable ID.
+    tx.execute("DELETE FROM local_library_read_policy WHERE bot_id=? AND NOT EXISTS(SELECT 1 FROM local_library WHERE id=library_id AND bot_id=local_library_read_policy.bot_id)",[bot])?;
+    tx.execute("INSERT INTO local_library_read_policy VALUES(?,?,?,?) ON CONFLICT(bot_id,library_id) DO UPDATE SET revision=excluded.revision,blocked=excluded.blocked",params![bot,p.id,rev,!p.blocked])?;
+    let mut q=tx.prepare("SELECT id,payload,status FROM agent_runs WHERE bot_id=? AND operation='read_library' AND status IN ('awaiting','approved')")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut count = 0;
+    for (id, raw, status) in rows {
+        if library_identity(&raw) != Some(p.id) {
+            continue;
+        }
+        let next = if status == "approved" {
+            Status::Revoked
+        } else {
+            Status::Cancelled
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Local imported text read restriction changed; fresh proposal required.' WHERE id=? AND bot_id=? AND status=?",params![next.key(),id,bot,status])?!=1{return Err(invalid());}
+        runs::event(tx, id, next.key())?;
+        crate::plans::terminal(tx, id, next)?;
+        count += 1;
+    }
+    Ok(count)
 }
