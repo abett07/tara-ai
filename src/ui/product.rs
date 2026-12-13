@@ -2898,7 +2898,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 {
                     body = body.child(p(
                         &format!(
-                            "Local budget report · source table #{} r{} · {} · {}",
+                            "Local budget report · source table #{} r{} · {} · original snapshot {} · {}",
                             v.source,
                             v.revision,
                             if v.original {
@@ -2906,11 +2906,8 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             } else {
                                 "Edited report"
                             },
-                            if v.current {
-                                "Source revision current"
-                            } else {
-                                "Historical or unavailable source revision"
-                            }
+                            if v.retained_original {"matches receipt"} else {"unavailable (not verified)"},
+                            if v.current {"Source revision current"} else if v.retained_source {"Exact historical source retained"} else {"Source history unavailable (not verified)"}
                         ),
                         k,
                     ));
@@ -4122,17 +4119,18 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                         .build(k)
                         .key(format!("budget-report-{}", table.id)),
                 );
-                if let Some((r, _)) = state
+                if let Some((r, _, nonce)) = state
                     .budget_report_review
                     .as_ref()
-                    .filter(|(r, _)| r.source == *table)
+                    .filter(|(r, _, _)| r.source == *table)
                 {
+                    let nonce = nonce.clone();
                     body = body
                         .child(p(&r.content.encode(), k))
                         .child(
                             Button::new("Save exact reviewed budget report")
                                 .variant(ButtonVariant::Submit)
-                                .on_press(State::save_budget_report)
+                                .on_press(move |s: &mut State| s.confirm_budget_report(&nonce))
                                 .build(k)
                                 .key("budget-report-save"),
                         )

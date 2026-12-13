@@ -975,3 +975,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact retained original document and ordered source receipt binding, stored result and approval integrity, completion metadata and selected excerpt checks. Current edits and unavailable legacy history remain distinct; fail closed on detected receipt corruption. No retrieval, external verification, authority or classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #121 — reviewed budget report integrity
+
+Single-use exact native review; atomic report history and receipt; deterministic historical source recomputation and retained original/source evidence. Expanded stale, failure, tamper and legacy baseline regression. No bank access, external authority or classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

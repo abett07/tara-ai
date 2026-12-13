@@ -453,7 +453,7 @@ pub struct State {
     pub dashboard_filter_column: Option<String>,
     pub dashboard_filter_value: TextEdit,
     pub table_title: TextEdit,
-    pub budget_report_review: Option<(crate::reviewed_budget::Review, Instant)>,
+    pub budget_report_review: Option<(crate::reviewed_budget::Review, Instant, String)>,
     pub budget_report_receipts: Vec<crate::reviewed_budget::Receipt>,
     pub cleaning_review: Option<(crate::reviewed_cleaning::Review, Instant)>,
     pub table_offset: usize,

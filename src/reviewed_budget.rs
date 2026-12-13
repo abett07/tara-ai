@@ -38,6 +38,19 @@ fn display(v: Option<i64>) -> String {
 }
 pub fn preview(c: &Connection, bot: i64, chat: i64, source: &Table) -> rusqlite::Result<Review> {
     if source.bot!=bot||!eligible(source)||!table_store::list(c,bot)?.contains(source)||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,bot],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+    build(bot, chat, source)
+}
+fn source_digest(source: &Table) -> String {
+    crate::library::digest(
+        serde_json::to_vec(&(&source.title, &source.data.columns, &source.data.rows))
+            .expect("bounded table")
+            .as_slice(),
+    )
+}
+fn build(bot: i64, chat: i64, source: &Table) -> rusqlite::Result<Review> {
+    if source.bot != bot || !eligible(source) {
+        return Err(invalid());
+    }
     let currency = &source.data.rows[0][1];
     let mut categories = vec![];
     for row in &source.data.rows {
@@ -58,11 +71,7 @@ pub fn preview(c: &Connection, bot: i64, chat: i64, source: &Table) -> rusqlite:
         });
     }
     let b = budget_variance::compare_budget(currency, &categories).map_err(|_| invalid())?;
-    let source_digest = crate::library::digest(
-        serde_json::to_vec(&(&source.title, &source.data.columns, &source.data.rows))
-            .unwrap()
-            .as_slice(),
-    );
+    let source_digest = source_digest(source);
     let mut blocks = vec![];
     let mut push = |kind, text: String| {
         blocks.push(DocumentBlock {
@@ -130,20 +139,33 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     if preview(tx, bot, chat, &r.source)? != *r {
         return Err(invalid());
     }
-    structured_store::save(tx, bot, chat, None, &r.content)?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO local_budget_report_receipts VALUES(?,?,?,?,?,?)",
-        params![
-            id,
-            bot,
-            r.source.id,
-            r.source.revision,
-            r.source_digest,
-            crate::library::digest(r.content.encode().as_bytes())
-        ],
-    )?;
-    Ok(id)
+    tx.execute_batch("SAVEPOINT budget_report_save")?;
+    let result = (|| {
+        structured_store::save(tx, bot, chat, None, &r.content)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO local_budget_report_receipts VALUES(?,?,?,?,?,?)",
+            params![
+                id,
+                bot,
+                r.source.id,
+                r.source.revision,
+                r.source_digest,
+                crate::library::digest(r.content.encode().as_bytes())
+            ],
+        )?;
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE budget_report_save")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO budget_report_save; RELEASE budget_report_save")?;
+            Err(e)
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
@@ -152,48 +174,84 @@ pub struct Receipt {
     pub revision: i64,
     pub original: bool,
     pub current: bool,
+    pub retained_original: bool,
+    pub retained_source: bool,
 }
 pub fn receipts(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Receipt>> {
+    use crate::reviewed_local_report::{digest_valid, retained_document};
     let docs = structured_store::list(c, bot)?;
     let tables = table_store::list(c, bot)?;
-    let mut q=c.prepare("SELECT artifact_id,source_table,source_revision,source_digest,content_digest FROM local_budget_report_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
+    let mut q=c.prepare("SELECT r.artifact_id,r.bot_id,r.source_table,r.source_revision,r.source_digest,r.content_digest FROM local_budget_report_receipts r LEFT JOIN local_structured_artifacts a ON a.id=r.artifact_id WHERE r.bot_id=?1 OR a.bot_id=?1 ORDER BY r.artifact_id LIMIT 33")?;
     let rows = q
         .query_map([bot], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
                 r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
+                r.get::<_, i64>(3)?,
                 r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.len() > 32 {
         return Err(invalid());
     }
-    Ok(rows
-        .into_iter()
-        .map(|(artifact, source, revision, digest, content)| Receipt {
+    let mut out = vec![];
+    for (artifact, owner, source, revision, digest, content) in rows {
+        let doc = docs
+            .iter()
+            .find(|d| d.id == artifact && d.bot == bot)
+            .ok_or_else(invalid)?;
+        if artifact <= 0
+            || owner != bot
+            || source <= 0
+            || revision <= 0
+            || !digest_valid(&digest)
+            || !digest_valid(&content)
+        {
+            return Err(invalid());
+        }
+        let retained_original = retained_document(c, bot, &docs, artifact, 1, &content)?;
+        let original = retained_original && doc.revision == 1;
+        if retained_original {
+            let raw:String=c.query_row("SELECT content FROM local_structured_versions WHERE artifact_id=? AND bot_id=? AND revision=1",params![artifact,bot],|r|r.get(0))?;
+            let Content::Document(d) = Content::parse(&raw).map_err(|_| invalid())? else {
+                return Err(invalid());
+            };
+            if d.title != format!("Local budget variance · table #{} r{}", source, revision)
+                || d.blocks.get(1).is_none_or(|b| {
+                    !b.text.starts_with(&format!(
+                        "Local user-supplied expense table #{} revision {}. SHA-256: {}.",
+                        source, revision, digest
+                    ))
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        let mut retained_source = false;
+        let mut current = false;
+        if let Some(t)=tables.iter().find(|t|t.id==source){
+            if t.bot!=bot||revision>t.revision{return Err(invalid());}
+            let history=table_store::owned_history(c,bot,t)?;
+            if let Some(v)=history.iter().find(|v|v.revision==revision){
+                let rebuilt=build(bot,0,&v.table)?;
+                if rebuilt.source_digest!=digest||crate::library::digest(rebuilt.content.encode().as_bytes())!=content{return Err(invalid());}
+                retained_source=true;current=t.revision==revision;
+            }
+        }else if c.query_row("SELECT EXISTS(SELECT 1 FROM local_table_artifacts WHERE id=?1) OR EXISTS(SELECT 1 FROM local_table_versions WHERE table_id=?1)",[source],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+        out.push(Receipt {
             artifact,
             source,
             revision,
-            original: docs.iter().any(|d| {
-                d.id == artifact
-                    && d.revision == 1
-                    && crate::library::digest(d.content.encode().as_bytes()) == content
-            }),
-            current: tables.iter().any(|t| {
-                t.id == source
-                    && t.revision == revision
-                    && eligible(t)
-                    && crate::library::digest(
-                        serde_json::to_vec(&(&t.title, &t.data.columns, &t.data.rows))
-                            .unwrap()
-                            .as_slice(),
-                    ) == digest
-            }),
-        })
-        .collect())
+            original,
+            current,
+            retained_original,
+            retained_source,
+        });
+    }
+    Ok(out)
 }
 impl State {
     pub fn review_budget_report(&mut self, t: &Table) {
@@ -206,12 +264,29 @@ impl State {
             return;
         }
         match preview(self.store.as_ref().unwrap().connection(),self.active_bot_id(),self.current().id,t){
-            Ok(r)=>self.budget_report_review=Some((r,Instant::now()+Duration::from_secs(300))),
+            Ok(r)=>{
+                let Ok(nonce)=crate::native_session_auth::nonce() else{self.table_notice=Some("Review token unavailable.".into());return;};
+                self.budget_report_review=Some((r,Instant::now()+Duration::from_secs(300),nonce));
+            },
             Err(_)=>self.table_notice=Some("Invalid expense table: require one explicit currency, unique categories and nonnegative integer cents. Unknown actual is empty.".into()),
         }
     }
+    #[cfg(test)]
     pub fn save_budget_report(&mut self) {
-        let Some((r, until)) = self.budget_report_review.take() else {
+        if let Some((_, _, nonce)) = &self.budget_report_review {
+            let nonce = nonce.clone();
+            self.confirm_budget_report(&nonce);
+        }
+    }
+    pub fn confirm_budget_report(&mut self, nonce: &str) {
+        if self
+            .budget_report_review
+            .as_ref()
+            .is_none_or(|r| r.2 != nonce)
+        {
+            return;
+        }
+        let Some((r, until, _)) = self.budget_report_review.take() else {
             return;
         };
         if !self.live_allowed()
@@ -275,6 +350,32 @@ mod tests {
         s.open_section(Section::Spaces);
         let t = s.tables[0].clone();
         s.review_budget_report(&t);
+        let stale = s.budget_report_review.as_ref().unwrap().2.clone();
+        s.review_budget_report(&t);
+        let accepted = s.budget_report_review.as_ref().unwrap().2.clone();
+        assert_ne!(stale, accepted);
+        s.confirm_budget_report(&stale);
+        assert_eq!(s.budget_report_review.as_ref().unwrap().2, accepted);
+        let review = s.budget_report_review.as_ref().unwrap().0.clone();
+        let store = s.store.as_mut().unwrap();
+        store.connection().execute_batch("CREATE TRIGGER fixture_budget_receipt_failure BEFORE INSERT ON local_budget_report_receipts BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        store
+            .intelligence_write(|tx| {
+                assert!(save(tx, bot, chat, &review).is_err());
+                assert!(structured_store::list(tx, bot)?.is_empty());
+                assert_eq!(
+                    tx.query_row("SELECT count(*) FROM local_structured_versions", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                    0
+                );
+                Ok(())
+            })
+            .unwrap();
+        store
+            .connection()
+            .execute_batch("DROP TRIGGER fixture_budget_receipt_failure")
+            .unwrap();
         let text = s.budget_report_review.as_ref().unwrap().0.content.encode();
         assert!(
             text.contains("Planned total: 300")
@@ -283,6 +384,7 @@ mod tests {
                 && text.contains("Total variance (actual minus planned): Unknown")
         );
         s.save_budget_report();
+        s.confirm_budget_report(&accepted);
         assert_eq!(s.structured_artifacts.len(), 1);
         assert_eq!(s.tables[0], t);
         s.review_budget_report(&t);
@@ -337,7 +439,46 @@ mod tests {
         assert!(
             s.budget_report_receipts
                 .iter()
-                .all(|r| r.original && !r.current)
+                .all(|r| r.original && !r.current && r.retained_original && r.retained_source)
+        );
+        let con = s.store.as_ref().unwrap().connection();
+        let r = s.budget_report_receipts[0].clone();
+        let hash: String = con
+            .query_row(
+                "SELECT source_digest FROM local_budget_report_receipts WHERE artifact_id=?",
+                [r.artifact],
+                |r| r.get(0),
+            )
+            .unwrap();
+        con.execute(
+            "UPDATE local_budget_report_receipts SET source_digest=? WHERE artifact_id=?",
+            params!["a".repeat(64), r.artifact],
+        )
+        .unwrap();
+        assert!(receipts(con, bot).is_err());
+        con.execute(
+            "UPDATE local_budget_report_receipts SET source_digest=?,bot_id=? WHERE artifact_id=?",
+            params![hash, bot + 1, r.artifact],
+        )
+        .unwrap();
+        assert!(receipts(con, bot).is_err());
+        con.execute(
+            "UPDATE local_budget_report_receipts SET bot_id=? WHERE artifact_id=?",
+            params![bot, r.artifact],
+        )
+        .unwrap();
+        con.execute_batch("DROP TRIGGER table_versions_no_delete")
+            .unwrap();
+        con.execute(
+            "DELETE FROM local_table_versions WHERE table_id=? AND revision<3",
+            [r.source],
+        )
+        .unwrap();
+        assert!(
+            receipts(con, bot)
+                .unwrap()
+                .iter()
+                .all(|r| r.retained_original && !r.retained_source && !r.current)
         );
         drop(s);
         std::fs::remove_file(path).unwrap();

@@ -402,3 +402,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev177]] — grounded evidence provenance
 - [[Grounded Evidence Brief Provenance]] — retained original and approved source integrity
+
+- [[Build-first Queue rev180]] — budget report integrity
+- [[Reviewed Budget Report Integrity]] — exact confirmation and retained source evidence
