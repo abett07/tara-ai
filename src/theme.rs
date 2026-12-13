@@ -6,6 +6,38 @@ use rune_kit::{Kit, PaletteFocus, PaletteSeed};
 pub const WORDMARK: TextStyle = TextStyle::new(15.0, 650.0).lh(20.0);
 pub const TITLE: TextStyle = TextStyle::new(24.0, 650.0).lh(32.0);
 pub const BODY: TextStyle = TextStyle::new(15.0, 400.0).lh(22.0);
+// F1 design tokens (owner reference: 8/16 spacing, 12-22 type scale).
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_SM: f32 = 8.0;
+pub const SPACE_MD: f32 = 12.0;
+pub const SPACE_LG: f32 = 16.0;
+pub const SPACE_XL: f32 = 24.0;
+pub const RADIUS_SM: f32 = 8.0;
+pub const RADIUS_MD: f32 = 12.0;
+pub const RADIUS_LG: f32 = 16.0;
+pub const TOUCH_TARGET: f32 = 44.0;
+pub const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+/// WCAG contrast ratio between two `#rrggbb` colors.
+pub fn contrast_ratio_hex(a: &str, b: &str) -> f32 {
+    fn lum(v: &str) -> f32 {
+        let h = v.trim_start_matches('#');
+        let ch = |i: usize| {
+            let c = u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4)
+    }
+    let (hi, lo) = {
+        let (x, y) = (lum(a), lum(b));
+        if x >= y { (x, y) } else { (y, x) }
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
 pub const WINDOW_SIZE: (f32, f32) = (1440.0, 900.0);
 pub const MIN_WINDOW_SIZE: (f32, f32) = (360.0, 460.0);
 
@@ -255,12 +287,43 @@ fn build(background: &str, foreground: &str, accent: &str) -> Kit {
         kit.c.layer_01 = ink("#f3f4f5");
         kit.c.layer_02 = ink("#e9eaeb");
         kit.c.border_base = ink("#e1e1e3");
-        kit.c.text_muted = ink("#77797e");
+        kit.c.text_muted = ink("#5f6368");
         kit.c.icon_base = ink("#202124");
-        kit.c.icon_muted = ink("#77797e");
+        kit.c.icon_muted = ink("#5f6368");
     }
-    kit.c.bg_icon_button_contrast = ink("#0878eb");
+    kit.c.bg_icon_button_contrast = ink("#0866d9");
     kit.c.submit_fg = Color::WHITE;
     kit.c.submit_icon = Color::WHITE;
     kit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn muted_text_meets_aa_on_all_surfaces() {
+        for bg in ["#fcfcfc", "#f3f4f5", "#e9eaeb", "#ffffff"] {
+            assert!(
+                contrast_ratio_hex("#5f6368", bg) >= MIN_TEXT_CONTRAST,
+                "light muted on {bg}"
+            );
+        }
+        for bg in ["#181818", "#232323", "#303030"] {
+            assert!(
+                contrast_ratio_hex("#a5a5a5", bg) >= MIN_TEXT_CONTRAST,
+                "dark muted on {bg}"
+            );
+        }
+        assert!(contrast_ratio_hex("#ffffff", "#0866d9") >= MIN_TEXT_CONTRAST);
+    }
+    #[test]
+    fn tokens_are_ordered() {
+        assert!(
+            SPACE_XS < SPACE_SM
+                && SPACE_SM < SPACE_MD
+                && SPACE_MD < SPACE_LG
+                && SPACE_LG < SPACE_XL
+        );
+        assert!(TOUCH_TARGET >= 44.0);
+    }
 }
