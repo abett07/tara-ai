@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>T.A.R.A. Avatar WebGPU Prototype (Lane C)</title>
+<title>T.A.R.A. Avatar Three.js GLB Prototype (Lane D)</title>
 <style>
   body { font-family: system-ui, sans-serif; background: #0d0f14; color: #e8ecf4;
          margin: 0; display: grid; place-items: center; min-height: 100vh; }
@@ -26,14 +26,26 @@
     <button data-pose="happy" aria-pressed="false">Happy</button>
     <button data-pose="thinking" aria-pressed="false">Thinking</button>
   </div>
-  <p id="status">Detecting WebGPU…</p>
+  <p id="status">Loading Three.js avatar…</p>
 </main>
+<script type="importmap">
+  { "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/webgpu": "./vendor/three/build/three.webgpu.js",
+      "three/tsl": "./vendor/three/build/three.tsl.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+  } }
+</script>
 <script type="module">
-  import { startAvatar } from './avatar-webgpu.js';
+  import { startThreeAvatar, glbUrlForCharacter } from './avatar-threejs.js';
   const status = document.getElementById('status');
-  const avatar = await startAvatar(document.getElementById('avatar'), {
+  const params = new URLSearchParams(location.search);
+  const glbUrl = params.get('glb') || glbUrlForCharacter(params.get('character') || 'cloud');
+  const avatar = await startThreeAvatar(document.getElementById('avatar'), {
+    glbUrl,
     onStatus: (text) => { status.textContent = text; },
   });
+  window.__avatar = avatar;
   for (const btn of document.querySelectorAll('[data-pose]')) {
     btn.addEventListener('click', () => {
       for (const b of document.querySelectorAll('[data-pose]')) {
