@@ -204,3 +204,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev36]] — next five scheduling, connector and artifact increments.
 - [[Recurring Briefing Receipts]] — reviewed pause/resume and bounded metadata receipts.
+
+- [[Connector Refresh Quarantine]] — durable native renewal attempt and conservative outcome fence.

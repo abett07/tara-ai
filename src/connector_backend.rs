@@ -58,6 +58,9 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
         UPDATE connector_read_reviews SET status='cancelled' WHERE status IN ('proposed','approved');
         UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE status='running';")?;
     }
+    // Logical references survive the legacy connector-table rebuild. No
+    // token, credential hash, response body or secret is retained.
+    c.execute_batch("CREATE TABLE IF NOT EXISTS connector_refresh_attempts(read_id INTEGER PRIMARY KEY,grant_id INTEGER NOT NULL,owner INTEGER NOT NULL,grant_revision INTEGER NOT NULL,started INTEGER NOT NULL,deadline INTEGER NOT NULL,status TEXT NOT NULL CHECK(status IN('pending','completed','unknown')),finished INTEGER); CREATE INDEX IF NOT EXISTS connector_refresh_grant ON connector_refresh_attempts(grant_id,status);")?;
     Ok(())
 }
 fn get(c: &Connection, owner: i64, id: i64) -> rusqlite::Result<Grant> {
@@ -167,6 +170,7 @@ pub fn revoke(tx: &Transaction<'_>, owner: i64, grant: &Grant) -> rusqlite::Resu
         [grant.id],
     )?;
     tx.execute("UPDATE connector_read_reviews SET status='cancelled' WHERE grant_id=? AND status IN ('proposed','approved')",[grant.id])?;
+    tx.execute("UPDATE connector_refresh_attempts SET status='unknown',finished=? WHERE grant_id=? AND owner=? AND status='pending'",params![crate::runs::unix_now(),grant.id,owner])?;
     Ok(())
 }
 /// Local-only exact grant revocation review, including the provider/scope
@@ -344,7 +348,90 @@ fn exact(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<Strin
     }
     serde_json::to_string(r).map_err(|_| invalid())
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshState {
+    None,
+    Completed,
+    Pending,
+    Unknown,
+}
+/// Pending and unknown both deny all new reads using this grant. Expiry
+/// changes presentation, not eligibility. Only a new grant can recover.
+pub fn refresh_state(c: &Connection, g: &Grant) -> rusqlite::Result<RefreshState> {
+    if get(c, g.owner, g.id)? != *g {
+        return Err(invalid());
+    }
+    let blocked:Option<(String,i64)>=c.query_row("SELECT status,deadline FROM connector_refresh_attempts WHERE grant_id=? AND owner=? AND status!='completed' ORDER BY read_id DESC LIMIT 1",params![g.id,g.owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    if let Some((status, deadline)) = blocked {
+        return Ok(
+            if status == "pending" && deadline > crate::runs::unix_now() as i64 {
+                RefreshState::Pending
+            } else {
+                RefreshState::Unknown
+            },
+        );
+    }
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connector_refresh_attempts WHERE grant_id=? AND owner=?)",
+        params![g.id, g.owner],
+        |r| r.get::<_, bool>(0),
+    )? {
+        Ok(RefreshState::Completed)
+    } else {
+        Ok(RefreshState::None)
+    }
+}
+impl RefreshState {
+    pub fn blocked(self) -> bool {
+        matches!(self, Self::Pending | Self::Unknown)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "No recorded renewal attempt.",
+            Self::Completed => "Last reviewed renewal and read completed.",
+            Self::Pending => "Renewal attempt unresolved; further reads blocked.",
+            Self::Unknown => {
+                "Renewal outcome unknown; grant quarantined. Revoke locally and obtain fresh consent separately; no retry."
+            }
+        }
+    }
+}
+fn require_clear(c: &Connection, g: &Grant) -> rusqlite::Result<()> {
+    if refresh_state(c, g)?.blocked() {
+        Err(invalid())
+    } else {
+        Ok(())
+    }
+}
+/// Called in the same transaction as the exact consumed read claim, while
+/// the caller holds the credential lock and has reloaded the reviewed bytes.
+pub(crate) fn begin_refresh(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    claim: &str,
+) -> rusqlite::Result<()> {
+    require_clear(tx, &r.grant)?;
+    if owner != r.grant.owner
+        || !matches!(
+            r.capability.as_str(),
+            "gmail.metadata-profile.read" | "gmail.inbox-metadata.read" | "calendar.events.read"
+        )
+    {
+        return Err(invalid());
+    }
+    let raw = exact(tx, owner, r)?;
+    let now = crate::runs::unix_now();
+    let deadline:u64=tx.query_row("SELECT deadline FROM connector_read_reviews WHERE id=? AND grant_id=? AND bot_id=? AND preview=? AND status='running' AND claim=? AND deadline>?",params![id,r.grant.id,owner,raw,claim,now],|row|row.get(0))?;
+    tx.execute(
+        "INSERT INTO connector_refresh_attempts VALUES(?,?,?,?,?,?,'pending',NULL)",
+        params![id, r.grant.id, owner, r.grant.revision, now, deadline],
+    )?;
+    Ok(())
+}
 pub fn propose(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result<i64> {
+    require_clear(tx, &r.grant)?;
     let raw = exact(tx, owner, r)?;
     let pause = crate::dispatch_pause::get(tx)?;
     if pause.paused {
@@ -362,6 +449,7 @@ pub fn propose(tx: &Transaction<'_>, owner: i64, r: &Review) -> rusqlite::Result
     Ok(tx.last_insert_rowid())
 }
 pub fn approve(tx: &Transaction<'_>, owner: i64, id: i64, r: &Review) -> rusqlite::Result<()> {
+    require_clear(tx, &r.grant)?;
     let raw = exact(tx, owner, r)?;
     let pause = crate::dispatch_pause::get(tx)?;
     if pause.paused {
@@ -382,6 +470,7 @@ fn claim_binding(
     available: bool,
 ) -> rusqlite::Result<String> {
     tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()])?;
+    require_clear(tx, &r.grant)?;
     let raw = exact(tx, owner, r)?;
     let pause = crate::dispatch_pause::get(tx)?;
     if !available || binding != r.grant.binding || pause.paused {
@@ -444,6 +533,17 @@ pub(crate) fn finish(
     claim: &str,
     result: &Result<String, ()>,
 ) -> rusqlite::Result<()> {
+    finish_with_refresh(tx, owner, id, r, claim, result, false)
+}
+pub(crate) fn finish_with_refresh(
+    tx: &Transaction<'_>,
+    owner: i64,
+    id: i64,
+    r: &Review,
+    claim: &str,
+    result: &Result<String, ()>,
+    renewed: bool,
+) -> rusqlite::Result<()> {
     let raw = serde_json::to_string(r).map_err(|_| invalid())?;
     let (deadline,revision):(u64,Option<i64>)=tx.query_row("SELECT deadline,pause_revision FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='running' AND claim=?",params![id,owner,r.grant.id,raw,claim],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let pause = crate::dispatch_pause::get(tx)?;
@@ -451,6 +551,16 @@ pub(crate) fn finish(
         && revision == Some(pause.revision)
         && !pause.paused
         && current_review(tx, owner, r).is_ok_and(|current| current == *r);
+    let attempt:Option<(i64,i64,i64,String)>=tx.query_row("SELECT grant_id,owner,grant_revision,status FROM connector_refresh_attempts WHERE read_id=?",[id],|v|Ok((v.get(0)?,v.get(1)?,v.get(2)?,v.get(3)?))).optional()?;
+    if attempt.as_ref().is_some_and(|(g, o, rev, status)| {
+        (*g, *o, *rev) != (r.grant.id, owner, r.grant.revision)
+            || !matches!(status.as_str(), "pending" | "unknown")
+    }) || renewed && attempt.is_none()
+    {
+        return Err(invalid());
+    }
+    let still_active = still_active
+        && (attempt.is_none() || renewed && attempt.as_ref().is_some_and(|a| a.3 == "pending"));
     let (status, result) = match result {
         Ok(value)
             if still_active
@@ -467,6 +577,9 @@ pub(crate) fn finish(
     if n != 1 {
         return Err(invalid());
     }
+    if attempt.as_ref().is_some_and(|a| a.3 == "pending") {
+        if tx.execute("UPDATE connector_refresh_attempts SET status=?,finished=? WHERE read_id=? AND status='pending'",params![status,crate::runs::unix_now(),id])?!=1{return Err(invalid());}
+    }
     Ok(())
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -476,7 +589,18 @@ pub struct ReadResult {
 }
 impl crate::storage::Store {
     pub fn recover_connector_reads(&mut self, owner: i64) -> rusqlite::Result<usize> {
-        self.intelligence_write(|tx|tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,crate::runs::unix_now()]))
+        let now = crate::runs::unix_now();
+        let due:bool=self.connection().query_row("SELECT EXISTS(SELECT 1 FROM connector_read_reviews WHERE bot_id=?1 AND status='running' AND deadline<=?2) OR EXISTS(SELECT 1 FROM connector_refresh_attempts WHERE owner=?1 AND status='pending' AND deadline<=?2)",params![owner,now],|r|r.get(0))?;
+        if !due {
+            return Ok(0);
+        }
+
+        self.intelligence_write(|tx|{
+            let now=crate::runs::unix_now();
+            let changed=tx.execute("UPDATE connector_read_reviews SET status='unknown',claim=NULL WHERE bot_id=? AND status='running' AND deadline<=?",params![owner,now])?;
+            tx.execute("UPDATE connector_refresh_attempts SET status='unknown',finished=? WHERE owner=? AND status='pending' AND deadline<=?",params![now,owner,now])?;
+            Ok(changed)
+        })
     }
     pub fn connector_grants(&self, owner: i64) -> rusqlite::Result<Vec<Grant>> {
         let mut q = self.connection().prepare(
@@ -841,6 +965,177 @@ mod gmail_tests {
         let store = state.store.unwrap();
         assert!(!get(store.connection(), 0, g.id).unwrap().active);
         assert!(get(store.connection(), 0, c.id).unwrap().active);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn refresh_quarantine_crash_reopen_and_exact_completion() {
+        use crate::{app::State, gmail_oauth::Session, storage::Store};
+        let path = std::env::temp_dir().join(format!(
+            "tara-refresh-quarantine-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        let gmail = Session::synthetic();
+        let calendar = Session::synthetic_calendar();
+        let g = store
+            .intelligence_write(|tx| register_gmail(tx, 0, &gmail))
+            .unwrap();
+        let c = store
+            .intelligence_write(|tx| register_calendar(tx, 0, &calendar))
+            .unwrap();
+        let r = preview(store.connection(), 0, &g).unwrap();
+        let id = store.propose_connector_read(0, &r).unwrap();
+        let second = store.propose_connector_read(0, &r).unwrap();
+        store.approve_connector_read(0, second, &r).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| begin_refresh(tx, 0, id, &r, "not claimed"))
+                .is_err()
+        );
+        let claim = store
+            .intelligence_write(|tx| {
+                approve(tx, 0, id, &r)?;
+                let claim = claim_gmail(tx, 0, id, &r, &gmail)?;
+                assert!(begin_refresh(tx, 0, id, &r, "wrong").is_err());
+                begin_refresh(tx, 0, id, &r, &claim)?;
+                Ok(claim)
+            })
+            .unwrap();
+        assert_eq!(
+            refresh_state(store.connection(), &g).unwrap(),
+            RefreshState::Pending
+        );
+        assert_eq!(
+            refresh_state(store.connection(), &c).unwrap(),
+            RefreshState::None
+        );
+        assert!(store.propose_connector_read(0, &r).is_err());
+        assert!(
+            store
+                .intelligence_write(|tx| claim_gmail(tx, 0, second, &r, &gmail))
+                .is_err()
+        );
+        let profile = Ok("{\"profile_verified\":true,\"messages_accessed\":false}".into());
+        assert!(
+            store
+                .intelligence_write(|tx| finish_with_refresh(
+                    tx, 0, id, &r, "wrong", &profile, true
+                ))
+                .is_err()
+        );
+        store
+            .intelligence_write(|tx| finish_with_refresh(tx, 0, id, &r, &claim, &profile, true))
+            .unwrap();
+        assert_eq!(
+            refresh_state(store.connection(), &g).unwrap(),
+            RefreshState::Completed
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| finish_with_refresh(tx, 0, id, &r, &claim, &profile, true))
+                .is_err()
+        );
+        let id = store.propose_connector_read(0, &r).unwrap();
+        let lost = store
+            .intelligence_write(|tx| {
+                approve(tx, 0, id, &r)?;
+                let claim = claim_gmail(tx, 0, id, &r, &gmail)?;
+                begin_refresh(tx, 0, id, &r, &claim)?;
+                Ok(claim)
+            })
+            .unwrap();
+        // Simulate process loss after consuming authority, before outcome.
+        drop(store);
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let mut store = state.store.unwrap();
+        assert!(refresh_state(store.connection(), &g).unwrap().blocked());
+        assert!(store.propose_connector_read(0, &r).is_err());
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "UPDATE connector_read_reviews SET deadline=0 WHERE id=?",
+                    [id],
+                )?;
+                tx.execute(
+                    "UPDATE connector_refresh_attempts SET deadline=0 WHERE read_id=?",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.recover_connector_reads(0).unwrap(), 1);
+        assert_eq!(
+            refresh_state(store.connection(), &g).unwrap(),
+            RefreshState::Unknown
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| finish_with_refresh(tx, 0, id, &r, &lost, &profile, true))
+                .is_err()
+        );
+        assert!(store.propose_connector_read(0, &r).is_err());
+        assert_eq!(
+            refresh_state(store.connection(), &c).unwrap(),
+            RefreshState::None
+        );
+        let cr = preview_calendar(store.connection(), 0, &c, "2026-12-13", "2026-12-20").unwrap();
+        let cid = store.propose_connector_read(0, &cr).unwrap();
+        let claim = store
+            .intelligence_write(|tx| {
+                approve(tx, 0, cid, &cr)?;
+                let claim = claim_calendar(tx, 0, cid, &cr, &calendar)?;
+                begin_refresh(tx, 0, cid, &cr, &claim)?;
+                Ok(claim)
+            })
+            .unwrap();
+        // Read failure after a possible saved rotation remains quarantined.
+        store
+            .intelligence_write(|tx| finish_with_refresh(tx, 0, cid, &cr, &claim, &Err(()), false))
+            .unwrap();
+        assert_eq!(
+            refresh_state(store.connection(), &c).unwrap(),
+            RefreshState::Unknown
+        );
+        store.revoke_connector(0, &g).unwrap();
+        let fresh = Session::synthetic();
+        let new = store
+            .intelligence_write(|tx| register_gmail(tx, 0, &fresh))
+            .unwrap();
+        assert_eq!(
+            refresh_state(store.connection(), &new).unwrap(),
+            RefreshState::None
+        );
+        let r = preview(store.connection(), 0, &new).unwrap();
+        let id = store.propose_connector_read(0, &r).unwrap();
+        let claim = store
+            .intelligence_write(|tx| {
+                approve(tx, 0, id, &r)?;
+                let claim = claim_gmail(tx, 0, id, &r, &fresh)?;
+                begin_refresh(tx, 0, id, &r, &claim)?;
+                Ok(claim)
+            })
+            .unwrap();
+        store.revoke_connector(0, &new).unwrap();
+        store
+            .intelligence_write(|tx| finish_with_refresh(tx, 0, id, &r, &claim, &profile, true))
+            .unwrap();
+        assert_eq!(
+            store.connector_read_result(0, id).unwrap().status,
+            "unknown"
+        );
+        assert_eq!(
+            store
+                .connection()
+                .query_row(
+                    "SELECT status FROM connector_refresh_attempts WHERE read_id=?",
+                    [id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "unknown"
+        );
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

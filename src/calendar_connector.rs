@@ -24,6 +24,7 @@ enum Event {
         review: Review,
         claim: String,
         result: Result<Page, ()>,
+        renewed: bool,
     },
 }
 struct Pending {
@@ -268,7 +269,11 @@ impl State {
                         return Err(rusqlite::Error::InvalidQuery);
                     }
                     c::approve(tx, owner, id, &review)?;
-                    c::claim_calendar(tx, owner, id, &review, &session)
+                    let claim = c::claim_calendar(tx, owner, id, &review, &session)?;
+                    if renew {
+                        c::begin_refresh(tx, owner, id, &review, &claim)?;
+                    }
+                    Ok(claim)
                 })
                 .map_err(|_| ())?;
             let fallback = (review.clone(), claim.clone());
@@ -290,6 +295,7 @@ impl State {
                     }})
                 })();
                 Event::Read {
+                    renewed: renew && result.is_ok(),
                     id,
                     review,
                     claim,
@@ -471,12 +477,15 @@ impl State {
                 review,
                 claim,
                 result,
+                renewed,
             }) => {
                 let result = if allowed { result } else { Err(()) };
                 let durable = result.as_ref().map_err(|_| ()).and_then(receipt);
                 let finished = self.store.as_mut().is_some_and(|s| {
-                    s.intelligence_write(|tx| c::finish(tx, p.owner, id, &review, &claim, &durable))
-                        .is_ok()
+                    s.intelligence_write(|tx| {
+                        c::finish_with_refresh(tx, p.owner, id, &review, &claim, &durable, renewed)
+                    })
+                    .is_ok()
                         && s.connector_read_result(p.owner, id)
                             .is_ok_and(|r| r.status == "completed")
                 });
@@ -528,6 +537,20 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
         .filter(|g| g.owner == s.active_bot_id() && g.active)
         .take(10)
     {
+        let state = s
+            .store
+            .as_ref()
+            .and_then(|store| c::refresh_state(store.connection(), g).ok());
+        let blocked = state.is_none_or(c::RefreshState::blocked);
+        out = out.child(
+            text(
+                state
+                    .map(c::RefreshState::label)
+                    .unwrap_or("Credential recovery status unavailable; reads blocked."),
+            )
+            .font(k.ty.small)
+            .wrap_anywhere(),
+        );
         let grant = g.clone();
         let revoke = g.clone();
         out = out
@@ -540,6 +563,7 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
             )
             .child(
                 Button::new("Review prepared window for this grant")
+                    .disabled(blocked)
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.propose_calendar_connector_read(&grant))
                     .build(k)

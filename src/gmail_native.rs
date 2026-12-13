@@ -19,6 +19,7 @@ enum Event {
         id: i64,
         claim: String,
         result: Result<ReadOutcome, ()>,
+        renewed: bool,
     },
     Revoked {
         grant: c::Grant,
@@ -167,8 +168,11 @@ fn adopt_standalone(
 }
 impl State {
     pub fn refresh_gmail(&mut self) {
-        self.refresh_calendar_connector();
         let owner = self.active_bot_id();
+        if let Some(store) = self.store.as_mut() {
+            let _ = store.recover_connector_reads(owner);
+        }
+        self.refresh_calendar_connector();
         if self
             .gmail
             .adoption
@@ -351,7 +355,11 @@ impl State {
                 .ok_or(())?
                 .intelligence_write(|tx| {
                     c::approve(tx, review.grant.owner, id, &review)?;
-                    c::claim_gmail(tx, review.grant.owner, id, &review, &session)
+                    let claim = c::claim_gmail(tx, review.grant.owner, id, &review, &session)?;
+                    if renew {
+                        c::begin_refresh(tx, review.grant.owner, id, &review, &claim)?;
+                    }
+                    Ok(claim)
                 })
                 .map_err(|_| ())?;
             let owner = review.grant.owner;
@@ -390,6 +398,7 @@ impl State {
                     })
                 })();
                 Event::Profile {
+                    renewed: renew && result.is_ok(),
                     review,
                     id,
                     claim,
@@ -576,10 +585,10 @@ impl State {
             let registered=self.store.as_mut().ok_or(()).and_then(|s|s.intelligence_write(|tx|c::register_gmail(tx,p.owner,&session)).map_err(|_|()));
             match registered{Ok(grant)=>{if path(&grant).and_then(|f|session.save(&f)).is_ok(){self.gmail.notice="Google grant saved privately for its selected agent. Profile access still requires an exact read review.".into();}else{let _=self.store.as_mut().unwrap().revoke_connector(grant.owner,&grant);self.gmail.notice="Private token storage failed. Local grant revoked; no profile read occurred.".into();}},Err(_)=>self.gmail.notice="Authorization could not bind to its owner. No profile read or connected status claimed.".into()}
           },
-          Some(Event::Profile{review,id,claim,result})=>{
+          Some(Event::Profile{review,id,claim,result,renewed})=>{
             let result=if p.stop.load(Ordering::Acquire){Err(())}else{result};
             let durable=result.as_ref().map(|r|r.receipt.clone()).map_err(|_|());
-            let finished=self.store.as_mut().is_some_and(|s|s.intelligence_write(|tx|c::finish(tx,review.grant.owner,id,&review,&claim,&durable)).is_ok()&&s.connector_read_result(review.grant.owner,id).is_ok_and(|r|r.status=="completed"));
+            let finished=self.store.as_mut().is_some_and(|s|s.intelligence_write(|tx|c::finish_with_refresh(tx,review.grant.owner,id,&review,&claim,&durable,renewed)).is_ok()&&s.connector_read_result(review.grant.owner,id).is_ok_and(|r|r.status=="completed"));
             if finished{
                 if review.capability=="gmail.inbox-metadata.read"{
                     if self.active_bot_id()==review.grant.owner&&self.section==Some(Section::Connectors){
@@ -667,10 +676,24 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             .wrap(),
         );
         if grant.active {
+            let state = s
+                .store
+                .as_ref()
+                .and_then(|store| c::refresh_state(store.connection(), grant).ok());
+            let blocked = state.is_none_or(c::RefreshState::blocked);
+            card = card.child(
+                text(
+                    state
+                        .map(c::RefreshState::label)
+                        .unwrap_or("Credential recovery status unavailable; reads blocked."),
+                )
+                .font(k.ty.small)
+                .wrap_anywhere(),
+            );
             let g = grant.clone();
             card = card.child(
                 Button::new("Review read-only profile verification")
-                    .disabled(s.gmail.busy())
+                    .disabled(s.gmail.busy() || blocked)
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.review_gmail_profile(&g))
                     .build(k)
@@ -679,7 +702,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
             let g = grant.clone();
             card = card.child(
                 Button::new("Review first five inbox headers")
-                    .disabled(s.gmail.busy())
+                    .disabled(s.gmail.busy() || blocked)
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.review_gmail_inbox(&g))
                     .build(k)

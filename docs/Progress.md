@@ -471,3 +471,7 @@ Next five: recurring briefing lifecycle; connector credential recovery; Calendar
 ## Queue #16 — reviewed recurring briefing lifecycle
 
 Exact revision-bound pause/resume with future-only resumed dates, bounded metadata receipts and latest-only content, legacy migration without invented history. See [[Recurring Briefing Receipts]].
+
+## Queue #17 — connector renewal quarantine
+
+Native Gmail/Calendar renewal attempts persist atomically with reviewed read claims before dispatch. Pending/unknown outcome blocks further reads; exact successful renewal-and-read completion clears pending only. No live lifecycle calls. See [[Connector Refresh Quarantine]].

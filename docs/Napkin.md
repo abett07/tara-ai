@@ -140,3 +140,5 @@ Read and curate at session start. Keep recurring high-value rules, maximum ten p
 - A local deterministic preflight receipt is a restriction, not a security certification or approval. Bind it to exact canonical run identity, policy and pause revisions; changing policy cancels old queued tool decisions in both directions.
 
 - A save-dialog selection is not an export approval. Recheck source digest and destination directory identity; use descriptor-relative exclusive creation and no-follow path traversal. Never claim rollback if a newly created file may be incomplete.
+
+- Commit a refresh attempt before token-endpoint I/O. Pending and unknown both deny new reads even if the local token looks valid; remote exchange and local vault save are not transactional with SQLite.
