@@ -6,13 +6,13 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 ## Development checkpoint
 
-As of 2026-12-13 (CST), the verified code checkpoint is `0a9bf83` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
+As of 2026-12-13 (CST), the verified code checkpoint is `fa2deba` on `integration/build-first`. This README is a documentation-only update to that checkpoint.
 
 | Item | Status |
 |---|---|
-| Implementation queue | #1–126 integrated; next Batch B/C ledger-confirmed closure attempts queued; independent acceptance pending |
-| Rust full regression | **1069 passed**, 7 opt-in tests skipped |
-| Latest focused regression (#126) | **25 passed** |
+| Implementation queue | #1–131 integrated; next Batch C ledger-confirmed closure attempts queued; independent acceptance pending |
+| Rust full regression | **1128 passed**, 7 opt-in tests skipped |
+| Latest focused regression (#131) | **18 passed** |
 | Formatting and locked offline all-target check | PASS |
 | Production baseline | `3c1153c` unchanged; not upgraded to this integration build |
 | Release | **HOLD** — independent acceptance and external security gates remain open |
@@ -106,6 +106,11 @@ Selected agent instructions and authorized context are data for the configured p
 | #124 | SR-216 personalized learning plan | `43b9df0` | 1050/1050 |
 | #125 | SR-164 typed GitHub review contract | `3579d80` | 1054/1054 |
 | #126 | SR-045 semantic browser action contract and native deny gate | `0a9bf83` | 1069/1069 |
+| #127 | SR-142 living pages and reviewed refresh | `e967c90` | 1082/1082 |
+| #128 | SR-144 personalized dashboard arrangements | `6bad331` | 1096/1096 |
+| #129 | SR-122 local event planning | `303fea8` | 1109/1109 |
+| #130 | SR-238 bounded custom denial rules | `c0743af` | 1120/1120 |
+| #131 | SR-049 reviewed browser handoff contract and native denial | `fa2deba` | 1128/1128 |
 
 All listed full regressions had seven opt-in tests skipped. The #69 patch was integrated before #68. The #74–78 batch is shown in actual integration order: #75, #78, #76, #74, #77.
 
@@ -113,7 +118,9 @@ All listed full regressions had seven opt-in tests skipped. The #69 patch was in
 
 Previous five Codex slices: [SR-138 pitch decks](docs/SR-138%20Pitch%20Deck%20Closure%20Evidence.md), [SR-151 calculator](docs/SR-151%20Calculator%20Closure%20Evidence.md), [SR-203 local grocery/cart](docs/SR-203%20Grocery%20Cart%20Closure%20Evidence.md), [SR-204 recipe/weekly plans](docs/SR-204%20Recipe%20Plan%20Closure%20Evidence.md) and [SR-207 fitness goals](docs/SR-207%20Fitness%20Goal%20Closure%20Evidence.md). External merchant cart, broader custom interfaces, physical UI/file-picker and stale fitness goal recovery remain open.
 
-Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evidence.md), [SR-210 itineraries](docs/SR-210%20Itinerary%20Evidence.md), [SR-216 learning plans](docs/SR-216%20Personalized%20Learning%20Plan%20Evidence.md), [SR-164 GitHub](docs/SR-164%20GitHub%20Contract%20Evidence.md) and [SR-045 browser input](docs/SR-045%20Browser%20Action%20Contract%20Evidence.md). First three have disposable native headless lifecycle and independent export inspection; GitHub is a synthetic claim/receipt workflow, not provider execution; browser input contract is integrated with native fail-closed denial, not a functioning automated browser worker. External GitHub identity/private/ref/write access, trusted semantic browser worker evidence and enforcing security remain blocked. No requirement reclassification inferred. B/C remain serially gated. [Owner scope exclusions](docs/Owner%20Scope%20Deferrals%20rev204.md) apply to all active queues.
+Batch A: [SR-141 interactive reports](docs/SR-141%20Interactive%20Report%20Evidence.md), [SR-210 itineraries](docs/SR-210%20Itinerary%20Evidence.md), [SR-216 learning plans](docs/SR-216%20Personalized%20Learning%20Plan%20Evidence.md), [SR-164 GitHub](docs/SR-164%20GitHub%20Contract%20Evidence.md) and [SR-045 browser input](docs/SR-045%20Browser%20Action%20Contract%20Evidence.md). First three have disposable native headless lifecycle and independent export inspection; GitHub is a synthetic claim/receipt workflow, not provider execution; browser input contract is integrated with native fail-closed denial, not a functioning automated browser worker. External GitHub identity/private/ref/write access, trusted semantic browser worker evidence and enforcing security remain blocked. No requirement reclassification inferred. Batch B integrated as described below; C remains gated. [Owner scope exclusions](docs/Owner%20Scope%20Deferrals%20rev204.md) apply to all active queues.
+
+Batch B: [SR-142 living pages](docs/SR-142%20Living%20Page%20Evidence.md), [SR-144 personalized dashboards](docs/SR-144%20Dashboard%20Arrangement%20Evidence.md), [SR-122 local events](docs/SR-122%20Local%20Event%20Planning%20Evidence.md), [SR-238 custom deny rules](docs/SR-238%20Custom%20Safety%20Rule%20Evidence.md) and [SR-049 browser handoff](docs/SR-049%20Browser%20Handoff%20Evidence.md). B1/B2 local native lifecycles and independent export inspection; B3 local event receipts, no provider write; B4 bounded denial on registered durable tool operations only, no new grants or OS enforcement; B5 typed handoff contract and native denial only, no trusted worker or real handoff. No independent reclassification or deployment. Physical native acceptance remains outstanding. Batch C follows verified B integration/push. Owner future provider/CLI and adaptable local inference plans remain parked.
 
 ## Evidence and release gates
 
