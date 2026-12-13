@@ -829,3 +829,7 @@ Independent acceptance remains pending. Release HOLD.
 Five-minute exact current owner/chat and preparation/source/candidate/resume/ATS evidence review; atomic cancellation, immutable metadata receipts and historical lineage; native Library review and history, readiness, scope invalidation. Existing test-only Store helper routes through the reviewed API.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #91 — reviewed local sales performance
+
+Exact owned-source observation blocks, bounded prior/current comparisons and unknown handling, atomic report/source receipt and nonce-bound native save. Full offline Rust 950/950, 7 opt-in skipped; focused and check/fmt PASS. Independent acceptance pending.

@@ -21,6 +21,7 @@ pub enum Kind {
     Bill,
     Itinerary,
     Campaign,
+    Sales,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -31,6 +32,7 @@ impl Kind {
         Self::Bill,
         Self::Itinerary,
         Self::Campaign,
+        Self::Sales,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -41,6 +43,7 @@ impl Kind {
             Self::Bill => "Local bill comparison",
             Self::Itinerary => "Local itinerary draft",
             Self::Campaign => "Local campaign performance",
+            Self::Sales => "Local sales performance",
         }
     }
     pub fn key(self) -> &'static str {
@@ -52,10 +55,14 @@ impl Kind {
             Self::Bill => "bill",
             Self::Itinerary => "itinerary",
             Self::Campaign => "campaign",
+            Self::Sales => "sales",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Sales => {
+                "Select exact complete JSON observation blocks from owned structured documents. Input rows: source_id, block_id, excerpt (entire block). Each block: segment, currency, prior/current {start,end,gross_minor,refund_minor,cost_minor,orders}, inclusive dates and nonnegative integers or null. No cross-currency or cross-segment totals, live CRM, forecast, tax or payment. Missing inputs remain unknown."
+            }
             Self::Campaign => {
                 "JSON rows: campaign, channel, start/end (inclusive YYYY-MM-DD), currency, spend_minor, impressions, clicks, conversions, attributed_revenue_minor (each nonnegative integer or null). Rows for the same campaign/channel must not overlap. Rates require supplied numerator and positive denominator. No inferred attribution, live ad access, forecasts or campaign changes."
             }
@@ -81,6 +88,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Sales => {
+                r#"[{"source_id":1,"block_id":1,"excerpt":"{\"segment\":\"Example\",\"currency\":\"USD\",\"prior\":{\"start\":\"2027-01-01\",\"end\":\"2027-01-31\",\"gross_minor\":10000,\"refund_minor\":1000,\"cost_minor\":4000,\"orders\":10},\"current\":{\"start\":\"2027-02-01\",\"end\":\"2027-02-28\",\"gross_minor\":12000,\"refund_minor\":500,\"cost_minor\":4500,\"orders\":12}}"}]"#
+            }
             Self::Campaign => {
                 r#"[{"campaign":"Example launch","channel":"Example channel","start":"2027-01-01","end":"2027-01-31","currency":"USD","spend_minor":10000,"impressions":1000,"clicks":50,"conversions":5,"attributed_revenue_minor":25000}]"#
             }
@@ -929,6 +939,158 @@ fn campaign(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<
     }
     Ok(vec![])
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SalesSource {
+    source_id: i64,
+    block_id: i64,
+    excerpt: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SalesPeriod {
+    start: String,
+    end: String,
+    gross_minor: Option<i64>,
+    refund_minor: Option<i64>,
+    cost_minor: Option<i64>,
+    orders: Option<i64>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SalesRow {
+    segment: String,
+    currency: String,
+    prior: SalesPeriod,
+    current: SalesPeriod,
+}
+fn sales_period(p: &SalesPeriod) -> rusqlite::Result<(jiff::civil::Date, jiff::civil::Date)> {
+    if !date(&p.start)
+        || !date(&p.end)
+        || p.start > p.end
+        || [p.gross_minor, p.refund_minor, p.cost_minor, p.orders]
+            .iter()
+            .flatten()
+            .any(|v| *v < 0)
+    {
+        return Err(invalid());
+    }
+    Ok((
+        p.start.parse().map_err(|_| invalid())?,
+        p.end.parse().map_err(|_| invalid())?,
+    ))
+}
+fn net(p: &SalesPeriod) -> Option<i128> {
+    Some(i128::from(p.gross_minor?) - i128::from(p.refund_minor?))
+}
+fn contribution(p: &SalesPeriod) -> Option<i128> {
+    Some(net(p)? - i128::from(p.cost_minor?))
+}
+fn display(v: Option<i128>) -> String {
+    v.map(|n| n.to_string()).unwrap_or_else(|| "Unknown".into())
+}
+fn percent_change(prior: Option<i128>, current: Option<i128>) -> String {
+    let (Some(p), Some(c)) = (prior, current) else {
+        return "Unknown".into();
+    };
+    if p <= 0 {
+        return "Unknown (nonpositive baseline)".into();
+    }
+    let delta = (c - p) * 10000;
+    let sign = if delta < 0 { "-" } else { "" };
+    let r = (delta.abs() + p / 2) / p;
+    format!("{sign}{}.{:02}", r / 100, r % 100)
+}
+fn sales(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeSet;
+    let sources: Vec<SalesSource> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if sources.is_empty() || sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut seen = BTreeSet::new();
+    let mut segments = BTreeSet::new();
+    let mut links = vec![];
+    paragraph(blocks,"LOCAL SALES PERFORMANCE — explicitly supplied complete observation blocks, not verified CRM or ledger data. Amounts are integer minor units. Net sales here means supplied gross less supplied refunds; contribution means that result less supplied cost, not net profit. Missing amounts are unknown; no exchange conversion, inferred taxes, forecasts, customer identity, or cross-segment totals. Period amount changes are not normalized for differing period length.".into());
+    for source in sources {
+        if !seen.insert((source.source_id, source.block_id)) || !valid(&source.excerpt, 2000, true)
+        {
+            return Err(invalid());
+        }
+        let doc = docs
+            .iter()
+            .find(|d| d.id == source.source_id)
+            .ok_or_else(invalid)?;
+        let Content::Document(d) = &doc.content else {
+            return Err(invalid());
+        };
+        if !d
+            .blocks
+            .iter()
+            .any(|b| b.id == source.block_id && b.text == source.excerpt)
+        {
+            return Err(invalid());
+        }
+        let r: SalesRow = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&r.segment, 100, false)
+            || !currency(&r.currency)
+            || !segments.insert(r.segment.clone())
+        {
+            return Err(invalid());
+        }
+        sales_period(&r.prior)?;
+        sales_period(&r.current)?;
+        if r.prior.end >= r.current.start {
+            return Err(invalid());
+        }
+        let p = &r.prior;
+        let c = &r.current;
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        let amount = |v: Option<i64>| display(v.map(i128::from));
+        let delta = |p: Option<i128>, c: Option<i128>| display(p.zip(c).map(|(p, c)| c - p));
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · {} · block #{}
+Prior {} through {}: gross {} · refunds {} · cost {} · orders {} · net sales {} · contribution {}
+Current {} through {}: gross {} · refunds {} · cost {} · orders {} · net sales {} · contribution {}
+Net sales change (minor units): {} · Net sales change (%): {}
+Contribution change (minor units): {} · Order count change: {}",
+                r.segment,
+                r.currency,
+                reference(&l),
+                source.block_id,
+                p.start,
+                p.end,
+                amount(p.gross_minor),
+                amount(p.refund_minor),
+                amount(p.cost_minor),
+                amount(p.orders),
+                display(net(p)),
+                display(contribution(p)),
+                c.start,
+                c.end,
+                amount(c.gross_minor),
+                amount(c.refund_minor),
+                amount(c.cost_minor),
+                amount(c.orders),
+                display(net(c)),
+                display(contribution(c)),
+                delta(net(p), net(c)),
+                percent_change(net(p), net(c)),
+                delta(contribution(p), contribution(c)),
+                delta(p.orders.map(i128::from), c.orders.map(i128::from))
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -948,6 +1110,7 @@ pub fn preview(
         Kind::Bill => bill(raw, &mut blocks)?,
         Kind::Itinerary => itinerary(raw, &mut blocks)?,
         Kind::Campaign => campaign(raw, &mut blocks)?,
+        Kind::Sales => sales(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -971,22 +1134,35 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     if preview(tx, bot, chat, r.kind, &r.title, &r.raw)? != *r {
         return Err(invalid());
     }
-    structured_store::save(tx, bot, chat, None, &r.content)?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO local_reviewed_report_receipts VALUES(?,?,?,?,?,?,?,?)",
-        params![
-            id,
-            bot,
-            chat,
-            r.kind.key(),
-            crate::library::digest(r.raw.as_bytes()),
-            crate::library::digest(r.content.encode().as_bytes()),
-            serde_json::to_string(&r.links).map_err(|_| invalid())?,
-            r.links.len()
-        ],
-    )?;
-    Ok(id)
+    tx.execute_batch("SAVEPOINT reviewed_report_save")?;
+    let result = (|| {
+        structured_store::save(tx, bot, chat, None, &r.content)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO local_reviewed_report_receipts VALUES(?,?,?,?,?,?,?,?)",
+            params![
+                id,
+                bot,
+                chat,
+                r.kind.key(),
+                crate::library::digest(r.raw.as_bytes()),
+                crate::library::digest(r.content.encode().as_bytes()),
+                serde_json::to_string(&r.links).map_err(|_| invalid())?,
+                r.links.len()
+            ],
+        )?;
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE reviewed_report_save")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO reviewed_report_save; RELEASE reviewed_report_save")?;
+            Err(e)
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
@@ -1059,6 +1235,7 @@ pub struct Panel {
     pub title: TextEdit,
     pub input: TextEdit,
     pub review: Option<(Review, Instant)>,
+    pub nonce: Option<String>,
     pub receipts: Vec<Receipt>,
 }
 impl Panel {
@@ -1067,6 +1244,7 @@ impl Panel {
         self.title.replace_text("");
         self.input.replace_text("");
         self.review = None;
+        self.nonce = None;
     }
 }
 impl State {
@@ -1082,6 +1260,7 @@ impl State {
     }
     pub fn review_local_report(&mut self) {
         self.local_report.review = None;
+        self.local_report.nonce = None;
         if !self.live_allowed() || self.section != Some(Section::Spaces) || self.current().archived
         {
             return;
@@ -1098,6 +1277,11 @@ impl State {
             &self.local_report.input.text,
         ) {
             Ok(r) => {
+                let Ok(nonce) = crate::native_session_auth::nonce() else {
+                    self.table_notice = Some("Review token unavailable.".into());
+                    return;
+                };
+                self.local_report.nonce = Some(nonce);
                 self.local_report.review = Some((r, Instant::now() + Duration::from_secs(300)))
             }
             Err(_) => {
@@ -1106,7 +1290,17 @@ impl State {
             }
         }
     }
+    #[cfg(test)]
     pub fn save_local_report(&mut self) {
+        if let Some(nonce) = self.local_report.nonce.clone() {
+            self.confirm_local_report(&nonce);
+        }
+    }
+    pub fn confirm_local_report(&mut self, nonce: &str) {
+        if self.local_report.nonce.as_deref() != Some(nonce) {
+            return;
+        }
+        self.local_report.nonce = None;
         let Some((r, until)) = self.local_report.review.take() else {
             return;
         };
@@ -1150,6 +1344,186 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    fn sales_fixture() -> (std::path::PathBuf, State, Record, String) {
+        let path = std::env::temp_dir().join(format!(
+            "tara-sales-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let template: Vec<serde_json::Value> = serde_json::from_str(Kind::Sales.example()).unwrap();
+        let excerpt = template[0]["excerpt"].as_str().unwrap().to_owned();
+        let source = Content::Document(Document {
+            title: "Supplied sales observations".into(),
+            blocks: vec![DocumentBlock {
+                id: 1,
+                kind: BlockKind::Paragraph,
+                text: excerpt.clone(),
+            }],
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let raw =
+            serde_json::json!([{"source_id":doc.id,"block_id":1,"excerpt":excerpt}]).to_string();
+        (path, s, doc, raw)
+    }
+    #[test]
+    fn sales_exact_source_arithmetic_nonce_and_restart() {
+        let (path, mut s, doc, raw) = sales_fixture();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let r = preview(
+            s.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+            Kind::Sales,
+            "Review",
+            &raw,
+        )
+        .unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("net sales 9000")
+                && out.contains("net sales 11500")
+                && out.contains("Net sales change (minor units): 2500")
+                && out.contains("Net sales change (%): 27.78")
+                && out.contains("Contribution change (minor units): 2000")
+                && out.contains("Order count change: 2")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Sales);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        let old = s.local_report.nonce.clone().unwrap();
+        s.review_local_report();
+        let nonce = s.local_report.nonce.clone().unwrap();
+        assert_ne!(old, nonce);
+        s.confirm_local_report(&old);
+        assert_eq!(s.structured_artifacts.len(), 1);
+        s.confirm_local_report(&nonce);
+        assert_eq!(s.structured_artifacts.len(), 2);
+        s.confirm_local_report(&nonce);
+        assert_eq!(s.structured_artifacts.len(), 2);
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert_eq!(s.local_report.receipts[0].kind, "sales");
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn sales_rejects_forged_excerpt_duplicate_scope_and_stale_source() {
+        let (path, mut s, doc, raw) = sales_fixture();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let c = s.store.as_ref().unwrap().connection();
+        for bad in [
+            raw.replace("12000", "12001"),
+            raw.replace("Example", "Foreign"),
+            raw.replace("\"block_id\":1", "\"block_id\":2"),
+        ] {
+            assert!(preview(c, bot, chat, Kind::Sales, "Review", &bad).is_err());
+        }
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let dup = serde_json::json!([v[0], v[0]]).to_string();
+        assert!(preview(c, bot, chat, Kind::Sales, "Review", &dup).is_err());
+        assert!(preview(c, bot + 1, chat, Kind::Sales, "Review", &raw).is_err());
+        assert!(preview(c, bot, chat + 1, Kind::Sales, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Sales);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        let nonce = s.local_report.nonce.clone().unwrap();
+        let mut changed = doc.content.clone();
+        if let Content::Document(d) = &mut changed {
+            d.title = "New source revision".into();
+        }
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&doc), &changed)
+            .unwrap();
+        s.confirm_local_report(&nonce);
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .structured_artifacts(bot)
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn sales_missing_negative_baseline_and_invalid_periods() {
+        let mut r:SalesRow=serde_json::from_str(r#"{"segment":"A","currency":"USD","prior":{"start":"2027-01-01","end":"2027-01-31","gross_minor":0,"refund_minor":100,"cost_minor":null,"orders":0},"current":{"start":"2027-02-01","end":"2027-02-28","gross_minor":100,"refund_minor":null,"cost_minor":50,"orders":1}}"#).unwrap();
+        assert_eq!(net(&r.prior), Some(-100));
+        assert_eq!(contribution(&r.prior), None);
+        assert_eq!(net(&r.current), None);
+        assert_eq!(
+            percent_change(Some(-100), Some(100)),
+            "Unknown (nonpositive baseline)"
+        );
+        assert_eq!(percent_change(Some(100), Some(0)), "-100.00");
+        assert_eq!(
+            percent_change(Some(0), Some(0)),
+            "Unknown (nonpositive baseline)"
+        );
+        assert_eq!(percent_change(Some(3), Some(2)), "-33.33");
+        assert!(sales_period(&r.current).is_ok());
+        r.current.end = "2027-02-30".into();
+        assert!(sales_period(&r.current).is_err());
+        r.current.end = "2027-02-28".into();
+        r.current.gross_minor = Some(-1);
+        assert!(sales_period(&r.current).is_err());
+        r.current.gross_minor = Some(i64::MAX);
+        r.current.refund_minor = Some(i64::MAX);
+        r.current.cost_minor = Some(i64::MAX);
+        assert_eq!(contribution(&r.current), Some(-i128::from(i64::MAX)));
+    }
+    #[test]
+    fn sales_receipt_failure_rolls_back_even_if_caller_commits() {
+        let (path, mut s, _, raw) = sales_fixture();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let st = s.store.as_mut().unwrap();
+        let r = preview(st.connection(), bot, chat, Kind::Sales, "Review", &raw).unwrap();
+        st.connection().execute_batch("CREATE TRIGGER fixture_report_failure BEFORE INSERT ON local_reviewed_report_receipts BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        st.intelligence_write(|tx| {
+            assert!(save(tx, bot, chat, &r).is_err());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(st.structured_artifacts(bot).unwrap().len(), 1);
+        let count: i64 = st
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM local_reviewed_report_receipts",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn campaign_performance_exact_ratios_unknowns_overlap_review() {
         let path = std::env::temp_dir().join(format!(

@@ -339,3 +339,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev119]] — next build-first batch
 - [[Reviewed Workspace Dispatch Resume]] — immediate pause and exact reviewed resume
+
+- [[Build-first Queue rev127]] — next local integration batch (Codex quota blocked)
+- [[Reviewed Local Sales Performance]] — exact supplied-source sales report

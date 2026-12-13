@@ -3179,11 +3179,15 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k)
                         .key("local-report-review"),
                 );
-                if let Some((r, _)) = &state.local_report.review {
+                if let (Some((r, until)), Some(nonce)) =
+                    (&state.local_report.review, &state.local_report.nonce)
+                {
+                    let nonce = nonce.clone();
                     body = body.child(p(&r.content.encode(), k)).child(
                         Button::new("Save reviewed local report")
                             .variant(ButtonVariant::Submit)
-                            .on_press(State::save_local_report)
+                            .disabled(std::time::Instant::now() >= *until)
+                            .on_press(move |s: &mut State| s.confirm_local_report(&nonce))
                             .build(k)
                             .key("local-report-save"),
                     );

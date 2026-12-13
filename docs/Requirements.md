@@ -556,3 +556,5 @@ SR-234–238/241/087 gain partial exact local preflight transition history evide
 SR-087/091/234/242 and JB04–06/33: reviewed exact local Library copy removal with direct dependency evidence, pending read cancellation/revocation and metadata-only receipt. Partial implementation; independent native/security and broader data-rights acceptance remain open. See [[Reviewed Library Copy Removal]].
 
 SR-087/234/241 gain partial evidence from immediate workspace dispatch pause, supplemental immutable local receipt and exact scoped reviewed resume. Not independent release acceptance; see [[Reviewed Workspace Dispatch Resume]].
+
+SR-177–181/187 gain partial local supplied-source sales performance evidence from exact reviewed source revisions, bounded period comparisons and metadata receipts. No actual CRM, ledger verification, financial forecast or status-count change. See [[Reviewed Local Sales Performance]].
