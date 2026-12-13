@@ -1,0 +1,164 @@
+--- a/tara_agentmail/parse.py
++++ b/tara_agentmail/parse.py
+@@ -37 +37,2 @@
+-        object.__setattr__(self, "_d", dict(data))
++        import copy
++        object.__setattr__(self, "_d", copy.deepcopy(dict(data)))
+@@ -43 +44,2 @@
+-            return list(v) if isinstance(v, list) else v
++            import copy
++            return copy.deepcopy(v)
+--- a/tara_agentmail/store.py
++++ b/tara_agentmail/store.py
+@@ -18,0 +19,2 @@
++    "CREATE TABLE IF NOT EXISTS consumer_delivery (message_key TEXT NOT NULL, slot INTEGER NOT NULL, consumer_key TEXT NOT NULL, seen REAL NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','running','ok','skipped','unknown')), PRIMARY KEY(message_key,slot))",
++    "CREATE INDEX IF NOT EXISTS consumer_delivery_state ON consumer_delivery(state,seen)",
+@@ -75,0 +78,48 @@
++    def claim_inbound(self, key, consumers):
++        """Atomically claim a new message and journal every intended consumer before cursor advance.
++        Pending/running/unknown receipts are not replayed or silently pruned. A full unresolved journal
++        fails closed before marking the message processed. Only hashes, slot, time and state persist."""
++        with self._lock:
++            try:
++                self._db.execute("BEGIN IMMEDIATE")
++                prior = self._db.execute("SELECT 1 FROM processed WHERE key=? UNION SELECT 1 FROM consumer_delivery WHERE message_key=?", (key,key)).fetchone()
++                if prior:
++                    self._db.commit()
++                    return False
++                n = self._db.execute("SELECT COUNT(*) FROM consumer_delivery").fetchone()[0]
++                overflow = max(0, n + len(consumers) - self.max_rows)
++                if overflow:
++                    self._db.execute("DELETE FROM consumer_delivery WHERE rowid IN (SELECT rowid FROM consumer_delivery WHERE state IN ('ok','skipped') ORDER BY seen LIMIT ?)", (overflow,))
++                    n = self._db.execute("SELECT COUNT(*) FROM consumer_delivery").fetchone()[0]
++                    if n + len(consumers) > self.max_rows:
++                        raise StoreError("consumer reconciliation journal full; resolve outstanding receipts")
++                now = self._clock()
++                self._db.execute("INSERT INTO processed(key,seen,state) VALUES (?,?,?)", (key,now,"ok"))
++                for slot, name in enumerate(consumers):
++                    self._db.execute("INSERT INTO consumer_delivery(message_key,slot,consumer_key,seen,state) VALUES (?,?,?,?,?)", (key,slot,sha("consumer:"+name),now,"pending"))
++                n = self._db.execute("SELECT COUNT(*) FROM processed").fetchone()[0]
++                if n > self.max_rows:
++                    self._db.execute("DELETE FROM processed WHERE key IN (SELECT key FROM processed ORDER BY seen ASC LIMIT ?)", (n-self.max_rows,))
++                self._db.commit()
++                return True
++            except Exception as e:
++                self._db.rollback()
++                if isinstance(e, StoreError):
++                    raise
++                raise StoreError("inbound journal claim failed") from None
++
++    def start_consumer(self, key, slot):
++        return self._x("UPDATE consumer_delivery SET state='running' WHERE message_key=? AND slot=? AND state='pending'", (key,slot)).rowcount == 1
++
++    def finish_consumer(self, key, slot, status):
++        state = status if status in ("ok","skipped") else "unknown"
++        if self._x("UPDATE consumer_delivery SET state=? WHERE message_key=? AND slot=? AND state='running'", (state,key,slot)).rowcount != 1:
++            raise StoreError("consumer outcome could not be recorded; reconcile")
++
++    def unresolved_consumers(self):
++        """Redacted durable reconciliation inventory; never an automatic retry queue."""
++        with self._lock:
++            count = self._x("SELECT COUNT(*) FROM consumer_delivery WHERE state NOT IN ('ok','skipped')").fetchone()[0]
++            rows = self._x("SELECT message_key,slot,consumer_key,state FROM consumer_delivery WHERE state NOT IN ('ok','skipped') ORDER BY seen,slot LIMIT 100").fetchall()
++        return {"count": count, "more": count > len(rows), "receipts": [{"message_sha256":r[0],"slot":r[1],"consumer_sha256":r[2],"state":r[3],"requires_review":True} for r in rows]}
++
+@@ -110,0 +161 @@
++        self._x("DELETE FROM consumer_delivery WHERE seen<? AND state IN ('ok','skipped')", (cutoff,))
+--- a/tara_agentmail/mail_tools.py
++++ b/tara_agentmail/mail_tools.py
+@@ -60,0 +61,2 @@
++            consumers = tuple(core.consumers)
++            names = [str(getattr(c,"name",type(c).__name__))[:60] for c in consumers]
+@@ -72 +74 @@
+-                        if core.store.is_processed(m.dedupe_key):
++                        if not core.store.claim_inbound(m.dedupe_key, names):
+@@ -75 +76,0 @@
+-                            core.store.mark(m.dedupe_key, "ok")
+@@ -80 +81,12 @@
+-        consumer_results = [{"uid": m.uid, "results": dispatch(m, core.consumers)} for m in new] if core.consumers else []
++        consumer_results = []
++        for m in new:
++            results = []
++            for slot, consumer in enumerate(consumers):
++                if not core.store.start_consumer(m.dedupe_key, slot):
++                    # A pending claim was not acquired; never replay.
++                    continue
++                result = dispatch(m, [consumer])[0]
++                core.store.finish_consumer(m.dedupe_key, slot, result["status"])
++                results.append(result)
++            if consumers:
++                consumer_results.append({"uid": m.uid, "results": results})
+@@ -82 +94,2 @@
+-                    messages=[m.to_dict() for m in new], consumers=consumer_results)
++                    messages=[m.to_dict() for m in new], consumers=consumer_results,
++                    unresolved_consumer_deliveries=core.store.unresolved_consumers())
+--- /dev/null
++++ b/tests/test_sr106_repair.py
+@@ -0,0 +1,67 @@
++import tempfile, unittest
++from pathlib import Path
++from email.message import EmailMessage
++from tests.helpers import AGENT, ALICE, EVIL, make, mk
++from tara_agentmail import parse_message, InboundConsumer, ProcessedStore
++from tara_agentmail.store import sha
++
++class Receiver(InboundConsumer):
++    name="fixture_receiver"
++    def __init__(self, fail=False): self.calls=0; self.fail=fail
++    def handle(self, msg):
++        self.calls+=1
++        if self.fail: raise RuntimeError("synthetic private message")
++        return {"received":True}
++
++class Repair(unittest.TestCase):
++    def test_nested_metadata_not_shared(self):
++        outer=EmailMessage();outer["From"]=EVIL;outer["To"]=AGENT
++        outer.set_content("Outer")
++        inner=EmailMessage();inner["From"]=ALICE;inner.set_content("INNER_SECRET_FIXTURE")
++        outer.add_attachment(inner, filename="forward.eml")
++        m=parse_message(outer.as_bytes());orig=m.attachments[0]["filename"]
++        m.attachments[0]["filename"]="changed.att"
++        self.assertEqual(m.attachments[0]["filename"],orig)
++        self.assertNotIn("INNER_SECRET_FIXTURE",m.body_text)
++    def test_failed_delivery_survives_restart_without_replay(self):
++        with tempfile.TemporaryDirectory() as d:
++            db=str(Path(d)/"mail.sqlite")
++            a,imap,smtp,*_=make({1:mk(mid="<durable@example.test>")},db_path=db)
++            bad=Receiver(True);a.add_consumer(bad)
++            first=a.poll();a.close()
++            self.assertEqual(bad.calls,1)
++            self.assertEqual(first["unresolved_consumer_deliveries"]["count"],1)
++            self.assertEqual(first["unresolved_consumer_deliveries"]["receipts"][0]["state"],"unknown")
++            b,_,smtp2,*_=make(imap=imap,db_path=db)
++            good=Receiver();b.add_consumer(good)
++            second=b.poll();b.close()
++            self.assertEqual(good.calls,0)
++            self.assertEqual(first["unresolved_consumer_deliveries"],second["unresolved_consumer_deliveries"])
++            self.assertNotIn("synthetic private message",str(second["unresolved_consumer_deliveries"]))
++            self.assertEqual(smtp.events+smtp2.events,[])
++    def test_crash_pending_and_running_receipts_do_not_replay(self):
++        with tempfile.TemporaryDirectory() as d:
++            db=str(Path(d)/"mail.sqlite");key=sha("test")
++            a=ProcessedStore(db);self.assertTrue(a.claim_inbound(key,["a","b"]))
++            self.assertTrue(a.start_consumer(key,0));a.close()
++            b=ProcessedStore(db)
++            self.assertFalse(b.claim_inbound(key,["a","b"]))
++            r=b.unresolved_consumers()
++            self.assertEqual({v["state"] for v in r["receipts"]},{"pending","running"})
++            self.assertEqual(r["count"],2);b.close()
++    def test_atomic_multi_connection_claim(self):
++        with tempfile.TemporaryDirectory() as d:
++            db=str(Path(d)/"mail.sqlite");key=sha("test")
++            a=ProcessedStore(db);b=ProcessedStore(db)
++            self.assertTrue(a.claim_inbound(key,["x"]))
++            self.assertFalse(b.claim_inbound(key,["x"]))
++            self.assertEqual(b.unresolved_consumers()["count"],1)
++            a.close();b.close()
++    def test_full_unresolved_journal_fails_before_processed_claim(self):
++        from tara_agentmail.errors import StoreError
++        a=ProcessedStore(max_rows=1)
++        self.assertTrue(a.claim_inbound(sha("first"),["x"]))
++        with self.assertRaises(StoreError): a.claim_inbound(sha("second"),["x"])
++        self.assertFalse(a.is_processed(sha("second")))
++        self.assertEqual(a.unresolved_consumers()["count"],1)
++        a.close()
