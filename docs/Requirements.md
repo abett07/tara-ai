@@ -498,3 +498,5 @@ SR-043/044/048–050/054/234–241 gain synthetic parser/deadline hardening evid
 SR-214/087 and JB14/18–24/33–34 gain partial synthetic linked fixture proof integrity evidence; no actual employer action or status-count change.
 
 SR-052/234–235/238/240–241 gain partial registered desktop launcher restriction evidence. No host-wide access revocation or status-count change.
+
+SR-053/060/091/134–137/234 gain partial reviewed generated artifact/table export evidence. No generic filesystem access, real picker acceptance or status-count change.

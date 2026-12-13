@@ -623,3 +623,7 @@ Next five: launcher restrictions, template provenance, saved-job visibility revi
 ## Queue #46 — reviewed desktop launcher restrictions
 
 Exact selected-agent fixed launcher restriction/restore, both-transition queued invalidation and shared payload gate. No OS launch or host-wide confinement. See [[Reviewed Desktop Launcher Restrictions]].
+
+## C70-A / queue #50 — reviewed structured artifact and table exports
+
+Owner-directed Codex heavy feature: exact serialized snapshot and separate destination confirmation, existing descriptor-relative exclusive write fence and Library separation. Lead compile correction retained in evidence. See [[Reviewed Structured Artifact Exports]]. #47–49 remain pending.

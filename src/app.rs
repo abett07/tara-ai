@@ -1850,6 +1850,7 @@ impl State {
         }
     }
     pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
+        self.file_export = Default::default();
         self.job_shortlist.removal_review = None;
         let bot = self.active_bot_id();
         if !self.live_allowed()
@@ -2056,52 +2057,12 @@ impl State {
             Err(e) => self.table_notice = Some(e),
         }
     }
-    pub fn export_structured(
-        &mut self,
-        r: &crate::structured_store::Record,
-        format: &str,
-        path: &std::path::Path,
-    ) {
-        use crate::structured_store::Content;
-        if !self.live_allowed()
-            || self.section != Some(Section::Spaces)
-            || r.bot != self.active_bot_id()
-        {
-            return;
-        }
-        if !self
-            .store
-            .as_ref()
-            .unwrap()
-            .structured_artifacts(r.bot)
-            .is_ok_and(|v| v.contains(r))
-        {
-            self.table_notice = Some("Artifact changed; reopen before export.".into());
-            return;
-        }
-        let bytes = match (format, &r.content) {
-            ("docx", Content::Document(d)) => crate::office_export::docx(d),
-            ("pptx", Content::Presentation(d)) => crate::office_export::pptx(d),
-            ("pdf", c) => crate::local_pdf::render(c),
-            ("basic-pdf", c) => crate::artifact_pdf::render(c),
-            ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
-            ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
-                .map(String::into_bytes)
-                .map_err(str::to_owned),
-            _ => Err("Unsupported export format.".into()),
-        };
-        self.table_notice = Some(
-            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
-                Ok(()) => format!("Exported new {format} file."),
-                Err(e) => e,
-            },
-        );
-    }
     pub fn begin_document(
         &mut self,
         kind: crate::document_store::Kind,
         old: Option<&crate::document_store::Document>,
     ) {
+        self.file_export = Default::default();
         let bot = self.active_bot_id();
         if !self.live_allowed()
             || self.section != Some(Section::Spaces)
@@ -2221,6 +2182,7 @@ impl State {
         source: &crate::table_store::Table,
         old: Option<&crate::dashboard_store::Widget>,
     ) {
+        self.file_export = Default::default();
         use crate::dashboard_store::{Kind, Size};
         if !self.live_allowed()
             || source.bot != self.active_bot_id()
@@ -2660,6 +2622,7 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.file_export = Default::default();
         self.cleaning_review = None;
         self.budget_report_review = None;
         self.formula_preview = None;
@@ -3094,58 +3057,6 @@ impl State {
                 Some("Table changed, is invalid or exceeds the workspace limit.".into());
         }
     }
-    pub fn export_office_table(
-        &mut self,
-        snapshot: &crate::table_store::Table,
-        format: &str,
-        path: &std::path::Path,
-    ) {
-        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
-            return;
-        }
-        if !self
-            .store
-            .as_ref()
-            .unwrap()
-            .tables(snapshot.bot)
-            .is_ok_and(|v| v.contains(snapshot))
-        {
-            self.table_notice = Some("Table changed; reopen before export.".into());
-            return;
-        }
-        let bytes = match format {
-            "xlsx" => crate::office_export::xlsx(snapshot),
-            "docx" => crate::office_export::table_report(snapshot),
-            "pdf" => crate::local_pdf::table(snapshot),
-            _ => Err("Unsupported export.".into()),
-        };
-        self.table_notice = Some(
-            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
-                Ok(()) => format!("New {format} file exported."),
-                Err(e) => e,
-            },
-        );
-    }
-    pub fn export_table(&mut self, snapshot: &crate::table_store::Table, path: &std::path::Path) {
-        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
-            return;
-        }
-        let current = self.store.as_ref().unwrap().tables(snapshot.bot);
-        if !current.is_ok_and(|v| v.contains(snapshot)) {
-            self.table_notice = Some("Table changed; reopen before export.".into());
-            return;
-        }
-        self.table_notice = Some(
-            match snapshot
-                .data
-                .to_csv()
-                .and_then(|s| crate::tools::export_new(path, &s))
-            {
-                Ok(()) => "CSV exported as a new local file. Formula-like text is escaped.".into(),
-                Err(e) => e,
-            },
-        );
-    }
     pub fn open_artifact(&mut self, title: &str) {
         self.table_edit = None;
         if self.space_select {
@@ -3160,6 +3071,7 @@ impl State {
         }
     }
     pub fn toggle_space_select(&mut self) {
+        self.file_export = Default::default();
         self.space_select = !self.space_select;
         self.selected_spaces.clear();
     }

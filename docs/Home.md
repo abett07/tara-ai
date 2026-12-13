@@ -274,3 +274,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev69]] — next five core platform increments.
 - [[Reviewed Desktop Launcher Restrictions]] — exact registered launcher eligibility.
+
+- [[Reviewed Structured Artifact Exports]] — C70-A / #50 exact generated local exports.

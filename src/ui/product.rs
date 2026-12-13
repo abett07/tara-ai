@@ -1902,7 +1902,10 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
         Button::new(label)
             .variant(ButtonVariant::Ghost)
             .pressed(state.space_filter == i)
-            .on_press(move |s: &mut State| s.space_filter = i)
+            .on_press(move |s: &mut State| {
+                s.file_export = Default::default();
+                s.space_filter = i;
+            })
             .build(k)
             .key(format!("space-filter-{i}"))
             .w_full()
@@ -1980,6 +1983,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .color(k.c.text_muted),
             ),
     );
+    if let Some(review) = crate::reviewed_file_export::generated_review(state, k) {
+        body = body.child(review);
+    }
     if state.space_filter < 2 && state.live_allowed() {
         body = body.child(
             Button::new("Create local table")
@@ -2555,51 +2561,27 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     &["pdf", "basic-pdf", "txt", "docx"][..]
                 } {
                     let snap = r.clone();
-                    body =
-                        body.child(
-                            Button::new(if format == "basic-pdf" {
-                                "Export basic Latin-1 PDF".to_owned()
-                            } else if format == "pptx" {
-                                "Export PPTX (slides only)".to_owned()
-                            } else {
-                                format!("Export {}", format.to_uppercase())
-                            })
-                            .variant(ButtonVariant::Outline)
-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                                let snap = snap.clone();
-                                tx.save_file(
-                                    rune::file_dialog::FileDialogOptions {
-                                        title: format!("Export new {format} file"),
-                                        file_name: Some(
-                                            crate::artifact_export_name::suggest_export_name(
-                                                snap.content.title(),
-                                                if format == "basic-pdf" { "pdf" } else { format },
-                                            )
-                                            .unwrap_or_else(|_| {
-                                                format!(
-                                                    "artifact.{}",
-                                                    if format == "basic-pdf" {
-                                                        "pdf"
-                                                    } else {
-                                                        format
-                                                    }
-                                                )
-                                            }),
-                                        ),
-                                        ..Default::default()
-                                    },
-                                    move |s: &mut State, result, _| match result {
-                                        Ok(Some(path)) => s.export_structured(&snap, format, &path),
-                                        Ok(None) => {}
-                                        Err(_) => {
-                                            s.table_notice = Some("Save dialog unavailable.".into())
-                                        }
-                                    },
-                                );
-                            })
-                            .build(k)
-                            .key(format!("structured-export-{}-{format}", r.id)),
-                        );
+                    body = body.child(
+                        Button::new(if format == "basic-pdf" {
+                            "Export basic Latin-1 PDF".to_owned()
+                        } else if format == "pptx" {
+                            "Export PPTX (slides only)".to_owned()
+                        } else {
+                            format!("Export {}", format.to_uppercase())
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                            s.pick_generated_export(
+                                crate::reviewed_file_export::GeneratedSource::Structured(
+                                    snap.clone(),
+                                ),
+                                format,
+                                tx,
+                            );
+                        })
+                        .build(k)
+                        .key(format!("structured-export-{}-{format}", r.id)),
+                    );
                 }
             }
             body=body.child(sub("Local text artifacts",k)).child(p("Editable documents, report drafts and presentation outlines. Export plain UTF-8 text; no PDF, DOCX or PPTX rendering yet.",k));
@@ -3589,25 +3571,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         }
                     })
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                        let snap = snap.clone();
-                        tx.save_file(
-                            rune::file_dialog::FileDialogOptions {
-                                title: format!("Export new {format} file"),
-                                file_name: Some(
-                                    crate::artifact_export_name::suggest_export_name(
-                                        &snap.title,
-                                        format,
-                                    )
-                                    .unwrap_or_else(|_| format!("table.{format}")),
-                                ),
-                                ..Default::default()
-                            },
-                            move |s: &mut State, result, _| match result {
-                                Ok(Some(path)) => s.export_office_table(&snap, format, &path),
-                                Ok(None) => {}
-                                Err(_) => s.table_notice = Some("Save dialog unavailable.".into()),
-                            },
+                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                        s.pick_generated_export(
+                            crate::reviewed_file_export::GeneratedSource::Table(snap.clone()),
+                            format,
+                            tx,
                         );
                     })
                     .build(k)
@@ -3657,27 +3625,13 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .child(
                         Button::new("Export CSV")
                             .variant(ButtonVariant::Outline)
-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
-                                let snapshot = export.clone();
-                                tx.save_file(
-                                    rune::file_dialog::FileDialogOptions {
-                                        title: "Export table as a new CSV file".into(),
-                                        file_name: Some(
-                                            crate::artifact_export_name::suggest_export_name(
-                                                &snapshot.title,
-                                                "csv",
-                                            )
-                                            .unwrap_or_else(|_| "table.csv".into()),
-                                        ),
-                                        ..Default::default()
-                                    },
-                                    move |s: &mut State, result, _| match result {
-                                        Ok(Some(path)) => s.export_table(&snapshot, &path),
-                                        Ok(None) => {}
-                                        Err(_) => {
-                                            s.table_notice = Some("Save dialog unavailable.".into())
-                                        }
-                                    },
+                            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                                s.pick_generated_export(
+                                    crate::reviewed_file_export::GeneratedSource::Table(
+                                        export.clone(),
+                                    ),
+                                    "csv",
+                                    tx,
                                 );
                             })
                             .build(k)
