@@ -837,3 +837,9 @@ Exact owned-source observation blocks, bounded prior/current comparisons and unk
 ## Queue #92 — reviewed synthetic source stop
 
 Exact source, receipt and standalone proposal metadata review, immutable stop receipt, pending cancellation/revocation and distinct source-only safety path. Full offline Rust 953/953, seven opt-in skipped; focused/check/fmt PASS. Independent acceptance pending.
+
+## Queue #93 — reviewed private goal item revision history
+
+Immutable private goal item snapshots, exact scoped five-minute reviewed body/deadline edit and same-completion-state restore, no trigger firing. Legacy current-only, 32/item and 16000 total; capacity blocks new revision including completion/reopen, logical deletion available and purges retained item bodies. Initial focused restart fixture corrected; no physical erasure, no new authority.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

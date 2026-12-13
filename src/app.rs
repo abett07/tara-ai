@@ -268,6 +268,14 @@ pub struct State {
     pub scoped_suggestions: Vec<crate::scoped_proactive::Suggestion>,
     pub scoped_suggestion_review: Option<(crate::scoped_proactive::Suggestion, std::time::Instant)>,
     pub tracking: Vec<crate::goal_tracking::Item>,
+    pub tracking_history: Option<(
+        i64,
+        crate::goal_tracking::Item,
+        Vec<crate::goal_tracking::Version>,
+    )>,
+    pub tracking_revision: Option<(crate::goal_tracking::Review, Instant)>,
+    pub tracking_revision_body: TextEdit,
+    pub tracking_revision_due: TextEdit,
     pub projects: Vec<crate::project_store::Project>,
     pub project_history: Option<(
         i64,
@@ -655,6 +663,10 @@ impl Default for State {
             scoped_suggestions: Vec::new(),
             scoped_suggestion_review: None,
             tracking: Vec::new(),
+            tracking_history: None,
+            tracking_revision: None,
+            tracking_revision_body: Default::default(),
+            tracking_revision_due: Default::default(),
             projects: Vec::new(),
             project_history: None,
             project_restore: None,
@@ -1732,6 +1744,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
@@ -5914,6 +5927,7 @@ impl State {
         self.personal_history = None;
     }
     pub fn refresh_personal(&mut self) {
+        self.clear_tracking_history();
         self.personal_history = None;
         self.personal_restore_review = None;
         self.refresh_milestone_triggers();
@@ -5944,6 +5958,126 @@ impl State {
                 _ => self.personal_error = Some("Could not refresh personal context.".into()),
             }
         }
+    }
+    pub fn clear_tracking_history(&mut self) {
+        self.tracking_history = None;
+        self.tracking_revision = None;
+        self.tracking_revision_body.replace_text("");
+        self.tracking_revision_due.replace_text("");
+    }
+    pub fn inspect_tracking_history(&mut self, item: &crate::goal_tracking::Item) {
+        self.clear_tracking_history();
+        let chat = self.current().id;
+        if !self.personal_history_allowed(0, chat) {
+            return;
+        }
+        match crate::goal_tracking::history(
+            self.store.as_ref().unwrap().connection(),
+            0,
+            chat,
+            item,
+        ) {
+            Ok(rows) => {
+                self.tracking_history = Some((chat, item.clone(), rows));
+                self.tracking_revision_body.replace_text(&item.body);
+                self.tracking_revision_due
+                    .replace_text(&item.due.map(|v| v.to_string()).unwrap_or_default());
+            }
+            Err(_) => self.personal_error = Some("Private tracking history unavailable.".into()),
+        }
+    }
+    pub fn review_tracking_revision(&mut self, selected: Option<i64>) {
+        self.tracking_revision = None;
+        let Some((chat, item, rows)) = self.tracking_history.clone() else {
+            return;
+        };
+        if !self.personal_history_allowed(0, chat) {
+            return;
+        }
+        let (body, due) = if let Some(rev) = selected {
+            let Some(v) = rows.iter().find(|v| v.item.revision == rev) else {
+                return;
+            };
+            (v.item.body.clone(), v.item.due)
+        } else {
+            let raw = self.tracking_revision_due.text.trim();
+            let due = if raw.is_empty() {
+                None
+            } else {
+                match raw.parse::<i64>() {
+                    Ok(v) if v >= 0 => Some(v),
+                    _ => {
+                        self.personal_error =
+                            Some("Enter exact UTC epoch seconds or blank.".into());
+                        return;
+                    }
+                }
+            };
+            (self.tracking_revision_body.text.trim().to_owned(), due)
+        };
+        match crate::goal_tracking::preview(
+            self.store.as_ref().unwrap().connection(),
+            0,
+            chat,
+            &item,
+            &body,
+            due,
+            selected,
+            crate::runs::unix_now(),
+        ) {
+            Ok(r) => {
+                self.tracking_revision =
+                    Some((r, Instant::now() + std::time::Duration::from_secs(300)))
+            }
+            Err(_) => {
+                self.personal_error = Some(
+                    "Revision changed, unavailable, same content, or different completion state."
+                        .into(),
+                )
+            }
+        }
+    }
+    pub fn confirm_tracking_revision(&mut self, nonce: &str) {
+        if !self
+            .tracking_revision
+            .as_ref()
+            .is_some_and(|(r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let (r, until) = self.tracking_revision.take().unwrap();
+        if !self.personal_history_allowed(0, r.chat) || Instant::now() >= until {
+            return;
+        }
+        if r.selected.is_none()
+            && (self.tracking_revision_body.text.trim() != r.body
+                || self.tracking_revision_due.text.trim()
+                    != r.due.map(|v| v.to_string()).unwrap_or_default())
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::goal_tracking::confirm(tx, 0, r.chat, &r, nonce, crate::runs::unix_now())
+            })
+            .is_ok();
+        self.refresh_personal();
+        self.refresh_runs();
+        self.personal_error = Some(
+            if ok {
+                "Saved new private revision; no completion trigger fired."
+            } else {
+                "Tracking review changed or expired."
+            }
+            .into(),
+        );
     }
     pub fn begin_tracking(
         &mut self,
@@ -6011,6 +6145,7 @@ impl State {
         }
     }
     pub fn begin_preference(&mut self) {
+        self.clear_tracking_history();
         self.personal_grant_review = None;
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -6020,6 +6155,7 @@ impl State {
         self.dialog = Dialog::PersonalEdit;
     }
     pub fn edit_personal(&mut self, record: &crate::personal::Record) {
+        self.clear_tracking_history();
         self.personal_grant_review = None;
         self.personal_history = None;
         self.personal_restore_review = None;
@@ -7344,6 +7480,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
@@ -7451,6 +7588,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
@@ -7688,6 +7826,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
@@ -7747,6 +7886,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
@@ -7846,6 +7986,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_tracking_history();
         self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;

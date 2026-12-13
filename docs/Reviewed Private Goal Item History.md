@@ -1,0 +1,5 @@
+# Reviewed private goal item history
+
+The main agent's nonarchived Goals conversation can inspect bounded private milestone and commitment revision history. Creation, completion, reopening, reviewed body/deadline edits and historical restores capture exact snapshots with SHA-256 digests. A legacy row begins at its current revision only. Restoration creates a new revision, preserves current completion state, and requires an exact current parent goal, item and history review with a five-minute nonce. Detached items cannot be restored or edited. Existing completion is the only path that can fire a milestone trigger; edits/restores never invoke that path and older generation dispatch fails closed.
+
+The bound is 32 revisions per item and 16,000 globally (500 current items). At capacity, new revisions fail closed, including completion/reopening; exact logical deletion remains available and removes item revision bodies. This is not physical erasure of storage, backups, or earlier independently shared context. Existing UI uses UTC epoch seconds for exact deadline edits. No authority change or deployment. Independent acceptance remains open.

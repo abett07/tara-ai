@@ -344,3 +344,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Sales Performance]] — exact supplied-source sales report
 
 - [[Reviewed Synthetic Source Stop]] — scoped local fixture source retirement
+
+- [[Reviewed Private Goal Item History]] — private goal item revisions

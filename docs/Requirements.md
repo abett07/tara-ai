@@ -560,3 +560,5 @@ SR-087/234/241 gain partial evidence from immediate workspace dispatch pause, su
 SR-177–181/187 gain partial local supplied-source sales performance evidence from exact reviewed source revisions, bounded period comparisons and metadata receipts. No actual CRM, ledger verification, financial forecast or status-count change. See [[Reviewed Local Sales Performance]].
 
 SR-065–069/087/234/241 gain partial reviewed synthetic source stop evidence, metadata-only receipts and separate source-only safety fencing. No live webhook, recall or status-count change. See [[Reviewed Synthetic Source Stop]].
+
+SR-008/017/018/080–082/087/242 gain partial private milestone and commitment revision evidence, reviewed edits and same-completion-state restore. No automatic trigger revival, physical erasure or status-count change. See [[Reviewed Private Goal Item History]].

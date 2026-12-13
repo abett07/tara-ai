@@ -848,6 +848,91 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             );
                         }
                     }
+                    if active == 0 && !state.current().archived {
+                        let snap = item.clone();
+                        card = card.child(
+                            Button::new("Inspect private tracking history")
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.inspect_tracking_history(&snap))
+                                .build(k)
+                                .key(format!("tracking-history-{}", item.id)),
+                        );
+                        if let Some((chat, current, rows)) =
+                            state
+                                .tracking_history
+                                .as_ref()
+                                .filter(|(chat, current, _)| {
+                                    *chat == state.current().id && current == item
+                                })
+                        {
+                            let _ = chat;
+                            for v in rows {
+                                card = card.child(p(
+                                    &format!(
+                                        "r{} · {} · {} · UTC due {:?} · completed {} · SHA-256 {}",
+                                        v.item.revision,
+                                        v.origin,
+                                        v.item.body,
+                                        v.item.due,
+                                        v.item.done,
+                                        v.digest
+                                    ),
+                                    k,
+                                ));
+                                if v.item.revision < current.revision
+                                    && v.item.done == current.done
+                                    && (v.item.body != current.body || v.item.due != current.due)
+                                {
+                                    let rev = v.item.revision;
+                                    card = card.child(
+                                        Button::new(format!("Review restore r{rev}"))
+                                            .on_press(move |s: &mut State| {
+                                                s.review_tracking_revision(Some(rev))
+                                            })
+                                            .build(k)
+                                            .key(format!("tracking-restore-{}-{rev}", item.id)),
+                                    );
+                                }
+                            }
+                            card = card
+                                .child(
+                                    TextInput::new(&state.tracking_revision_body)
+                                        .label("Revised private item")
+                                        .on_edit(|s: &mut State| {
+                                            s.tracking_revision = None;
+                                            &mut s.tracking_revision_body
+                                        })
+                                        .build(k),
+                                )
+                                .child(
+                                    TextInput::new(&state.tracking_revision_due)
+                                        .label("Due UTC epoch seconds or blank")
+                                        .on_edit(|s: &mut State| {
+                                            s.tracking_revision = None;
+                                            &mut s.tracking_revision_due
+                                        })
+                                        .build(k),
+                                )
+                                .child(
+                                    Button::new("Review exact tracking edit")
+                                        .on_press(|s: &mut State| s.review_tracking_revision(None))
+                                        .build(k),
+                                );
+                            if let Some((r, until)) = state
+                                .tracking_revision
+                                .as_ref()
+                                .filter(|(r, _)| r.current == *item)
+                            {
+                                let nonce = r.nonce.clone();
+                                card=card.child(p(&format!("New revision: {} · UTC due {:?} · completion unchanged. No trigger revival.",r.body,r.due),k)).child(Button::new("Confirm reviewed tracking revision").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_tracking_revision(&nonce)).build(k));
+                            }
+                            card = card.child(
+                                Button::new("Close tracking history")
+                                    .on_press(State::clear_tracking_history)
+                                    .build(k),
+                            );
+                        }
+                    }
                     let toggle = item.clone();
                     let remove = item.clone();
                     card = card
