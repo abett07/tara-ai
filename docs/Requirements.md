@@ -588,3 +588,5 @@ SR-215 gains partial local exact-source gift and occasion planning evidence with
 SR-208/122 gain partial local supplied appointment preparation and reviewed save evidence, without medical advice, live verification, booking, calendar writes or classification change. See [[Reviewed Local Appointment Preparation]].
 
 SR-209/211 gain partial exact-source local travel option organization and reviewed save evidence; no live search, booking, availability verification or classification change. See [[Reviewed Local Travel Options]].
+
+SR-153/187/193 gain partial local exact-source inventory observation evidence only; no live availability, monitoring, replenishment or classification change. See [[Reviewed Local Inventory Observations]].

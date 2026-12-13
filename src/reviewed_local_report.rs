@@ -32,6 +32,7 @@ pub enum Kind {
     GiftPlan,
     AppointmentPlan,
     TravelOptions,
+    InventoryObservations,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -53,6 +54,7 @@ impl Kind {
         Self::GiftPlan,
         Self::AppointmentPlan,
         Self::TravelOptions,
+        Self::InventoryObservations,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -74,6 +76,7 @@ impl Kind {
             Self::GiftPlan => "Local gift and occasion plan",
             Self::AppointmentPlan => "Local appointment preparation",
             Self::TravelOptions => "Local travel option observations",
+            Self::InventoryObservations => "Local inventory observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -96,10 +99,14 @@ impl Kind {
             Self::GiftPlan => "gift_plan",
             Self::AppointmentPlan => "appointment_plan",
             Self::TravelOptions => "travel_options",
+            Self::InventoryObservations => "inventory_observations",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::InventoryObservations => {
+                "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: item_alias, location_alias, unit, observed (YYYY-MM-DD), quantity, threshold (nonnegative integer or null). Group same item/location/unit, reject duplicate observation dates, show supplied chronology, latest quantity and delta only for adjacent observations with known quantities. No live inventory, demand forecast, alerts, reorder or purchases."
+            }
             Self::TravelOptions => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, category (flight/lodging/transport/other), comparison_group (same intended scope), description, observed (YYYY-MM-DD), currency, total_minor (integer or null), terms (supplied text or null), questions (supplied text or null). Group exact category/scope/currency only; unknown costs not zero. No live lookup, availability, ranking across unlike options, booking or payment."
             }
@@ -158,6 +165,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::InventoryObservations => {
+                r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"item_alias\":\"Example item\",\"location_alias\":\"Shelf A\",\"unit\":\"each\",\"observed\":\"2027-02-20\",\"quantity\":5,\"threshold\":3}"}]}"#
+            }
             Self::TravelOptions => {
                 r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example stay\",\"category\":\"lodging\",\"comparison_group\":\"Same two-night stay\",\"description\":\"Supplied lodging option\",\"observed\":\"2027-02-20\",\"currency\":\"USD\",\"total_minor\":20000,\"terms\":null,\"questions\":\"Verify taxes and cancellation terms\"}"}]}"#
             }
@@ -2516,6 +2526,122 @@ fn travel_options(
     paragraph(blocks,"No cross-currency conversion, cross-group ranking, package sum or live availability check. Verify all terms independently before booking.".into());
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InventoryInput {
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InventoryObservation {
+    item_alias: String,
+    location_alias: String,
+    unit: String,
+    observed: String,
+    quantity: Option<i64>,
+    threshold: Option<i64>,
+}
+fn inventory_observations(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: InventoryInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of) || input.sources.is_empty() || input.sources.len() > 20 {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut links = vec![];
+    let mut groups: BTreeMap<(String, String, String), Vec<(InventoryObservation, Link, i64)>> =
+        BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: InventoryObservation =
+            serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.item_alias, 100, false)
+            || !valid(&t.location_alias, 100, false)
+            || !valid(&t.unit, 32, false)
+            || !date(&t.observed)
+            || t.observed > input.as_of
+            || [t.quantity, t.threshold].iter().flatten().any(|n| *n < 0)
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        let group = groups
+            .entry((
+                t.item_alias.clone(),
+                t.location_alias.clone(),
+                t.unit.clone(),
+            ))
+            .or_default();
+        if group.iter().any(|(old, _, _)| old.observed == t.observed) {
+            return Err(invalid());
+        }
+        group.push((t, l, source.block_id));
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL INVENTORY OBSERVATIONS — as of {} (supplied date). Selected source observations only, not verified live inventory. Exact item/location/unit groups; no unit conversion, demand forecast, replenishment instruction, alerts or purchases. Unknown is not zero.",
+            input.as_of
+        ),
+    );
+    for ((item, location, unit), mut rows) in groups {
+        rows.sort_by(|(a, _, _), (b, _, _)| a.observed.cmp(&b.observed));
+        paragraph(
+            blocks,
+            format!(
+                "Item {item} · Location {location} · Unit {unit}. {} selected observations.",
+                rows.len()
+            ),
+        );
+        let mut prior = None;
+        for (t, l, block) in &rows {
+            let delta = prior
+                .zip(t.quantity)
+                .map(|(p, q)| i128::from(q) - i128::from(p));
+            paragraph(
+                blocks,
+                format!(
+                    "{} · {} · block #{} · Supplied quantity: {} · Supplied threshold: {} · Change from immediately preceding selected observation: {}",
+                    t.observed,
+                    reference(l),
+                    block,
+                    display(t.quantity.map(i128::from)),
+                    display(t.threshold.map(i128::from)),
+                    display(delta)
+                ),
+            );
+            prior = t.quantity;
+        }
+        let (t, _, _) = rows.last().ok_or_else(invalid)?;
+        let status = match t.quantity.zip(t.threshold) {
+            None => "Unknown",
+            Some((q, k)) if q < k => "Below supplied threshold",
+            Some((q, k)) if q == k => "At supplied threshold",
+            Some(_) => "Above supplied threshold",
+        };
+        paragraph(
+            blocks,
+            format!(
+                "Latest supplied observation {} · Quantity {} · {}. This comparison does not establish current stock or a replenishment decision.",
+                t.observed,
+                display(t.quantity.map(i128::from)),
+                status
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2546,6 +2672,7 @@ pub fn preview(
         Kind::GiftPlan => gift_plan(&docs, raw, &mut blocks)?,
         Kind::AppointmentPlan => appointment_plan(&docs, raw, &mut blocks)?,
         Kind::TravelOptions => travel_options(&docs, raw, &mut blocks)?,
+        Kind::InventoryObservations => inventory_observations(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2949,6 +3076,127 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn inventory_observations_chronology_unknown_scope_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-inventory-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let mkrow = |day: &str, qty: Option<i64>, unit: &str| {
+            serde_json::json!({"item_alias":"Item","location_alias":"Shelf","unit":unit,"observed":day,"quantity":qty,"threshold":3}).to_string()
+        };
+        let a = mkrow("2027-02-20", Some(10), "each");
+        let b = mkrow("2027-02-21", Some(5), "each");
+        let c = mkrow("2027-02-22", None, "each");
+        let d = mkrow("2027-02-23", Some(2), "each");
+        let e = mkrow("2027-02-23", Some(1), "box");
+        let duplicate = mkrow("2027-02-23", Some(4), "each");
+        let source = Content::Document(Document {
+            title: "Synthetic stock observations".into(),
+            blocks: [
+                a.clone(),
+                b.clone(),
+                c.clone(),
+                d.clone(),
+                e.clone(),
+                duplicate.clone(),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| DocumentBlock {
+                id: i as i64 + 1,
+                kind: BlockKind::Paragraph,
+                text,
+            })
+            .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"as_of":"2027-03-01","sources":[mk(4,&d),mk(1,&a),mk(3,&c),mk(2,&b),mk(5,&e)]}).to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::InventoryObservations, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("Unit box. 1 selected observations")
+                && out.contains("Unit each. 4 selected observations")
+                && out.contains("preceding selected observation: -5")
+                && out.contains(
+                    "Latest supplied observation 2027-02-23 · Quantity 2 · Below supplied threshold"
+                )
+        );
+        let Content::Document(rendered) = &r.content else {
+            panic!()
+        };
+        assert!(
+            rendered
+                .blocks
+                .iter()
+                .any(|v| v.text.starts_with("2027-02-23")
+                    && v.text.contains("quantity: 2")
+                    && v.text.ends_with("observation: Unknown"))
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad = serde_json::json!({"as_of":"2027-03-01","sources":[mk(4,&d),mk(6,&duplicate)]})
+            .to_string();
+        assert!(preview(con, bot, chat, Kind::InventoryObservations, "Review", &bad).is_err());
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::InventoryObservations,
+                "Review",
+                &raw.replace("2027-03-01", "2027-02-22")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::InventoryObservations,
+                "Review",
+                &raw.replace("Shelf", "Other")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot + 1,
+                chat,
+                Kind::InventoryObservations,
+                "Review",
+                &raw
+            )
+            .is_err()
+        );
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::InventoryObservations);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "inventory_observations");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);

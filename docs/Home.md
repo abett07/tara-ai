@@ -377,3 +377,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Appointment Preparation]] — supplied local appointment observations
 
 - [[Reviewed Local Travel Options]] — supplied local travel observations
+
+- [[Build-first Queue rev157]] — next disjoint lead batch
+- [[Reviewed Local Inventory Observations]] — supplied stock chronology
