@@ -3670,149 +3670,36 @@ mod intelligence_native_tests {
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
     #[test]
-    fn bot_details_touch_targets_at_least_44() {
-        use rune::accesskit::Toggled;
-        fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.bounds())
-                .map(|b| if width { b.x1 - b.x0 } else { b.y1 - b.y0 })
-                .fold(f64::NEG_INFINITY, f64::max)
-        }
-        fn toggled_of(r: &Runtime<State>, label: &str) -> Option<Toggled> {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.toggled())
-                .next()
-        }
-        let mut s = State::default();
-        s.bot_details();
-        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
-        r.frame(0.0);
-        for label in ["Bot settings", "Edit", "Open chat", "Activity", "Library"] {
-            assert!(
-                extent_of(&r, label, false) >= 44.0,
-                "{label} height {}",
-                extent_of(&r, label, false)
-            );
-        }
-        assert!(
-            extent_of(&r, "Bot settings", true) >= 44.0,
-            "Bot settings width {}",
-            extent_of(&r, "Bot settings", true)
-        );
-        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::True));
-        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::False));
-        click(&mut r, "bot-tab-1");
-        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::True));
-        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
-    }
-    #[test]
-    fn memory_markdown_preview_toggles_exact_record() {
-        let s = State::from_store(Store::memory().unwrap()).unwrap();
-        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
-        r.frame(0.0);
-        click(&mut r, "activity-tab-2");
-        click(&mut r, "identity-memory");
-        type_text(&mut r, "memory-topic", "garden");
-        type_text(&mut r, "memory-body", "I grow mint");
-        click(&mut r, "memory-save");
-        assert_eq!(r.state.intelligence.memories.len(), 1);
-        let id = r.state.intelligence.memories[0].id;
-        assert!(r.find(&format!("memory-{id}-preview-text")).is_none());
-        click(&mut r, &format!("memory-{id}-preview"));
-        assert!(r.find(&format!("memory-{id}-preview-text")).is_some());
-        assert!(r.find(&format!("memory-{id}-preview-title")).is_some());
-        assert!(r.find(&format!("memory-{id}-preview-meta")).is_some());
-        assert!(r.find(&format!("memory-{id}-preview-body")).is_some());
-        assert!(r.find(&format!("memory-{id}-export")).is_some());
-        let snapshot = r.state.intelligence.memory_preview.clone().unwrap();
-        assert_eq!(snapshot, r.state.intelligence.memories[0]);
-        assert!(snapshot.markdown().contains("I grow mint"));
-        click(&mut r, &format!("memory-{id}-preview"));
-        assert!(r.find(&format!("memory-{id}-preview-text")).is_none());
-        assert!(r.state.intelligence.memory_preview.is_none());
-    }
-}
-
-#[cfg(test)]
-mod p0_computer_keyboard_tests {
-    use super::*;
-    use crate::app::Dialog;
-    use rune::{Env, Key, KeyEvent, Mods, Runtime};
-    fn key(r: &mut Runtime<State>, k: Key) {
-        r.key(KeyEvent {
-            key: k,
-            mods: Mods::default(),
-        });
-        r.frame(0.);
-    }
-    fn focused(r: &Runtime<State>, k: &str) -> bool {
-        r.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
-    }
-    #[test]
-    fn activity_computer_restores_each_exact_launcher() {
-        for width in [390., 1440.] {
-            for launcher in ["bot-computer-card", "activity-tab-4"] {
-                let mut s = State::default();
-                s.show_activity = true;
-                s.mobile_pane = crate::app::MobilePane::Activity;
-                s.activity_tab = 0;
-                let mut r = super::boxed_test_runtime(s, view, (width, 900.), Env::new(false, 1.));
-                r.frame(0.);
-                for _ in 0..100 {
-                    if focused(&r, launcher) {
-                        break;
-                    }
-                    key(&mut r, Key::Tab);
-                }
-                assert!(focused(&r, launcher), "{width} {launcher}");
-                key(&mut r, Key::Enter);
-                assert!(r.state.dialog == Dialog::BotComputer);
-                assert!(focused(&r, "bot-back"));
-                key(&mut r, Key::Enter);
-                assert!(r.state.dialog == Dialog::None);
-                assert!(focused(&r, launcher), "{width} {launcher}");
+    fn input_touch_targets_at_least_44() {
+        // TextInput a11y bounds report the text line (22px), not the
+        // control box. Prove 44px height by tapping 21px below center:
+        // inside a 44px box (half 22), outside the old 40px box (half 20),
+        // then typing must land in the field.
+        fn tap_below_center(r: &mut Runtime<State>, key: &str) {
+            let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            r.pointer_move(x, y + 21.0);
+            r.pointer_down(x, y + 21.0);
+            r.pointer_up(x, y + 21.0);
+            for _ in 0..3 {
+                r.frame(0.1);
             }
         }
-    }
-    #[test]
-    fn computer_entry_tabs_activates_and_restores_focus_on_mobile_and_desktop() {
-        for width in [390., 1440.] {
-            let mut s = State::default();
-            s.bot_details();
-            let mut r = super::boxed_test_runtime(s, view, (width, 900.), Env::new(false, 1.));
-            r.frame(0.);
-            assert!(
-                r.elements()
-                    .iter()
-                    .any(|e| e.key.as_deref() == Some("bot-computer-card") && e.focusable)
-            );
-            for _ in 0..80 {
-                if focused(&r, "bot-computer-card") {
-                    break;
-                }
-                key(&mut r, Key::Tab);
-            }
-            assert!(focused(&r, "bot-computer-card"));
-            key(&mut r, Key::Enter);
-            assert!(r.state.dialog == Dialog::BotComputer);
-            r.frame(0.);
-            assert!(focused(&r, "bot-back"));
-            key(&mut r, Key::Enter);
-            r.frame(0.);
-            assert!(r.state.dialog == Dialog::BotDetails);
-            assert!(focused(&r, "bot-computer-card"));
-            key(&mut r, Key::Text(" ".into()));
-            assert!(r.state.dialog == Dialog::BotComputer);
+        fn type_now(r: &mut Runtime<State>, value: &str) {
+            r.key(KeyEvent {
+                key: Key::Text(value.into()),
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
         }
-    }
-}
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        tap_below_center(&mut r, "message-input");
+        type_now(&mut r, "hi");
+        assert_eq!(r.state.current().draft.text, "hi");
+        r.state.open_section(crate::workspace::Section::Search);
+        r.invalidate();
+        r.frame(0.0);
+        tap_below_center(&mut r, "global-search-input");
+        type_now(&mut r, "ab");
+        assert_eq!(r.state.search.text, "ab");

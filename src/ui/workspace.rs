@@ -14,7 +14,7 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                 .label("Search messages and conversations")
                 .placeholder("Search conversations and messages")
                 .width(None)
-                .height(40.0)
+                .height(44.0)
                 .leading_icon(kit.glyph.search)
                 .on_edit(|s: &mut State| &mut s.search)
                 .on_key(State::on_key)
