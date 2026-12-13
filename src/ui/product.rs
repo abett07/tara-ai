@@ -2622,6 +2622,67 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     }
                 }
                 body = body
+                    .child(p(
+                        "Row filter · exact, case-sensitive cell equality (blank matches blank)",
+                        k,
+                    ))
+                    .child(
+                        Button::new("All rows")
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_filter_column.is_none())
+                            .on_press(|s: &mut State| s.dashboard_filter_column = None)
+                            .build(k)
+                            .key("dashboard-filter-none"),
+                    );
+                for (i, name) in source.data.columns.iter().enumerate() {
+                    if source.data.columns.iter().filter(|c| *c == name).count() != 1 {
+                        continue;
+                    }
+                    let column = name.clone();
+                    body = body.child(
+                        Button::new(name)
+                            .variant(ButtonVariant::Outline)
+                            .pressed(state.dashboard_filter_column.as_ref() == Some(name))
+                            .on_press(move |s: &mut State| {
+                                s.dashboard_filter_column = Some(column.clone())
+                            })
+                            .build(k)
+                            .key(format!("dashboard-filter-column-{i}")),
+                    );
+                }
+                if state.dashboard_filter_column.is_some() {
+                    body = body.child(
+                        TextInput::new(&state.dashboard_filter_value)
+                            .label("Exact filter value")
+                            .width(None)
+                            .on_edit(|s: &mut State| &mut s.dashboard_filter_value)
+                            .build(k)
+                            .key("dashboard-filter-value"),
+                    );
+                    let matches = state
+                        .dashboard_filter_column
+                        .as_ref()
+                        .and_then(|name| source.data.columns.iter().position(|c| c == name))
+                        .map(|i| {
+                            source
+                                .data
+                                .rows
+                                .iter()
+                                .filter(|r| r[i] == state.dashboard_filter_value.text)
+                                .count()
+                        });
+                    body = body.child(p(
+                        &format!(
+                            "Preview: {} / {} rows",
+                            matches
+                                .map(|n| n.to_string())
+                                .unwrap_or("Unavailable".into()),
+                            source.data.rows.len()
+                        ),
+                        k,
+                    ));
+                }
+                body = body
                     .child(
                         Button::new(if old.is_some() {
                             "Save card and refresh source"
@@ -2674,10 +2735,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     };
                     let summary = if let Some(t) = crate::dashboard_store::source(w, &state.tables)
                     {
-                        let c = w.config.column;
                         match w.config.kind {
-                            Kind::Table => format!("{} rows", t.data.rows.len()),
-                            Kind::Tracker => crate::dashboard_store::tracker(t, c)
+                            Kind::Table => crate::dashboard_store::selected_rows(w, t)
+                                .map(|r| format!("{} rows", r.len()))
+                                .unwrap_or("Unavailable".into()),
+                            Kind::Tracker => crate::dashboard_store::filtered_tracker(w, t)
                                 .map(|v| format!("{}/{} done", v.done, v.total))
                                 .unwrap_or("Invalid".into()),
                             Kind::Metric | Kind::Bar => {
@@ -2708,6 +2770,25 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 }
                 body = body.child(canvas.key("dashboard-layout-canvas"));
                 if let Some((_, rect)) = &state.dashboard_rect_edit {
+                    for (label, axis, delta) in [
+                        ("Up", 0, -1),
+                        ("Down", 0, 1),
+                        ("Left", 1, -1),
+                        ("Right", 1, 1),
+                        ("Narrower", 2, -1),
+                        ("Wider", 2, 1),
+                        ("Shorter", 3, -1),
+                        ("Taller", 3, 1),
+                    ] {
+                        body = body.child(
+                            Button::new(label)
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.nudge_dashboard_rect(axis, delta))
+                                .build(k)
+                                .key(format!("dashboard-nudge-{label}")),
+                        );
+                    }
+
                     body=body.child(p(&format!("Edit card #{} · row,column,width,height (row and column start at 1)",rect.id),k))
                         .child(TextInput::new(&state.dashboard_rect_input).label("Rectangle").width(None).on_edit(|s:&mut State|&mut s.dashboard_rect_input).build(k).key("dashboard-rectangle-input"))
                         .child(Button::new("Save reviewed rectangle").variant(ButtonVariant::Submit).on_press(State::save_dashboard_rect).build(k).key("dashboard-rectangle-save"))
@@ -2741,13 +2822,26 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         Size::L => 12,
                     };
                     let c = w.config.column;
+                    let selected = crate::dashboard_store::selected_rows(w, t).unwrap_or_default();
+                    if let Some(f) = &w.config.filter {
+                        card = card.child(p(
+                            &format!(
+                                "Filter: {} = {:?} · {} / {} rows",
+                                f.column,
+                                f.equals,
+                                selected.len(),
+                                t.data.rows.len()
+                            ),
+                            k,
+                        ));
+                    }
                     match w.config.kind {
                         Kind::Table => {
                             card = card.child(p(
-                                &format!("{} rows · {}", t.data.rows.len(), t.data.columns[c]),
+                                &format!("{} rows · {}", selected.len(), t.data.columns[c]),
                                 k,
                             ));
-                            for r in t.data.rows.iter().take(limit) {
+                            for (_, r) in selected.iter().take(limit) {
                                 card = card.child(
                                     text(&r[c])
                                         .font(k.ty.small)
@@ -2780,7 +2874,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                     if w.config.kind == Kind::Bar {
                                         match crate::dashboard_store::bar_preview(w, t, limit) {
                                             Ok(preview) => {
-                                                card=card.child(p("Signed bars · zero at center · common scale across all rows",k));
+                                                card=card.child(p("Signed bars · zero at center · common scale across selected rows",k));
                                                 for r in preview.rows {
                                                     if let Some(n) = r.value {
                                                         let extent =
@@ -2836,7 +2930,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                                 if preview.omitted > 0 {
                                                     card = card.child(p(
                                                         &format!(
-                                                            "{} more rows in source table",
+                                                            "{} more selected rows",
                                                             preview.omitted
                                                         ),
                                                         k,
@@ -2850,7 +2944,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 Err(e) => card = card.child(p(e, k)),
                             }
                         }
-                        Kind::Tracker => match crate::dashboard_store::tracker(t, c) {
+                        Kind::Tracker => match crate::dashboard_store::filtered_tracker(w, t) {
                             Ok(v) => {
                                 card = card.child(p(
                                     &format!(

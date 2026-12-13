@@ -186,3 +186,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Synthetic Event Ingress]] — fixture-only authenticated event receipts and reviewed proposal routing.
 
 - [[Reviewed Connector Lifecycle]] — exact local credential and revocation review fences.
+
+- [[Dashboard Filters and Layout Controls]] — exact local filters and validated layout preview controls.

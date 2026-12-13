@@ -418,3 +418,5 @@ SR-065/069/081 gain partial local reviewed milestone completion trigger evidence
 SR-066–068/075 gain partial synthetic event-envelope/receipt/review evidence only; no actual webhook, Slack/GitHub event subscription or new grant. No status-count change.
 
 SR-073–077/119/124 gain partial exact credential/refresh and revocation review evidence; no live lifecycle verification or new scopes. No status-count change.
+
+SR-140–144/153 gain partial local dashboard filter and move/resize control evidence; no drag/drop or broader source parity. No status-count change.

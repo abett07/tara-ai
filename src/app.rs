@@ -352,6 +352,8 @@ pub struct State {
     pub dashboard_column: usize,
     pub dashboard_aggregate: crate::dashboard_store::Aggregate,
     pub dashboard_label_column: Option<String>,
+    pub dashboard_filter_column: Option<String>,
+    pub dashboard_filter_value: TextEdit,
     pub table_title: TextEdit,
     pub table_offset: usize,
     pub table_column_offset: usize,
@@ -630,6 +632,8 @@ impl Default for State {
             dashboard_column: 0,
             dashboard_aggregate: Default::default(),
             dashboard_label_column: None,
+            dashboard_filter_column: None,
+            dashboard_filter_value: TextEdit::default(),
             table_title: TextEdit::default(),
             table_offset: 0,
             table_column_offset: 0,
@@ -2087,6 +2091,12 @@ impl State {
             old.map_or(0, |w| w.config.column.min(source.data.columns.len() - 1));
         self.dashboard_aggregate = old.map_or(Default::default(), |w| w.config.aggregate);
         self.dashboard_label_column = old.and_then(|w| w.config.label_column.clone());
+        self.dashboard_filter_column =
+            old.and_then(|w| w.config.filter.as_ref().map(|f| f.column.clone()));
+        self.dashboard_filter_value.replace_text(
+            old.and_then(|w| w.config.filter.as_ref().map(|f| f.equals.as_str()))
+                .unwrap_or(""),
+        );
         self.dashboard_edit = Some((old.cloned(), source.clone()));
         self.space_filter = 0;
     }
@@ -2109,6 +2119,12 @@ impl State {
             kind: self.dashboard_kind,
             size: self.dashboard_size,
             column: self.dashboard_column,
+            filter: self.dashboard_filter_column.as_ref().map(|column| {
+                crate::dashboard_store::Filter {
+                    column: column.clone(),
+                    equals: self.dashboard_filter_value.text.clone(),
+                }
+            }),
             aggregate: if self.dashboard_kind == crate::dashboard_store::Kind::Metric {
                 self.dashboard_aggregate
             } else {
@@ -2276,6 +2292,51 @@ impl State {
             r.width,
             r.height
         ));
+    }
+    pub fn nudge_dashboard_rect(&mut self, axis: usize, delta: isize) {
+        let Some((layout, old)) = self.dashboard_rect_edit.as_ref() else {
+            return;
+        };
+        if self.section != Some(Section::Spaces) || layout.bot != self.active_bot_id() {
+            return;
+        }
+        let Ok(mut v) = self
+            .dashboard_rect_input
+            .text
+            .split(',')
+            .map(|s| s.trim().parse::<usize>())
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return;
+        };
+        if v.len() != 4 || axis >= 4 {
+            return;
+        }
+        let Some(value) = v[axis].checked_add_signed(delta) else {
+            return;
+        };
+        if value == 0 {
+            return;
+        }
+        v[axis] = value;
+        if v[0] == 0 || v[1] == 0 {
+            return;
+        }
+        let new = crate::dashboard_grid_layout::WidgetRect {
+            id: old.id,
+            row: v[0] - 1,
+            column: v[1] - 1,
+            width: v[2],
+            height: v[3],
+        };
+        match crate::dashboard_layout_edit::edit_layout(60, &layout.rects, *old, new) {
+            Ok(_) => {
+                self.dashboard_rect_input
+                    .replace_text(&format!("{},{},{},{}", v[0], v[1], v[2], v[3]));
+                self.table_notice = Some("Valid local rectangle preview; save to apply.".into());
+            }
+            Err(e) => self.table_notice = Some(e.into()),
+        }
     }
     pub fn save_dashboard_rect(&mut self) {
         let Some((layout, old)) = self.dashboard_rect_edit.clone() else {

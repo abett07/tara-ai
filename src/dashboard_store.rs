@@ -62,6 +62,12 @@ impl Aggregate {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Filter {
+    pub column: String,
+    pub equals: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub title: String,
     pub kind: Kind,
@@ -71,6 +77,8 @@ pub struct Config {
     pub aggregate: Aggregate,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<Filter>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Widget {
@@ -99,6 +107,15 @@ fn validate(w: &Widget) -> rusqlite::Result<()> {
             n.trim().is_empty() || n.len() > 1024 || n.chars().any(char::is_control)
         })
     {
+        return Err(invalid());
+    }
+    if w.config.filter.as_ref().is_some_and(|f| {
+        f.column.trim().is_empty()
+            || f.column.len() > 512
+            || f.equals.len() > 512
+            || f.column.chars().any(char::is_control)
+            || f.equals.chars().any(char::is_control)
+    }) {
         return Err(invalid());
     }
     meta::validate_widget(&metadata(w)).map_err(|_| invalid())
@@ -272,6 +289,45 @@ pub(crate) fn columns_match(config: &Config, table: &Table) -> bool {
             .label_column
             .as_ref()
             .is_none_or(|name| table.data.columns.iter().filter(|c| *c == name).count() == 1)
+        && config.filter.as_ref().is_none_or(|f| {
+            table
+                .data
+                .columns
+                .iter()
+                .filter(|c| **c == f.column)
+                .count()
+                == 1
+        })
+}
+/// Original row indices are retained even when a filter omits earlier rows.
+pub fn selected_rows<'a>(
+    w: &Widget,
+    t: &'a Table,
+) -> Result<Vec<(usize, &'a Vec<String>)>, &'static str> {
+    if source(w, std::slice::from_ref(t)).is_none() {
+        return Err("Stale or unavailable source.");
+    }
+    let filter = w.config.filter.as_ref().map(|f| {
+        (
+            t.data.columns.iter().position(|c| c == &f.column).unwrap(),
+            f,
+        )
+    });
+    Ok(t.data
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| filter.is_none_or(|(c, f)| r[c] == f.equals))
+        .collect())
+}
+pub fn filtered_tracker(
+    w: &Widget,
+    t: &Table,
+) -> Result<crate::tracker_completion::TrackerSummary, String> {
+    let selected = selected_rows(w, t).map_err(str::to_owned)?;
+    let mut filtered = t.clone();
+    filtered.data.rows = selected.into_iter().map(|(_, r)| r.clone()).collect();
+    tracker(&filtered, w.config.column)
 }
 pub fn numeric_summary(
     w: &Widget,
@@ -280,12 +336,13 @@ pub fn numeric_summary(
     if source(w, std::slice::from_ref(t)).is_none() {
         return Err("Stale or unavailable source.");
     }
-    let cells = t
-        .data
-        .rows
-        .iter()
-        .map(|r| vec![r[w.config.column].clone()])
+    let cells = selected_rows(w, t)?
+        .into_iter()
+        .map(|(_, r)| vec![r[w.config.column].clone()])
         .collect::<Vec<_>>();
+    if cells.is_empty() {
+        return Ok(Default::default());
+    }
     crate::grid_range_summary::summarize_range(&cells)
 }
 #[derive(Debug, PartialEq)]
@@ -315,12 +372,11 @@ pub fn bar_preview(w: &Widget, t: &Table, limit: usize) -> Result<BarPreview, &'
         .label_column
         .as_ref()
         .and_then(|name| t.data.columns.iter().position(|c| c == name));
-    let rows = t
-        .data
-        .rows
-        .iter()
+    let selected = selected_rows(w, t)?;
+    let count = selected.len();
+    let rows = selected
+        .into_iter()
         .take(limit)
-        .enumerate()
         .map(|(i, r)| BarRow {
             label: label
                 .map(|c| {
@@ -336,7 +392,7 @@ pub fn bar_preview(w: &Widget, t: &Table, limit: usize) -> Result<BarPreview, &'
         .collect();
     Ok(BarPreview {
         rows,
-        omitted: t.data.rows.len().saturating_sub(limit),
+        omitted: count.saturating_sub(limit),
         scale,
     })
 }
@@ -385,6 +441,79 @@ pub fn tracker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dashboard_filter_projects_all_card_kinds_and_refresh_stops_on_schema_change() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY);CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);INSERT INTO bots VALUES(0),(1);INSERT INTO chats VALUES(10,0),(11,1);").unwrap();
+        let tx = c.transaction().unwrap();
+        crate::dispatch_pause::migrate(&tx).unwrap();
+        table_store::migrate(&tx).unwrap();
+        migrate(&tx).unwrap();
+        let mut d=table_store::parse(r#"{"columns":["Group","Value","Status"],"rows":[["Other","100","Todo"],["A","-3","Done"],["A","5","Blocked"],["a","20","Done"],["","0","Todo"]]}"#).unwrap();
+        table_store::save(&tx, 0, 10, None, "Filtered", &d).unwrap();
+        let t = table_store::list(&tx, 0).unwrap().remove(0);
+        let mut config = Config {
+            title: "Filtered".into(),
+            kind: Kind::Bar,
+            size: Size::M,
+            column: 1,
+            aggregate: Aggregate::Sum,
+            label_column: None,
+            filter: Some(Filter {
+                column: "Group".into(),
+                equals: "A".into(),
+            }),
+        };
+        save(&tx, 0, 10, None, &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        assert_eq!(
+            selected_rows(&w, &t)
+                .unwrap()
+                .iter()
+                .map(|(i, _)| *i)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(numeric_summary(&w, &t).unwrap().sum, Some(2.));
+        let bar = bar_preview(&w, &t, 1).unwrap();
+        assert_eq!(bar.scale, 5.);
+        assert_eq!(bar.omitted, 1);
+        assert_eq!(bar.rows[0].label, "Row 2");
+        assert_eq!(bar.rows[0].value, Some(-3.));
+        let mut other = t.clone();
+        other.bot = 1;
+        assert!(selected_rows(&w, &other).is_err());
+        let mut stale = t.clone();
+        stale.revision += 1;
+        assert!(selected_rows(&w, &stale).is_err());
+        config.kind = Kind::Tracker;
+        config.column = 2;
+        save(&tx, 0, 10, Some(&w), &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        let summary = filtered_tracker(&w, &t).unwrap();
+        assert_eq!((summary.total, summary.done, summary.blocked), (2, 1, 1));
+        config.filter.as_mut().unwrap().equals = "missing".into();
+        save(&tx, 0, 10, Some(&w), &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        assert_eq!(filtered_tracker(&w, &t).unwrap().done_percent, None);
+        config.kind = Kind::Metric;
+        config.column = 1;
+        save(&tx, 0, 10, Some(&w), &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        assert_eq!(numeric_summary(&w, &t).unwrap().sum, None);
+        config.filter.as_mut().unwrap().equals = "".into();
+        save(&tx, 0, 10, Some(&w), &t, &config).unwrap();
+        let w = list(&tx, 0).unwrap().remove(0);
+        assert_eq!(numeric_summary(&w, &t).unwrap().sum, Some(0.));
+        crate::dashboard_refresh::configure(&tx, 0, 10, &w, None, 60, 100).unwrap();
+        d.columns[0] = "Renamed".into();
+        table_store::save(&tx, 0, 10, Some(&t), "Filtered", &d).unwrap();
+        assert!(crate::dashboard_refresh::tick(&tx, 0, 160).unwrap());
+        assert!(!crate::dashboard_refresh::list(&tx, 0).unwrap()[0].active);
+        assert_eq!(list(&tx, 0).unwrap()[0], w);
+        tx.commit().unwrap();
+        assert_eq!(list(&c, 0).unwrap()[0].config.filter, config.filter);
+    }
     #[test]
     fn metric_aggregation_and_signed_bars_are_exact_and_revision_pinned() {
         let mut c = Connection::open_in_memory().unwrap();
@@ -465,6 +594,7 @@ mod tests {
             column: 0,
             aggregate: Aggregate::Sum,
             label_column: None,
+            filter: None,
         };
         assert!(save(&tx, 1, 11, None, &t, &config).is_err());
         save(&tx, 0, 10, None, &t, &config).unwrap();

@@ -431,3 +431,7 @@ In-process fixed source fixtures, strict authenticated envelopes, bounded durabl
 ## Queue #8 — reviewed connector lifecycle
 
 Gmail/Calendar foreground read review binds exact local credential revision and explicit conditional same-scope refresh. Exact owner/chat/grant/scope revocation review; queued reads cancelled, prior receipts retained. Synthetic credential rotation/reopen only. See [[Reviewed Connector Lifecycle]].
+
+## Queue #9 — dashboard filters and layout controls
+
+Existing Spaces cards save exact named-column row equality, shared compact/full projections and filter-aware refresh fences. Native move/resize nudge preview with explicit save. See [[Dashboard Filters and Layout Controls]].

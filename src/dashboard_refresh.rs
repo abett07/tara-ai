@@ -158,6 +158,7 @@ mod tests {
             column: 0,
             aggregate: Default::default(),
             label_column: Some("Label".into()),
+            filter: None,
         };
         dashboard_store::save(&tx, 0, 10, None, &t, &cfg).unwrap();
         let w = dashboard_store::list(&tx, 0).unwrap().remove(0);
@@ -198,6 +199,7 @@ mod tests {
             column: 0,
             aggregate: dashboard_store::Aggregate::Sum,
             label_column: None,
+            filter: None,
         };
         dashboard_store::save(&tx, 0, 10, None, &t, &config).unwrap();
         let w = dashboard_store::list(&tx, 0).unwrap().remove(0);
