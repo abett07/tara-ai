@@ -1076,6 +1076,45 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         } else {
             body = body.child(detail("Local policy unavailable; reopen Connectors.", k));
         }
+        body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
+        for policy in &s.operation_policies {
+            let expected = *policy;
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} · {}",
+                        policy.operation.label(),
+                        if policy.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new(if policy.blocked {
+                        "Review restore proposal eligibility"
+                    } else {
+                        "Review restrict operation"
+                    })
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.review_operation_policy(expected))
+                    .build(k)
+                    .key(format!(
+                        "operation-policy-review-{}",
+                        policy.operation.key()
+                    )),
+                );
+            if s.operation_policy_review
+                .as_ref()
+                .is_some_and(|(chat, p, _)| *chat == s.current().id && p == policy)
+            {
+                body=body.child(detail("Exact selected-agent change. Blocking cancels queued proposals and revokes approvals; already dispatched effects may continue.",k))
+                    .child(Button::new("Apply reviewed restriction change").variant(ButtonVariant::Submit).on_press(State::save_operation_policy).build(k).key("operation-policy-save"))
+                    .child(Button::new("Discard restriction review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.operation_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }

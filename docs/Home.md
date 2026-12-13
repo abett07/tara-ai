@@ -163,3 +163,7 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Linked Side Chats]] — persistent same-agent navigation links without implicit context sharing.
 
 - [[Dashboard Metrics and Charts]] — selected aggregations, labeled signed bars and schema-aware local refresh.
+
+- [[Build-first Queue rev19]] — spec-order implementation queue, complete source-ID routing, retained acceptance gates.
+
+- [[Registered Operation Restrictions]] — selected-agent reviewed registered tool eligibility fences.

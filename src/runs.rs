@@ -804,7 +804,7 @@ pub fn execute_with_capacity(
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if !crate::connector_policy::permits(&tx, run.bot, run.operation)? {
-        tx.execute("UPDATE agent_runs SET status='cancelled',error='Local MCP access blocked; review a fresh proposal after restoration.' WHERE id=?",[id])?;
+        tx.execute("UPDATE agent_runs SET status='cancelled',error='Operation access restricted; review a fresh proposal after restoration.' WHERE id=?",[id])?;
         event(&tx, id, "cancelled")?;
         crate::plans::terminal(&tx, id, Status::Cancelled)?;
     } else if run.operation.is_tool() && !tools_allowed {
@@ -980,6 +980,49 @@ mod tests {
             t.commit().unwrap();
         }
         c
+    }
+    #[test]
+    fn operation_restriction_revokes_only_selected_owner_and_kind() {
+        use crate::connector_policy as policy;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let payload = "http://127.0.0.1:8765/mcp";
+        let a = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
+        let b = propose(&mut c, 0, 10, Operation::McpList, payload).unwrap();
+        let other = propose(&mut c, 1, 11, Operation::McpList, payload).unwrap();
+        let local = propose(&mut c, 0, 10, Operation::DraftNote, "fixture").unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let before = policy::operation_policy(&c, 0, Operation::McpList).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(policy::toggle_operation(&tx, 1, 11, before).is_err());
+        assert_eq!(policy::toggle_operation(&tx, 0, 10, before).unwrap(), 2);
+        assert!(policy::toggle_operation(&tx, 0, 10, before).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        assert_eq!(
+            find(&c, other.id).unwrap().unwrap().status,
+            Status::AwaitingApproval
+        );
+        assert_eq!(
+            find(&c, local.id).unwrap().unwrap().status,
+            Status::AwaitingApproval
+        );
+        assert!(propose(&mut c, 0, 10, Operation::McpList, payload).is_err());
+        assert!(policy::permits(&c, 0, Operation::McpCall).unwrap());
+        assert!(policy::permits(&c, 1, Operation::McpList).unwrap());
+        let blocked = policy::operation_policy(&c, 0, Operation::McpList).unwrap();
+        let tx = c.transaction().unwrap();
+        assert_eq!(policy::toggle_operation(&tx, 0, 10, blocked).unwrap(), 0);
+        let mcp = policy::get(&tx, 0).unwrap();
+        policy::toggle(&tx, 0, 10, mcp).unwrap();
+        tx.commit().unwrap();
+        assert!(!policy::permits(&c, 0, Operation::McpList).unwrap());
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert!(decide(&mut c, 0, &a, Decision::Approve).is_err());
     }
     #[test]
     fn local_mcp_policy_revokes_pending_and_requires_fresh_review() {

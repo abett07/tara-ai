@@ -179,6 +179,8 @@ pub struct State {
     pub connector_policy: Option<crate::connector_policy::Policy>,
     pub connector_policy_review: Option<crate::connector_policy::Policy>,
     pub connector_policy_notice: Option<String>,
+    pub operation_policies: Vec<crate::connector_policy::OperationPolicy>,
+    pub operation_policy_review: Option<(i64, crate::connector_policy::OperationPolicy, Instant)>,
 
     pub show_history: bool,
     pub history_menu: bool,
@@ -464,6 +466,8 @@ impl Default for State {
             connector_policy: None,
             connector_policy_review: None,
             connector_policy_notice: None,
+            operation_policies: Vec::new(),
+            operation_policy_review: None,
 
             show_history: true,
             history_menu: false,
@@ -3546,10 +3550,65 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        self.operation_policies = self
+            .store
+            .as_ref()
+            .and_then(|s| s.operation_policies(self.active_bot_id()).ok())
+            .unwrap_or_default();
         self.connector_policy = self
             .store
             .as_ref()
             .and_then(|s| s.local_mcp_policy(self.active_bot_id()).ok());
+    }
+    pub fn review_operation_policy(&mut self, expected: crate::connector_policy::OperationPolicy) {
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || expected.bot != self.active_bot_id()
+        {
+            return;
+        }
+        self.refresh_connector_policy();
+        self.operation_policy_review = self.operation_policies.contains(&expected).then(|| {
+            (
+                self.current().id,
+                expected,
+                Instant::now() + Duration::from_secs(300),
+            )
+        });
+    }
+    pub fn save_operation_policy(&mut self) {
+        let Some((chat, expected, expires)) = self.operation_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().id != chat
+            || self.current().archived
+            || expected.bot != self.active_bot_id()
+            || Instant::now() >= expires
+        {
+            return;
+        }
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return;
+        }
+        self.connector_policy_notice = Some(
+            match self
+                .store
+                .as_mut()
+                .unwrap()
+                .toggle_operation_policy(expected.bot, chat, expected)
+            {
+                Ok(n) => format!(
+                    "Reviewed operation restriction changed. {n} queued proposals/approvals cancelled or revoked. Restoring eligibility never restores approval."
+                ),
+                Err(_) => "Operation restriction changed or unavailable; review again.".into(),
+            },
+        );
+        self.refresh_connector_policy();
+        self.refresh_runs();
     }
     pub fn review_connector_policy(&mut self) {
         self.refresh_connector_policy();
@@ -3591,12 +3650,14 @@ impl State {
             },
         );
         self.connector_policy_review = None;
+        self.operation_policy_review = None;
         self.refresh_connector_policy();
         self.refresh_runs();
     }
     pub fn open_connectors(&mut self) {
         self.refresh_connector_policy();
         self.connector_policy_review = None;
+        self.operation_policy_review = None;
         self.connector_policy_notice = None;
         self.dialog = Dialog::None;
         self.connector_query.replace_text("");
@@ -5258,6 +5319,7 @@ impl State {
             self.refresh_gmail();
             self.refresh_connector_policy();
             self.connector_policy_review = None;
+            self.operation_policy_review = None;
         }
         if section == Section::Spaces {
             self.table_edit = None;
@@ -5322,6 +5384,7 @@ impl State {
         self.formula_input.replace_text("");
         self.connector_policy = None;
         self.connector_policy_review = None;
+        self.operation_policy_review = None;
         self.connector_policy_notice = None;
         self.deadline_inbox.clear();
         self.deadline_notice = None;

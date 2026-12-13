@@ -383,3 +383,11 @@ Native linked child creation and return navigation, same-owner stable IDs, SQLit
 ## P2 dashboard metrics and charts
 
 Existing Spaces cards support explicit metric aggregation and labeled signed bars, exact revision/owner checks, missing-value and omitted-row indicators, and local refresh stopping on changed label-column schema. No separate dashboard shell or external action. See [[Dashboard Metrics and Charts]].
+
+## Build-first queue rev19 reconciliation
+
+Master Spec delivery order retained, all 262 IDs routed once by primary workstream; 34 Job Buddy IDs overlap. C22/P125/M108/D7 remains historical Muse reconciliation, no fresh reclassification. Next five: operation restrictions; catalog hide/templates; explicit group discussion; job lifecycle/data rights; memory/scoped suggestions. See [[Build-first Queue rev19]].
+
+## Queue #1 — registered operation restrictions
+
+Selected-agent seven-operation restriction layer, exact review and transactional queued cancellation/revocation; no execution grants or approval replay. Focused 2/2, full 646/646 (7 opt-in skipped), offline check PASS. Scope excludes direct UI and already-dispatched effects. See [[Registered Operation Restrictions]].
