@@ -320,6 +320,15 @@ pub struct State {
     pub calc_notice: Option<String>,
     pub formula_input: TextEdit,
     pub formula_preview: Option<crate::table_formula::Preview>,
+    pub calculator_review: Option<(crate::table_formula::CalculatorReview, String, Instant)>,
+    pub calculator_input: Option<(
+        String,
+        crate::artifact_table::ArtifactTable,
+        String,
+        i64,
+        i64,
+    )>,
+    pub calculator_value: TextEdit,
     pub formula_applied: Option<String>,
     pub formula_auto: bool,
     pub plans: Vec<crate::plans::Plan>,
@@ -709,6 +718,9 @@ impl Default for State {
             calc_notice: None,
             formula_input: TextEdit::default(),
             formula_preview: None,
+            calculator_review: None,
+            calculator_input: None,
+            calculator_value: TextEdit::default(),
             formula_applied: None,
             formula_auto: false,
             plans: Vec::new(),
@@ -1756,6 +1768,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
@@ -3398,6 +3412,8 @@ impl State {
         }
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         self.table_history.clear();
         self.file_export = Default::default();
         self.cleaning_review = None;
@@ -3511,54 +3527,191 @@ impl State {
             Err(e) => self.calc_notice = Some(e),
         }
     }
-    pub fn preview_formula_batch(&mut self) {
-        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+    pub fn clear_calculator_review(&mut self) {
+        self.formula_preview = None;
+        self.calculator_review = None;
+    }
+    fn calculator_source(&self) -> Result<Option<crate::table_store::Table>, String> {
+        if self.section != Some(Section::Artifact)
+            || !self.live_allowed()
+            || self.current().archived
         {
-            self.calc_notice = Some("Apply or discard pending cell/range edits first.".into());
-            return;
+            return Err("Open an active owned table editor.".into());
         }
-        match self
-            .table_draft()
-            .and_then(|t| crate::table_formula::Preview::prepare(&t, &self.formula_input.text))
+        let Some((owner, source)) = &self.table_edit else {
+            return Err("No table draft.".into());
+        };
+        if *owner != self.active_bot_id() {
+            return Err("Table owner changed.".into());
+        }
+        let con = self
+            .store
+            .as_ref()
+            .ok_or("Workspace unavailable.")?
+            .connection();
+        if !crate::runs::owner_exists(con, *owner, self.current().id)
+            .map_err(|_| "Chat unavailable.")?
         {
-            Ok(p) => {
-                self.formula_preview = Some(p);
-                self.calc_notice = Some("Review evaluated values below before applying.".into());
+            return Err("Chat unavailable.".into());
+        }
+        let tables =
+            crate::table_store::list(con, *owner).map_err(|_| "Table inventory unavailable.")?;
+        if source.as_ref().is_some_and(|t| !tables.contains(t)) {
+            return Err("Saved source changed; reopen.".into());
+        }
+        Ok(source.clone())
+    }
+    pub fn begin_calculator_input(
+        &mut self,
+        cell: &str,
+        expected: &crate::artifact_table::ArtifactTable,
+        raw: &str,
+    ) {
+        let result = (|| {
+            self.calculator_source()?;
+            let t = self.table_draft()?;
+            if &t != expected
+                || self.formula_input.text != raw
+                || self.table_cell.is_some()
+                || self.table_header.is_some()
+                || self.range_preview.is_some()
+            {
+                return Err("Draft changed or other edit pending.".into());
             }
-            Err(e) => {
-                self.formula_preview = None;
-                self.calc_notice = Some(e);
+            let contract = crate::table_formula::calculator_contract(&t, raw)?;
+            if !contract.inputs.iter().any(|x| x == cell) {
+                return Err("Not a calculator input.".into());
             }
+            let a = crate::grid_cell_reference::parse_cell_reference(cell)
+                .map_err(|_| "Invalid input.")?;
+            let value = t.rows[a.row][a.column].clone();
+            self.clear_calculator_review();
+            self.calculator_input = Some((
+                cell.into(),
+                t,
+                raw.into(),
+                self.active_bot_id(),
+                self.current().id,
+            ));
+            self.calculator_value.replace_text(&value);
+            Ok::<(), String>(())
+        })();
+        if let Err(e) = result {
+            self.calc_notice = Some(e);
         }
     }
-    pub fn apply_formula_batch(&mut self) {
-        let Some(p) = self.formula_preview.clone() else {
+    pub fn apply_calculator_input(&mut self) {
+        let Some((cell, expected, raw, owner, chat)) = self.calculator_input.clone() else {
             return;
         };
-        if self.table_cell.is_some() || self.table_header.is_some() || self.range_preview.is_some()
+        let result = (|| {
+            self.calculator_source()?;
+            let current = self.table_draft()?;
+            if current != expected
+                || self.formula_input.text != raw
+                || owner != self.active_bot_id()
+                || chat != self.current().id
+            {
+                return Err("Calculator draft changed; select input again.".into());
+            }
+            crate::table_formula::edit_calculator_input(
+                &current,
+                &raw,
+                &cell,
+                &self.calculator_value.text,
+            )
+        })();
+        match result {
+            Ok(t) => {
+                self.formula_auto = false;
+                self.clear_calculator_review();
+                self.calculator_input = None;
+                self.write_table_draft(&t);
+                self.calc_notice =
+                    Some("Input edited; outputs unchanged until reviewed recalculation.".into());
+            }
+            Err(e) => self.calc_notice = Some(e),
+        }
+    }
+    pub fn preview_formula_batch(&mut self) {
+        self.clear_calculator_review();
+        if self.table_cell.is_some()
+            || self.table_header.is_some()
+            || self.range_preview.is_some()
+            || self.calculator_input.is_some()
         {
             self.calc_notice = Some("Apply or discard pending edits first.".into());
             return;
         }
-        match self
-            .table_draft()
-            .and_then(|t| p.apply(&t, &self.formula_input.text))
+        let result = (|| {
+            let source = self.calculator_source()?;
+            let t = self.table_draft()?;
+            let review = crate::table_formula::CalculatorReview::prepare(
+                self.active_bot_id(),
+                self.current().id,
+                source.as_ref(),
+                &t,
+                &self.formula_input.text,
+            )?;
+            let token =
+                crate::native_session_auth::nonce().map_err(|_| "Review token unavailable.")?;
+            Ok::<_, String>((
+                review,
+                token,
+                Instant::now() + std::time::Duration::from_secs(300),
+            ))
+        })();
+        match result {
+            Ok((review, token, until)) => {
+                self.formula_preview = Some(review.preview().clone());
+                self.calculator_review = Some((review, token, until));
+                self.calc_notice = Some("Review evaluated values below before applying.".into());
+            }
+            Err(e) => self.calc_notice = Some(e),
+        }
+    }
+    pub fn confirm_formula_batch(&mut self, token: &str) {
+        if self.formula_preview.is_none()
+            || self.calculator_review.as_ref().is_none_or(|r| r.1 != token)
         {
+            return;
+        }
+        let (review, _, until) = self.calculator_review.take().unwrap();
+        self.formula_preview = None;
+        if Instant::now() >= until
+            || self.table_cell.is_some()
+            || self.table_header.is_some()
+            || self.range_preview.is_some()
+            || self.calculator_input.is_some()
+        {
+            self.calc_notice = Some("Review expired or pending edits; preview again.".into());
+            return;
+        }
+        let result = (|| {
+            let source = self.calculator_source()?;
+            let t = self.table_draft()?;
+            review.apply(
+                self.active_bot_id(),
+                self.current().id,
+                source.as_ref(),
+                &t,
+                &self.formula_input.text,
+            )
+        })();
+        match result {
             Ok(t) => {
-                self.formula_preview = None;
                 self.write_table_draft(&t);
                 self.formula_applied = Some(self.formula_input.text.clone());
                 self.calc_notice = Some(
                     "Reviewed definitions and values applied to draft. Save to persist.".into(),
                 );
             }
-            Err(e) => {
-                self.calc_notice = Some(e);
-                self.formula_preview = None;
-            }
+            Err(e) => self.calc_notice = Some(e),
         }
     }
     pub fn clear_formula_definitions(&mut self) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         if self.table_draft().is_err() {
             return;
         }
@@ -3768,7 +3921,8 @@ impl State {
         self.replace_table_draft(result);
     }
     pub fn save_table(&mut self) {
-        if self.table_cell.is_some()
+        if self.calculator_input.is_some()
+            || self.table_cell.is_some()
             || self.table_header.is_some()
             || self.range_preview.is_some()
             || self.formula_preview.is_some()
@@ -7619,6 +7773,8 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
@@ -7731,6 +7887,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
@@ -7973,6 +8131,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_calculator_review();
+        self.calculator_input = None;
         self.clear_pitch_brief();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();

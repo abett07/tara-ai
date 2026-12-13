@@ -408,3 +408,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev187]] — ledger-confirmed closure batch
 - [[SR-138 Pitch Deck Closure Evidence]] — native pitch and export evidence
+
+- [[SR-151 Calculator Closure Evidence]] — reusable calculator and exact review

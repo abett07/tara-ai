@@ -361,6 +361,122 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr151_native_calculator_edit_reopen_and_reviewed_export() {
+        use crate::{
+            reviewed_file_export::GeneratedSource, storage::Store, table_store, workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr151-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, "table-create");
+        r.state.table_title.replace_text("Synthetic calculator");
+        r.state
+            .table_data
+            .replace_text(r#"{"columns":["Input","Triple","Total"],"rows":[["2","",""]]}"#);
+        let raw = r#"[{"cell":"B1","expression":"A1*3"},{"cell":"C1","expression":"B1+A1"}]"#;
+        r.state.formula_input.replace_text(raw);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "formula-preview");
+        let stale = r.state.calculator_review.as_ref().unwrap().1.clone();
+        activate(&mut r, "formula-preview");
+        let token = r.state.calculator_review.as_ref().unwrap().1.clone();
+        assert_ne!(stale, token);
+        r.state.confirm_formula_batch(&stale);
+        assert_eq!(r.state.calculator_review.as_ref().unwrap().1, token);
+        activate(&mut r, "formula-apply");
+        assert_eq!(
+            table_store::parse(&r.state.table_data.text).unwrap().rows[0],
+            ["2", "6", "8"]
+        );
+        activate(&mut r, "table-save");
+        assert_eq!(r.state.tables.len(), 1, "{:?}", r.state.table_notice);
+        let first = r.state.tables[0].clone();
+        assert_eq!(first.formulas.as_deref(), Some(raw));
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.tables[0], first);
+        activate(&mut r, &format!("table-open-{}", first.id));
+        activate(&mut r, "calculator-input-A1");
+        r.state.calculator_value.replace_text("4");
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "calculator-input-apply");
+        assert_eq!(
+            table_store::parse(&r.state.table_data.text).unwrap().rows[0],
+            ["4", "6", "8"]
+        );
+        activate(&mut r, "table-save");
+        assert!(
+            r.state.table_edit.is_some(),
+            "unreviewed outputs must not persist"
+        );
+        activate(&mut r, "formula-preview");
+        activate(&mut r, "formula-apply");
+        assert_eq!(
+            table_store::parse(&r.state.table_data.text).unwrap().rows[0],
+            ["4", "12", "16"]
+        );
+        activate(&mut r, "table-save");
+        let saved = r.state.tables[0].clone();
+        assert_eq!(saved.revision, 2);
+        assert_eq!(saved.data.rows[0], ["4", "12", "16"]);
+        let mut foreign = saved.clone();
+        foreign.bot += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Table(foreign), "csv")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Table(first), "csv")
+                .is_none()
+        );
+        for format in ["csv", "xlsx"] {
+            let token = r
+                .state
+                .begin_generated_export(GeneratedSource::Table(saved.clone()), format)
+                .unwrap();
+            let dest = dir.join(format!("native-sr151.{format}"));
+            r.state.review_generated_destination(&token, &dest);
+            assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+            r.invalidate();
+            r.frame(0.);
+            activate(&mut r, "spaces-export-confirm");
+            assert!(dest.is_file(), "{:?}", r.state.table_notice);
+            if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+                std::fs::copy(
+                    &dest,
+                    std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+                )
+                .unwrap();
+            }
+        }
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

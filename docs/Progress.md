@@ -987,3 +987,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 SR-138 Codex delivered six new tests, native integration adds one headless accessibility lifecycle test; exact pitch brief, full-deck edit, save/reopen, stale/foreign export rejection and reviewed ODP/PPTX export. Independent ZIP/XML checks match nine slides, exact text/order, ODP notes; PPTX slides-only. Physical visual/OS picker and Muse verdict pending, no classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #106 — native reusable calculator and exact formula review
+
+SR-151 Codex five authored tests plus native headless create/edit/save/reopen/recalculate/export acceptance; exact owner/chat/source/draft review with single-use nonce. CSV/XLSX independent parser checks pass. Finite f64, cell inputs; physical visual/OS picker and broader custom UI acceptance remain open. No classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

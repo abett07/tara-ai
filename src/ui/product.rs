@@ -4419,13 +4419,68 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                     .child(p(r#"Enter JSON objects with cell and expression, e.g. [{"cell":"C1","expression":"(A1+B1)*2"}]. Local A1 references, finite arithmetic, no leading =, functions or external links. Preview resolves dependencies; applying updates the reviewed definitions and numeric values. Save to persist; re-preview after input changes."#,k))
                     .child(TextInput::new(&state.formula_input).label("Formula batch JSON").width(None).height(110.).on_edit(|s:&mut State|&mut s.formula_input).build(k).key("formula-input"))
                     .child(Button::new("Preview formula calculation").variant(ButtonVariant::Outline).on_press(State::preview_formula_batch).build(k).key("formula-preview"));
+                if let Ok(contract) =
+                    crate::table_formula::calculator_contract(&t, &state.formula_input.text)
+                {
+                    body=body.child(sub("Reusable calculator",k)).child(p("Inputs are editable; outputs reflect last applied values until reviewed recalculation. Use Preview formula calculation and Apply, then save.",k));
+                    let snapshot = std::sync::Arc::new(t.clone());
+                    let raw = std::sync::Arc::new(state.formula_input.text.clone());
+                    for cell in contract.inputs {
+                        let a = crate::grid_cell_reference::parse_cell_reference(&cell)
+                            .expect("validated input");
+                        let label = format!("Edit input {cell}: {}", t.rows[a.row][a.column]);
+                        let key = format!("calculator-input-{cell}");
+                        let snap = snapshot.clone();
+                        let formulas = raw.clone();
+                        body = body.child(
+                            Button::new(label)
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| {
+                                    s.begin_calculator_input(&cell, &snap, &formulas)
+                                })
+                                .build(k)
+                                .key(key),
+                        );
+                    }
+                    for cell in contract.outputs {
+                        let a = crate::grid_cell_reference::parse_cell_reference(&cell)
+                            .expect("validated output");
+                        body = body
+                            .child(p(&format!("Output {cell}: {}", t.rows[a.row][a.column]), k));
+                    }
+                    if state.calculator_input.is_some() {
+                        body = body
+                            .child(
+                                TextInput::new(&state.calculator_value)
+                                    .label("Numeric input")
+                                    .width(None)
+                                    .on_edit(|s: &mut State| &mut s.calculator_value)
+                                    .build(k)
+                                    .key("calculator-value"),
+                            )
+                            .child(
+                                Button::new("Apply input edit")
+                                    .on_press(State::apply_calculator_input)
+                                    .build(k)
+                                    .key("calculator-input-apply"),
+                            )
+                            .child(
+                                Button::new("Discard input edit")
+                                    .on_press(|s: &mut State| s.calculator_input = None)
+                                    .build(k),
+                            );
+                    }
+                }
                 if state.formula_applied.is_some() {
                     body=body.child(Button::new(if state.formula_auto{"Disable automatic recalculation"}else{"Enable automatic recalculation for this draft"}).variant(ButtonVariant::Outline).on_press(State::toggle_formula_auto).build(k).key("formula-auto"))
                         .child(p("Opt-in: recalculates only already reviewed definitions after valid grid edits and on explicit save. Invalid calculations reject the edit. Structural row changes require manual mode.",k));
                     body=body.child(p("Formula definitions are attached to this draft. Changes to inputs require reviewed recalculation before save; cell addresses stay fixed.",k))
                         .child(Button::new("Remove formula definitions (keep values)").variant(ButtonVariant::Ghost).on_press(State::clear_formula_definitions).build(k).key("formula-remove"));
                 }
-                if let Some(preview) = &state.formula_preview {
+                if let (Some(preview), Some((_, token, _))) =
+                    (&state.formula_preview, &state.calculator_review)
+                {
+                    let token = token.clone();
                     for v in &preview.values {
                         body = body.child(
                             text(format!("{} ← {} = {}", v.cell, v.expression, v.result))
@@ -4437,14 +4492,14 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                         .child(
                             Button::new("Apply reviewed formula values")
                                 .variant(ButtonVariant::Submit)
-                                .on_press(State::apply_formula_batch)
+                                .on_press(move |s: &mut State| s.confirm_formula_batch(&token))
                                 .build(k)
                                 .key("formula-apply"),
                         )
                         .child(
                             Button::new("Discard formula preview")
                                 .variant(ButtonVariant::Ghost)
-                                .on_press(|s: &mut State| s.formula_preview = None)
+                                .on_press(State::clear_calculator_review)
                                 .build(k),
                         );
                 }
