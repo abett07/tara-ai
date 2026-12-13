@@ -15,21 +15,27 @@ fn invalid() -> rusqlite::Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Meeting,
+    Invoice,
 }
 impl Kind {
-    pub const ALL: &'static [Self] = &[Self::Meeting];
+    pub const ALL: &'static [Self] = &[Self::Meeting, Self::Invoice];
     pub fn label(self) -> &'static str {
         match self {
             Self::Meeting => "Meeting notes and action items",
+            Self::Invoice => "Local invoice draft",
         }
     }
     pub fn key(self) -> &'static str {
         match self {
             Self::Meeting => "meeting",
+            Self::Invoice => "invoice",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::Invoice => {
+                "JSON: invoice_ref, seller, customer, currency, issue_date, optional due_date, lines [{description,quantity,unit_minor}], optional tax_minor. Nonnegative integer minor units; positive integer quantity. Tax is unknown when omitted. No issuance or payment."
+            }
             Self::Meeting => {
                 "JSON: source_id, excerpts [{block_id,text}], actions [{text,role,due}]. Exact source excerpts; role and ISO civil due date optional. User action items only, no assignments."
             }
@@ -37,6 +43,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::Invoice => {
+                r#"{"invoice_ref":"Example-1","seller":"Example seller","customer":"Example customer","currency":"USD","issue_date":"2027-01-01","due_date":null,"lines":[{"description":"Example service","quantity":2,"unit_minor":1500}],"tax_minor":null}"#
+            }
             Self::Meeting => {
                 r#"{"source_id":1,"excerpts":[{"block_id":1,"text":"Exact excerpt"}],"actions":[{"text":"Review next step","role":null,"due":null}]}"#
             }
@@ -182,6 +191,87 @@ fn meeting(
     }
     Ok(links)
 }
+fn currency(s: &str) -> bool {
+    s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InvoiceLine {
+    description: String,
+    quantity: i64,
+    unit_minor: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invoice {
+    invoice_ref: String,
+    seller: String,
+    customer: String,
+    currency: String,
+    issue_date: String,
+    due_date: Option<String>,
+    lines: Vec<InvoiceLine>,
+    tax_minor: Option<i64>,
+}
+fn invoice(raw: &str, blocks: &mut Vec<DocumentBlock>) -> rusqlite::Result<Vec<Link>> {
+    let v: Invoice = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !valid(&v.invoice_ref, 80, false)
+        || !valid(&v.seller, 160, false)
+        || !valid(&v.customer, 160, false)
+        || !currency(&v.currency)
+        || !date(&v.issue_date)
+        || v.due_date
+            .as_ref()
+            .is_some_and(|d| !date(d) || d < &v.issue_date)
+        || v.lines.is_empty()
+        || v.lines.len() > 40
+        || v.tax_minor.is_some_and(|n| n < 0)
+    {
+        return Err(invalid());
+    }
+    paragraph(
+        blocks,
+        format!(
+            "UNISSUED LOCAL INVOICE DRAFT — supplied labels and amounts, not verified billing or tax advice. No delivery, settlement or payment.\nReference: {}\nSeller: {}\nCustomer: {}\nCurrency label: {} (integer minor units; no currency conversion)\nIssue date (proposed): {}\nDue date: {}",
+            v.invoice_ref,
+            v.seller,
+            v.customer,
+            v.currency,
+            v.issue_date,
+            v.due_date.as_deref().unwrap_or("Not supplied")
+        ),
+    );
+    let mut subtotal = 0i64;
+    for (i, l) in v.lines.iter().enumerate() {
+        if !valid(&l.description, 500, true) || l.quantity <= 0 || l.unit_minor < 0 {
+            return Err(invalid());
+        }
+        let total = l.quantity.checked_mul(l.unit_minor).ok_or_else(invalid)?;
+        subtotal = subtotal.checked_add(total).ok_or_else(invalid)?;
+        paragraph(
+            blocks,
+            format!(
+                "Line {} · {}\nQuantity: {} · Unit minor units: {} · Line total minor units: {}",
+                i + 1,
+                l.description,
+                l.quantity,
+                l.unit_minor,
+                total
+            ),
+        );
+    }
+    let totals = match v.tax_minor {
+        Some(t) => format!(
+            "Subtotal minor units: {subtotal}\nSupplied tax minor units: {t}\nTotal including supplied tax minor units: {}",
+            subtotal.checked_add(t).ok_or_else(invalid)?
+        ),
+        None => format!(
+            "Subtotal minor units: {subtotal}\nTax: Unknown (not supplied)\nTotal including tax: Unknown"
+        ),
+    };
+    paragraph(blocks, totals);
+    Ok(vec![])
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -195,6 +285,7 @@ pub fn preview(
     let mut blocks = vec![];
     let links = match kind {
         Kind::Meeting => meeting(&docs, raw, &mut blocks)?,
+        Kind::Invoice => invoice(raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -397,6 +488,68 @@ impl State {
 mod tests {
     use super::*;
     use crate::storage::Store;
+    #[test]
+    fn invoice_checked_totals_missing_tax_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-invoice-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let raw = Kind::Invoice.example();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::Invoice, "Example", raw).unwrap();
+        let text = r.content.encode();
+        assert!(
+            text.contains("Subtotal minor units: 3000")
+                && text.contains("Total including tax: Unknown")
+        );
+        let known = raw.replace("null}", "0}");
+        assert!(
+            preview(c, bot, chat, Kind::Invoice, "Example", &known)
+                .unwrap()
+                .content
+                .encode()
+                .contains("Total including supplied tax minor units: 3000")
+        );
+        for bad in [
+            raw.replace("1500", "9223372036854775807"),
+            raw.replace("1500", "-1"),
+            raw.replace("1500", "1.5"),
+            raw.replace("\"quantity\":2", "\"quantity\":0"),
+            raw.replace("USD", "usd"),
+            raw.replace("2027-01-01", "2027-02-30"),
+            raw.replace("\"due_date\":null", "\"due_date\":\"2026-12-31\""),
+            raw.replace("\"tax_minor\":null", "\"tax_minor\":9223372036854775807"),
+        ] {
+            assert!(
+                preview(c, bot, chat, Kind::Invoice, "Example", &bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(preview(c, bot, chat + 1, Kind::Invoice, "Example", raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::Invoice);
+        s.review_local_report();
+        assert!(s.local_report.review.is_some());
+        s.local_report.input.replace_text(&known);
+        s.save_local_report();
+        assert!(s.structured_artifacts.is_empty());
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        assert_eq!(s.local_report.receipts[0].kind, "invoice");
+        assert!(s.local_report.receipts[0].original);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.open_section(Section::Spaces);
+        assert_eq!(s.local_report.receipts.len(), 1);
+        assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn meeting_exact_review_source_change_and_restart() {
         let path = std::env::temp_dir().join(format!(

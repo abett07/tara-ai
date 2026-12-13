@@ -456,3 +456,5 @@ SR-177–181/187 gain partial local prospect/research/outreach preparation evide
 SR-020/115–117/119 gain partial exact local Gmail header triage evidence only; no automatic prioritization, message body access, actual reply draft or send. No status-count change.
 
 SR-111/114/128/188/228 gain partial supplied-note report evidence only; actual meeting integration/transcription remains open. No status-count change.
+
+SR-137/183–184/187 gain partial local invoice drafting and checked arithmetic evidence; actual tax/billing/payment integration remains open. No status-count change.

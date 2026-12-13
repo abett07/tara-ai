@@ -228,3 +228,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Gmail Header Triage]] — exact temporary completed batch and local user marks.
 
 - [[Reviewed Local Meeting Reports]] — exact supplied notes and user action items.
+
+- [[Reviewed Local Invoice Drafts]] — exact local invoice arithmetic and separate review.

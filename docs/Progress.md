@@ -523,3 +523,7 @@ Exact completed read receipt and grant/chat scope, temporary manual review/draft
 ## Queue #27 — reviewed meeting reports
 
 Exact owned document excerpts and separately supplied action items, reviewed local structured report and durable revision provenance. No recording or assignments. See [[Reviewed Local Meeting Reports]].
+
+## Queue #28 — reviewed local invoice drafts
+
+Shared report panel projects unissued local invoice documents with checked integer minor-unit arithmetic and explicit supplied/unknown tax. No settlement or issuance. See [[Reviewed Local Invoice Drafts]].
