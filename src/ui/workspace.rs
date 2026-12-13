@@ -1,7 +1,7 @@
 use crate::{
     app::State,
     widgets::{self, icon_action},
-    workspace::Section,
+    workspace::{Scope, Section},
 };
 use rune::{El, ScrollSpec, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
@@ -119,13 +119,38 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .key("workspace-add"),
                 ),
         );
-        let mut count = 0;
-        for item in state
-            .workspace_items
+        let scope = Scope::new(state.active_bot_id(), &state.workspace_items);
+        let agent = state
+            .bots
             .iter()
-            .rev()
-            .filter(|i| i.section == section)
-        {
+            .find(|bot| bot.id == scope.bot)
+            .map_or("Unknown agent", |bot| bot.profile.name.as_str());
+        content = content.child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .padding(12.0)
+                .radius(12.0)
+                .fill(kit.c.layer_01)
+                .child(
+                    text(format!("Agent workspace · {agent}"))
+                        .font(kit.ty.ui_medium)
+                        .color(kit.c.text_base),
+                )
+                .child(
+                    text(scope.summary())
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted),
+                )
+                .child(
+                    text("Items are stored per agent. Switching agents shows a different workspace; nothing is shared or merged.")
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted)
+                        .wrap(),
+                ),
+        );
+        let mut count = 0;
+        for item in scope.section(section).collect::<Vec<_>>().into_iter().rev() {
             count += 1;
             let id = item.id;
             let mut line = row()
@@ -164,10 +189,13 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
         }
         if count == 0 {
             content = content.child(
-                text("Nothing here yet. Add your first item above.")
-                    .font(kit.ty.body)
-                    .color(kit.c.text_muted)
-                    .wrap(),
+                text(format!(
+                    "No {} items for this agent yet. Add one above; other agents stay unaffected.",
+                    section.title()
+                ))
+                .font(kit.ty.body)
+                .color(kit.c.text_muted)
+                .wrap(),
             );
         }
     }

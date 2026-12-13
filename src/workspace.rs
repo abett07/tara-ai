@@ -77,7 +77,116 @@ impl Section {
 }
 pub struct Item {
     pub id: i64,
+    pub bot: i64,
     pub section: Section,
     pub body: String,
     pub done: bool,
+}
+
+/// Per-agent workspace view. Items are filtered by owning agent before any
+/// layout or count is derived, so one agent can never see another's notes.
+pub struct Scope<'a> {
+    pub bot: i64,
+    pub items: Vec<&'a Item>,
+}
+
+impl<'a> Scope<'a> {
+    pub fn new(bot: i64, items: &'a [Item]) -> Self {
+        Self {
+            bot,
+            items: items.iter().filter(|item| item.bot == bot).collect(),
+        }
+    }
+
+    pub fn section(&self, section: Section) -> impl Iterator<Item = &&'a Item> {
+        self.items
+            .iter()
+            .filter(move |item| item.section == section)
+    }
+
+    pub fn count(&self, section: Section) -> usize {
+        self.section(section).count()
+    }
+
+    pub fn open_tasks(&self) -> usize {
+        self.section(Section::Tasks)
+            .filter(|item| !item.done)
+            .count()
+    }
+
+    pub fn total(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Bounded, deterministic summary used by the agent header card.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} item(s) · {} section(s) · {} open task(s)",
+            self.total(),
+            Section::ALL
+                .iter()
+                .filter(|section| self.count(**section) > 0)
+                .count(),
+            self.open_tasks()
+        )
+    }
+}
+
+impl Section {
+    pub const ALL: [Section; 11] = [
+        Section::Search,
+        Section::Feed,
+        Section::Goals,
+        Section::Spaces,
+        Section::Artifact,
+        Section::Notes,
+        Section::Ideas,
+        Section::Tasks,
+        Section::Collections,
+        Section::Library,
+        Section::Connectors,
+    ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn summaries_and_sections_exclude_other_agents() {
+        let items = vec![
+            Item {
+                id: 1,
+                bot: 0,
+                section: Section::Tasks,
+                body: "Primary private".into(),
+                done: false,
+            },
+            Item {
+                id: 2,
+                bot: 1,
+                section: Section::Tasks,
+                body: "Other private".into(),
+                done: true,
+            },
+            Item {
+                id: 3,
+                bot: 1,
+                section: Section::Notes,
+                body: "Other notes".into(),
+                done: false,
+            },
+        ];
+        let primary = Scope::new(0, &items);
+        assert_eq!(primary.total(), 1);
+        assert_eq!(primary.open_tasks(), 1);
+        assert_eq!(primary.count(Section::Notes), 0);
+        let other = Scope::new(1, &items);
+        assert_eq!(other.total(), 2);
+        assert_eq!(other.open_tasks(), 0);
+        assert_eq!(other.count(Section::Notes), 1);
+        assert_eq!(
+            Scope::new(99, &items).summary(),
+            "0 item(s) · 0 section(s) · 0 open task(s)"
+        );
+    }
 }

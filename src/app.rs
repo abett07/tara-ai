@@ -110,8 +110,17 @@ impl Conversation {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct StreamScope {
+    owner: i64,
+    transcript: String,
+    instructions: String,
+    provider: ProviderConfig,
+}
+
 struct Pending {
     chat: i64,
+    scope: StreamScope,
     stream: Stream,
     text: String,
 }
@@ -543,6 +552,7 @@ pub struct State {
     pub dispatch_history: Option<Vec<crate::dispatch_pause::Receipt>>,
     pub pending_suggestions: Vec<i64>,
     pub schedules: Vec<crate::schedule::Schedule>,
+    pub schedule_cron_labels: Vec<(i64, String)>,
     pub schedule_inspection: Option<crate::schedule::Inspection>,
     pub schedule_lifecycle: crate::schedule::LifecycleUi,
     pub local_routines: crate::local_routine::Panel,
@@ -926,6 +936,7 @@ impl Default for State {
             dispatch_history: None,
             pending_suggestions: Vec::new(),
             schedules: Vec::new(),
+            schedule_cron_labels: Vec::new(),
             schedule_inspection: None,
             schedule_lifecycle: Default::default(),
             local_routines: Default::default(),
@@ -1298,6 +1309,16 @@ impl State {
             return self.poll_startup();
         }
         let mut changed = false;
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| self.stream_scope(p.chat).as_ref() != Some(&p.scope))
+        {
+            self.finish(Err(
+                "Response discarded because its conversation context changed.".into(),
+            ));
+            changed = true;
+        }
         if let Some(pending) = &mut self.pending {
             let id = pending.chat;
             loop {
@@ -2139,10 +2160,11 @@ impl State {
         if name.is_empty()
             || (self.is_demo()
                 && ["Garden planning notes", "A weekend project brief"].contains(&name.as_str()))
-            || self
-                .workspace_items
-                .iter()
-                .any(|i| i.section == Section::Spaces && i.body.eq_ignore_ascii_case(&name))
+            || self.workspace_items.iter().any(|i| {
+                i.bot == self.active_bot_id()
+                    && i.section == Section::Spaces
+                    && i.body.eq_ignore_ascii_case(&name)
+            })
         {
             self.settings_error = Some("Choose a new, unique space name.".into());
             return;
@@ -8316,6 +8338,7 @@ impl State {
         let id = self.workspace_items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
         self.workspace_items.push(Item {
             id,
+            bot: self.active_bot_id(),
             section,
             body,
             done: false,
@@ -8324,14 +8347,28 @@ impl State {
     }
 
     pub fn toggle_workspace_item(&mut self, id: i64) {
-        if let Some(item) = self.workspace_items.iter_mut().find(|item| item.id == id) {
+        let bot = self.active_bot_id();
+        if let Some(item) = self
+            .workspace_items
+            .iter_mut()
+            .find(|item| item.id == id && item.bot == bot)
+        {
             item.done = !item.done;
             self.mark_dirty();
         }
     }
 
     pub fn remove_workspace_item(&mut self, id: i64) {
-        self.workspace_items.retain(|item| item.id != id);
+        let bot = self.active_bot_id();
+        if !self
+            .workspace_items
+            .iter()
+            .any(|item| item.id == id && item.bot == bot)
+        {
+            return;
+        }
+        self.workspace_items
+            .retain(|item| !(item.id == id && item.bot == bot));
         self.mark_dirty();
     }
 
@@ -9157,6 +9194,9 @@ impl State {
         if let Some(raw) = prompt.strip_prefix("/every ") {
             return self.schedule_run(raw, &prompt, true);
         }
+        if let Some(raw) = prompt.strip_prefix("/cron ") {
+            return self.schedule_cron_run(raw, &prompt);
+        }
         for (prefix, operation) in [
             ("/checklist ", crate::runs::Operation::DraftChecklist),
             ("/note ", crate::runs::Operation::DraftNote),
@@ -9237,6 +9277,11 @@ impl State {
             if let Ok(ids) = store.pending_suggestions() {
                 self.pending_suggestions = ids;
             }
+            if let Ok(labels) = store.schedule_cron_labels(bot) {
+                self.schedule_cron_labels = labels;
+            } else {
+                self.schedule_cron_labels.clear();
+            }
             if let Ok(schedules) = store.schedules() {
                 self.schedules = schedules.valid;
                 if self
@@ -9299,6 +9344,34 @@ impl State {
         self.mobile_pane = MobilePane::Activity;
         self.run_error = result.as_ref().err().map(|_| {
             "Schedule requires seconds (1–31536000; recurring minimum 60) and note:, checklist: or reason: text.".into()
+        });
+        self.refresh_runs();
+        result.is_ok()
+    }
+    fn schedule_cron_run(&mut self, raw: &str, command: &str) -> bool {
+        if !self.live_allowed() {
+            return false;
+        }
+        self.mark_dirty();
+        self.checkpoint();
+        if self.dirty || self.storage_blocked {
+            return false;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .schedule_cron(bot, chat, raw, command);
+        if result.is_ok() {
+            self.conversations[self.active].draft.replace_text("");
+        }
+        self.show_activity = true;
+        self.activity_tab = 1;
+        self.mobile_pane = MobilePane::Activity;
+        self.run_error = result.as_ref().err().map(|_| {
+            "Cron requires: <5 fields> | <IANA zone> | earlier|later | note:|checklist:|reason: text. No names, seconds or macros.".into()
         });
         self.refresh_runs();
         result.is_ok()
@@ -9721,7 +9794,7 @@ impl State {
         self.external_job_review.preview = None;
         self.hold_profile_fixture();
         self.hold_local_ats_on_pause();
-        self.stop();
+        self.finish(Err("Response stopped by workspace pause.".into()));
         if self.computer_live.is_some() {
             self.stop_computer_live();
         }
@@ -10615,6 +10688,9 @@ impl State {
         } else {
             &offline
         };
+        let Some(scope) = self.stream_scope(id) else {
+            return;
+        };
         match provider.start(&scoped_history, &context.instructions, self.wake.clone()) {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
@@ -10623,6 +10699,7 @@ impl State {
             Ok(Completion::Streaming(stream)) => {
                 self.pending = Some(Pending {
                     chat: id,
+                    scope,
                     stream,
                     text: String::new(),
                 })
@@ -10631,14 +10708,48 @@ impl State {
         }
     }
 
+    // Bind completion to authoritative chat state, not the currently selected view.
+    // UI-only reaction and draft changes do not invalidate an in-flight response.
+    fn stream_scope(&self, id: i64) -> Option<StreamScope> {
+        let chat = self
+            .conversations
+            .iter()
+            .find(|c| c.id == id && !c.archived)?;
+        let bot = self.bots.iter().find(|b| b.id == chat.bot_id)?;
+        let transcript = chat
+            .messages
+            .iter()
+            .map(|m| (m.role == Role::User, &m.body, m.reply_to))
+            .collect::<Vec<_>>();
+        Some(StreamScope {
+            owner: chat.bot_id,
+            transcript: crate::library::digest(&serde_json::to_vec(&transcript).ok()?),
+            instructions: crate::library::digest(bot.instructions.as_bytes()),
+            provider: if self.live_allowed() {
+                self.provider.clone()
+            } else {
+                ProviderConfig::default()
+            },
+        })
+    }
+
     pub fn stop(&mut self) {
-        self.finish(Err("Response stopped.".into()));
+        if self.busy_current() {
+            self.finish(Err("Response stopped.".into()));
+        }
     }
 
     fn finish(&mut self, result: Result<(), String>) {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        if self.stream_scope(pending.chat).as_ref() != Some(&pending.scope) {
+            self.notice = Some((
+                pending.chat,
+                "Response discarded because its conversation context changed.".into(),
+            ));
+            return;
+        }
         if result.is_ok() && !pending.text.is_empty() {
             if let Some(chat) = self
                 .conversations
@@ -10990,6 +11101,191 @@ mod provider_context_tests {
         let reopened = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(reopened.current().messages[0].body, "newer saved turn");
         drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod p0_workspace_scope_tests {
+    use super::*;
+    #[test]
+    fn equal_space_names_are_private_per_agent_and_foreign_mutations_are_denied() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-p0-workspace-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.workspace_input.replace_text("Shared spelling");
+        s.finish_space();
+        let primary = s.workspace_items[0].id;
+        s.start_bot();
+        s.bot_name.replace_text("Synthetic second agent");
+        s.create_bot();
+        let second = s.active_bot_id();
+        assert_ne!(second, 0);
+        s.workspace_input.replace_text("Shared spelling");
+        s.finish_space();
+        assert_eq!(s.workspace_items.len(), 2);
+        let private = s
+            .workspace_items
+            .iter()
+            .find(|i| i.bot == second)
+            .unwrap()
+            .id;
+        s.toggle_workspace_item(primary);
+        s.remove_workspace_item(primary);
+        assert_eq!(s.workspace_items.len(), 2);
+        assert!(
+            !s.workspace_items
+                .iter()
+                .find(|i| i.id == primary)
+                .unwrap()
+                .done
+        );
+        s.toggle_workspace_item(private);
+        s.checkpoint();
+        assert!(!s.dirty);
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(
+            crate::workspace::Scope::new(second, &s.workspace_items).total(),
+            1
+        );
+        assert!(
+            s.workspace_items
+                .iter()
+                .find(|i| i.id == private)
+                .unwrap()
+                .done
+        );
+        s.workspace_items.push(Item {
+            id: 999,
+            bot: 999,
+            section: Section::Notes,
+            body: "Forged owner".into(),
+            done: false,
+        });
+        s.mark_dirty();
+        s.checkpoint();
+        assert!(s.dirty);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod p0_stream_scope_tests {
+    use super::*;
+    fn pending(s: &mut State) -> (i64, usize) {
+        let id = s.current().id;
+        s.conversations[s.active]
+            .messages
+            .push(Message::new(Role::User, "Synthetic request"));
+        let len = s.current().messages.len();
+        s.pending = Some(Pending {
+            chat: id,
+            scope: s.stream_scope(id).unwrap(),
+            stream: crate::services::provider::fixture_stream(vec![]),
+            text: "Synthetic answer".into(),
+        });
+        (id, len)
+    }
+    #[test]
+    fn changed_authoritative_context_rejects_completion() {
+        for change in 0..4 {
+            let mut s = State::default();
+            let (id, n) = pending(&mut s);
+            match change {
+                0 => s.conversations[s.active].bot_id = 999,
+                1 => s.conversations[s.active].archived = true,
+                2 => s.conversations[s.active].messages[0]
+                    .body
+                    .push_str(" changed"),
+                _ => {
+                    let owner = s.current().bot_id;
+                    s.bots
+                        .iter_mut()
+                        .find(|b| b.id == owner)
+                        .unwrap()
+                        .instructions
+                        .push_str(" changed");
+                }
+            }
+            s.finish(Ok(()));
+            assert_eq!(
+                s.conversations
+                    .iter()
+                    .find(|c| c.id == id)
+                    .unwrap()
+                    .messages
+                    .len(),
+                n
+            );
+            assert!(s.pending.is_none());
+            assert!(s.notice.as_ref().unwrap().1.contains("discarded"));
+        }
+    }
+    #[test]
+    fn terminal_completion_is_immutable_and_duplicate_retry_is_blocked() {
+        let mut s = State::default();
+        let (id, n) = pending(&mut s);
+        assert!(!s.send("Duplicate request"));
+        s.retry();
+        assert_eq!(s.pending.as_ref().unwrap().chat, id);
+        assert_eq!(s.current().messages.len(), n);
+        s.finish(Ok(()));
+        s.finish(Err("late failure".into()));
+        assert_eq!(s.current().messages.len(), n + 1);
+        assert_eq!(
+            s.current().messages.last().unwrap().body,
+            "Synthetic answer"
+        );
+        assert!(s.notice.is_none());
+    }
+    #[test]
+    fn stop_is_chat_scoped_and_workspace_stop_is_global() {
+        let mut s = State::default();
+        let (id, n) = pending(&mut s);
+        let other = s.conversations.len();
+        s.conversations
+            .push(Conversation::new(999, "Other", vec![]));
+        s.active = other;
+        s.stop();
+        assert!(s.pending.is_some());
+        s.stop_local_streams();
+        assert!(s.pending.is_none());
+        assert_eq!(
+            s.conversations
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .messages
+                .len(),
+            n
+        );
+    }
+    #[test]
+    fn reaction_and_draft_do_not_invalidate_stream() {
+        let mut s = State::default();
+        let (_, n) = pending(&mut s);
+        s.conversations[s.active].messages[0].reacted = true;
+        s.conversations[s.active].draft.replace_text("Unsent draft");
+        s.finish(Ok(()));
+        assert_eq!(s.current().messages.len(), n + 1);
+    }
+    #[test]
+    fn persistent_provider_change_discards_completion() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-p0-m1-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let (_, n) = pending(&mut s);
+        s.provider.model.push_str("-changed");
+        s.finish(Ok(()));
+        assert_eq!(s.current().messages.len(), n);
+        assert!(s.notice.as_ref().unwrap().1.contains("discarded"));
+        drop(s);
         std::fs::remove_file(path).unwrap();
     }
 }

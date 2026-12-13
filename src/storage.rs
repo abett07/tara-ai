@@ -156,7 +156,7 @@ impl Store {
         let version: u32 = self
             .0
             .pragma_query_value(None, "user_version", |r| r.get(0))?;
-        let components:bool=self.0.query_row("SELECT count(*)=169 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','local_library_removals','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_history_schema','memory_version_details','memory_restore_reviews','memory_restorations','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','personal_history_schema','personal_context_versions','personal_restore_reviews','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_candidate_restores','job_resume_versions','job_resume_restores','job_application_drafts','job_field_reviews','job_preparation_revisions','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_shared_evidence','coordinator_batches','coordinator_batch_runs','coordinator_batch_stop_reviews','coordinator_batch_stops','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','local_milestone_triggers','synthetic_event_sources','synthetic_event_receipts','synthetic_event_routes','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_operation_policy','local_mcp_endpoint_policy','local_mcp_tool_policy','local_delegate_recipient_policy','local_website_host_policy','local_launcher_policy','local_library_read_policy','local_preflight_policy','local_preflight_receipts','local_preflight_transitions','local_agent_templates','local_agent_template_versions','local_agent_template_shares','local_job_shortlist_receipts','local_application_tracker_receipts','local_discussions','local_discussion_messages','local_discussion_replies','local_discussion_members','local_discussion_lifecycle','local_discussion_lifecycle_head','local_discussion_revocations','local_discussion_review_fences','local_discussion_audience','local_discussion_source_evidence','local_structured_artifacts','local_structured_copy_receipts','local_structured_versions','local_structured_restores','local_grounded_report_receipts','local_grounded_report_sources','local_content_plan_receipts','local_drive_sheet_fixture_receipts','local_cleaning_receipts','local_budget_report_receipts','local_prospect_plan_receipts','local_reviewed_report_receipts','local_table_formulas','local_table_versions','local_table_restores','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','local_dashboard_refresh_epoch','local_dashboard_refresh_history','local_dashboard_refresh_history_state','agent_project_dependencies','zoned_schedule_rules','recurring_local_briefings','recurring_briefing_receipts','connector_refresh_attempts','connector_read_restrictions','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','fixture_browser_action_evidence','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs','coordinator_worker_policies','coordinator_failed_attempts','local_output_routines','local_output_occurrences','local_output_replacements','local_output_hold_state','local_output_hold_receipts','local_output_held_slots','local_calendar_agenda_receipts','local_domain_revisions','local_fitness_goal_plans','local_dashboard_report_selections','local_calendar_event_plans','local_calendar_event_receipts')) OR (type='trigger' AND name IN ('agent_run_approvals_immutable','dashboard_refresh_insert_epoch','dashboard_refresh_update_epoch','dashboard_refresh_delete_epoch','dashboard_refresh_archive_epoch','dashboard_refresh_restore_epoch','local_domain_revision_immutable','local_domain_revision_no_delete','local_fitness_goal_plan_delete','dashboard_report_selection_immutable','dashboard_report_selection_no_delete','dashboard_report_selection_cleanup'))",[],|r|r.get(0))?;
+        let components:bool=self.0.query_row("SELECT count(*)=170 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','local_library_removals','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_history_schema','memory_version_details','memory_restore_reviews','memory_restorations','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','personal_history_schema','personal_context_versions','personal_restore_reviews','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_candidate_restores','job_resume_versions','job_resume_restores','job_application_drafts','job_field_reviews','job_preparation_revisions','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_shared_evidence','coordinator_batches','coordinator_batch_runs','coordinator_batch_stop_reviews','coordinator_batch_stops','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','local_milestone_triggers','synthetic_event_sources','synthetic_event_receipts','synthetic_event_routes','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_operation_policy','local_mcp_endpoint_policy','local_mcp_tool_policy','local_delegate_recipient_policy','local_website_host_policy','local_launcher_policy','local_library_read_policy','local_preflight_policy','local_preflight_receipts','local_preflight_transitions','local_agent_templates','local_agent_template_versions','local_agent_template_shares','local_job_shortlist_receipts','local_application_tracker_receipts','local_discussions','local_discussion_messages','local_discussion_replies','local_discussion_members','local_discussion_lifecycle','local_discussion_lifecycle_head','local_discussion_revocations','local_discussion_review_fences','local_discussion_audience','local_discussion_source_evidence','local_structured_artifacts','local_structured_copy_receipts','local_structured_versions','local_structured_restores','local_grounded_report_receipts','local_grounded_report_sources','local_content_plan_receipts','local_drive_sheet_fixture_receipts','local_cleaning_receipts','local_budget_report_receipts','local_prospect_plan_receipts','local_reviewed_report_receipts','local_table_formulas','local_table_versions','local_table_restores','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','local_dashboard_refresh_epoch','local_dashboard_refresh_history','local_dashboard_refresh_history_state','agent_project_dependencies','zoned_schedule_rules','schedule_cron_rules','recurring_local_briefings','recurring_briefing_receipts','connector_refresh_attempts','connector_read_restrictions','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','fixture_browser_action_evidence','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs','coordinator_worker_policies','coordinator_failed_attempts','local_output_routines','local_output_occurrences','local_output_replacements','local_output_hold_state','local_output_hold_receipts','local_output_held_slots','local_calendar_agenda_receipts','local_domain_revisions','local_fitness_goal_plans','local_dashboard_report_selections','local_calendar_event_plans','local_calendar_event_receipts')) OR (type='trigger' AND name IN ('agent_run_approvals_immutable','dashboard_refresh_insert_epoch','dashboard_refresh_update_epoch','dashboard_refresh_delete_epoch','dashboard_refresh_archive_epoch','dashboard_refresh_restore_epoch','local_domain_revision_immutable','local_domain_revision_no_delete','local_fitness_goal_plan_delete','dashboard_report_selection_immutable','dashboard_report_selection_no_delete','dashboard_report_selection_cleanup'))",[],|r|r.get(0))?;
         let backend_ready:bool=self.0.query_row("SELECT count(*)=16 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions','controlled_benchmark_activations','connector_auth_schema_v1','local_ats_schema_v2','connector_authorizations')",[],|r|r.get(0))?;
         let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('recurring_local_briefings') WHERE name='revision') AND EXISTS(SELECT 1 FROM pragma_table_info('recurring_local_briefings') WHERE name='receipt_start') AND EXISTS(SELECT 1 FROM pragma_table_info('local_grounded_report_receipts') WHERE name='source_count') AND EXISTS(SELECT 1 FROM pragma_table_info('context_read_grants') WHERE name='expires_at') AND EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name='lease_started') AND EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name='lease_until')",[],|r|r.get(0))?;
         let connector_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
@@ -202,7 +202,13 @@ impl Store {
         let independent_review_ready =
             crate::security_preflight::independent_action_review::ready(&self.0)?;
         let specialist_ready = crate::team_batches::specialist_execution::ready(&self.0)?;
+        let workspace_owner_ready: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspace_items') WHERE name='bot_id')",
+            [],
+            |r| r.get(0),
+        )?;
         if version == 11
+            && workspace_owner_ready
             && specialist_ready
             && custom_safety_ready
             && independent_review_ready
@@ -319,6 +325,18 @@ impl Store {
         )?;
         if !visibility_ready {
             tx.execute_batch("ALTER TABLE bots ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN(0,1));")?;
+        }
+        let workspace_scoped: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspace_items') WHERE name='bot_id')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !workspace_scoped {
+            // Existing local items belong to the primary agent; the default is
+            // part of the migration so upgrades never reassign them.
+            tx.execute_batch(
+                "ALTER TABLE workspace_items ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0;",
+            )?;
         }
         crate::runs::migrate_receipts(&tx)?;
         crate::library::migrate(&tx)?;
@@ -1338,6 +1356,40 @@ impl Store {
             Ok(())
         })
     }
+    pub fn schedule_cron(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        raw: &str,
+        command: &str,
+    ) -> rusqlite::Result<()> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.intelligence_write(|tx| {
+            let draft: String = tx.query_row(
+                "SELECT draft FROM chats WHERE id=? AND bot_id=?",
+                params![chat, bot],
+                |r| r.get(0),
+            )?;
+            if draft.trim() != command {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            crate::schedule::create_cron(tx, bot, chat, raw, crate::runs::unix_now())?;
+            tx.execute(
+                "UPDATE chats SET draft='' WHERE id=? AND bot_id=?",
+                params![chat, bot],
+            )?;
+            Ok(())
+        })
+    }
+    pub fn schedule_cron_labels(&self, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
+        let mut q = self.0.prepare(
+            "SELECT r.schedule_id,r.rule FROM schedule_cron_rules r JOIN scheduled_proposals s ON s.id=r.schedule_id WHERE s.bot_id=? ORDER BY r.schedule_id",
+        )?;
+        q.query_map([bot], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
     pub fn edit_schedule(
         &mut self,
         bot: i64,
@@ -1774,13 +1826,14 @@ impl Store {
         }
         let mut workspace = self
             .0
-            .prepare("SELECT id,section,body,done FROM workspace_items ORDER BY id")?;
+            .prepare("SELECT id,section,body,done,bot_id FROM workspace_items ORDER BY id")?;
         let items = workspace
             .query_map([], |row| {
                 let section = Section::from_key(&row.get::<_, String>(1)?)
                     .ok_or(rusqlite::Error::InvalidQuery)?;
                 Ok(Item {
                     id: row.get(0)?,
+                    bot: row.get(4)?,
                     section,
                     body: row.get(2)?,
                     done: row.get(3)?,
@@ -1878,6 +1931,13 @@ impl Store {
             return Err(SaveError::Conflict);
         }
         let next_revision = revision.map_or(0, |revision| revision + 1);
+        let mut item_ids = std::collections::HashSet::new();
+        if items.iter().any(|i| {
+            i.id <= 0 || i.bot < 0 || !bots.iter().any(|b| b.id == i.bot) || !item_ids.insert(i.id)
+        }) {
+            return Err(SaveError::Other);
+        }
+
         let owners: std::collections::HashMap<_, _> =
             chats.iter().map(|c| (c.id, c.bot_id)).collect();
         if chats.iter().any(|chat| {
@@ -1930,10 +1990,17 @@ impl Store {
         }
         tx.execute("DELETE FROM workspace_items", [])?;
         {
-            let mut insert =
-                tx.prepare("INSERT INTO workspace_items(id,section,body,done) VALUES (?,?,?,?)")?;
+            let mut insert = tx.prepare(
+                "INSERT INTO workspace_items(id,section,body,done,bot_id) VALUES (?,?,?,?,?)",
+            )?;
             for item in items {
-                insert.execute(params![item.id, item.section.key(), item.body, item.done])?;
+                insert.execute(params![
+                    item.id,
+                    item.section.key(),
+                    item.body,
+                    item.done,
+                    item.bot
+                ])?;
             }
         }
         tx.execute(
@@ -3147,6 +3214,43 @@ mod intelligence_tests {
         assert!(s.profile.character.is_none());
         s.choose_bot(0);
         assert_eq!(s.profile.character, Some(selected));
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod p0_workspace_upgrade_tests {
+    use super::*;
+    #[test]
+    fn complete_v11_workspace_receives_owner_column_and_keeps_legacy_items() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-p0-g1-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = crate::app::State::from_store(Store::open(&path).unwrap()).unwrap();
+        drop(state);
+        let c = Connection::open(&path).unwrap();
+        c.execute("INSERT INTO workspace_items(id,section,body,done,bot_id) VALUES(1,'notes','Synthetic legacy note',0,0)",[]).unwrap();
+        c.execute_batch("ALTER TABLE workspace_items DROP COLUMN bot_id;")
+            .unwrap();
+        drop(c);
+        let s = crate::app::State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.workspace_items.len(), 1);
+        assert_eq!(s.workspace_items[0].bot, 0);
+        assert_eq!(s.workspace_items[0].body, "Synthetic legacy note");
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

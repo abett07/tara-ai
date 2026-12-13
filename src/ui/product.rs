@@ -397,13 +397,13 @@ pub fn ideas(state: &State, k: &Kit) -> El {
     if state
         .workspace_items
         .iter()
-        .any(|i| i.section == Section::Ideas)
+        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
     {
         body = body.child(sub("Saved ideas", k));
         for item in state
             .workspace_items
             .iter()
-            .filter(|i| i.section == Section::Ideas)
+            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
         {
             let id = item.id;
             body = body.child(
@@ -476,13 +476,13 @@ pub fn goals(state: &State, k: &Kit) -> El {
     if state
         .workspace_items
         .iter()
-        .any(|i| i.section == Section::Goals)
+        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
     {
         body = body.child(sub("Your goals", k).pt(16.0));
         for item in state
             .workspace_items
             .iter()
-            .filter(|i| i.section == Section::Goals)
+            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
         {
             let id = item.id;
             body = body.child(
@@ -4387,7 +4387,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
         for item in state
             .workspace_items
             .iter()
-            .filter(|i| i.section == Section::Spaces)
+            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Spaces)
         {
             if !item
                 .body
@@ -4417,7 +4417,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
         for item in state
             .workspace_items
             .iter()
-            .filter(|i| i.section == Section::Collections)
+            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Collections)
         {
             body = body.child(p(&item.body, k));
         }

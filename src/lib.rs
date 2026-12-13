@@ -56,6 +56,7 @@ mod resume_review;
 mod reviewed_file_export;
 mod runs;
 mod schedule;
+mod schedule_cron;
 mod search;
 mod services;
 #[allow(dead_code)]
