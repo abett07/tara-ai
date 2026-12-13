@@ -188,6 +188,8 @@ pub struct State {
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
+    pub launcher_policies: Vec<crate::connector_policy::LauncherPolicy>,
+    pub launcher_policy_review: Option<(i64, crate::connector_policy::LauncherPolicy, Instant)>,
     pub website_policy_input: TextEdit,
     pub website_policies: Vec<crate::connector_policy::WebsitePolicy>,
     pub website_policy_review: Option<(i64, crate::connector_policy::WebsitePolicy, Instant)>,
@@ -515,6 +517,8 @@ impl Default for State {
             preflight_policy: None,
             preflight_policy_review: None,
             website_policy_input: TextEdit::default(),
+            launcher_policies: vec![],
+            launcher_policy_review: None,
             website_policies: vec![],
             website_policy_review: None,
             recipient_policies: vec![],
@@ -1614,6 +1618,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
@@ -3856,6 +3861,14 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        self.launcher_policies = self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                crate::connector_policy::launcher_policies(s.connection(), self.active_bot_id())
+                    .ok()
+            })
+            .unwrap_or_default();
         self.website_policies = self
             .store
             .as_ref()
@@ -3917,6 +3930,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
@@ -3975,8 +3989,57 @@ impl State {
         });
         self.refresh_gmail();
     }
+    pub fn review_launcher_policy(&mut self, p: &crate::connector_policy::LauncherPolicy) {
+        self.launcher_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || p.bot != self.active_bot_id()
+        {
+            return;
+        }
+        self.refresh_connector_policy();
+        if self.launcher_policies.contains(p) {
+            self.launcher_policy_review = Some((
+                self.current().id,
+                p.clone(),
+                Instant::now() + Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn save_launcher_policy(&mut self) {
+        let Some((chat, p, until)) = self.launcher_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != p.bot
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result =
+            self.store.as_mut().unwrap().intelligence_write(|tx| {
+                crate::connector_policy::toggle_launcher(tx, p.bot, chat, &p)
+            });
+        self.connector_policy_notice = Some(match result {
+            Ok(n) => format!(
+                "Registered launcher restriction changed; {n} queued decisions invalidated. No application launched."
+            ),
+            Err(_) => "Launcher policy changed or unavailable; review again.".into(),
+        });
+        self.refresh_connector_policy();
+        self.refresh_runs();
+    }
     pub fn review_website_policy(&mut self) {
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.current().archived
@@ -5977,6 +6040,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
@@ -6046,6 +6110,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
@@ -6243,6 +6308,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
@@ -6269,6 +6335,7 @@ impl State {
         self.tool_policy_name.replace_text("");
         self.website_policy_input.replace_text("");
         self.website_policy_review = None;
+        self.launcher_policy_review = None;
         self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();

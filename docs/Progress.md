@@ -615,3 +615,11 @@ Exact raw fixture GET grammar, strict bounded headers and shared plain/TLS deadl
 ## C66-B — Codex linked fixture receipt integrity
 
 Exact parent/action review proof, lead approval/claim enforcement, local reconciliation request metadata, successful synthetic linked submission and recovery invariants. See [[Linked Fixture Receipt Integrity]].
+
+## Build-first queue rev69 reconciliation
+
+Next five: launcher restrictions, template provenance, saved-job visibility review, scoped project-status grants and reviewed structured artifact/table exports. All source IDs retained without reclassification. See [[Build-first Queue rev69]].
+
+## Queue #46 — reviewed desktop launcher restrictions
+
+Exact selected-agent fixed launcher restriction/restore, both-transition queued invalidation and shared payload gate. No OS launch or host-wide confinement. See [[Reviewed Desktop Launcher Restrictions]].

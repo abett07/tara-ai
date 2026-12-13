@@ -37,7 +37,7 @@ pub fn catalog() -> [ConnectorCapability<'static>; 2] {
     ]
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient)); CREATE TABLE IF NOT EXISTS local_website_host_policy(bot_id INTEGER NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,host));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient)); CREATE TABLE IF NOT EXISTS local_website_host_policy(bot_id INTEGER NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,host)); CREATE TABLE IF NOT EXISTS local_launcher_policy(bot_id INTEGER NOT NULL,launcher TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,launcher));")
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -207,6 +207,14 @@ pub fn permits_payload(
     if !permits(c, bot, op)? {
         return Ok(false);
     }
+    if op == Operation::OpenApp {
+        if crate::tools::app_id(raw).is_none() {
+            return Ok(false);
+        }
+        return Ok(!launcher_policies(c, bot)?
+            .iter()
+            .any(|p| p.launcher == raw && p.blocked));
+    }
     if matches!(op, Operation::OpenWebsite | Operation::FetchWebsite) {
         let Some(host) = crate::tools::website_host(op, raw) else {
             return Ok(false);
@@ -244,6 +252,92 @@ pub fn permits_payload(
             .any(|p| p.endpoint == url && p.name == name && p.blocked));
     }
     Ok(true)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LauncherPolicy {
+    pub bot: i64,
+    pub launcher: String,
+    pub revision: i64,
+    pub blocked: bool,
+}
+const LAUNCHERS: [&str; 3] = ["calculator", "text-editor", "files"];
+pub fn launcher_policies(c: &Connection, bot: i64) -> rusqlite::Result<Vec<LauncherPolicy>> {
+    if bot < 0 {
+        return Err(invalid());
+    }
+    let mut q=c.prepare("SELECT launcher,revision,blocked FROM local_launcher_policy WHERE bot_id=? ORDER BY launcher LIMIT 4")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > LAUNCHERS.len()
+        || rows.iter().any(|(key, rev, blocked)| {
+            !LAUNCHERS.contains(&key.as_str())
+                || crate::tools::app_id(key).is_none()
+                || *rev <= 0
+                || !(0..=1).contains(blocked)
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(LAUNCHERS
+        .into_iter()
+        .map(|key| {
+            let (revision, blocked) = rows
+                .iter()
+                .find(|(k, _, _)| k == key)
+                .map(|(_, r, b)| (*r, *b == 1))
+                .unwrap_or((0, false));
+            LauncherPolicy {
+                bot,
+                launcher: key.into(),
+                revision,
+                blocked,
+            }
+        })
+        .collect())
+}
+pub fn toggle_launcher(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    p: &LauncherPolicy,
+) -> rusqlite::Result<usize> {
+    if p.bot != bot
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || !launcher_policies(tx, bot)?.contains(p)
+    {
+        return Err(invalid());
+    }
+    let revision = p.revision.checked_add(1).ok_or_else(invalid)?;
+    tx.execute("INSERT INTO local_launcher_policy VALUES(?,?,?,?) ON CONFLICT(bot_id,launcher) DO UPDATE SET revision=excluded.revision,blocked=excluded.blocked",params![bot,p.launcher,revision,!p.blocked])?;
+    let mut q=tx.prepare("SELECT id,status FROM agent_runs WHERE bot_id=? AND operation='open_app' AND payload=? AND status IN ('awaiting','approved')")?;
+    let rows = q
+        .query_map(params![bot, p.launcher], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, status) in &rows {
+        let next = if status == "approved" {
+            Status::Revoked
+        } else {
+            Status::Cancelled
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Local launcher restriction changed; fresh proposal required.' WHERE id=? AND bot_id=? AND status=?",params![next.key(),id,bot,status])?!=1{return Err(invalid());}
+        runs::event(tx, *id, next.key())?;
+        crate::plans::terminal(tx, *id, next)?;
+    }
+    Ok(rows.len())
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebsitePolicy {

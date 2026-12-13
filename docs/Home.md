@@ -271,3 +271,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Synthetic Mediator Parser Hardening]] — C66-A Codex synthetic boundary increment.
 
 - [[Linked Fixture Receipt Integrity]] — C66-B Codex local proof and recovery hardening.
+
+- [[Build-first Queue rev69]] — next five core platform increments.
+- [[Reviewed Desktop Launcher Restrictions]] — exact registered launcher eligibility.

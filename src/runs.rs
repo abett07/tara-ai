@@ -1000,6 +1000,73 @@ mod tests {
         c
     }
     #[test]
+    fn desktop_launcher_restrictions_exact_scope_and_claim() {
+        use crate::connector_policy as p;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+        let a = propose(&mut c, 0, 10, Operation::OpenApp, "calculator").unwrap();
+        let b = propose(&mut c, 0, 10, Operation::OpenApp, "calculator").unwrap();
+        let other = propose(&mut c, 0, 10, Operation::OpenApp, "files").unwrap();
+        let foreign = propose(&mut c, 1, 11, Operation::OpenApp, "calculator").unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let old = p::launcher_policies(&c, 0).unwrap().remove(0);
+        assert_eq!(old.launcher, "calculator");
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_launcher(&tx, 0, 11, &old).is_err());
+        assert_eq!(p::toggle_launcher(&tx, 0, 10, &old).unwrap(), 2);
+        assert!(p::toggle_launcher(&tx, 0, 10, &old).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        for id in [other.id, foreign.id] {
+            assert_eq!(
+                find(&c, id).unwrap().unwrap().status,
+                Status::AwaitingApproval
+            );
+        }
+        assert!(propose(&mut c, 0, 10, Operation::OpenApp, "calculator").is_err());
+        assert!(!p::permits_payload(&c, 0, Operation::OpenApp, "org.gnome.Calculator").unwrap());
+        let blocked = p::launcher_policies(&c, 0).unwrap().remove(0);
+        let tx = c.transaction().unwrap();
+        p::toggle_launcher(&tx, 0, 10, &blocked).unwrap();
+        tx.commit().unwrap();
+        let fresh = propose(&mut c, 0, 10, Operation::OpenApp, "calculator").unwrap();
+        c.execute(
+            "UPDATE local_launcher_policy SET blocked=1 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        assert!(decide(&mut c, 0, &fresh, Decision::Approve).is_err());
+        c.execute(
+            "UPDATE local_launcher_policy SET blocked=0 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE local_launcher_policy SET blocked=1 WHERE bot_id=0",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        c.execute(
+            "INSERT INTO local_launcher_policy VALUES(0,'invalid',1,1)",
+            [],
+        )
+        .unwrap();
+        assert!(p::permits_payload(&c, 0, Operation::OpenApp, "files").is_err());
+    }
+    #[test]
     fn website_host_restrictions_exact_scope_canonicalization_and_claim() {
         use crate::connector_policy as p;
         let mut c = fixture(std::path::Path::new(":memory:"));

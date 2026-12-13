@@ -168,7 +168,7 @@ fn endpoint(raw: &str) -> Option<Url> {
         && u.fragment().is_none())
     .then_some(u)
 }
-fn app_id(value: &str) -> Option<&'static str> {
+pub(crate) fn app_id(value: &str) -> Option<&'static str> {
     match value {
         "calculator" => Some("org.gnome.Calculator"),
         "text-editor" => Some("org.gnome.TextEditor"),

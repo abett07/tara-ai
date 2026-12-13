@@ -1490,6 +1490,44 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard host review").on_press(|s:&mut State|s.website_policy_review=None).build(k));
             }
         }
+        body=body.child(detail("Registered desktop launcher restrictions — selected agent, exact allowlisted launcher. Does not restrict OS access, direct UI actions or already running applications.",k));
+        if s.launcher_policies.is_empty() {
+            body = body.child(detail("Launcher restriction inventory unavailable.", k));
+        }
+        for p in s
+            .launcher_policies
+            .iter()
+            .filter(|p| p.bot == s.active_bot_id())
+        {
+            let snap = p.clone();
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} · r{} · {}",
+                        p.launcher,
+                        p.revision,
+                        if p.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Review launcher restriction")
+                        .on_press(move |s: &mut State| s.review_launcher_policy(&snap))
+                        .build(k)
+                        .key(format!("launcher-policy-{}", p.launcher)),
+                );
+        }
+        if let Some((chat, p, _)) = &s.launcher_policy_review {
+            if *chat == s.current().id && p.bot == s.active_bot_id() {
+                body=body.child(detail(&format!("{} {} for registered app launch. Both transitions invalidate matching queued decisions. No new permission or OS launch.",if p.blocked{"Restore eligibility for"}else{"Restrict"},p.launcher),k))
+                    .child(Button::new("Confirm reviewed launcher change").variant(ButtonVariant::Submit).on_press(State::save_launcher_policy).build(k).key("launcher-policy-confirm"))
+                    .child(Button::new("Discard launcher review").on_press(|s:&mut State|s.launcher_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }
