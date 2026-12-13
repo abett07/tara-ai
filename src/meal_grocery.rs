@@ -4,6 +4,10 @@
 
 use std::collections::BTreeMap;
 
+// Kept under the existing module so integration needs no lib.rs change.
+#[path = "grocery_cart_plan.rs"]
+pub mod cart_plan;
+
 pub const MAX_INGREDIENTS: usize = 200;
 pub const MAX_LABEL_BYTES: usize = 64;
 

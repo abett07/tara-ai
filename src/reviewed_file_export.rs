@@ -321,18 +321,21 @@ pub fn button(source: Source, k: &rune_kit::Kit) -> rune::El {
 pub enum GeneratedSource {
     Structured(crate::structured_store::Record),
     Table(crate::table_store::Table),
+    Grocery(crate::native_grocery_cart::Saved),
 }
 impl GeneratedSource {
     fn bot(&self) -> i64 {
         match self {
             Self::Structured(r) => r.bot,
             Self::Table(t) => t.bot,
+            Self::Grocery(r) => r.record.bot,
         }
     }
     fn title(&self) -> &str {
         match self {
             Self::Structured(r) => r.content.title(),
             Self::Table(t) => &t.title,
+            Self::Grocery(r) => &r.title,
         }
     }
     fn description(&self) -> String {
@@ -348,6 +351,10 @@ impl GeneratedSource {
                 self.title()
             ),
             Self::Table(t) => format!("Table #{} · revision {} · {}", t.id, t.revision, t.title),
+            Self::Grocery(r) => format!(
+                "Local grocery list/cart {} · revision {} · {}",
+                r.record.key, r.record.revision, r.title
+            ),
         }
     }
     fn check(&self, c: &Connection) -> Result<(), String> {
@@ -355,6 +362,7 @@ impl GeneratedSource {
         let matches = match self {
             Self::Structured(r) => crate::structured_store::list(c, r.bot).map(|v| v.contains(r)),
             Self::Table(t) => crate::table_store::list(c, t.bot).map(|v| v.contains(t)),
+            Self::Grocery(r) => Ok(crate::native_grocery_cart::exact_saved(c, r)),
         };
         if matches.unwrap_or(false) {
             Ok(())
@@ -377,6 +385,7 @@ impl GeneratedSource {
                 _ => Err("Unsupported export format.".into()),
             },
             (Self::Table(t), "csv") => t.data.to_csv().map(String::into_bytes),
+            (Self::Grocery(r), "json") => Ok(r.export.as_bytes().to_vec()),
             (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
             (Self::Table(t), "docx") => crate::office_export::table_report(t),
             (Self::Table(t), "pdf") => crate::local_pdf::table(t),
@@ -394,6 +403,7 @@ impl GeneratedSource {
                     match self {
                         Self::Structured(_) => "artifact",
                         Self::Table(_) => "table",
+                        Self::Grocery(_) => "grocery",
                     },
                     extension
                 )
@@ -450,6 +460,7 @@ impl State {
             && self.section == Some(Section::Spaces)
             && self.active_bot_id() == source.bot()
             && self.current().id == chat
+            && !matches!(source,GeneratedSource::Grocery(r) if r.record.chat!=chat)
             && !self.current().archived
             && self.space_filter == filter
             && filter < 2
@@ -683,6 +694,7 @@ mod tests {
         let format = match source {
             GeneratedSource::Structured(_) => "txt",
             GeneratedSource::Table(_) => "csv",
+            GeneratedSource::Grocery(_) => "json",
         };
         let token = s.begin_generated_export(source.clone(), format).unwrap();
         s.review_generated_destination(&token, path);
@@ -704,6 +716,7 @@ mod tests {
                     }
                 },
                 GeneratedSource::Table(_) => &["csv", "xlsx", "docx"][..],
+                GeneratedSource::Grocery(_) => &["json"][..],
             };
             for format in formats {
                 let token = s.begin_generated_export(source.clone(), format).unwrap();
@@ -721,6 +734,7 @@ mod tests {
                     match source {
                         GeneratedSource::Structured(r) => r.id,
                         GeneratedSource::Table(t) => t.id + 100,
+                        GeneratedSource::Grocery(r) => r.record.revision + 200,
                     },
                     format
                 ));
@@ -1031,6 +1045,7 @@ mod tests {
                 }
                 GeneratedSource::Structured(_) => "odp",
                 GeneratedSource::Table(_) => "csv",
+                GeneratedSource::Grocery(_) => "json",
             };
             let token = s.begin_generated_export(source.clone(), format).unwrap();
             // Synthetic renderer result: no subprocess or installed PDF dependencies.

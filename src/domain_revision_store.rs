@@ -1,0 +1,144 @@
+//! Owner/chat-scoped inert payload revisions. No tool authority or external actions.
+use rusqlite::{Connection, Transaction, params};
+const MAX_BYTES: usize = 512 * 1024;
+const MAX_SCOPE: usize = 128;
+const MAX_VERSIONS: usize = 32;
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+fn key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+}
+fn kind_ok(kind: &str) -> bool {
+    matches!(kind, "grocery" | "recipe" | "meal")
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub kind: String,
+    pub bot: i64,
+    pub chat: i64,
+    pub key: String,
+    pub revision: i64,
+    pub body: String,
+    pub digest: String,
+}
+pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS local_domain_revision_immutable BEFORE UPDATE ON local_domain_revisions BEGIN SELECT RAISE(ABORT,'immutable domain revision'); END;
+    CREATE TRIGGER IF NOT EXISTS local_domain_revision_no_delete BEFORE DELETE ON local_domain_revisions WHEN EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=OLD.chat_id AND bots.id=OLD.bot_id) BEGIN SELECT RAISE(ABORT,'retained domain revision'); END;")
+}
+pub fn owned(c: &Connection, bot: i64, chat: i64) -> rusqlite::Result<bool> {
+    Ok(crate::runs::owner_exists(c, bot, chat)?
+        && !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?)
+}
+pub fn purge_orphans(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM local_domain_revisions WHERE NOT EXISTS(SELECT 1 FROM chats JOIN bots ON bots.id=chats.bot_id WHERE chats.id=local_domain_revisions.chat_id AND bots.id=local_domain_revisions.bot_id)",[])?;
+    Ok(())
+}
+pub fn history(c: &Connection, kind: &str, bot: i64, chat: i64) -> rusqlite::Result<Vec<Record>> {
+    if !kind_ok(kind) || !owned(c, bot, chat)? {
+        return Err(invalid());
+    }
+    let mut q=c.prepare("SELECT record_key,revision,body,digest FROM local_domain_revisions WHERE kind=? AND bot_id=? AND chat_id=? ORDER BY record_key,revision LIMIT 129")?;
+    let rows = q
+        .query_map(params![kind, bot, chat], |r| {
+            Ok(Record {
+                kind: kind.into(),
+                bot,
+                chat,
+                key: r.get(0)?,
+                revision: r.get(1)?,
+                body: r.get(2)?,
+                digest: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > MAX_SCOPE {
+        return Err(invalid());
+    }
+    let mut key = "";
+    let mut rev = 0;
+    for row in &rows {
+        if row.key != key {
+            key = &row.key;
+            rev = 0;
+        }
+        rev += 1;
+        if !key_ok(&row.key)
+            || row.revision != rev
+            || rev > MAX_VERSIONS as i64
+            || row.body.is_empty()
+            || row.body.len() > MAX_BYTES
+            || crate::library::digest(row.body.as_bytes()) != row.digest
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(rows)
+}
+pub fn heads(c: &Connection, kind: &str, bot: i64, chat: i64) -> rusqlite::Result<Vec<Record>> {
+    let mut rows = history(c, kind, bot, chat)?;
+    let mut out = vec![];
+    while let Some(row) = rows.pop() {
+        if out.last().is_none_or(|old: &Record| old.key != row.key) {
+            out.push(row);
+        }
+    }
+    Ok(out)
+}
+pub fn append(
+    tx: &Transaction<'_>,
+    kind: &str,
+    bot: i64,
+    chat: i64,
+    key: &str,
+    expected: Option<&Record>,
+    body: &str,
+) -> rusqlite::Result<Record> {
+    if !key_ok(key) || !kind_ok(kind) || body.is_empty() || body.len() > MAX_BYTES {
+        return Err(invalid());
+    }
+    let rows = history(tx, kind, bot, chat)?;
+    let previous = rows.iter().rev().find(|r| r.key == key);
+    if previous != expected || rows.len() >= MAX_SCOPE {
+        return Err(invalid());
+    }
+    let revision = previous.map_or(1, |r| r.revision + 1);
+    if revision > MAX_VERSIONS as i64 {
+        return Err(invalid());
+    }
+    let (count, bytes): (i64, i64) = tx.query_row(
+        "SELECT count(*),COALESCE(sum(length(CAST(body AS BLOB))),0) FROM local_domain_revisions",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if count >= 4096
+        || bytes
+            .checked_add(body.len() as i64)
+            .is_none_or(|b| b > 64 * 1024 * 1024)
+    {
+        return Err(invalid());
+    }
+    let digest = crate::library::digest(body.as_bytes());
+    tx.execute(
+        "INSERT INTO local_domain_revisions VALUES(?,?,?,?,?,?,?)",
+        params![kind, bot, chat, key, revision, body, digest],
+    )?;
+    Ok(Record {
+        kind: kind.into(),
+        bot,
+        chat,
+        key: key.into(),
+        revision,
+        body: body.into(),
+        digest,
+    })
+}

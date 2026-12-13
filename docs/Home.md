@@ -410,3 +410,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[SR-138 Pitch Deck Closure Evidence]] — native pitch and export evidence
 
 - [[SR-151 Calculator Closure Evidence]] — reusable calculator and exact review
+
+- [[SR-203 Grocery Cart Closure Evidence]] — local draft carts, external cart blocker

@@ -993,3 +993,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 SR-151 Codex five authored tests plus native headless create/edit/save/reopen/recalculate/export acceptance; exact owner/chat/source/draft review with single-use nonce. CSV/XLSX independent parser checks pass. Finite f64, cell inputs; physical visual/OS picker and broader custom UI acceptance remain open. No classification change.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #107 — native local grocery list and draft cart revisions
+
+SR-203 native local grocery list/draft cart, exact source scope, append-only revisions, explicit review and reviewed JSON export; native headless lifecycle and independent parser pass. Initial migration-order failure fixed and retained. External merchant cart absent, keep P. Physical visual/OS picker and Muse verdict pending.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

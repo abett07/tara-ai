@@ -477,6 +477,179 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn sr203_native_grocery_create_cart_edit_reopen_and_export() {
+        use crate::{
+            document_block_model::{BlockKind, Document, DocumentBlock},
+            reviewed_file_export::GeneratedSource,
+            storage::Store,
+            structured_store::Content,
+            workspace::Section,
+        };
+        use rune::accesskit::Action;
+        use std::os::unix::fs::DirBuilderExt;
+        let activate = |r: &mut Runtime<State>, key: &str| {
+            assert!(
+                r.accessibility_action(key, Action::Click, None),
+                "native action {key}"
+            );
+            r.frame(0.0);
+        };
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "tara-sr203-{}",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let db = dir.join("fixture.sqlite");
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        let bot = state.active_bot_id();
+        let chat = state.current().id;
+        let excerpt = "Rice 2 or 3 bags, USD 300 per bag; supplied test values.";
+        let tea = "Tea 1 box, price unknown; supplied test values.";
+        let doc = Content::Document(Document {
+            title: "Synthetic grocery source".into(),
+            blocks: vec![
+                DocumentBlock {
+                    id: 1,
+                    kind: BlockKind::Paragraph,
+                    text: excerpt.into(),
+                },
+                DocumentBlock {
+                    id: 2,
+                    kind: BlockKind::Paragraph,
+                    text: tea.into(),
+                },
+            ],
+        });
+        state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &doc)
+            .unwrap();
+        state.open_section(Section::Spaces);
+        let source = state.structured_artifacts[0].clone();
+        let rice = serde_json::json!({"id":"rice","name":"Rice","unit":"bag","quantity":2,"price":{"amount_minor":300,"currency":"USD","unit":"bag"},"sources":[{"source_id":format!("doc-{}:1",source.id),"revision":source.revision,"excerpt":excerpt}]});
+        let tea = serde_json::json!({"id":"tea","name":"Tea","unit":"box","quantity":1,"price":null,"sources":[{"source_id":format!("doc-{}:2",source.id),"revision":source.revision,"excerpt":tea}]});
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        activate(&mut r, "grocery-new");
+        r.state.grocery.input.replace_text(&serde_json::json!({"list_id":"groceries","title":"Synthetic groceries","items":[rice.clone(),tea]}).to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "grocery-review");
+        activate(&mut r, "grocery-save");
+        assert_eq!(
+            r.state.grocery.rows.len(),
+            1,
+            "{:?}",
+            r.state.grocery.notice
+        );
+        let first = r.state.grocery.rows[0].clone();
+        assert_eq!(first.record.revision, 1);
+        activate(&mut r, "grocery-open-groceries");
+        r.state
+            .grocery
+            .input
+            .replace_text(r#"{"operation":"PrepareCart","item_ids":["rice","tea"]}"#);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "grocery-review");
+        activate(&mut r, "grocery-save");
+        assert_eq!(r.state.grocery.rows[0].record.revision, 2);
+        activate(&mut r, "grocery-open-groceries");
+        let mut changed = rice.clone();
+        changed["quantity"] = serde_json::json!(3);
+        r.state
+            .grocery
+            .input
+            .replace_text(&serde_json::json!({"operation":"Replace","item":changed}).to_string());
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "grocery-review");
+        activate(&mut r, "grocery-save");
+        let saved = r.state.grocery.rows[0].clone();
+        assert_eq!(saved.record.revision, 3);
+        let v: serde_json::Value = serde_json::from_str(&saved.export).unwrap();
+        assert_eq!(v["local_draft_cart"], serde_json::json!(["rice", "tea"]));
+        assert_eq!(
+            v["cart_totals"]["currencies"][0]["known_subtotal_minor"],
+            900
+        );
+        assert_eq!(
+            v["cart_totals"]["unknown_price_ids"],
+            serde_json::json!(["tea"])
+        );
+        assert_eq!(v["cart_totals"]["all_lines_known"], false);
+        drop(r);
+        let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+        state.open_section(Section::Spaces);
+        let mut r = Runtime::new(state, view, (1440., 5500.), Env::new(false, 1.));
+        r.frame(0.);
+        assert_eq!(r.state.grocery.rows[0], saved);
+        let mut foreign = saved.clone();
+        foreign.record.bot += 100;
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Grocery(foreign), "json")
+                .is_none()
+        );
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Grocery(first), "json")
+                .is_none()
+        );
+        let token = r
+            .state
+            .begin_generated_export(GeneratedSource::Grocery(saved.clone()), "json")
+            .unwrap();
+        let dest = dir.join("native-sr203.json");
+        r.state.review_generated_destination(&token, &dest);
+        assert!(r.state.table_notice.is_none(), "{:?}", r.state.table_notice);
+        r.invalidate();
+        r.frame(0.);
+        activate(&mut r, "spaces-export-confirm");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), saved.export);
+        if let Some(e) = std::env::var_os("TARA_EXPORT_FIXTURE_DIR") {
+            std::fs::copy(
+                &dest,
+                std::path::PathBuf::from(e).join(dest.file_name().unwrap()),
+            )
+            .unwrap();
+        }
+        // Saved records remain retained but cannot be treated as current when the source changes.
+        let Content::Document(mut revised) = doc.clone() else {
+            panic!()
+        };
+        revised.blocks[0].text = "Changed source".into();
+        r.state
+            .store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, Some(&source), &Content::Document(revised))
+            .unwrap();
+        r.state.refresh_tables();
+        assert!(r.state.grocery.rows.is_empty());
+        assert!(
+            r.state
+                .begin_generated_export(GeneratedSource::Grocery(saved), "json")
+                .is_none()
+        );
+        assert_eq!(
+            r.state
+                .store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row("SELECT count(*) FROM local_domain_revisions", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert!(r.state.runs.is_empty());
+        drop(r);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);
