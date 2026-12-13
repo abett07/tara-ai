@@ -2496,9 +2496,20 @@ mod tests {
 
         key(&mut runtime, Key::Text("draft an update".into()));
         assert_eq!(runtime.state.current().draft.text, "   draft an update");
+        // Larger accessible history rows can place the original chat below
+        // the viewport. Scroll the actual history panel before pointer selection.
+        let (x, y) = runtime.find("history-scroll").expect("history viewport");
+        runtime.wheel(x, y, -1000.0);
+        for _ in 0..30 {
+            runtime.frame(1.0 / 60.0);
+        }
         click(&mut runtime, &format!("conversation-{original}"));
         assert_eq!(runtime.state.active, original);
         assert!(runtime.state.current().draft.text.is_empty());
+        runtime.wheel(x, y, 1000.0);
+        for _ in 0..30 {
+            runtime.frame(1.0 / 60.0);
+        }
         click(&mut runtime, &format!("conversation-{active}"));
         assert_eq!(runtime.state.active, active);
         assert_eq!(runtime.state.current().draft.text, "   draft an update");

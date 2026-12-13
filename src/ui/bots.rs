@@ -702,35 +702,6 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
         }
     } else {
         let snapshot = s.agent_template_import_snapshot();
-        let mut orbit = if width >= 900. {
-            row().w_full().gap(8.)
-        } else {
-            col().w_full().gap(8.)
-        };
-        for column in crate::agent_orbit::columns(&s.agent_builder) {
-            let mut card = col()
-                .w_full()
-                .min_w(0.)
-                .padding(12.)
-                .gap(4.)
-                .radius(12.)
-                .fill(k.c.layer_01)
-                .child(title(column.title, k));
-            if column.rows.is_empty() {
-                card = card.child(p(column.empty, k));
-            }
-            for line in &column.rows {
-                card = card.child(p(line, k));
-            }
-            if width >= 900. {
-                card = card.grow(1.).w_frac(1. / 3.);
-            }
-            orbit = orbit.child(card.key(column.key));
-        }
-        body=body.child(title("Orbit · local draft overview",k))
-            .child(p(&crate::agent_orbit::progress(&s.agent_builder),k))
-            .child(orbit)
-            .child(p("Proposed identity, capabilities and schedule only. No desktop session, grant or action is created by this preview.",k));
         body = body
             .child(p(s.agent_builder.notice.unwrap_or(""), k))
             .child(
@@ -814,6 +785,35 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .build(k)
                     .key("agent-builder-review"),
             );
+        let mut orbit = if width >= 900. {
+            row().w_full().gap(8.)
+        } else {
+            col().w_full().gap(8.)
+        };
+        for column in crate::agent_orbit::columns(&s.agent_builder) {
+            let mut card = col()
+                .w_full()
+                .min_w(0.)
+                .padding(12.)
+                .gap(4.)
+                .radius(12.)
+                .fill(k.c.layer_01)
+                .child(title(column.title, k));
+            if column.rows.is_empty() {
+                card = card.child(p(column.empty, k));
+            }
+            for line in &column.rows {
+                card = card.child(p(line, k));
+            }
+            if width >= 900. {
+                card = card.grow(1.).w_frac(1. / 3.);
+            }
+            orbit = orbit.child(card.key(column.key));
+        }
+        body=body.child(title("Orbit · local draft overview",k))
+            .child(p(&crate::agent_orbit::progress(&s.agent_builder),k))
+            .child(orbit)
+            .child(p("Proposed identity, capabilities and schedule only. No desktop session, grant or action is created by this preview.",k));
     }
     if s.dialog == Dialog::AgentBuilder && s.live_allowed() {
         body=body.child(title("Saved templates · selected agent",k))

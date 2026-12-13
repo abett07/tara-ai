@@ -185,7 +185,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .last()
             .is_some_and(|m| m.role == Role::User)
     {
-        feedback=feedback.child(text("Live Retry unavailable: previous dispatch may be uncertain. Review the prior response before sending new work.").font(kit.ty.small).wrap_anywhere());
+        feedback=feedback.child(text("Live Retry unavailable: previous dispatch may be uncertain. Review the prior response before sending new work.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
     }
     if state.can_retry_reply() {
         feedback = feedback.child(

@@ -30,6 +30,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         let chat_id = chat.id;
         history = history.child(
             row()
+                .key(format!("history-row-{chat_id}"))
                 .w_full()
                 .radius(crate::theme::RADIUS_MD)
                 .fill(if index == state.active {
@@ -60,6 +61,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
                         .build(kit)
                         .key(format!("conversation-{index}"))
+                        .h(crate::theme::TOUCH_TARGET)
                         .grow(1.0)
                         .min_w(0.0)
                         .justify_start(),
