@@ -314,7 +314,9 @@ pub fn tick_worker(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<bool> {
         if b.tasks
             .iter()
             .filter(|t| b.ready.ready_ids.contains(&t.id))
-            .any(|t| !runs::owner_exists(tx, t.bot, t.chat).unwrap_or(false))
+            .any(|t| {
+                !crate::connector_policy::permits_recipient(tx, bot, t.bot, t.chat).unwrap_or(false)
+            })
         {
             tx.execute(
                 "DELETE FROM coordinator_worker_policies WHERE batch_id=?",
@@ -556,7 +558,7 @@ pub fn tick_auto(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
         // Preflight every recipient to avoid partial work.
         let mut valid = true;
         for t in b.tasks.iter().filter(|t| b.ready.ready_ids.contains(&t.id)) {
-            if !runs::owner_exists(tx, t.bot, t.chat)? {
+            if !crate::connector_policy::permits_recipient(tx, bot, t.bot, t.chat)? {
                 valid = false;
                 break;
             }
@@ -571,6 +573,23 @@ pub fn tick_auto(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
         return propose_ready(tx, bot, &b);
     }
     Ok(0)
+}
+pub fn hold_recipient(tx: &Transaction<'_>, bot: i64, recipient: i64) -> rusqlite::Result<()> {
+    // Minimal run fixtures do not install the optional batch component.
+    if !tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='coordinator_batches')",[],|r|r.get::<_,bool>(0))?{return Ok(());}
+    for b in list(tx, bot)? {
+        if b.tasks.iter().any(|t| t.bot == recipient) {
+            tx.execute(
+                "DELETE FROM coordinator_worker_policies WHERE batch_id=?",
+                [b.id],
+            )?;
+            tx.execute(
+                "UPDATE coordinator_auto_queue SET enabled=0 WHERE batch_id=?",
+                [b.id],
+            )?;
+        }
+    }
+    Ok(())
 }
 pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqlite::Result<usize> {
     if crate::dispatch_pause::get(tx)?.paused {

@@ -37,7 +37,7 @@ pub fn catalog() -> [ConnectorCapability<'static>; 2] {
     ]
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_mcp_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1))); CREATE TABLE IF NOT EXISTS local_operation_policy(bot_id INTEGER NOT NULL,operation TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,operation)); CREATE TABLE IF NOT EXISTS local_mcp_endpoint_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint)); CREATE TABLE IF NOT EXISTS local_mcp_tool_policy(bot_id INTEGER NOT NULL,endpoint TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,endpoint,name)); CREATE TABLE IF NOT EXISTS local_delegate_recipient_policy(bot_id INTEGER NOT NULL,recipient INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),blocked INTEGER NOT NULL CHECK(blocked IN(0,1)),PRIMARY KEY(bot_id,recipient));")
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -207,6 +207,12 @@ pub fn permits_payload(
     if !permits(c, bot, op)? {
         return Ok(false);
     }
+    if op == Operation::Delegate {
+        let Some((recipient, chat)) = crate::tools::delegate_identity(raw) else {
+            return Ok(false);
+        };
+        return permits_recipient(c, bot, recipient, chat);
+    }
     if !matches!(op, Operation::McpList | Operation::McpCall) {
         return Ok(true);
     }
@@ -230,6 +236,111 @@ pub fn permits_payload(
             .any(|p| p.endpoint == url && p.name == name && p.blocked));
     }
     Ok(true)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipientPolicy {
+    pub bot: i64,
+    pub recipient: i64,
+    pub revision: i64,
+    pub blocked: bool,
+}
+pub fn recipient_policy(
+    c: &Connection,
+    bot: i64,
+    recipient: i64,
+) -> rusqlite::Result<RecipientPolicy> {
+    if bot < 0 || recipient < 0 || bot == recipient {
+        return Err(invalid());
+    }
+    let stored:Option<(i64,i64)>=c.query_row("SELECT revision,blocked FROM local_delegate_recipient_policy WHERE bot_id=? AND recipient=?",params![bot,recipient],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (revision, blocked) = match stored {
+        None => (0, false),
+        Some((r, b)) if r > 0 && (0..=1).contains(&b) => (r, b == 1),
+        _ => return Err(invalid()),
+    };
+    Ok(RecipientPolicy {
+        bot,
+        recipient,
+        revision,
+        blocked,
+    })
+}
+pub fn permits_recipient(
+    c: &Connection,
+    bot: i64,
+    recipient: i64,
+    chat: i64,
+) -> rusqlite::Result<bool> {
+    if bot == recipient
+        || !permits(c, bot, Operation::Delegate)?
+        || !runs::owner_exists(c, recipient, chat)?
+    {
+        return Ok(false);
+    }
+    Ok(!recipient_policy(c, bot, recipient)?.blocked)
+}
+pub fn toggle_recipient(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    p: &RecipientPolicy,
+) -> rusqlite::Result<usize> {
+    if p.bot != bot
+        || !runs::owner_exists(tx, bot, chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
+            [p.recipient],
+            |r| r.get::<_, bool>(0),
+        )?
+        || recipient_policy(tx, bot, p.recipient)? != *p
+    {
+        return Err(invalid());
+    }
+    if p.revision == 0
+        && tx.query_row(
+            "SELECT count(*) FROM local_delegate_recipient_policy WHERE bot_id=?",
+            [bot],
+            |r| r.get::<_, i64>(0),
+        )? >= 64
+    {
+        return Err(invalid());
+    }
+    let revision = p.revision.checked_add(1).ok_or_else(invalid)?;
+    tx.execute("INSERT INTO local_delegate_recipient_policy VALUES(?,?,?,?) ON CONFLICT(bot_id,recipient) DO UPDATE SET revision=excluded.revision,blocked=excluded.blocked",params![bot,p.recipient,revision,!p.blocked])?;
+    let mut q=tx.prepare("SELECT id,payload,status FROM agent_runs WHERE bot_id=? AND operation='delegate' AND status IN ('awaiting','approved')")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = 0;
+    for (id, raw, status) in rows {
+        if !crate::tools::delegate_identity(&raw).is_some_and(|(r, _)| r == p.recipient) {
+            continue;
+        }
+        let next = if status == "approved" {
+            Status::Revoked
+        } else {
+            Status::Cancelled
+        };
+        if tx.execute("UPDATE agent_runs SET status=?,error='Local delegation recipient restriction changed; fresh proposal required.' WHERE id=? AND bot_id=? AND status=?",params![next.key(),id,bot,status])?!=1{return Err(invalid());}
+        runs::event(tx, id, next.key())?;
+        crate::plans::terminal(tx, id, next)?;
+        changed += 1;
+    }
+    // Disable automatic progression for the source's affected dependency batches
+    // on either transition. No silent resumption after restoring eligibility.
+    crate::team_batches::hold_recipient(tx, bot, p.recipient)?;
+    Ok(changed)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolPolicy {

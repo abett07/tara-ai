@@ -474,3 +474,5 @@ SR-006/024–025/239/243 gain partial bounded explicit memory grant lifecycle ev
 SR-039–040/049–050/240–241 gain partial local synthetic session action lease/stop evidence; no actual browser takeover, remote closure or new live isolation. No status-count change.
 
 SR-074/234–235/238–241 gain partial exact registered MCP tool restriction evidence including cache path. No network isolation or new access. No status-count change.
+
+SR-022/027–030/235/247 gain partial registered handoff restriction evidence. No cross-agent authority, remote recall or status-count change.

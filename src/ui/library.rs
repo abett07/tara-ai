@@ -1379,6 +1379,48 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .child(Button::new("Discard tool review").on_press(|s:&mut State|s.tool_policy_review=None).build(k));
             }
         }
+        body=body.child(detail("Delegation restrictions — selected source agent to exact recipient agent, all recipient chats. Previously transferred task text and separately approved recipient work are not recalled.",k));
+        for policy in s
+            .recipient_policies
+            .iter()
+            .filter(|p| p.bot == s.active_bot_id())
+        {
+            let snap = policy.clone();
+            let name = s
+                .bots
+                .iter()
+                .find(|b| b.id == policy.recipient)
+                .map(|b| b.profile.name.as_str())
+                .unwrap_or("Unknown agent");
+            body = body
+                .child(detail(
+                    &format!(
+                        "{} #{} · r{} · {}",
+                        name,
+                        policy.recipient,
+                        policy.revision,
+                        if policy.blocked {
+                            "Restricted"
+                        } else {
+                            "No added restriction"
+                        }
+                    ),
+                    k,
+                ))
+                .child(
+                    Button::new("Review recipient restriction")
+                        .on_press(move |s: &mut State| s.review_recipient_policy(&snap))
+                        .build(k)
+                        .key(format!("delegate-recipient-{}", policy.recipient)),
+                );
+        }
+        if let Some((chat, p, _)) = &s.recipient_policy_review {
+            if *chat == s.current().id && p.bot == s.active_bot_id() {
+                body=body.child(detail(&format!("{} recipient #{}; matching queued handoffs invalidated and affected automatic progression stopped. No new permissions.",if p.blocked{"Restore eligibility for"}else{"Restrict"},p.recipient),k))
+                    .child(Button::new("Confirm reviewed recipient change").variant(ButtonVariant::Submit).on_press(State::save_recipient_policy).build(k).key("delegate-recipient-confirm"))
+                    .child(Button::new("Discard recipient review").on_press(|s:&mut State|s.recipient_policy_review=None).build(k));
+            }
+        }
         if let Some(note) = &s.connector_policy_notice {
             body = body.child(detail(note, k));
         }

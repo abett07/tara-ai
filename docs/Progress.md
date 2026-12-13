@@ -567,3 +567,7 @@ Next five: exact MCP tool restrictions; delegation recipient restrictions; short
 ## Queue #36 — local MCP tool restrictions
 
 Exact endpoint/name selected-agent deny/restore, matching queued cancellation/revocation and payload-bound checks before cache completion or dispatch. No new grants or server contact. See [[Local MCP Tool Restrictions]].
+
+## Queue #37 — reviewed delegation recipient restrictions
+
+Exact source-to-recipient restriction with both-transition queued invalidation and affected batch automation hold. Proposal/preflight/approval/claim fences; already transferred recipient work unchanged. See [[Reviewed Delegation Recipient Restrictions]].

@@ -248,3 +248,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev56]] — next five permission/team/job/memory/scheduling increments.
 - [[Local MCP Tool Restrictions]] — exact tool eligibility and cache-path restriction.
+
+- [[Reviewed Delegation Recipient Restrictions]] — exact local handoff recipient eligibility.

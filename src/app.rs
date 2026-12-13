@@ -187,6 +187,8 @@ pub struct State {
     pub connector_read_policy_review: Option<(i64, crate::connector_backend::Inventory, Instant)>,
     pub preflight_policy: Option<crate::security_preflight::Policy>,
     pub preflight_policy_review: Option<(i64, crate::security_preflight::Policy, Instant)>,
+    pub recipient_policies: Vec<crate::connector_policy::RecipientPolicy>,
+    pub recipient_policy_review: Option<(i64, crate::connector_policy::RecipientPolicy, Instant)>,
     pub tool_policy_name: TextEdit,
     pub tool_policies: Vec<crate::connector_policy::ToolPolicy>,
     pub tool_policy_review: Option<(i64, crate::connector_policy::ToolPolicy, Instant)>,
@@ -505,6 +507,8 @@ impl Default for State {
             connector_read_policy_review: None,
             preflight_policy: None,
             preflight_policy_review: None,
+            recipient_policies: vec![],
+            recipient_policy_review: None,
             tool_policy_name: TextEdit::default(),
             tool_policies: vec![],
             tool_policy_review: None,
@@ -1594,6 +1598,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -3823,6 +3828,21 @@ impl State {
         self.show_chat();
     }
     pub fn refresh_connector_policy(&mut self) {
+        let owner = self.active_bot_id();
+        self.recipient_policies = self
+            .store
+            .as_ref()
+            .map(|store| {
+                self.bots
+                    .iter()
+                    .filter(|b| b.id != owner)
+                    .filter_map(|b| {
+                        crate::connector_policy::recipient_policy(store.connection(), owner, b.id)
+                            .ok()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.tool_policies = self
             .store
             .as_ref()
@@ -3860,6 +3880,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
             || self.current().archived
@@ -3916,6 +3937,53 @@ impl State {
             Err(_) => "Grant or read history changed; review again.".into(),
         });
         self.refresh_gmail();
+    }
+    pub fn review_recipient_policy(&mut self, p: &crate::connector_policy::RecipientPolicy) {
+        self.recipient_policy_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || p.bot != self.active_bot_id()
+        {
+            return;
+        }
+        self.refresh_connector_policy();
+        if self.recipient_policies.contains(p) {
+            self.recipient_policy_review = Some((
+                self.current().id,
+                p.clone(),
+                Instant::now() + Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn save_recipient_policy(&mut self) {
+        let Some((chat, p, until)) = self.recipient_policy_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Connectors)
+            || self.current().archived
+            || self.current().id != chat
+            || self.active_bot_id() != p.bot
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::connector_policy::toggle_recipient(tx, p.bot, chat, &p)
+        });
+        self.connector_policy_notice = Some(match result {
+            Ok(n) => format!(
+                "Recipient restriction changed; {n} queued handoffs invalidated. Affected automatic batch progression stopped."
+            ),
+            Err(_) => "Recipient or policy changed; review again.".into(),
+        });
+        self.refresh_connector_policy();
+        self.refresh_runs();
     }
     pub fn review_tool_policy(&mut self) {
         self.tool_policy_review = None;
@@ -5801,6 +5869,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -5865,6 +5934,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -6058,6 +6128,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
@@ -6081,6 +6152,7 @@ impl State {
         self.endpoint_policy_input.replace_text("");
         self.tool_policy_review = None;
         self.tool_policy_name.replace_text("");
+        self.recipient_policy_review = None;
         self.job_shortlist = Default::default();
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();

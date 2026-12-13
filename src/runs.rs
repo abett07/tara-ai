@@ -561,7 +561,7 @@ pub(crate) fn find(tx: &Connection, id: i64) -> rusqlite::Result<Option<Run>> {
     )
     .optional()
 }
-pub(crate) fn owner_exists(tx: &Transaction<'_>, bot: i64, chat: i64) -> rusqlite::Result<bool> {
+pub(crate) fn owner_exists(tx: &Connection, bot: i64, chat: i64) -> rusqlite::Result<bool> {
     tx.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=? AND bots.id=?)",params![chat,bot],|r|r.get(0))
 }
 pub(crate) fn event(tx: &Transaction<'_>, id: i64, kind: &str) -> rusqlite::Result<()> {
@@ -998,6 +998,63 @@ mod tests {
             t.commit().unwrap();
         }
         c
+    }
+    #[test]
+    fn delegation_recipient_restrictions_fence_exact_queued_and_fresh_handoffs() {
+        use crate::connector_policy as p;
+        let mut c = fixture(std::path::Path::new(":memory:"));
+        c.execute_batch("CREATE TABLE IF NOT EXISTS archived_conversations(chat_id INTEGER PRIMARY KEY); INSERT INTO bots(id) VALUES(2); INSERT INTO chats VALUES(12,2);").unwrap();
+        let a = propose(&mut c, 0, 10, Operation::Delegate, "1/11 review fixture").unwrap();
+        let b = propose(&mut c, 0, 10, Operation::Delegate, "1/11 another fixture").unwrap();
+        let other = propose(&mut c, 0, 10, Operation::Delegate, "2/12 other recipient").unwrap();
+        let foreign = propose(&mut c, 2, 12, Operation::Delegate, "1/11 other source").unwrap();
+        decide(&mut c, 0, &a, Decision::Approve).unwrap();
+        let old = p::recipient_policy(&c, 0, 1).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(p::toggle_recipient(&tx, 0, 11, &old).is_err());
+        assert_eq!(p::toggle_recipient(&tx, 0, 10, &old).unwrap(), 2);
+        assert!(p::toggle_recipient(&tx, 0, 10, &old).is_err());
+        tx.commit().unwrap();
+        assert_eq!(find(&c, a.id).unwrap().unwrap().status, Status::Revoked);
+        assert_eq!(find(&c, b.id).unwrap().unwrap().status, Status::Cancelled);
+        for id in [other.id, foreign.id] {
+            assert_eq!(
+                find(&c, id).unwrap().unwrap().status,
+                Status::AwaitingApproval
+            );
+        }
+        assert!(propose(&mut c, 0, 10, Operation::Delegate, "1/11 denied").is_err());
+        let blocked = p::recipient_policy(&c, 0, 1).unwrap();
+        let tx = c.transaction().unwrap();
+        p::toggle_recipient(&tx, 0, 10, &blocked).unwrap();
+        tx.commit().unwrap();
+        let fresh = propose(&mut c, 0, 10, Operation::Delegate, "1/11 fresh").unwrap();
+        c.execute(
+            "UPDATE local_delegate_recipient_policy SET blocked=1 WHERE bot_id=0 AND recipient=1",
+            [],
+        )
+        .unwrap();
+        assert!(decide(&mut c, 0, &fresh, Decision::Approve).is_err());
+        c.execute(
+            "UPDATE local_delegate_recipient_policy SET blocked=0 WHERE bot_id=0 AND recipient=1",
+            [],
+        )
+        .unwrap();
+        decide(&mut c, 0, &fresh, Decision::Approve).unwrap();
+        c.execute(
+            "UPDATE local_delegate_recipient_policy SET blocked=1 WHERE bot_id=0 AND recipient=1",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            execute_one(&mut c, 1000).unwrap(),
+            Execution::Changed
+        ));
+        assert_eq!(
+            find(&c, fresh.id).unwrap().unwrap().status,
+            Status::Cancelled
+        );
+        assert!(crate::coordinator::handoffs(&c).unwrap().is_empty());
     }
     #[test]
     fn tool_restrictions_fence_cached_and_normal_calls_exact_identity() {

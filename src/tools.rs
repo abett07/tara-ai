@@ -228,6 +228,21 @@ fn delegate_payload(raw: &str) -> Option<(i64, i64, &str)> {
     let task = task.trim();
     (bot >= 0 && chat >= 0 && !task.is_empty() && task.len() <= 3000).then_some((bot, chat, task))
 }
+// Raw proposal and exact stored snapshot use the same recipient identity.
+pub(crate) fn delegate_identity(raw: &str) -> Option<(i64, i64)> {
+    if let Some((bot, chat, _)) = delegate_payload(raw) {
+        return Some((bot, chat));
+    }
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v.as_object()?.len() != 3 {
+        return None;
+    }
+    let bot = v["recipient_bot"].as_i64()?;
+    let chat = v["recipient_chat"].as_i64()?;
+    let task = v["task"].as_str()?;
+    (bot >= 0 && chat >= 0 && !task.is_empty() && task.trim() == task && task.len() <= 3000)
+        .then_some((bot, chat))
+}
 pub fn valid(op: Operation, raw: &str) -> bool {
     match op {
         Operation::ReadLibrary => raw.parse::<i64>().is_ok_and(|id| id > 0),
