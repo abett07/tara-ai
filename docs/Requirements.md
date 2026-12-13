@@ -448,3 +448,5 @@ SR-020/073–077/119/124/164/234–235/239/241 gain partial owned connector inve
 SR-075–077/127/136/217–218 gain local synthetic projection/import evidence only; real Drive/Docs/Sheets integration remains open. No status-count change.
 
 SR-136/139/143 gain partial conservative reviewed local cleaning evidence. No inferred values or formula transformations; no status-count change.
+
+SR-137/146/183–187 gain partial local budget variance/report evidence; no account integration, monitoring or investment advice. No status-count change.

@@ -2459,6 +2459,30 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         k,
                     ));
                 }
+                if let Some(v) = state
+                    .budget_report_receipts
+                    .iter()
+                    .find(|v| v.artifact == r.id)
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Local budget report · source table #{} r{} · {} · {}",
+                            v.source,
+                            v.revision,
+                            if v.original {
+                                "Original reviewed report"
+                            } else {
+                                "Edited report"
+                            },
+                            if v.current {
+                                "Source revision current"
+                            } else {
+                                "Historical or unavailable source revision"
+                            }
+                        ),
+                        k,
+                    ));
+                }
                 if let Some(receipt) = state
                     .grounded_report
                     .receipts
@@ -3349,6 +3373,36 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     ),
                     k,
                 ));
+            }
+            if crate::reviewed_budget::eligible(table) {
+                let snap = table.clone();
+                body = body.child(
+                    Button::new(format!("Review local budget report · {}", table.title))
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.review_budget_report(&snap))
+                        .build(k)
+                        .key(format!("budget-report-{}", table.id)),
+                );
+                if let Some((r, _)) = state
+                    .budget_report_review
+                    .as_ref()
+                    .filter(|(r, _)| r.source == *table)
+                {
+                    body = body
+                        .child(p(&r.content.encode(), k))
+                        .child(
+                            Button::new("Save exact reviewed budget report")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(State::save_budget_report)
+                                .build(k)
+                                .key("budget-report-save"),
+                        )
+                        .child(
+                            Button::new("Discard budget review")
+                                .on_press(|s: &mut State| s.budget_report_review = None)
+                                .build(k),
+                        );
+                }
             }
             let edit = table.clone();
             if let Some(r) = state

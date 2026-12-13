@@ -1,0 +1,7 @@
+# Reviewed local budget reports — queue #24
+
+Spaces accepts an explicitly selected current formula-free saved expense table with the existing Category, Currency, Planned cents, Actual cents schema. One uppercase three-letter currency label (syntax only, no FX or currency registry assertion), unique bounded categories, canonical nonnegative integer cents, blank actual means unknown. The existing checked budget variance helper rejects overflow and invalid input. Category variance is actual minus planned; missing actuals suppress complete actual total and total variance, while the known subtotal and missing count remain explicit. Zero is distinct from unknown.
+
+A five-minute exact review binds agent/chat, saved source revision and projected document. Confirm revalidates source and derived content; creates a structured local report and receipt atomically. Original source is unchanged. Report includes source ID/revision/digest, integer-cent totals, every category and limitations. Inventory distinguishes original/edited reports and current/historical source revisions. Existing structured document exports apply. No account access, bank reconciliation, tax claims, investment recommendations or inferred amounts.
+
+Synthetic scope and source revision fences, missing/zero actuals, signed variance, mixed currency refusal and SQLite reopen tested, with existing budget helper regression. Physical native and independent acceptance pending; no live permissions or deployment.

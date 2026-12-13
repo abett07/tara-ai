@@ -503,3 +503,7 @@ Existing Connectors and Spaces support strict bounded synthetic document/table f
 ## Queue #23 — reviewed table cleaning
 
 Existing table editor previews and saves a separate whitespace-trimmed, empty-row-cleaned copy with exact draft/source revision and durable creation receipt. Formula-bearing sources refused. See [[Reviewed Table Cleaning]].
+
+## Queue #24 — reviewed local budget reports
+
+Existing expense tables support exact single-currency integer-cent report projection with explicit unknown actuals, source revision review and original/current provenance. No bank data or financial recommendation. See [[Reviewed Local Budget Reports]].

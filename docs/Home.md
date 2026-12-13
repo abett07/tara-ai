@@ -219,3 +219,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Synthetic Drive and Sheets Import]] — explicit synthetic fixture projection and reviewed local adoption.
 
 - [[Reviewed Table Cleaning]] — exact preview and separate local cleaned copy.
+
+- [[Reviewed Local Budget Reports]] — exact saved expense-table variance and local report.

@@ -360,6 +360,8 @@ pub struct State {
     pub dashboard_filter_column: Option<String>,
     pub dashboard_filter_value: TextEdit,
     pub table_title: TextEdit,
+    pub budget_report_review: Option<(crate::reviewed_budget::Review, Instant)>,
+    pub budget_report_receipts: Vec<crate::reviewed_budget::Receipt>,
     pub cleaning_review: Option<(crate::reviewed_cleaning::Review, Instant)>,
     pub table_offset: usize,
     pub table_column_offset: usize,
@@ -649,6 +651,8 @@ impl Default for State {
             dashboard_filter_column: None,
             dashboard_filter_value: TextEdit::default(),
             table_title: TextEdit::default(),
+            budget_report_review: None,
+            budget_report_receipts: vec![],
             cleaning_review: None,
             table_offset: 0,
             table_column_offset: 0,
@@ -1570,6 +1574,7 @@ impl State {
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -1703,11 +1708,16 @@ impl State {
         self.grounded_report.receipts.clear();
         self.content_plan.receipts.clear();
         self.drive_sheet_fixture.receipts.clear();
+        self.budget_report_receipts.clear();
         self.dashboard_widgets.clear();
         self.dashboard_events.clear();
         self.dashboard_refresh_policies.clear();
         self.dashboard_layout = None;
         if let Some(store) = &self.store {
+            match crate::reviewed_budget::receipts(store.connection(), self.active_bot_id()) {
+                Ok(v) => self.budget_report_receipts = v,
+                Err(_) => self.table_notice = Some("Budget report provenance unavailable.".into()),
+            }
             match crate::drive_sheet_fixture::receipts(store.connection(), self.active_bot_id()) {
                 Ok(v) => self.drive_sheet_fixture.receipts = v,
                 Err(_) => {
@@ -2568,6 +2578,7 @@ impl State {
     }
     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.formula_preview = None;
         self.formula_auto = false;
         self.formula_applied = table.and_then(|t| t.formulas.clone());
@@ -5595,6 +5606,7 @@ impl State {
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5650,6 +5662,7 @@ impl State {
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
@@ -5834,6 +5847,7 @@ impl State {
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.section = None;
@@ -5848,6 +5862,7 @@ impl State {
         self.content_plan.clear_draft();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
+        self.budget_report_review = None;
         self.calendar_read.connector.stop();
         self.calendar_read.preview = None;
         self.briefing_policy_review = None;
