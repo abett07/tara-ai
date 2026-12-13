@@ -160,7 +160,7 @@ impl ProviderConfig {
             Err(std::env::VarError::NotPresent) => None,
             Err(_) => return Err("Invalid STILLROOM_API_BASE_URL.".into()),
         };
-        verify_key_destination(&endpoint, bound_url.as_deref())?;
+        verify_key_destination(&endpoint, bound_url.as_deref(), &self.model)?;
         let key = std::env::var("STILLROOM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
@@ -178,10 +178,15 @@ impl ProviderConfig {
 
 // Credentials are bound to the entire canonical endpoint (scheme, host,
 // port and path), not merely to a mutable Settings value.
-fn verify_key_destination(endpoint: &Url, bound_base: Option<&str>) -> Result<(), String> {
+fn verify_key_destination(
+    endpoint: &Url,
+    bound_base: Option<&str>,
+    reviewed_model: &str,
+) -> Result<(), String> {
     let approved = ProviderConfig {
         live: true,
-        model: "binding".into(),
+        // Keep the selected model admission policy when validating the bound base.
+        model: reviewed_model.into(),
         base_url: bound_base.unwrap_or("https://api.openai.com/v1").into(),
         chatgpt_client: None,
     }
@@ -803,23 +808,69 @@ mod tests {
             .unwrap()
         }
         let official = endpoint("https://api.openai.com/v1");
-        assert!(verify_key_destination(&official, None).is_ok());
-        assert!(verify_key_destination(&endpoint("https://API.OPENAI.COM:443/v1/"), None).is_ok());
+        assert!(verify_key_destination(&official, None, "fixture").is_ok());
+        assert!(
+            verify_key_destination(&endpoint("https://API.OPENAI.COM:443/v1/"), None, "fixture")
+                .is_ok()
+        );
         for base in [
             "https://example.invalid/v1",
             "https://api.openai.com:444/v1",
             "https://api.openai.com/other",
             "http://127.0.0.1:1234/v1",
         ] {
-            assert!(verify_key_destination(&endpoint(base), None).is_err());
+            assert!(verify_key_destination(&endpoint(base), None, "fixture").is_err());
         }
         let loopback = endpoint("http://127.0.0.1:1234/v1");
-        assert!(verify_key_destination(&loopback, Some("http://127.0.0.1:1234/v1/")).is_ok());
-        assert!(verify_key_destination(&loopback, Some("http://127.0.0.1:1235/v1")).is_err());
-        assert!(verify_key_destination(&official, Some("")).is_err());
         assert!(
-            verify_key_destination(&official, Some("https://user:secret@api.openai.com/v1"))
-                .is_err()
+            verify_key_destination(&loopback, Some("http://127.0.0.1:1234/v1/"), "fixture").is_ok()
         );
+        assert!(
+            verify_key_destination(&loopback, Some("http://127.0.0.1:1235/v1"), "fixture").is_err()
+        );
+        assert!(verify_key_destination(&official, Some(""), "fixture").is_err());
+        assert!(
+            verify_key_destination(
+                &official,
+                Some("https://user:secret@api.openai.com/v1"),
+                "fixture"
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn exact_strata_key_binding_preserves_reserved_admission() {
+        let model = "qwen4-35b-a3b-compact";
+        let base = "http://127.0.0.1:18094/v1";
+        let config = ProviderConfig {
+            live: true,
+            base_url: base.into(),
+            model: model.into(),
+            chatgpt_client: None,
+        };
+        let endpoint = config.endpoint().unwrap();
+        assert!(verify_key_destination(&endpoint, Some(base), model).is_ok());
+        assert!(
+            verify_key_destination(&endpoint, Some("http://127.0.0.1:18094/v1/"), model).is_ok()
+        );
+        for wrong in [
+            "http://127.0.0.1:18095/v1",
+            "http://localhost:18094/v1",
+            "http://127.0.0.1:18094/other",
+            "http://127.0.0.1:18094/v1?x=1",
+            "http://127.0.0.1:18094/v1#x",
+            "http://user:secret@127.0.0.1:18094/v1",
+            "https://127.0.0.1:18094/v1",
+            "http://127.0.0.1:20128/v1",
+            "https://api.openai.com/v1",
+        ] {
+            assert!(
+                verify_key_destination(&endpoint, Some(wrong), model).is_err(),
+                "{wrong}"
+            );
+        }
+        assert!(verify_key_destination(&endpoint, None, model).is_err());
+        assert!(verify_key_destination(&endpoint, Some(base), "binding").is_err());
+        assert!(verify_key_destination(&endpoint, Some(base), "auto:free").is_err());
     }
 }
