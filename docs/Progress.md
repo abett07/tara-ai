@@ -789,3 +789,9 @@ Independent acceptance remains pending. Release HOLD.
 Immutable widget configuration snapshots and source identities, current-only legacy baseline, exact scoped nonce restore as new revision, stop previous refresh authorization without changing layout or prior receipts; native Spaces history and schema readiness.
 
 Independent acceptance remains pending. Release HOLD.
+
+## Queue #84 — feat: reviewed historical inert agent-template restoration
+
+Exact portable historical/current drafts, sharing ancestry and nonce-bound restore as new inert revision with immutable lineage; native Builder review and history, migration readiness. Preserves existing copies and grants; no bot creation or execution.
+
+Independent acceptance remains pending. Release HOLD.

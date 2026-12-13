@@ -10,6 +10,8 @@ pub struct Panel {
     pub instance: u64,
     pub ai_objective: TextEdit,
     pub library: Vec<crate::agent_template_library::Revision>,
+    pub restoration_review: Option<(u64, crate::agent_template_library::RestoreReview, Instant)>,
+    pub restoration_history: Vec<crate::agent_template_library::Restoration>,
     pub share_source: Option<crate::agent_template_library::Revision>,
     pub share_review: Option<(crate::agent_template_library::Share, Instant)>,
     pub share_provenance: Vec<crate::agent_template_library::Provenance>,
@@ -30,6 +32,8 @@ impl Default for Panel {
             instance: NEXT.fetch_add(1, Ordering::Relaxed),
             ai_objective: TextEdit::default(),
             library: Vec::new(),
+            restoration_review: None,
+            restoration_history: Vec::new(),
             share_source: None,
             share_review: None,
             share_provenance: vec![],
@@ -321,7 +325,75 @@ impl State {
             Err(error) => self.agent_builder.notice = Some(error),
         }
     }
+    pub fn review_agent_template_restore(
+        &mut self,
+        instance: u64,
+        chat: i64,
+        selected: &crate::agent_template_library::Revision,
+    ) {
+        if self.dialog != Dialog::AgentBuilder
+            || self.agent_builder.instance != instance
+            || self.current().id != chat
+            || self.current().archived
+            || !self.live_allowed()
+            || selected.owner != self.active_bot_id()
+            || !self.agent_builder.library.contains(selected)
+        {
+            return;
+        }
+        self.agent_builder.restoration_review = None;
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let res = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::agent_template_library::review_restore(tx, bot, chat, selected)
+        });
+        self.agent_builder.restoration_review = res
+            .ok()
+            .map(|r| (instance, r, Instant::now() + Duration::from_secs(300)));
+        if self.agent_builder.restoration_review.is_none() {
+            self.agent_builder.notice = Some("Exact template restoration review unavailable.");
+        }
+    }
+    pub fn confirm_agent_template_restore(&mut self, instance: u64, nonce: &str) {
+        if !self
+            .agent_builder
+            .restoration_review
+            .as_ref()
+            .is_some_and(|(i, r, _)| *i == instance && r.nonce == nonce)
+        {
+            return;
+        }
+        let (_, r, until) = self.agent_builder.restoration_review.take().unwrap();
+        if self.dialog != Dialog::AgentBuilder
+            || self.agent_builder.instance != instance
+            || self.current().id != r.chat
+            || self.current().archived
+            || !self.live_allowed()
+            || r.selected.owner != self.active_bot_id()
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let res = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::agent_template_library::restore(tx, r.selected.owner, r.chat, &r)
+        });
+        self.refresh_agent_template_library();
+        self.agent_builder.notice = Some(if res.is_ok() {
+            "Historical template saved as a new inert revision; no permissions changed."
+        } else {
+            "Exact template, source or review changed; review again."
+        });
+    }
     pub fn refresh_agent_template_library(&mut self) {
+        self.agent_builder.restoration_review = None;
+        self.agent_builder.restoration_history.clear();
         let result = self.store.as_ref().map(|s| {
             let rows =
                 crate::agent_template_library::versions(s.connection(), self.active_bot_id())?;
@@ -330,10 +402,15 @@ impl State {
                 self.active_bot_id(),
                 &rows,
             )?;
-            Ok::<_, rusqlite::Error>((rows, origins))
+            let restores = crate::agent_template_library::restore_history(
+                s.connection(),
+                self.active_bot_id(),
+            )?;
+            Ok::<_, rusqlite::Error>((rows, origins, restores))
         });
         match result {
-            Some(Ok((rows, origins))) => {
+            Some(Ok((rows, origins, restores))) => {
+                self.agent_builder.restoration_history = restores;
                 self.agent_builder.library = rows;
                 self.agent_builder.share_provenance = origins;
             }

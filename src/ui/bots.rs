@@ -702,6 +702,46 @@ pub fn builder(s: &State, k: &Kit) -> El {
         }
         let instance = s.agent_builder.instance;
         for version in &s.agent_builder.library {
+            if s.agent_builder
+                .library
+                .iter()
+                .any(|v| v.id == version.id && v.revision > version.revision)
+            {
+                let selected = version.clone();
+                let chat = s.current().id;
+                body = body.child(
+                    Button::new(format!(
+                        "Review historical restore #{} v{}",
+                        version.id, version.revision
+                    ))
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| {
+                        s.review_agent_template_restore(instance, chat, &selected)
+                    })
+                    .build(k)
+                    .key(format!(
+                        "agent-template-restore-{}-{}",
+                        version.id, version.revision
+                    )),
+                );
+            }
+            if let Some(r) = s
+                .agent_builder
+                .restoration_history
+                .iter()
+                .find(|r| r.restored == *version)
+            {
+                body = body.child(p(
+                    &format!(
+                        "Restored from v{} replacing v{} · UTC {} · selected SHA-256 {}",
+                        r.review.selected.revision,
+                        r.review.current.revision,
+                        r.confirmed,
+                        r.review.selected_digest
+                    ),
+                    k,
+                ));
+            }
             let share = version.clone();
             if let Some(v) = s
                 .agent_builder
@@ -754,6 +794,41 @@ pub fn builder(s: &State, k: &Kit) -> El {
         }
     }
     if s.dialog == Dialog::AgentBuilder && s.live_allowed() {
+        if let Some((instance, r, _)) = &s.agent_builder.restoration_review {
+            if *instance == s.agent_builder.instance
+                && r.chat == s.current().id
+                && r.selected.owner == s.active_bot_id()
+                && !s.current().archived
+            {
+                let instance = *instance;
+                let nonce = r.nonce.clone();
+                body=body.child(title("Exact historical template restore",k)).child(p(&format!("Current v{} SHA-256 {} → selected v{} SHA-256 {}. Creates a NEW inert revision; no bot creation, tool grant, share or execution.",r.current.revision,r.current_digest,r.selected.revision,r.selected_digest),k)).child(text(r.current_portable.clone()).font(k.ty.small).wrap_anywhere()).child(text(r.selected_portable.clone()).font(k.ty.small).wrap_anywhere());
+                for origin in r.sharing_provenance() {
+                    body = body.child(p(
+                        &format!(
+                            "Preserved source agent #{} template #{} v{}",
+                            origin.owner, origin.source, origin.revision
+                        ),
+                        k,
+                    ));
+                }
+                body = body
+                    .child(
+                        Button::new("Confirm inert template restoration")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(move |s: &mut State| {
+                                s.confirm_agent_template_restore(instance, &nonce)
+                            })
+                            .build(k)
+                            .key("agent-template-restore-confirm"),
+                    )
+                    .child(
+                        Button::new("Discard restoration review")
+                            .on_press(|s: &mut State| s.agent_builder.restoration_review = None)
+                            .build(k),
+                    );
+            }
+        }
         if let Some(v) = &s.agent_builder.share_source {
             body=body.child(title("Review exact saved template sharing",k)).child(p(&format!("Template #{} v{} · {}. Full saved template data copied, including inert capability/schedule descriptions. No context, grants, credentials or actual schedules.",v.id,v.revision,v.draft.name),k));
             for c in s
