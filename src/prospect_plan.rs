@@ -189,22 +189,36 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     if preview(tx, bot, chat, &r.title, &r.raw)? != *r {
         return Err(invalid());
     }
-    let title = format!("Prospect plan · {}", r.title);
-    table_store::save_with_formulas(tx, bot, chat, None, &title, &r.table, None)?;
-    let id = tx.last_insert_rowid();
-    tx.execute(
-        "INSERT INTO local_prospect_plan_receipts VALUES(?,?,?,?,?,?)",
-        params![
-            id,
-            bot,
-            chat,
-            digest(&title, &r.table),
-            serde_json::to_string(&r.links).map_err(|_| invalid())?,
-            r.links.len()
-        ],
-    )?;
-    Ok(id)
+    tx.execute_batch("SAVEPOINT prospect_plan_save")?;
+    let result = (|| {
+        let title = format!("Prospect plan · {}", r.title);
+        table_store::save_with_formulas(tx, bot, chat, None, &title, &r.table, None)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO local_prospect_plan_receipts VALUES(?,?,?,?,?,?)",
+            params![
+                id,
+                bot,
+                chat,
+                digest(&title, &r.table),
+                serde_json::to_string(&r.links).map_err(|_| invalid())?,
+                r.links.len()
+            ],
+        )?;
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE prospect_plan_save")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO prospect_plan_save; RELEASE prospect_plan_save")?;
+            Err(e)
+        }
+    }
 }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub table: i64,
@@ -292,6 +306,7 @@ pub struct Panel {
     pub title: TextEdit,
     pub input: TextEdit,
     pub review: Option<(Review, Instant)>,
+    pub nonce: Option<String>,
     pub receipts: Vec<Receipt>,
 }
 impl Panel {
@@ -300,6 +315,7 @@ impl Panel {
         self.title.replace_text("");
         self.input.replace_text("");
         self.review = None;
+        self.nonce = None;
     }
 }
 impl State {
@@ -317,6 +333,7 @@ impl State {
     }
     pub fn review_prospect_plan(&mut self) {
         self.prospect_plan.review = None;
+        self.prospect_plan.nonce = None;
         if !self.live_allowed()
             || self.section != Some(Section::Spaces)
             || self.current().archived
@@ -325,11 +342,25 @@ impl State {
             return;
         }
         match preview(self.store.as_ref().unwrap().connection(),self.active_bot_id(),self.current().id,self.prospect_plan.title.text.trim(),&self.prospect_plan.input.text){
-            Ok(r)=>self.prospect_plan.review=Some((r,Instant::now()+Duration::from_secs(300))),
+            Ok(r)=>{
+            let Ok(nonce)=crate::native_session_auth::nonce() else{self.table_notice=Some("Review token unavailable.".into());return;};
+            self.prospect_plan.nonce=Some(nonce);
+            self.prospect_plan.review=Some((r,Instant::now()+Duration::from_secs(300)));
+            },
             Err(_)=>self.table_notice=Some("Invalid prospect plan: verify exact owned document excerpts, local status and date.".into()),
         }
     }
+    #[cfg(test)]
     pub fn save_prospect_plan(&mut self) {
+        if let Some(nonce) = self.prospect_plan.nonce.clone() {
+            self.confirm_prospect_plan(&nonce);
+        }
+    }
+    pub fn confirm_prospect_plan(&mut self, nonce: &str) {
+        if self.prospect_plan.nonce.as_deref() != Some(nonce) {
+            return;
+        }
+        self.prospect_plan.nonce = None;
         let Some((r, until)) = self.prospect_plan.review.take() else {
             return;
         };
@@ -443,6 +474,14 @@ mod tests {
         s.begin_prospect_plan();
         s.prospect_plan.input.replace_text(&raw);
         s.review_prospect_plan();
+        let stale_nonce = s.prospect_plan.nonce.clone().unwrap();
+        s.review_prospect_plan();
+        let fresh_nonce = s.prospect_plan.nonce.clone().unwrap();
+        assert_ne!(stale_nonce, fresh_nonce);
+        s.confirm_prospect_plan(&stale_nonce);
+        assert_eq!(s.prospect_plan.nonce.as_deref(), Some(fresh_nonce.as_str()));
+        assert!(s.prospect_plan.review.is_some());
+        assert!(s.tables.is_empty());
         assert!(s.prospect_plan.review.is_some());
         s.prospect_plan.title.replace_text("Changed");
         s.save_prospect_plan();
@@ -464,7 +503,23 @@ mod tests {
         s.save_prospect_plan();
         assert!(s.tables.is_empty());
         s.review_prospect_plan();
+        let review = s.prospect_plan.review.as_ref().unwrap().0.clone();
+        let st = s.store.as_mut().unwrap();
+        st.connection().execute_batch("CREATE TRIGGER fixture_plan_receipt_failure BEFORE INSERT ON local_prospect_plan_receipts BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        st.intelligence_write(|tx| {
+            assert!(save(tx, bot, chat, &review).is_err());
+            assert!(table_store::list(tx, bot)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+        st.connection()
+            .execute_batch("DROP TRIGGER fixture_plan_receipt_failure")
+            .unwrap();
+        assert!(table_store::list(st.connection(), bot).unwrap().is_empty());
+        let accepted_nonce = s.prospect_plan.nonce.clone().unwrap();
         s.save_prospect_plan();
+        s.confirm_prospect_plan(&accepted_nonce);
+        assert_eq!(s.tables.len(), 1);
         let t = s.tables[0].clone();
         assert_eq!(t.data.rows[0][1], "Draft reviewed (not sent)");
         assert!(

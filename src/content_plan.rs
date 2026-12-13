@@ -170,22 +170,36 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     if preview(tx, bot, chat, &r.title, &r.raw)? != *r {
         return Err(invalid());
     }
-    table_store::save_with_formulas(tx, bot, chat, None, &r.title, &r.table, None)?;
-    let id = tx.last_insert_rowid();
-    let links = serde_json::to_string(&r.links).map_err(|_| invalid())?;
-    tx.execute(
-        "INSERT INTO local_content_plan_receipts VALUES(?,?,?,?,?,?)",
-        params![
-            id,
-            bot,
-            chat,
-            table_digest(&r.title, &r.table),
-            r.links.len(),
-            links
-        ],
-    )?;
-    Ok(id)
+    tx.execute_batch("SAVEPOINT content_plan_save")?;
+    let result = (|| {
+        table_store::save_with_formulas(tx, bot, chat, None, &r.title, &r.table, None)?;
+        let id = tx.last_insert_rowid();
+        let links = serde_json::to_string(&r.links).map_err(|_| invalid())?;
+        tx.execute(
+            "INSERT INTO local_content_plan_receipts VALUES(?,?,?,?,?,?)",
+            params![
+                id,
+                bot,
+                chat,
+                table_digest(&r.title, &r.table),
+                r.links.len(),
+                links
+            ],
+        )?;
+        Ok(id)
+    })();
+    match result {
+        Ok(id) => {
+            tx.execute_batch("RELEASE content_plan_save")?;
+            Ok(id)
+        }
+        Err(e) => {
+            tx.execute_batch("ROLLBACK TO content_plan_save; RELEASE content_plan_save")?;
+            Err(e)
+        }
+    }
 }
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub table: i64,
@@ -286,6 +300,7 @@ pub struct Panel {
     pub title: TextEdit,
     pub input: TextEdit,
     pub review: Option<(Review, Instant)>,
+    pub nonce: Option<String>,
     pub receipts: Vec<Receipt>,
 }
 impl Panel {
@@ -294,6 +309,7 @@ impl Panel {
         self.title.replace_text("");
         self.input.replace_text("");
         self.review = None;
+        self.nonce = None;
     }
 }
 impl State {
@@ -309,6 +325,7 @@ impl State {
     }
     pub fn review_content_plan(&mut self) {
         self.content_plan.review = None;
+        self.content_plan.nonce = None;
         if !self.content_plan.open
             || !self.live_allowed()
             || self.section != Some(Section::Spaces)
@@ -324,11 +341,25 @@ impl State {
             &self.content_plan.input.text,
         );
         match result{
-            Ok(r)=>self.content_plan.review=Some((r,Instant::now()+Duration::from_secs(300))),
+            Ok(r)=>{
+            let Ok(nonce)=crate::native_session_auth::nonce() else{self.table_notice=Some("Review token unavailable.".into());return;};
+            self.content_plan.nonce=Some(nonce);
+            self.content_plan.review=Some((r,Instant::now()+Duration::from_secs(300)));
+            },
             Err(_)=>self.table_notice=Some("Content plan review rejected: check exact dates, labels, status, duplicate entries and owned document references.".into()),
         }
     }
+    #[cfg(test)]
     pub fn save_content_plan(&mut self) {
+        if let Some(nonce) = self.content_plan.nonce.clone() {
+            self.confirm_content_plan(&nonce);
+        }
+    }
+    pub fn confirm_content_plan(&mut self, nonce: &str) {
+        if self.content_plan.nonce.as_deref() != Some(nonce) {
+            return;
+        }
+        self.content_plan.nonce = None;
         let Some((r, until)) = self.content_plan.review.take() else {
             return;
         };
@@ -458,6 +489,14 @@ mod tests {
         s.begin_content_plan();
         s.content_plan.input.replace_text(&raw);
         s.review_content_plan();
+        let stale_nonce = s.content_plan.nonce.clone().unwrap();
+        s.review_content_plan();
+        let fresh_nonce = s.content_plan.nonce.clone().unwrap();
+        assert_ne!(stale_nonce, fresh_nonce);
+        s.confirm_content_plan(&stale_nonce);
+        assert_eq!(s.content_plan.nonce.as_deref(), Some(fresh_nonce.as_str()));
+        assert!(s.content_plan.review.is_some());
+        assert!(s.tables.is_empty());
         assert!(s.content_plan.review.is_some());
         s.content_plan.title.replace_text("Changed plan");
         s.save_content_plan();
@@ -479,7 +518,22 @@ mod tests {
             s.content_plan.review.as_ref().unwrap().0.links[0].revision,
             2
         );
+        let review = s.content_plan.review.as_ref().unwrap().0.clone();
+        let st = s.store.as_mut().unwrap();
+        st.connection().execute_batch("CREATE TRIGGER fixture_plan_receipt_failure BEFORE INSERT ON local_content_plan_receipts BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        st.intelligence_write(|tx| {
+            assert!(save(tx, bot, chat, &review).is_err());
+            assert!(table_store::list(tx, bot)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+        st.connection()
+            .execute_batch("DROP TRIGGER fixture_plan_receipt_failure")
+            .unwrap();
+        assert!(table_store::list(st.connection(), bot).unwrap().is_empty());
+        let accepted_nonce = s.content_plan.nonce.clone().unwrap();
         s.save_content_plan();
+        s.confirm_content_plan(&accepted_nonce);
         assert_eq!(s.tables.len(), 1);
         let table = s.tables[0].clone();
         assert!(

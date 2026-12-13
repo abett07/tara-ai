@@ -3311,7 +3311,10 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k)
                         .key("prospect-plan-review"),
                 );
-                if let Some((r, _)) = &state.prospect_plan.review {
+                if let (Some((r, _)), Some(nonce)) =
+                    (&state.prospect_plan.review, &state.prospect_plan.nonce)
+                {
+                    let nonce = nonce.clone();
                     body=body.child(p(&format!("{} · {} rows · {} document revisions. Exact local plan, no outreach authority.",r.title,r.table.rows.len(),r.links.len()),k));
                     for row in &r.table.rows {
                         body = body.child(p(&row.join(" · "), k));
@@ -3319,7 +3322,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     body = body.child(
                         Button::new("Save reviewed prospect plan")
                             .variant(ButtonVariant::Submit)
-                            .on_press(State::save_prospect_plan)
+                            .on_press(move |s: &mut State| s.confirm_prospect_plan(&nonce))
                             .build(k)
                             .key("prospect-plan-save"),
                     );
@@ -3357,7 +3360,10 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .build(k)
                         .key("content-plan-review"),
                 );
-                if let Some((r, _)) = &state.content_plan.review {
+                if let (Some((r, _)), Some(nonce)) =
+                    (&state.content_plan.review, &state.content_plan.nonce)
+                {
+                    let nonce = nonce.clone();
                     body=body.child(p(&format!("Reviewed {} · {} rows · {} exact document links. All rows shown below; no publication authority.",r.title,r.table.rows.len(),r.links.len()),k));
                     for (i, row) in r.table.rows.iter().enumerate() {
                         body = body.child(p(&format!("{} · {}", i + 1, row.join(" · ")), k));
@@ -3365,7 +3371,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     body = body.child(
                         Button::new("Save reviewed local content plan")
                             .variant(ButtonVariant::Submit)
-                            .on_press(State::save_content_plan)
+                            .on_press(move |s: &mut State| s.confirm_content_plan(&nonce))
                             .build(k)
                             .key("content-plan-save"),
                     );

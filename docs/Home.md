@@ -390,3 +390,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev165]] — reviewed-report provenance hardening
 - [[Reviewed Local Report Provenance]] — retained versus current evidence
+
+- [[Build-first Queue rev168]] — planning review hardening
+- [[Reviewed Planning Integrity]] — exact confirmation and atomic save

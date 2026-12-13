@@ -951,3 +951,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owner receipt and retained document/source snapshot digest checks; distinguish current, retained historical, and unavailable pre-baseline evidence; fail closed on detected corruption. Native Spaces labels updated, no re-attestation or erasure guarantee. No changes to reserved Codex modules; requirement classifications unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #117 — reviewed planning integrity
+
+Fresh single-use native confirmation tokens bind exact content and prospect plan reviews; stale controls cannot consume replacement reviews. Table and receipt savepoints roll back on receipt failure even if caller commits. Existing regressions expanded; full count unchanged. No outreach, publication, scheduling, assignment or classification change.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
