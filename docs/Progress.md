@@ -719,3 +719,7 @@ Exact local stop, future queue fences and independent child preservation; see [[
 ## C92-C / #70 — scoped memory version history
 
 Exact reviewed accepted historical restore, suppression and grant fences; see [[Reviewed Scoped Memory Revision History]].
+
+## C92-D / #71 — finite routine hold
+
+Reviewed hold and future-only resume with durable skipped-slot receipts; see [[Reviewed Finite Routine Hold]].
