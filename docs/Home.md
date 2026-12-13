@@ -367,3 +367,6 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Reviewed Local Learning Plan]] — supplied dependency-ordered lessons
 
 - [[Reviewed Local Meal Plan]] — supplied recipe batches and meal/grocery calculations
+
+- [[Build-first Queue rev149]] — next lead and deferred Codex batch
+- [[Reviewed Local Fitness Observations]] — supplied activity durations

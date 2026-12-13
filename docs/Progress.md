@@ -897,3 +897,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned recipe blocks, explicit meal slots and whole-batch counts, checked scaling and exact-label ingredient aggregation; missing quantities remain unknown, overflow denied. No nutrition or allergy assurance, unit conversion, calendar scheduling or purchasing. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #103 — reviewed local fitness activity observations
+
+Exact selected owned activity observations and inclusive dates, known duration subtotals and explicit unknowns. No device access, completion inference, medical/training advice, or scheduling. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

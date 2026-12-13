@@ -28,6 +28,7 @@ pub enum Kind {
     InsuranceTerms,
     LearningPlan,
     MealPlan,
+    FitnessObservations,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -45,6 +46,7 @@ impl Kind {
         Self::InsuranceTerms,
         Self::LearningPlan,
         Self::MealPlan,
+        Self::FitnessObservations,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -62,6 +64,7 @@ impl Kind {
             Self::InsuranceTerms => "Local insurance term organization",
             Self::LearningPlan => "Local learning plan",
             Self::MealPlan => "Local meal and grocery plan",
+            Self::FitnessObservations => "Local fitness activity observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -80,10 +83,14 @@ impl Kind {
             Self::InsuranceTerms => "insurance_terms",
             Self::LearningPlan => "learning_plan",
             Self::MealPlan => "meal_plan",
+            Self::FitnessObservations => "fitness_observations",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::FitnessObservations => {
+                "JSON: start/end (inclusive YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: activity_alias, date, activity, planned_minutes, observed_minutes (nonnegative integers or null). Distinct activity aliases; only supplied durations and signed differences. Missing durations unknown; no inferred activity completion, calorie, health or training advice, device access or scheduling."
+            }
             Self::MealPlan => {
                 "JSON: recipes (1–12 exact complete owned JSON blocks [{source_id,block_id,excerpt}]), meals (1–20 [{date,slot,recipe_alias,batches}]). Each recipe block: recipe_alias, servings_per_batch (1–100), ingredients [{name,unit,quantity (nonnegative integer or null)}]. Whole batches 1–10 only; sum exact ingredient/unit pairs with checked arithmetic. Missing quantities unknown; no unit conversion, nutrition, allergy assurance, purchasing or scheduling."
             }
@@ -130,6 +137,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::FitnessObservations => {
+                r#"{"start":"2027-03-01","end":"2027-03-07","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"activity_alias\":\"Example session\",\"date\":\"2027-03-02\",\"activity\":\"Walk\",\"planned_minutes\":30,\"observed_minutes\":null}"}]}"#
+            }
             Self::MealPlan => {
                 r#"{"recipes":[{"source_id":1,"block_id":1,"excerpt":"{\"recipe_alias\":\"Example rice\",\"servings_per_batch\":2,\"ingredients\":[{\"name\":\"rice\",\"unit\":\"g\",\"quantity\":150}]}"}],"meals":[{"date":"2027-03-01","slot":"dinner","recipe_alias":"Example rice","batches":2}]}"#
             }
@@ -1954,6 +1964,123 @@ fn meal_plan(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FitnessInput {
+    start: String,
+    end: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FitnessObservation {
+    activity_alias: String,
+    date: String,
+    activity: String,
+    planned_minutes: Option<u32>,
+    observed_minutes: Option<u32>,
+}
+fn fitness_observations(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: FitnessInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.start)
+        || !date(&input.end)
+        || input.start > input.end
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+    {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: FitnessObservation = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.activity_alias, 100, false)
+            || !aliases.insert(t.activity_alias.clone())
+            || !valid(&t.activity, 100, false)
+            || !date(&t.date)
+            || t.date < input.start
+            || t.date > input.end
+            || [t.planned_minutes, t.observed_minutes]
+                .iter()
+                .flatten()
+                .any(|n| *n > 1440)
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((t, l, source.block_id));
+    }
+    rows.sort_by(|(a, _, _), (b, _, _)| {
+        (&a.date, &a.activity_alias).cmp(&(&b.date, &b.activity_alias))
+    });
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL FITNESS ACTIVITY OBSERVATIONS — {} through {} inclusive. Selected supplied rows only, not verified activity or health records. No inference of completion, intensity, calorie expenditure, medical or training advice. No device access or scheduling.",
+            input.start, input.end
+        ),
+    );
+    let mut totals: BTreeMap<String, (u32, u32, usize, usize, usize)> = BTreeMap::new();
+    for (t, l, block) in rows {
+        let row = totals.entry(t.activity.clone()).or_default();
+        row.4 += 1;
+        if let Some(n) = t.planned_minutes {
+            row.0 = row.0.checked_add(n).ok_or_else(invalid)?;
+        } else {
+            row.2 += 1;
+        }
+        if let Some(n) = t.observed_minutes {
+            row.1 = row.1.checked_add(n).ok_or_else(invalid)?;
+        } else {
+            row.3 += 1;
+        }
+        let difference = t
+            .planned_minutes
+            .zip(t.observed_minutes)
+            .map(|(p, o)| i64::from(o) - i64::from(p));
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · {} · {} · block #{}\nPlanned minutes: {} · Observed minutes: {} · Observed minus planned: {}",
+                t.date,
+                t.activity_alias,
+                t.activity,
+                reference(&l),
+                block,
+                display(t.planned_minutes.map(i128::from)),
+                display(t.observed_minutes.map(i128::from)),
+                display(difference.map(i128::from))
+            ),
+        );
+    }
+    for (activity, (p, o, pm, om, n)) in totals {
+        let diff = (pm == 0 && om == 0).then_some(i64::from(o) - i64::from(p));
+        paragraph(
+            blocks,
+            format!(
+                "{activity} · {n} selected rows · planned known subtotal {p} ({pm} unknown) · observed known subtotal {o} ({om} unknown) · complete planned {} · complete observed {} · difference {}. Known subtotals are not complete totals when any row is unknown.",
+                display((pm == 0).then_some(i128::from(p))),
+                display((om == 0).then_some(i128::from(o))),
+                display(diff.map(i128::from))
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -1980,6 +2107,7 @@ pub fn preview(
         Kind::InsuranceTerms => insurance_terms(&docs, raw, &mut blocks)?,
         Kind::LearningPlan => learning_plan(&docs, raw, &mut blocks)?,
         Kind::MealPlan => meal_plan(&docs, raw, &mut blocks)?,
+        Kind::FitnessObservations => fitness_observations(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2303,6 +2431,87 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn fitness_observations_exact_sources_unknown_and_inert_save() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-fitness-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"activity_alias":"A","date":"2027-03-01","activity":"Walk","planned_minutes":30,"observed_minutes":25}).to_string();
+        let b=serde_json::json!({"activity_alias":"B","date":"2027-03-02","activity":"Walk","planned_minutes":40,"observed_minutes":null}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic activities".into(),
+            blocks: [a.clone(), b.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"start":"2027-03-01","end":"2027-03-07","sources":[mk(1,&a),mk(2,&b)]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::FitnessObservations, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("Observed minus planned: -5")
+                && out.contains("complete planned 70")
+                && out.contains("complete observed Unknown")
+                && out.contains("difference Unknown")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::FitnessObservations,
+                "Review",
+                &raw.replace("25", "26")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::FitnessObservations,
+                "Review",
+                &raw.replace("2027-03-07", "2027-03-01")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::FitnessObservations, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::FitnessObservations);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "fitness_observations");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }
