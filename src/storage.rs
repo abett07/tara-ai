@@ -2395,7 +2395,9 @@ mod tests {
         state.finish_goal();
         let goal = state.personal[0].clone();
         assert!(goal.shared.is_empty());
+        state.open_section(crate::workspace::Section::Goals);
         state.change_personal(&goal, Change::Share(0, true));
+        state.confirm_personal_grant();
         state.begin_preference();
         state.personal_input.replace_text("Short and actionable");
         state.save_personal();
@@ -2405,7 +2407,9 @@ mod tests {
             .find(|p| p.kind == Kind::Preference)
             .unwrap()
             .clone();
+        state.open_section(crate::workspace::Section::Goals);
         state.change_personal(&pref, Change::Share(0, true));
+        state.confirm_personal_grant();
         let goal = state
             .personal
             .iter()
@@ -2557,7 +2561,9 @@ mod tests {
         state.save_personal();
         let pref = state.personal[0].clone();
         assert_eq!(pref.kind, Kind::Preference);
+        state.open_section(crate::workspace::Section::Goals);
         state.change_personal(&pref, Change::Share(0, true));
+        state.confirm_personal_grant();
         let chat = state.current().id;
         state.draft_for(chat).replace_text("/reason verify context");
         assert!(state.send_draft());

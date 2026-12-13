@@ -141,6 +141,136 @@ pub fn change(tx: &Transaction<'_>, snapshot: &Record, change: Change<'_>) -> ru
     crate::plans::invalidate_goal(tx, current.id)?;
     Ok(())
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantReview {
+    pub owner: i64,
+    pub chat: i64,
+    pub record: Record,
+    pub recipient: i64,
+    pub allow: bool,
+    pub grant: Option<i64>,
+    sequence: i64,
+}
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
+}
+pub fn preview_grant(
+    c: &Connection,
+    owner: i64,
+    chat: i64,
+    r: &Record,
+    recipient: i64,
+    allow: bool,
+) -> rusqlite::Result<GrantReview> {
+    if get(c,r.id)?.as_ref()!=Some(r)||r.kind==Kind::Memory||(allow&&r.done)||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?||!c.query_row("SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",[recipient],|r|r.get::<_,bool>(0))?{return Err(invalid());}
+    let grant = context_access::grant_id(c, &r.resource(), recipient)?;
+    if grant.is_some() == allow
+        || grant.is_some() != r.shared.contains(&recipient)
+        || grant.is_some_and(|v| v <= 0)
+    {
+        return Err(invalid());
+    }
+    let sequence = c.query_row(
+        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='context_read_grants'),0)",
+        [],
+        |r| r.get::<_, i64>(0),
+    )?;
+    if sequence < 0 {
+        return Err(invalid());
+    }
+    Ok(GrantReview {
+        owner,
+        chat,
+        record: r.clone(),
+        recipient,
+        allow,
+        grant,
+        sequence,
+    })
+}
+pub fn confirm_grant(
+    tx: &Transaction<'_>,
+    owner: i64,
+    chat: i64,
+    r: &GrantReview,
+) -> rusqlite::Result<()> {
+    if preview_grant(tx, owner, chat, &r.record, r.recipient, r.allow)? != *r {
+        return Err(invalid());
+    }
+    change(tx, &r.record, Change::Share(r.recipient, r.allow))?;
+    let current = context_access::grant_id(tx, &r.record.resource(), r.recipient)?;
+    if r.allow {
+        if current.is_none_or(|id| id <= r.sequence) {
+            return Err(invalid());
+        }
+    } else if current.is_some() {
+        return Err(invalid());
+    }
+    Ok(())
+}
+impl crate::app::State {
+    pub fn review_personal_grant(&mut self, r: &Record, recipient: i64, allow: bool) {
+        self.personal_grant_review = None;
+        if !self.live_allowed()
+            || self.section != Some(crate::workspace::Section::Goals)
+            || self.current().archived
+        {
+            return;
+        }
+        match preview_grant(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            self.current().id,
+            r,
+            recipient,
+            allow,
+        ) {
+            Ok(v) => {
+                self.personal_grant_review = Some((
+                    v,
+                    std::time::Instant::now() + std::time::Duration::from_secs(300),
+                ))
+            }
+            Err(_) => {
+                self.personal_error =
+                    Some("Record, grant or recipient changed; review current context.".into())
+            }
+        }
+    }
+    pub fn confirm_personal_grant(&mut self) {
+        let Some((r, until)) = self.personal_grant_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(crate::workspace::Section::Goals)
+            || self.current().archived
+            || self.current().id != r.chat
+            || self.active_bot_id() != r.owner
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| confirm_grant(tx, r.owner, r.chat, &r))
+            .is_ok();
+        self.refresh_runs();
+        self.personal_error = Some(
+            if ok {
+                "Reviewed personal context grant changed. No tool permission or external action."
+            } else {
+                "Record or grant changed; review again."
+            }
+            .into(),
+        );
+    }
+}
 /// Canonical bounded, user-owned data. Only exact live grants for the receiving bot.
 /// Empty string represents no eligible context; not an instruction.
 pub fn context(conn: &Connection, bot: i64) -> rusqlite::Result<String> {
@@ -179,6 +309,98 @@ pub fn contextual_prompt(context: &str, prompt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reviewed_personal_grant_exact_revision_identity_and_replay() {
+        use crate::{
+            app::State,
+            runs::{Decision, Execution, Status},
+            storage::Store,
+            workspace::Section,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "tara-personal-review-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        s.open_section(Section::Goals);
+        s.begin_preference();
+        s.personal_input.replace_text("Synthetic preference");
+        s.save_personal();
+        let r = s.personal[0].clone();
+        s.review_personal_grant(&r, owner + 1, true);
+        assert!(s.personal_grant_review.is_none());
+        s.review_personal_grant(&r, owner, true);
+        let old = s.personal_grant_review.as_ref().unwrap().0.clone();
+        assert!(
+            context(s.store.as_ref().unwrap().connection(), owner)
+                .unwrap()
+                .is_empty()
+        );
+        s.confirm_personal_grant();
+        let store = s.store.as_mut().unwrap();
+        assert!(
+            context(store.connection(), owner)
+                .unwrap()
+                .contains("Synthetic preference")
+        );
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_grant(tx, owner, chat, &old))
+                .is_err()
+        );
+        let r = get(store.connection(), r.id).unwrap().unwrap();
+        let revoke = preview_grant(store.connection(), owner, chat, &r, owner, false).unwrap();
+        assert!(preview_grant(store.connection(), owner, chat + 1, &r, owner, false).is_err());
+        s.show_chat();
+        s.draft_for(chat).replace_text("/reason verify context");
+        assert!(s.send_draft());
+        let run = s.runs[0].clone();
+        s.decide_run(&run, Decision::Approve);
+        s.open_section(Section::Goals);
+        s.review_personal_grant(&r, owner, false);
+        s.confirm_personal_grant();
+        let store = s.store.as_mut().unwrap();
+        assert!(context(store.connection(), owner).unwrap().is_empty());
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_grant(tx, owner, chat, &old))
+                .is_err()
+        );
+        let r = get(store.connection(), r.id).unwrap().unwrap();
+        let new = preview_grant(store.connection(), owner, chat, &r, owner, true).unwrap();
+        store
+            .intelligence_write(|tx| confirm_grant(tx, owner, chat, &new))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_grant(tx, owner, chat, &revoke))
+                .is_err()
+        );
+        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        let current = get(store.connection(), r.id).unwrap().unwrap();
+        let pending =
+            preview_grant(store.connection(), owner, chat, &current, owner, false).unwrap();
+        store
+            .change_personal(&current, Change::Edit("Revised preference"))
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_grant(tx, owner, chat, &pending))
+                .is_err()
+        );
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(
+            context(s.store.as_ref().unwrap().connection(), owner)
+                .unwrap()
+                .is_empty()
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn legacy_goals_migrate_once_and_sharing_is_revoked_by_edit() {
         let mut c = Connection::open_in_memory().unwrap();

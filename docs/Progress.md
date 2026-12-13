@@ -599,3 +599,7 @@ Canonical handoff round-trip, recipient policy revision snapshots, explicit fres
 ## Queue #43 — local application evidence inspection
 
 Exact draft snapshot, separate current input and field readiness, bounded reset metadata and validated linked fixture evidence; no real submission inference. See [[Local Application Evidence Inspection]].
+
+## Queue #44 — reviewed personal goal/preference grants
+
+Separate recipient/revision/grant review and confirmation, durable replay fence and existing plan/context invalidation. See [[Reviewed Personal Context Grants]].

@@ -319,6 +319,7 @@ pub struct State {
     pub coordinator_edit: Option<crate::runs::Run>,
     pub coordinator_text: TextEdit,
     pub personal_error: Option<String>,
+    pub personal_grant_review: Option<(crate::personal::GrantReview, Instant)>,
     pub personal_edit: Option<crate::personal::Record>,
     pub personal_input: TextEdit,
     pub space_filter: usize,
@@ -638,6 +639,7 @@ impl Default for State {
             coordinator_edit: None,
             coordinator_text: TextEdit::default(),
             personal_error: None,
+            personal_grant_review: None,
             personal_edit: None,
             personal_input: TextEdit::default(),
             space_filter: 0,
@@ -1600,6 +1602,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.personal_grant_review = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;
@@ -3153,6 +3156,7 @@ impl State {
         self.selected_spaces.clear();
     }
     pub fn begin_goal(&mut self, category: &str) {
+        self.personal_grant_review = None;
         self.personal_error = None;
         self.goal_category = category.into();
         self.workspace_input.replace_text("");
@@ -4828,12 +4832,14 @@ impl State {
         }
     }
     pub fn begin_preference(&mut self) {
+        self.personal_grant_review = None;
         self.personal_error = None;
         self.personal_edit = None;
         self.personal_input.replace_text("");
         self.dialog = Dialog::PersonalEdit;
     }
     pub fn edit_personal(&mut self, record: &crate::personal::Record) {
+        self.personal_grant_review = None;
         self.personal_error = None;
         self.personal_edit = Some(record.clone());
         self.personal_input.replace_text(&record.body);
@@ -4867,6 +4873,11 @@ impl State {
         record: &crate::personal::Record,
         change: crate::personal::Change<'_>,
     ) {
+        if let crate::personal::Change::Share(recipient, allow) = change {
+            self.review_personal_grant(record, recipient, allow);
+            return;
+        }
+        self.personal_grant_review = None;
         self.checkpoint();
         let result = if self.dirty || self.storage_blocked {
             Err(())
@@ -5952,6 +5963,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.personal_grant_review = None;
         self.job_evidence = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
@@ -6020,6 +6032,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.personal_grant_review = None;
         self.stop_gmail_local();
         self.connector_read_policy_review = None;
         self.endpoint_policy_review = None;

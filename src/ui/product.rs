@@ -630,7 +630,6 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 ));
             let edit = record.clone();
             let remove = record.clone();
-            let grant = record.clone();
             card = card.child(
                 row()
                     .gap(5.0)
@@ -650,36 +649,30 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .key(format!("personal-remove-{id}")),
                     ),
             );
-            card = card.child(
-                Button::new(format!(
-                    "{} {}",
-                    if shared { "Revoke" } else { "Share with" },
-                    state.profile.name
-                ))
-                .on_press(move |s: &mut State| {
-                    s.change_personal(&grant, Change::Share(active, !shared))
-                })
-                .build(k)
-                .key(format!("personal-share-{id}")),
-            );
-            for bot in record.shared.iter().copied().filter(|b| *b != active) {
-                let revoke = record.clone();
+            for bot in &state.bots {
+                let recipient = bot.id;
+                let allowed = record.shared.contains(&recipient);
+                let snap = record.clone();
                 card = card.child(
                     Button::new(format!(
-                        "Revoke {}",
-                        state
-                            .bots
-                            .iter()
-                            .find(|b| b.id == bot)
-                            .map(|b| b.profile.name.as_str())
-                            .unwrap_or("agent")
+                        "Review {} {}",
+                        if allowed { "revoke from" } else { "share with" },
+                        bot.profile.name
                     ))
+                    .disabled(record.done && !allowed)
                     .on_press(move |s: &mut State| {
-                        s.change_personal(&revoke, Change::Share(bot, false))
+                        s.review_personal_grant(&snap, recipient, !allowed)
                     })
                     .build(k)
-                    .key(format!("personal-revoke-{id}-{bot}")),
+                    .key(format!("personal-grant-{}-{}", id, recipient)),
                 );
+            }
+            if let Some((r, _)) = state.personal_grant_review.as_ref().filter(|(r, _)| {
+                r.record == *record && r.owner == active && r.chat == state.current().id
+            }) {
+                card=card.child(p(&format!("{} agent #{} read access to exact personal record #{} r{}: {} · {}. Agent-wide future eligible context; no tool authorization. Existing plan/context fences apply. Earlier disclosed data is not recalled.",if r.allow{"Grant"}else{"Revoke"},r.recipient,record.id,record.revision,record.category,record.body),k))
+                    .child(Button::new("Confirm reviewed grant change").variant(ButtonVariant::Submit).on_press(State::confirm_personal_grant).build(k).key("personal-grant-confirm"))
+                    .child(Button::new("Discard grant review").on_press(|s:&mut State|s.personal_grant_review=None).build(k));
             }
             if record.kind == Kind::Goal {
                 use crate::goal_tracking::{ItemKind, due_label};

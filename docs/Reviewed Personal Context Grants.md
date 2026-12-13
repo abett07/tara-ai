@@ -1,0 +1,5 @@
+# Reviewed personal goal and preference grants — queue #44
+
+Goals offers separate review and confirmation of sharing or revoking exact personal goal/preference revisions for a selected local agent. The review binds active owner workspace/chat, recipient, full record, current grant identity and durable grant sequence. Confirmation expires after five minutes, rejects stale revisions and grant/revoke/regrant replay, and retains existing context/plan invalidation. Completed goals cannot be newly shared. Existing grants remain unchanged until explicitly reviewed. Any unrelated new context grant conservatively invalidates an outstanding review.
+
+Recipient-wide eligible context is not tool authority, ownership transfer or permission to access another user's data. No provider request or remote recall. Previously disclosed context and historical records remain. Synthetic no-preconfirmation-disclosure, cross-scope, replay, changed revision, approved-context cancellation and restart tests. Independent native/security acceptance pending. No live permissions or deployment.
