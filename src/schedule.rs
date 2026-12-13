@@ -1434,6 +1434,35 @@ pub fn cancel_orphans(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute("UPDATE scheduled_proposals AS s SET status='cancelled' WHERE status IN ('pending','paused') AND NOT EXISTS(SELECT 1 FROM schedule_quarantine q WHERE q.schedule_id=s.id) AND NOT EXISTS(SELECT 1 FROM chats c JOIN bots b ON b.id=c.bot_id WHERE c.id=s.chat_id AND c.bot_id=s.bot_id)",[])?;
     Ok(())
 }
+/// Latest reviewed occurrence in [first, now], without enumerating missed slots.
+/// The predicate "next occurrence at or after t is elapsed" is monotone.
+/// Search at most 38 timestamp bits over the supported UTC range. The caller
+/// verifies the stored first due and the next future occurrence before use.
+fn latest_elapsed(
+    first: u64,
+    now: u64,
+    mut next_after: impl FnMut(i64) -> Result<crate::zoned_calendar::Occurrence, String>,
+) -> rusqlite::Result<u64> {
+    if first == 0 || first > now || now > MAX_TIMESTAMP {
+        return Err(invalid());
+    }
+    let mut lo = first;
+    let mut hi = now;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let candidate = next_after(mid as i64 - 1).map_err(|_| invalid())?;
+        let due = u64::try_from(candidate.due).map_err(|_| invalid())?;
+        if due < mid || due > MAX_TIMESTAMP {
+            return Err(invalid());
+        }
+        if due <= now {
+            lo = due;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(lo)
+}
 pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
     // Decode every active record independently. A read-only healthy idle
     // pass takes no write lock. Re-read under an immediate transaction.
@@ -1574,13 +1603,53 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
                 params![next, s.id],
             )?;
         } else {
+            // Do not mutate old reviewed/approved occurrences. Only a NEW
+            // proposal after an idle outage is bound to the latest elapsed
+            // instant, and all earlier missed instants stay unexecuted.
+            let occurrence = if let Some(rule) = cron.as_ref() {
+                latest_elapsed(s.due, now, |after| rule.next_after(after))
+            } else if let Some(rule) = zoned.as_ref() {
+                latest_elapsed(s.due, now, |after| {
+                    let o = rule.next_after(after)?;
+                    crate::zoned_calendar::validate_identity(rule, s.bot, s.id, &o)?;
+                    Ok(o)
+                })
+            } else if let Some(interval) = s.interval {
+                Ok(s.due + ((now - s.due) / interval) * interval)
+            } else {
+                Ok(s.due)
+            };
+            let due = match occurrence {
+                Ok(due) if due >= s.due && due <= now && due <= MAX_TIMESTAMP => due,
+                _ => {
+                    tx.execute(
+                        "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
+                        [s.id],
+                    )?;
+                    tx.commit()?;
+                    return Ok(true);
+                }
+            };
+            // An already recorded instant must never produce a second run.
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM scheduled_occurrences WHERE schedule_id=? AND due=?)",
+                params![s.id, due],
+                |r| r.get::<_, bool>(0),
+            )? {
+                tx.execute(
+                    "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                    [s.id],
+                )?;
+                tx.commit()?;
+                return Ok(true);
+            }
             tx.execute_batch("SAVEPOINT schedule_proposal")?;
             match runs::insert_proposal(&tx, s.bot, s.chat, s.operation, &s.payload, None) {
                 Ok(run) => {
                     tx.execute_batch("RELEASE schedule_proposal")?;
                     tx.execute(
                         "INSERT INTO scheduled_occurrences(schedule_id,due,run_id) VALUES(?,?,?)",
-                        params![s.id, s.due, run.id],
+                        params![s.id, due, run.id],
                     )?;
                     if let Some(next) = next {
                         tx.execute("UPDATE scheduled_proposals SET due=?,run_id=? WHERE id=? AND status='pending'",params![next,run.id,s.id])?;
@@ -2735,6 +2804,111 @@ mod tests {
                 .get::<_, i64>(0))
                 .unwrap(),
             102
+        );
+    }
+
+    #[test]
+    fn dot_coalesce_due_03_latest_idle_cron_and_interval_only() {
+        let (path, mut c, chat) = lifecycle_fixture(false);
+        let first = 1_797_202_380u64;
+        let latest = first + 180;
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        cancel(&tx, 0, selected(&tx).id).unwrap();
+        create_cron(
+            &tx,
+            0,
+            chat,
+            "* * * * * | UTC | earlier | note: latest cron",
+            first - 1,
+        )
+        .unwrap();
+        create(&tx, 0, chat, "60 note: latest interval", first - 60, true).unwrap();
+        tx.commit().unwrap();
+        assert!(tick(&mut c, latest + 1).unwrap());
+        assert!(tick(&mut c, latest + 1).unwrap());
+        let rows: Vec<(i64, u64, u64, String)> = {
+            let mut q=c.prepare("SELECT s.id,o.due,s.due,r.status FROM scheduled_occurrences o JOIN scheduled_proposals s ON s.id=o.schedule_id JOIN agent_runs r ON r.id=o.run_id ORDER BY s.id").unwrap();
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(rows.len(), 2);
+        for (_, due, next, status) in &rows {
+            assert_eq!(
+                (*due, *next, status.as_str()),
+                (latest, latest + 60, "awaiting")
+            );
+        }
+        assert!(!tick(&mut c, latest + 1).unwrap());
+        drop(c);
+        let mut c = Connection::open(&path).unwrap();
+        assert!(!tick(&mut c, latest + 1).unwrap());
+        // Outstanding reviewed proposal is not silently moved to a later slot.
+        assert!(tick(&mut c, latest + 181).unwrap());
+        assert!(tick(&mut c, latest + 181).unwrap());
+        assert_eq!(
+            c.query_row(
+                "SELECT COUNT(*) FROM scheduled_occurrences WHERE due=?",
+                [latest],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM scheduled_occurrences", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dot_coalesce_latest_named_rule_respects_fold_and_gap() {
+        use jiff::{civil::DateTime, tz::TimeZone};
+        let epoch = |value: &str| {
+            value
+                .parse::<DateTime>()
+                .unwrap()
+                .to_zoned(TimeZone::UTC)
+                .unwrap()
+                .timestamp()
+                .as_second() as u64
+        };
+        let first = epoch("2027-11-06T06:30:00");
+        let now = epoch("2027-11-07T07:31:00");
+        let earlier =
+            crate::schedule_cron::Rule::parse("30 1 * * *", "America/Chicago", "earlier").unwrap();
+        let later =
+            crate::schedule_cron::Rule::parse("30 1 * * *", "America/Chicago", "later").unwrap();
+        assert_eq!(
+            latest_elapsed(first, now, |t| earlier.next_after(t)).unwrap(),
+            epoch("2027-11-07T06:30:00")
+        );
+        assert_eq!(
+            latest_elapsed(first, now, |t| later.next_after(t)).unwrap(),
+            epoch("2027-11-07T07:30:00")
+        );
+        let rule = crate::zoned_calendar::Rule {
+            anchor: "2027-03-07 02:30".into(),
+            zone: "America/Chicago;earlier;skip".into(),
+            days: 7,
+        };
+        let first = epoch("2027-03-07T08:30:00");
+        let now = epoch("2027-03-14T12:00:00");
+        assert_eq!(
+            latest_elapsed(first, now, |t| rule.next_after(t)).unwrap(),
+            first
+        );
+        let now = epoch("2027-03-21T12:00:00");
+        assert_eq!(
+            latest_elapsed(first, now, |t| rule.next_after(t)).unwrap(),
+            epoch("2027-03-21T07:30:00")
         );
     }
 

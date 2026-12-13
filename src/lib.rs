@@ -19,6 +19,7 @@ mod connector_backend;
 mod local_ats;
 #[allow(dead_code)]
 mod notion_fixture;
+mod provider_reply_receipts;
 
 #[allow(dead_code)]
 mod connector_oauth;

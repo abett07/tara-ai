@@ -10780,7 +10780,7 @@ impl State {
         message.reply_to = conversation.reply_to.take();
         conversation.messages.push(message);
         self.mark_dirty();
-        self.retry_inner();
+        self.retry_inner(false);
         true
     }
 
@@ -10800,10 +10800,12 @@ impl State {
         !self.current().archived
             && !self.busy()
             && !self.dispatch_is_paused()
-            // No durable external dispatch-certainty receipt yet. An explicit
-            // replay to a live provider is therefore unavailable; local Mock
-            // reply can be safely regenerated from the same ordinary user tail.
-            && (!self.live_allowed() || !self.provider.live)
+            // A live retry needs a durable, exact prior no-dispatch receipt.
+            // An old/unknown/closed claim and a legacy unrecorded turn deny.
+            && (!self.live_allowed() || !self.provider.live || self
+                .reply_binding(self.current().id)
+                .zip(self.store.as_ref())
+                .is_some_and(|(b,s)| crate::provider_reply_receipts::can_retry(s.connection(),&b)))
             && self.current().messages.last().is_some_and(|m| {
                 m.role == Role::User
                     && !m.body.trim().is_empty()
@@ -10813,11 +10815,11 @@ impl State {
 
     pub fn retry(&mut self) {
         if self.can_retry_reply() {
-            self.retry_inner();
+            self.retry_inner(true);
         }
     }
 
-    fn retry_inner(&mut self) {
+    fn retry_inner(&mut self, explicit_retry: bool) {
         if self.dispatch_is_paused() {
             self.notice = Some((
                 self.current().id,
@@ -10965,6 +10967,39 @@ impl State {
             ));
             return;
         };
+        let provider = provider.clone();
+        let live = provider.live && self.live_allowed();
+        if live {
+            let Some(binding) = self.reply_binding(id) else {
+                return;
+            };
+            let request = crate::library::digest(
+                &serde_json::to_vec(&(
+                    &context.instructions,
+                    scoped_history
+                        .iter()
+                        .map(|m| (m.role == Role::User, &m.body, m.reply_to))
+                        .collect::<Vec<_>>(),
+                ))
+                .unwrap_or_default(),
+            );
+            let claimed = self.store.as_mut().is_some_and(|s| {
+                s.intelligence_write(|tx| {
+                    crate::provider_reply_receipts::claim(
+                        tx,
+                        &binding,
+                        &request,
+                        &generation,
+                        explicit_retry,
+                    )
+                })
+                .is_ok()
+            });
+            if !claimed {
+                self.notice=Some((id,"Exact live reply claim unavailable or prior outcome uncertain. No request dispatched.".into()));
+                return;
+            }
+        }
         match provider.start(&scoped_history, &context.instructions, self.wake.clone()) {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
@@ -10979,8 +11014,45 @@ impl State {
                     text: String::new(),
                 })
             }
-            Err(error) => self.notice = Some((id, error)),
+            Err(error) => {
+                // ProviderConfig::start returns Err only during synchronous
+                // validation or failed thread spawn; no worker was created.
+                // If recording fails, the durable claim remains ambiguous.
+                if live {
+                    if let Some(s) = self.store.as_mut() {
+                        let _ = s.intelligence_write(|tx| {
+                            crate::provider_reply_receipts::record(
+                                tx,
+                                &generation,
+                                "not_dispatched",
+                            )
+                        });
+                    }
+                }
+                self.notice = Some((id, error));
+            }
         }
+    }
+
+    fn reply_binding(&self, id: i64) -> Option<crate::provider_reply_receipts::Binding> {
+        let s = self.stream_scope(id)?;
+        let scope = crate::library::digest(
+            &serde_json::to_vec(&(
+                s.owner,
+                &s.instructions,
+                s.provider.live,
+                &s.provider.base_url,
+                &s.provider.model,
+                &s.provider.chatgpt_client,
+            ))
+            .ok()?,
+        );
+        Some(crate::provider_reply_receipts::Binding {
+            owner: s.owner,
+            chat: id,
+            transcript: s.transcript,
+            scope,
+        })
     }
 
     // Bind completion to authoritative chat state, not the currently selected view.
@@ -11018,6 +11090,15 @@ impl State {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        // "closed" means local handling ended, not remote non-execution.
+        // Stop, disconnect, partial stream and normal terminal never enable retry.
+        if pending.scope.provider.live && self.live_allowed() {
+            if let Some(s) = self.store.as_mut() {
+                let _ = s.intelligence_write(|tx| {
+                    crate::provider_reply_receipts::record(tx, &pending.generation, "closed")
+                });
+            }
+        }
         if self.stream_scope(pending.chat).as_ref() != Some(&pending.scope) {
             self.notice = Some((
                 pending.chat,
@@ -11544,6 +11625,90 @@ mod p0_stream_scope_tests {
             assert!(s.notice.as_ref().unwrap().1.contains("discarded"));
         }
     }
+    #[test]
+    fn live_retry_receipt_survives_reopen_and_blocks_ambiguous_generation() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-live-retry-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        {
+            let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+            // Reserved I2 alias is rejected synchronously before key access or network.
+            s.provider = ProviderConfig {
+                live: true,
+                base_url: "http://127.0.0.1:20128/v1".into(),
+                model: "auto:free".into(),
+                chatgpt_client: None,
+            };
+            assert!(s.send("Synthetic no-dispatch reply"));
+            assert!(!s.busy());
+            assert!(s.can_retry_reply());
+            assert_eq!(s.store.as_ref().unwrap().connection().query_row(
+                "SELECT count(*) FROM provider_reply_outcomes WHERE status='not_dispatched'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        }
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(s.can_retry_reply());
+        let n = s.current().messages.len();
+        s.retry();
+        assert_eq!(s.current().messages.len(), n);
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row(
+                    "SELECT count(*) FROM provider_reply_outcomes WHERE status='not_dispatched'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            2
+        );
+        let b = s.reply_binding(s.current().id).unwrap();
+        let request: String = s
+            .store
+            .as_ref()
+            .unwrap()
+            .connection()
+            .query_row(
+                "SELECT request FROM provider_reply_claims ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        s.store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| {
+                crate::provider_reply_receipts::claim(
+                    tx,
+                    &b,
+                    &request,
+                    "synthetic-crash-before-terminal",
+                    true,
+                )
+            })
+            .unwrap();
+        assert!(!s.can_retry_reply());
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(!s.can_retry_reply());
+        s.retry();
+        assert!(!s.busy());
+        assert_eq!(
+            s.store
+                .as_ref()
+                .unwrap()
+                .connection()
+                .query_row("SELECT count(*) FROM provider_reply_claims", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn unanswered_plain_turn_reopens_with_explicit_retry_only() {
         let path = std::env::temp_dir().join(format!(
