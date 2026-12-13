@@ -1,0 +1,3 @@
+# Queue #64 — reviewed structured artifact duplication
+
+Spaces adds a separate local copy of an exact saved document or deck. User chooses a distinct title, reviews source ID/revision/digest, then confirms a nonce-bound five-minute review. Transaction rechecks owner/current nonarchived chat/source and title, copies only typed content into new revision 1, and records original and copy digests plus source revision. Replay of the same review nonce denied. Original untouched; independent later edits and historical/missing source distinguishable. Source report/connector/permission receipts are not inherited. Capacity limits unchanged. No external storage, export or remote authority. Independent native/security acceptance pending.

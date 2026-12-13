@@ -311,3 +311,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Synthetic Event Receipt Integrity]] — #62 exact route evidence.
 
 - [[Connector Read History]] — #63 metadata-only grant history.
+
+- [[Reviewed Structured Artifact Duplication]] — #64 exact local copy.

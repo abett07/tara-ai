@@ -2439,6 +2439,75 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .build(k)
                             .key(format!("structured-open-{}", r.id)),
                     );
+                let source = r.clone();
+                body = body.child(
+                    Button::new("Select for reviewed local copy")
+                        .disabled(state.structured_edit.is_some() || state.current().archived)
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State| s.select_structured_copy(&source))
+                        .build(k)
+                        .key(format!("structured-copy-{}", r.id)),
+                );
+                if state.structured_copy.source.as_ref() == Some(&(state.current().id, r.clone())) {
+                    body = body
+                        .child(
+                            TextInput::new(&state.structured_copy.title)
+                                .label("New copy title")
+                                .width(None)
+                                .on_edit(|s: &mut State| {
+                                    s.structured_copy.review = None;
+                                    &mut s.structured_copy.title
+                                })
+                                .build(k)
+                                .key("structured-copy-title"),
+                        )
+                        .child(
+                            Button::new("Review exact local copy")
+                                .on_press(State::review_structured_copy)
+                                .build(k)
+                                .key("structured-copy-review"),
+                        )
+                        .child(
+                            Button::new("Discard copy")
+                                .on_press(|s: &mut State| s.structured_copy.clear())
+                                .build(k),
+                        );
+                    if let Some((v, _)) = state
+                        .structured_copy
+                        .review
+                        .as_ref()
+                        .filter(|(v, _)| v.source == *r && v.chat == state.current().id)
+                    {
+                        let nonce = v.nonce.clone();
+                        body=body.child(p(&format!("Copy #{} r{} · SHA-256 {} → {} · new revision 1, original unchanged. Source review receipts and external claims are not inherited.",r.id,r.revision,crate::library::digest(r.content.encode().as_bytes()),v.content.title()),k))
+                            .child(Button::new("Save reviewed separate copy").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_structured_copy(&nonce)).build(k).key("structured-copy-confirm"));
+                    }
+                }
+                if let Some(v) = state
+                    .structured_copy
+                    .receipts
+                    .iter()
+                    .find(|v| v.artifact == r.id)
+                {
+                    body = body.child(p(
+                        &format!(
+                            "Local copy of #{} r{} · {} · {}",
+                            v.source,
+                            v.revision,
+                            if v.original {
+                                "Original reviewed copy"
+                            } else {
+                                "Edited since copy"
+                            },
+                            if v.source_current {
+                                "Source unchanged"
+                            } else {
+                                "Historical source revision"
+                            }
+                        ),
+                        k,
+                    ));
+                }
                 if let Some(v) = state
                     .job_shortlist
                     .receipts

@@ -532,3 +532,5 @@ SR-040/048–050/087/240–241 gain partial synthetic computer-session history e
 SR-065–069/087/234/241 gain partial synthetic event evidence integrity. No requirement-count change.
 
 SR-074–076/087/119/124/239 gain partial local connector history evidence. No requirement-count change.
+
+SR-091/134/138/143 gain partial reviewed local structured copy evidence. No requirement-count change.

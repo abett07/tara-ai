@@ -691,3 +691,7 @@ Canonical event and exact route binding, fail-closed approval/claim; see [[Synth
 ## Queue #63 — connector read history
 
 Selected local grant history and validated bounded metadata; see [[Connector Read History]].
+
+## Queue #64 — reviewed structured artifact duplication
+
+Separate editable copy and source/copy receipt; see [[Reviewed Structured Artifact Duplication]].

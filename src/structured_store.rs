@@ -196,7 +196,7 @@ pub struct Record {
     pub content: Content,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_structured_artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),content TEXT NOT NULL CHECK(length(content)<=262144));")
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_structured_artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),content TEXT NOT NULL CHECK(length(content)<=262144)); CREATE TABLE IF NOT EXISTS local_structured_copy_receipts(artifact_id INTEGER PRIMARY KEY REFERENCES local_structured_artifacts(id),bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,source_id INTEGER NOT NULL,source_revision INTEGER NOT NULL CHECK(source_revision>0),source_digest TEXT NOT NULL CHECK(length(source_digest)=64),copy_digest TEXT NOT NULL CHECK(length(copy_digest)=64),nonce TEXT NOT NULL UNIQUE CHECK(length(nonce)=32));")
 }
 pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Record>> {
     let mut q=c.prepare("SELECT id,revision,content FROM local_structured_artifacts WHERE bot_id=? ORDER BY id DESC LIMIT 33")?;
@@ -259,9 +259,362 @@ pub fn save(
     }
     Ok(())
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyReview {
+    pub chat: i64,
+    pub source: Record,
+    pub content: Content,
+    pub nonce: String,
+}
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+pub fn preview_copy(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    source: &Record,
+    title: &str,
+    nonce: &str,
+) -> rusqlite::Result<CopyReview> {
+    if source.bot != bot
+        || !crate::runs::owner_exists(c, bot, chat)?
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [chat],
+            |r| r.get::<_, bool>(0),
+        )?
+        || !list(c, bot)?.contains(source)
+        || !hex(nonce, 32)
+        || title.trim() != title
+        || title == source.content.title()
+        || !crate::intelligence::safe_identity(title)
+    {
+        return Err(invalid());
+    }
+    let mut content = source.content.clone();
+    match &mut content {
+        Content::Document(d) => d.title = title.into(),
+        Content::Presentation(d) => d.title = title.into(),
+    }
+    content.validate().map_err(|_| invalid())?;
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM local_structured_copy_receipts WHERE nonce=?)",
+        [nonce],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid());
+    }
+    Ok(CopyReview {
+        chat,
+        source: source.clone(),
+        content,
+        nonce: nonce.into(),
+    })
+}
+pub fn save_copy(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    r: &CopyReview,
+) -> rusqlite::Result<i64> {
+    if preview_copy(tx, bot, chat, &r.source, r.content.title(), &r.nonce)? != *r {
+        return Err(invalid());
+    }
+    save(tx, bot, chat, None, &r.content)?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO local_structured_copy_receipts VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            id,
+            bot,
+            chat,
+            r.source.id,
+            r.source.revision,
+            crate::library::digest(r.source.content.encode().as_bytes()),
+            crate::library::digest(r.content.encode().as_bytes()),
+            r.nonce
+        ],
+    )?;
+    Ok(id)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyReceipt {
+    pub artifact: i64,
+    pub source: i64,
+    pub revision: i64,
+    pub original: bool,
+    pub source_current: bool,
+}
+pub fn copy_receipts(
+    c: &Connection,
+    bot: i64,
+    records: &[Record],
+) -> rusqlite::Result<Vec<CopyReceipt>> {
+    let mut q=c.prepare("SELECT artifact_id,source_id,source_revision,source_digest,copy_digest FROM local_structured_copy_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 32 {
+        return Err(invalid());
+    }
+    rows.into_iter()
+        .map(|(artifact, source, revision, src, dst)| {
+            if artifact <= source
+                || source <= 0
+                || revision <= 0
+                || !hex(&src, 64)
+                || !hex(&dst, 64)
+                || !records.iter().any(|r| r.bot == bot && r.id == artifact)
+            {
+                return Err(invalid());
+            }
+            let matches = |id, rev, digest: &str| {
+                records.iter().any(|r| {
+                    r.bot == bot
+                        && r.id == id
+                        && r.revision == rev
+                        && crate::library::digest(r.content.encode().as_bytes()) == digest
+                })
+            };
+            Ok(CopyReceipt {
+                artifact,
+                source,
+                revision,
+                original: matches(artifact, 1, &dst),
+                source_current: matches(source, revision, &src),
+            })
+        })
+        .collect()
+}
+#[derive(Default)]
+pub struct CopyPanel {
+    pub source: Option<(i64, Record)>,
+    pub title: rune::TextEdit,
+    pub review: Option<(CopyReview, std::time::Instant)>,
+    pub receipts: Vec<CopyReceipt>,
+}
+impl CopyPanel {
+    pub fn clear(&mut self) {
+        self.source = None;
+        self.review = None;
+        self.title.replace_text("");
+    }
+}
+impl crate::app::State {
+    pub fn select_structured_copy(&mut self, r: &Record) {
+        self.structured_copy.clear();
+        if self.section != Some(crate::workspace::Section::Spaces)
+            || !self.live_allowed()
+            || self.current().archived
+            || self.structured_edit.is_some()
+            || r.bot != self.active_bot_id()
+            || !self.structured_artifacts.contains(r)
+        {
+            return;
+        }
+        self.structured_copy.source = Some((self.current().id, r.clone()));
+        self.structured_copy.title.replace_text("Local copy");
+    }
+    pub fn review_structured_copy(&mut self) {
+        self.structured_copy.review = None;
+        let Some((chat, r)) = self.structured_copy.source.clone() else {
+            return;
+        };
+        if self.section != Some(crate::workspace::Section::Spaces)
+            || !self.live_allowed()
+            || self.current().archived
+            || self.current().id != chat
+            || self.structured_edit.is_some()
+            || self.active_bot_id() != r.bot
+        {
+            return;
+        }
+        let Ok(nonce) = crate::native_session_auth::nonce() else {
+            return;
+        };
+        match preview_copy(
+            self.store.as_ref().unwrap().connection(),
+            r.bot,
+            chat,
+            &r,
+            self.structured_copy.title.text.trim(),
+            &nonce,
+        ) {
+            Ok(v) => {
+                self.structured_copy.review = Some((
+                    v,
+                    std::time::Instant::now() + std::time::Duration::from_secs(300),
+                ))
+            }
+            Err(_) => {
+                self.table_notice = Some("Copy source or title invalid; nothing saved.".into())
+            }
+        }
+    }
+    pub fn confirm_structured_copy(&mut self, nonce: &str) {
+        if !self
+            .structured_copy
+            .review
+            .as_ref()
+            .is_some_and(|(r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let Some((r, until)) = self.structured_copy.review.take() else {
+            return;
+        };
+        if self.section != Some(crate::workspace::Section::Spaces)
+            || !self.live_allowed()
+            || self.current().archived
+            || self.current().id != r.chat
+            || self.active_bot_id() != r.source.bot
+            || self.structured_edit.is_some()
+            || self.structured_copy.source.as_ref() != Some(&(r.chat, r.source.clone()))
+            || self.structured_copy.title.text.trim() != r.content.title()
+            || std::time::Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| save_copy(tx, r.source.bot, r.chat, &r))
+            .is_ok();
+        if ok {
+            self.structured_copy.clear();
+        }
+        self.refresh_tables();
+        self.table_notice = Some(
+            if ok {
+                "Reviewed separate local copy saved; source unchanged."
+            } else {
+                "Copy source changed or capacity reached; review again."
+            }
+            .into(),
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn structured_copy_exact_source_replay_and_independent_revision() {
+        use crate::{app::State, storage::Store};
+        let path = std::env::temp_dir().join(format!(
+            "tara-structured-copy-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = state.active_bot_id();
+        let chat = state.current().id;
+        let mut store = state.store.unwrap();
+        for deck in [false, true] {
+            store
+                .save_structured(bot, chat, None, &Content::starter(deck))
+                .unwrap();
+            let source = store.structured_artifacts(bot).unwrap().remove(0);
+            let nonce = crate::native_session_auth::nonce().unwrap();
+            let r = preview_copy(
+                store.connection(),
+                bot,
+                chat,
+                &source,
+                "Reviewed copy",
+                &nonce,
+            )
+            .unwrap();
+            assert!(
+                preview_copy(store.connection(), bot, chat + 1, &source, "Other", &nonce).is_err()
+            );
+            assert!(
+                preview_copy(
+                    store.connection(),
+                    bot,
+                    chat,
+                    &source,
+                    source.content.title(),
+                    &nonce
+                )
+                .is_err()
+            );
+            let id = store
+                .intelligence_write(|tx| save_copy(tx, bot, chat, &r))
+                .unwrap();
+            assert!(
+                store
+                    .intelligence_write(|tx| save_copy(tx, bot, chat, &r))
+                    .is_err()
+            );
+            let rows = store.structured_artifacts(bot).unwrap();
+            assert!(rows.contains(&source));
+            let copy = rows.iter().find(|v| v.id == id).unwrap();
+            assert_eq!(copy.content, r.content);
+            assert_eq!(copy.revision, 1);
+            let pending = preview_copy(
+                store.connection(),
+                bot,
+                chat,
+                &source,
+                "Pending",
+                &crate::native_session_auth::nonce().unwrap(),
+            )
+            .unwrap();
+            store
+                .save_structured(bot, chat, Some(&source), &source.content)
+                .unwrap();
+            assert!(
+                store
+                    .intelligence_write(|tx| save_copy(tx, bot, chat, &pending))
+                    .is_err()
+            );
+            let rows = store.structured_artifacts(bot).unwrap();
+            let receipts = copy_receipts(store.connection(), bot, &rows).unwrap();
+            let proof = receipts.iter().find(|v| v.artifact == id).unwrap();
+            assert!(proof.original && !proof.source_current);
+            store
+                .save_structured(bot, chat, Some(copy), &copy.content)
+                .unwrap();
+            let rows = store.structured_artifacts(bot).unwrap();
+            assert!(
+                !copy_receipts(store.connection(), bot, &rows)
+                    .unwrap()
+                    .iter()
+                    .find(|v| v.artifact == id)
+                    .unwrap()
+                    .original
+            );
+        }
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            copy_receipts(
+                store.connection(),
+                bot,
+                &store.structured_artifacts(bot).unwrap()
+            )
+            .unwrap()
+            .len(),
+            2
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn native_structure_edits_validate_and_preserve_unrelated_content() {
         let d = Content::starter(false);

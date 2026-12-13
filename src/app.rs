@@ -335,6 +335,7 @@ pub struct State {
     pub tables: Vec<crate::table_store::Table>,
     pub documents: Vec<crate::document_store::Document>,
     pub grounded_report: crate::grounded_report::Panel,
+    pub structured_copy: crate::structured_store::CopyPanel,
     pub structured_artifacts: Vec<crate::structured_store::Record>,
     pub structured_edit: Option<(i64, Option<crate::structured_store::Record>)>,
     pub structured_input: TextEdit,
@@ -660,6 +661,7 @@ impl Default for State {
             tables: Vec::new(),
             documents: Vec::new(),
             grounded_report: Default::default(),
+            structured_copy: Default::default(),
             structured_artifacts: Vec::new(),
             structured_edit: None,
             structured_input: TextEdit::default(),
@@ -1661,6 +1663,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
+        self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -1791,6 +1794,7 @@ impl State {
         self.open_section(Section::Spaces);
     }
     pub fn refresh_tables(&mut self) {
+        self.structured_copy.receipts.clear();
         self.tables.clear();
         self.documents.clear();
         self.structured_artifacts.clear();
@@ -1833,6 +1837,16 @@ impl State {
                     Ok(r) => self.local_report.receipts = r,
                     Err(_) => {
                         self.table_notice = Some("Local report provenance unavailable.".into())
+                    }
+                }
+                match crate::structured_store::copy_receipts(
+                    store.connection(),
+                    self.active_bot_id(),
+                    &v,
+                ) {
+                    Ok(r) => self.structured_copy.receipts = r,
+                    Err(_) => {
+                        self.table_notice = Some("Structured copy provenance unavailable.".into())
                     }
                 }
                 self.structured_artifacts = v;
@@ -1887,6 +1901,7 @@ impl State {
         }
     }
     pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
+        self.structured_copy.clear();
         self.file_export = Default::default();
         self.job_shortlist.removal_review = None;
         let bot = self.active_bot_id();
@@ -6224,6 +6239,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
+        self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -6303,6 +6319,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
+        self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -6510,6 +6527,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
+        self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
@@ -6546,6 +6564,7 @@ impl State {
         self.content_plan.clear_draft();
         self.prospect_plan.clear_draft();
         self.local_report.clear_draft();
+        self.structured_copy.clear();
         self.drive_sheet_fixture.clear_draft();
         self.cleaning_review = None;
         self.budget_report_review = None;
