@@ -29,6 +29,7 @@ pub enum Kind {
     LearningPlan,
     MealPlan,
     FitnessObservations,
+    GiftPlan,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -47,6 +48,7 @@ impl Kind {
         Self::LearningPlan,
         Self::MealPlan,
         Self::FitnessObservations,
+        Self::GiftPlan,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -65,6 +67,7 @@ impl Kind {
             Self::LearningPlan => "Local learning plan",
             Self::MealPlan => "Local meal and grocery plan",
             Self::FitnessObservations => "Local fitness activity observations",
+            Self::GiftPlan => "Local gift and occasion plan",
         }
     }
     pub fn key(self) -> &'static str {
@@ -84,10 +87,14 @@ impl Kind {
             Self::LearningPlan => "learning_plan",
             Self::MealPlan => "meal_plan",
             Self::FitnessObservations => "fitness_observations",
+            Self::GiftPlan => "gift_plan",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::GiftPlan => {
+                "JSON: as_of (YYYY-MM-DD), occasion_alias, occasion_date, budget_currency, budget_minor (nonnegative integer or null), sources (1–20 complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: option_alias, description, currency, cost_minor (nonnegative integer or null), lead_days (0–365 or null), note (or null). Compare only same currency with supplied budget; calculate latest planning date from supplied lead days. No current price, availability, delivery promise, reminder scheduling or purchase."
+            }
             Self::FitnessObservations => {
                 "JSON: start/end (inclusive YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: activity_alias, date, activity, planned_minutes, observed_minutes (nonnegative integers or null). Distinct activity aliases; only supplied durations and signed differences. Missing durations unknown; no inferred activity completion, calorie, health or training advice, device access or scheduling."
             }
@@ -137,6 +144,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::GiftPlan => {
+                r#"{"as_of":"2027-03-01","occasion_alias":"Example occasion","occasion_date":"2027-03-15","budget_currency":"USD","budget_minor":5000,"sources":[{"source_id":1,"block_id":1,"excerpt":"{\"option_alias\":\"Example gift\",\"description\":\"Supplied gift idea\",\"currency\":\"USD\",\"cost_minor\":3000,\"lead_days\":7,\"note\":null}"}]}"#
+            }
             Self::FitnessObservations => {
                 r#"{"start":"2027-03-01","end":"2027-03-07","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"activity_alias\":\"Example session\",\"date\":\"2027-03-02\",\"activity\":\"Walk\",\"planned_minutes\":30,\"observed_minutes\":null}"}]}"#
             }
@@ -2081,6 +2091,139 @@ fn fitness_observations(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GiftInput {
+    as_of: String,
+    occasion_alias: String,
+    occasion_date: String,
+    budget_currency: String,
+    budget_minor: Option<i64>,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GiftOption {
+    option_alias: String,
+    description: String,
+    currency: String,
+    cost_minor: Option<i64>,
+    lead_days: Option<u32>,
+    note: Option<String>,
+}
+fn gift_plan(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use std::collections::BTreeSet;
+    let input: GiftInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.as_of)
+        || !date(&input.occasion_date)
+        || !valid(&input.occasion_alias, 100, false)
+        || !currency(&input.budget_currency)
+        || input.budget_minor.is_some_and(|v| v < 0)
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+    {
+        return Err(invalid());
+    }
+    let occasion = input
+        .occasion_date
+        .parse::<jiff::civil::Date>()
+        .map_err(|_| invalid())?;
+    let as_of = input
+        .as_of
+        .parse::<jiff::civil::Date>()
+        .map_err(|_| invalid())?;
+    let mut ids = BTreeSet::new();
+    let mut aliases = BTreeSet::new();
+    let mut links = vec![];
+    let mut rows = vec![];
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: GiftOption = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.option_alias, 100, false)
+            || !aliases.insert(t.option_alias.clone())
+            || !valid(&t.description, 1000, true)
+            || !currency(&t.currency)
+            || t.cost_minor.is_some_and(|v| v < 0)
+            || t.lead_days.is_some_and(|v| v > 365)
+            || t.note.as_ref().is_some_and(|v| !valid(v, 512, true))
+        {
+            return Err(invalid());
+        }
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        rows.push((t, l, source.block_id));
+    }
+    rows.sort_by(|(a, _, _), (b, _, _)| a.option_alias.cmp(&b.option_alias));
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL GIFT AND OCCASION PLAN — {} on {} · as of {} · supplied individual option budget {} {} minor units. Options are alternatives, not a shopping cart. No verified price, availability, delivery promise, reminder creation or purchase.",
+            input.occasion_alias,
+            input.occasion_date,
+            input.as_of,
+            input.budget_currency,
+            display(input.budget_minor.map(i128::from))
+        ),
+    );
+    for (t, l, block) in rows {
+        let budget = if t.currency != input.budget_currency {
+            "Different currency; not compared".into()
+        } else {
+            match t.cost_minor.zip(input.budget_minor) {
+                Some((c, b)) => format!(
+                    "{} minor units remaining relative to supplied individual option budget",
+                    i128::from(b) - i128::from(c)
+                ),
+                None => "Unknown; missing cost or budget".into(),
+            }
+        };
+        let timing = match t.lead_days {
+            Some(n) => {
+                let due = occasion
+                    .checked_sub(jiff::Span::new().days(i64::from(n)))
+                    .map_err(|_| invalid())?;
+                format!(
+                    "{} calendar days supplied · latest planning date {} · {} (not a delivery guarantee)",
+                    n,
+                    due,
+                    if due < as_of {
+                        "Past supplied planning date"
+                    } else if due == as_of {
+                        "On supplied planning date"
+                    } else {
+                        "Future supplied planning date"
+                    }
+                )
+            }
+            None => "Unknown lead time and planning date".into(),
+        };
+        paragraph(
+            blocks,
+            format!(
+                "{} · {} · block #{}\nSupplied description: {}\nSupplied cost: {} {} minor units · {}\n{}\nNote: {}",
+                t.option_alias,
+                reference(&l),
+                block,
+                t.description,
+                t.currency,
+                display(t.cost_minor.map(i128::from)),
+                budget,
+                timing,
+                t.note.as_deref().unwrap_or("Unknown")
+            ),
+        );
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2108,6 +2251,7 @@ pub fn preview(
         Kind::LearningPlan => learning_plan(&docs, raw, &mut blocks)?,
         Kind::MealPlan => meal_plan(&docs, raw, &mut blocks)?,
         Kind::FitnessObservations => fitness_observations(&docs, raw, &mut blocks)?,
+        Kind::GiftPlan => gift_plan(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -2431,6 +2575,88 @@ mod tests {
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         s.open_section(Section::Spaces);
         assert!(s.local_report.receipts[0].original);
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn gift_plan_exact_options_budget_dates_and_review() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-gift-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let a=serde_json::json!({"option_alias":"A","description":"Example gift","currency":"USD","cost_minor":3000,"lead_days":7,"note":null}).to_string();
+        let b=serde_json::json!({"option_alias":"B","description":"Other gift","currency":"EUR","cost_minor":null,"lead_days":null,"note":null}).to_string();
+        let source = Content::Document(Document {
+            title: "Synthetic gifts".into(),
+            blocks: [a.clone(), b.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"as_of":"2027-03-09","occasion_alias":"Example occasion","occasion_date":"2027-03-15","budget_currency":"USD","budget_minor":5000,"sources":[mk(1,&a),mk(2,&b)]}).to_string();
+        let c = s.store.as_ref().unwrap().connection();
+        let r = preview(c, bot, chat, Kind::GiftPlan, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(
+            out.contains("2000 minor units remaining")
+                && out.contains("latest planning date 2027-03-08")
+                && out.contains("Past supplied planning date")
+                && out.contains("Different currency; not compared")
+                && out.contains("Unknown lead time")
+        );
+        assert_eq!(r.links, vec![link(&doc)]);
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::GiftPlan,
+                "Review",
+                &raw.replace("3000", "3001")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                c,
+                bot,
+                chat,
+                Kind::GiftPlan,
+                "Review",
+                &raw.replace("2027-03-15", "2027-02-30")
+            )
+            .is_err()
+        );
+        assert!(preview(c, bot + 1, chat, Kind::GiftPlan, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::GiftPlan);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

@@ -903,3 +903,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact selected owned activity observations and inclusive dates, known duration subtotals and explicit unknowns. No device access, completion inference, medical/training advice, or scheduling. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #104 — reviewed local gift and occasion plan
+
+Exact owned gift option blocks, supplied occasion and lead-time planning dates, same-currency budget comparison and explicit unknowns. No live prices, delivery guarantees, reminders or purchases. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

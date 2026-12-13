@@ -370,3 +370,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 
 - [[Build-first Queue rev149]] — next lead and deferred Codex batch
 - [[Reviewed Local Fitness Observations]] — supplied activity durations
+
+- [[Reviewed Local Gift Plan]] — supplied options and occasion planning dates

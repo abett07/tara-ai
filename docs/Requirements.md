@@ -582,3 +582,5 @@ SR-216 gains partial local exact-source learning plan and reviewed save evidence
 SR-203/204 gain partial local exact-source meal planning and checked whole-batch grocery aggregation evidence. No nutrition or allergy assurance, unit conversion, shopping cart, purchase or status-count change. See [[Reviewed Local Meal Plan]].
 
 SR-147/207 gain partial local exact-source fitness activity observation and reviewed save evidence. No device integration, completion inference, medical/training advice, scheduling or status-count change. See [[Reviewed Local Fitness Observations]].
+
+SR-215 gains partial local exact-source gift and occasion planning evidence with same-currency budget comparisons and supplied lead-time date calculations. No availability, delivery promise, reminder creation, purchase or status-count change. See [[Reviewed Local Gift Plan]].
