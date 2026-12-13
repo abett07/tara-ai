@@ -611,3 +611,7 @@ Exact selected schedule and bounded committed occurrence history, linked approva
 ## C66-A — Codex synthetic mediator parser/deadlines
 
 Exact raw fixture GET grammar, strict bounded headers and shared plain/TLS deadlines; Codex 24/24 Python tests, lead 24/24 Python and 24/24 Node tests. See [[Synthetic Mediator Parser Hardening]]. No external enforcement claim.
+
+## C66-B — Codex linked fixture receipt integrity
+
+Exact parent/action review proof, lead approval/claim enforcement, local reconciliation request metadata, successful synthetic linked submission and recovery invariants. See [[Linked Fixture Receipt Integrity]].

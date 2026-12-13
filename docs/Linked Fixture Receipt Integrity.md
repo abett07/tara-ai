@@ -1,0 +1,7 @@
+# C66-B — linked local ATS receipt and reconciliation integrity
+
+Owner delegated to Codex gpt-6.1-sol medium (session 01a26da6-8232-7250-a98f-b77fce0fb996), isolated base b24d57c. Lead reviewed the single-file patch and applied it on the clean C66-A integration checkpoint 61bc26d. Completed review proof now cross-checks the exact transport request, manifest, fields, original bytes, persisted parent receipt and review token. Lead additionally enforces this proof at submit approval and claim, not merely at completion and reconciliation. No new authorization granted.
+
+Receipt-only reconciliation retains original submit claim and exact recovery-request identity in local receipt JSON; malformed injected metadata, inconsistent parent/action state, mismatched receipt and token are rejected. Existing legacy reconciliation receipts are still readable, without the new separately retained request binding. These are local consistency checks, not cryptographic authentication against a party able to rewrite the whole database. No schema migration. Unknown outcome remains nonreplayable. Synthetic dedicated tests cover successful linked fixture submission and receipt-only recovery, tamper and pre-claim rejection; no actual upload/submission performed.
+
+Physical linked-fixture acceptance, native inspection and independent security review remain pending. No actual employer status, provider calls, live permissions or deployment. Partial SR-214/087 and JB14/18–24/33–34 evidence only; requirements counts unchanged.
