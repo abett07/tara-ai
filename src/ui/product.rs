@@ -1637,6 +1637,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
         }
         body = body.child(crate::team_batches::card(state, k));
         body=body.child(sub("Reusable procedures",k)).child(p("Local, owner-reviewed workflow and skill references. Reuse copies text to chat; it does not execute or grant tools.",k));
+        body = body.child(crate::native_installed_skills::card(state, k));
         for proc in state
             .procedures
             .iter()

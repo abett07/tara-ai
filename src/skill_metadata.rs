@@ -79,6 +79,164 @@ pub fn validate_skill(skill: &SkillMetadata<'_>) -> Result<(), SkillError> {
     Ok(())
 }
 
+/// Explicit local inventory registration. Version/source attribution is supplied by the
+/// reviewed inventory, never inferred from instructions or a directory name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledRegistration {
+    pub id: String,
+    pub version: String,
+    pub directory: String,
+    pub source: String,
+    pub owner: i64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledIdentity {
+    pub id: String,
+    pub version: String,
+    /// Exact absolute SKILL.md location, separate from asserted source attribution.
+    pub path: String,
+    pub source: String,
+    pub owner: i64,
+    pub sha256: String,
+}
+
+/// A bounded, hash-verified snapshot; discovery grants no execution authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledSkill {
+    identity: InstalledIdentity,
+    instructions: String,
+}
+impl InstalledSkill {
+    pub fn identity(&self) -> &InstalledIdentity {
+        &self.identity
+    }
+    pub fn instructions(&self) -> &str {
+        &self.instructions
+    }
+}
+
+pub const MAX_INSTALLED_SKILLS: usize = 128;
+pub const MAX_INSTALLED_SKILL_BYTES: usize = 64 * 1024;
+pub const MAX_INSTALLED_INVENTORY_BYTES: usize = 1024 * 1024;
+
+fn label(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.trim() == s && s.len() <= max && !s.chars().any(char::is_control)
+}
+
+/// Read only the explicitly registered immediate children of one authorized local
+/// root. No recursive scan, install, frontmatter evaluation, activation or calls.
+/// Reject the whole inventory on stale hashes, duplicates or excess bounds; never
+/// silently truncate. Caller must refresh before approval, claim and completion.
+#[cfg(unix)]
+pub fn discover_installed(
+    root: &std::path::Path,
+    registrations: &[InstalledRegistration],
+) -> Result<Vec<InstalledSkill>, &'static str> {
+    use rustix::fs::{self, Mode, OFlags};
+    use std::io::Read;
+    let raw = root.to_str().ok_or("non-UTF8 skill root")?;
+    if !raw.starts_with('/') || !label(raw, 4096) || registrations.len() > MAX_INSTALLED_SKILLS {
+        return Err("invalid skill inventory bounds");
+    }
+    let parts: Vec<_> = raw[1..].split('/').collect();
+    if parts.len() > 64
+        || parts
+            .iter()
+            .any(|p| !label(p, 255) || matches!(*p, "." | ".."))
+    {
+        return Err("invalid skill root components");
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut fd = fs::open("/", flags, Mode::empty()).map_err(|_| "skill root unavailable")?;
+    for part in parts {
+        fd = fs::openat(&fd, part, flags, Mode::empty()).map_err(|_| "unsafe skill root")?;
+    }
+    let mut ids = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    let mut total = 0;
+    let mut out = Vec::new();
+    for r in registrations {
+        if !label(&r.id, 128)
+            || !label(&r.version, 128)
+            || !label(&r.source, 512)
+            || r.owner < 0
+            || !label(&r.directory, 128)
+            || r.directory.contains('/')
+            || matches!(r.directory.as_str(), "." | "..")
+            || r.sha256.len() != 64
+            || !r
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !ids.insert(&r.id)
+            || !paths.insert(&r.directory)
+        {
+            return Err("invalid or duplicate installed registration");
+        }
+        let dir = fs::openat(&fd, r.directory.as_str(), flags, Mode::empty())
+            .map_err(|_| "installed skill directory unavailable")?;
+        let file = fs::openat(
+            &dir,
+            "SKILL.md",
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| "installed skill file unavailable")?;
+        let file = std::fs::File::from(file);
+        let meta = file
+            .metadata()
+            .map_err(|_| "installed skill metadata unavailable")?;
+        if !meta.is_file() || meta.len() > MAX_INSTALLED_SKILL_BYTES as u64 {
+            return Err("installed skill file bounds");
+        }
+        let mut bytes = Vec::new();
+        file.take((MAX_INSTALLED_SKILL_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "installed skill read failed")?;
+        total += bytes.len();
+        if bytes.is_empty()
+            || bytes.len() > MAX_INSTALLED_SKILL_BYTES
+            || total > MAX_INSTALLED_INVENTORY_BYTES
+            || crate::benchmark_store::sha(&bytes) != r.sha256
+        {
+            return Err("installed skill changed or exceeded budget");
+        }
+        let instructions = String::from_utf8(bytes).map_err(|_| "installed skill must be UTF8")?;
+        if instructions.trim().is_empty()
+            || instructions
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t' && c != '\r')
+        {
+            return Err("invalid installed skill text");
+        }
+        out.push(InstalledSkill {
+            identity: InstalledIdentity {
+                id: r.id.clone(),
+                version: r.version.clone(),
+                source: r.source.clone(),
+                owner: r.owner,
+                sha256: r.sha256.clone(),
+                path: format!("{raw}/{}/SKILL.md", r.directory),
+            },
+            instructions,
+        });
+    }
+    out.sort_by(|a, b| a.identity.id.cmp(&b.identity.id));
+    Ok(out)
+}
+
+#[cfg(not(unix))]
+pub fn discover_installed(
+    _: &std::path::Path,
+    _: &[InstalledRegistration],
+) -> Result<Vec<InstalledSkill>, &'static str> {
+    Err("safe installed skill discovery unavailable on this platform")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

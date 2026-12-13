@@ -315,6 +315,7 @@ mod native_dashboard_report;
 mod native_fitness_goal;
 mod native_grocery_cart;
 mod native_independent_review;
+mod native_installed_skills;
 mod native_inventory_dashboard;
 mod native_itinerary;
 mod native_learning_plan;

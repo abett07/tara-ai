@@ -2309,6 +2309,31 @@ mod tests {
         drop(r);std::fs::remove_dir_all(dir).unwrap();
         }).unwrap().join().unwrap();
     }
+    #[cfg(unix)]
+    #[test]
+    fn sr055_native_installed_inventory_exact_read_no_runner() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
+        use rune::accesskit::Action;
+        use crate::{workspace::Section,storage::Store};
+        let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.0);};
+        let dir=std::env::temp_dir().canonicalize().unwrap().join(format!("tara-sr055-{}",crate::native_session_auth::nonce().unwrap()));
+        std::fs::create_dir(&dir).unwrap();let root=dir.join("skills");let package=root.join("synthetic");std::fs::create_dir_all(&package).unwrap();
+        let text="# Synthetic installed skill fixture\nNo real runner registered.\n";let file=package.join("SKILL.md");std::fs::write(&file,text).unwrap();
+        let db=dir.join("fixture.sqlite");let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let bot=state.active_bot_id();state.open_section(Section::Goals);
+        let raw=serde_json::json!({"root":root.to_str().unwrap(),"registrations":[{"id":"fixture-skill","version":"1","directory":"synthetic","source":"Synthetic fixture only","owner":bot,"sha256":crate::benchmark_store::sha(text.as_bytes())}]}).to_string();
+        let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
+        activate(&mut r,"installed-skills-new");r.state.installed_skills.input.replace_text(&raw);r.invalidate();r.frame(0.);
+        activate(&mut r,"installed-skills-review");assert!(r.state.installed_skills.identities.is_empty());
+        activate(&mut r,"installed-skills-inspect");assert_eq!(r.state.installed_skills.identities.len(),1,"{:?}",r.state.installed_skills.notice);
+        let id=&r.state.installed_skills.identities[0];assert_eq!(id.id,"fixture-skill");assert_eq!(id.sha256,crate::benchmark_store::sha(text.as_bytes()));assert!(r.find("installed-skills-blocked").is_some());
+        assert!(r.state.runs.is_empty());
+        // An edited installed file cannot pass the previously reviewed hash.
+        std::fs::write(&file,"Changed fixture").unwrap();
+        activate(&mut r,"installed-skills-review");activate(&mut r,"installed-skills-inspect");assert!(r.state.installed_skills.identities.is_empty());assert!(r.state.runs.is_empty());
+        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Goals);assert!(state.installed_skills.identities.is_empty());assert!(state.runs.is_empty());drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
     #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));

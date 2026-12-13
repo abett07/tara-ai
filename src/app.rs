@@ -545,6 +545,7 @@ pub struct State {
     pub calendar_events: crate::native_calendar_event::Panel,
     pub custom_safety: crate::native_custom_safety::Panel,
     pub independent_review: crate::native_independent_review::Panel,
+    pub installed_skills: crate::native_installed_skills::Panel,
     pub calendar_notice: Option<String>,
     pub schedule_edit_text: TextEdit,
     pub schedule_edit_recurring: bool,
@@ -917,6 +918,7 @@ impl Default for State {
             calendar_events: Default::default(),
             custom_safety: Default::default(),
             independent_review: Default::default(),
+            installed_skills: Default::default(),
             schedule_edit_text: TextEdit::default(),
             schedule_edit_recurring: false,
             unreadable_schedules: Vec::new(),
@@ -1810,6 +1812,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -3134,6 +3137,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.layout_history = None;
         self.layout_restore = None;
     }
@@ -3482,6 +3486,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.table_history.clear();
@@ -7859,6 +7864,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -7986,6 +7992,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8243,6 +8250,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_calculator_review();
         self.calculator_input = None;
         self.clear_pitch_brief();
@@ -8322,6 +8330,7 @@ impl State {
         self.calendar_events.clear();
         self.custom_safety.clear();
         self.independent_review.clear();
+        self.installed_skills.clear();
         self.clear_share_retirement();
         self.clear_desktop_alert_review();
         self.clear_deadline_review();

@@ -1,4 +1,92 @@
 //! Explicit, auditable preferred skill revision selection. Never executes a skill.
+// Nested here so this owned slice is compiled without editing the shared module registry.
+#[path = "installed_skill_invocation.rs"]
+pub mod installed_skill_invocation;
+
+/// An exact reviewed inventory choice, not procedure promotion or tool authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InstalledSelection {
+    identity: crate::skill_metadata::InstalledIdentity,
+    runner: LocalSkillRunner,
+    authority_revision: u64,
+    pause_revision: u64,
+}
+impl InstalledSelection {
+    pub fn identity(&self) -> &crate::skill_metadata::InstalledIdentity {
+        &self.identity
+    }
+    pub fn runner(&self) -> &LocalSkillRunner {
+        &self.runner
+    }
+}
+
+/// The host registers compiled, bounded, local-only implementations. These fields
+/// are provenance supplied by that trusted registry, not instructions to load code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LocalSkillRunner {
+    pub id: String,
+    pub version: String,
+    pub implementation_sha256: String,
+}
+
+/// Trusted host registration of one exact installed snapshot to one implementation.
+/// Supporting a runner alone must never authorize every discovered skill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledSupport {
+    pub skill: crate::skill_metadata::InstalledIdentity,
+    pub runner: LocalSkillRunner,
+}
+
+/// `None` is the default when paused, revoked, unsupported or not selected. The
+/// host must increment authority_revision on every revoke/regrant and selection
+/// change, including A -> B -> A, and re-read it at every invocation boundary.
+/// An empty supported registry deliberately makes every installed skill inert.
+pub fn select_installed(
+    inventory: &[crate::skill_metadata::InstalledSkill],
+    exact: &crate::skill_metadata::InstalledIdentity,
+    owner: i64,
+    runner: &LocalSkillRunner,
+    supported: &[InstalledSupport],
+    authority_revision: u64,
+    pause_revision: u64,
+) -> Result<InstalledSelection, &'static str> {
+    let text = |s: &str| {
+        !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
+    };
+    if owner < 0
+        || exact.owner != owner
+        || authority_revision == 0
+        || inventory.len() > crate::skill_metadata::MAX_INSTALLED_SKILLS
+        || supported.len() > 32
+        || supported
+            .iter()
+            .filter(|binding| &binding.skill == exact && &binding.runner == runner)
+            .count()
+            != 1
+        || inventory
+            .iter()
+            .filter(|s| s.identity().id == exact.id)
+            .count()
+            != 1
+        || !text(&runner.id)
+        || !text(&runner.version)
+        || runner.implementation_sha256.len() != 64
+        || !runner
+            .implementation_sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || inventory.iter().filter(|s| s.identity() == exact).count() != 1
+    {
+        return Err("installed selection is unavailable or unsupported");
+    }
+    Ok(InstalledSelection {
+        identity: exact.clone(),
+        runner: runner.clone(),
+        authority_revision,
+        pause_revision,
+    })
+}
+
 use crate::{
     skill_promotion_check::{self, EvaluationEvidence, EvidenceThresholds},
     team_registry::{self, Procedure},
