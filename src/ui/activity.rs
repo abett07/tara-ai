@@ -13,6 +13,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .on_press(move |s: &mut State| {
             s.local_routines.clear_replacement();
             s.clear_dispatch_review();
+            s.clear_share_withdrawal();
             s.schedule_lifecycle = Default::default();
             if handheld {
                 s.mobile_pane = MobilePane::Chat;
@@ -83,6 +84,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .on_press(move |s: &mut State| {
                     s.local_routines.clear_replacement();
                     s.clear_dispatch_review();
+                    s.clear_share_withdrawal();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }
@@ -979,6 +981,72 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 if state.coordinator_handoffs.iter().any(|h| h.child == run.id)
                     && run.result.is_some()
                 {
+                    if run.chat == state.current().id && !state.current().archived {
+                        if let Some(h) = state
+                            .coordinator_handoffs
+                            .iter()
+                            .find(|h| h.child == run.id)
+                        {
+                            let bot = run.bot;
+                            let chat = run.chat;
+                            let parent = h.parent;
+                            card = card.child(
+                                Button::new("Inspect shared excerpt / withdrawal receipt")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(move |s: &mut State| {
+                                        s.inspect_share_withdrawal(bot, chat, parent)
+                                    })
+                                    .build(kit)
+                                    .key(format!("handoff-withdraw-inspect-{parent}")),
+                            );
+                            if let Some(shared) = state
+                                .share_withdrawable
+                                .iter()
+                                .find(|v| v.parent == parent && v.child == run.id)
+                            {
+                                let snap = shared.clone();
+                                card = card
+                                    .child(text(&shared.body).font(kit.ty.small).wrap_anywhere())
+                                    .child(
+                                        Button::new("Review withdrawal of exact excerpt")
+                                            .on_press(move |s: &mut State| {
+                                                s.review_share_withdrawal(bot, chat, &snap)
+                                            })
+                                            .build(kit)
+                                            .key(format!("handoff-withdraw-review-{parent}")),
+                                    );
+                            }
+                            if let Some((shared, r, _)) = &state.share_withdrawal {
+                                if r.parent == parent
+                                    && r.source_bot == bot
+                                    && r.source_chat == chat
+                                {
+                                    let nonce = r.nonce.clone();
+                                    card=card.child(text(crate::team_registry::WITHDRAWAL_SCOPE).font(kit.ty.small).wrap_anywhere()).child(text(&shared.body).font(kit.ty.small).wrap_anywhere()).child(text(format!("Parent run #{} · recipient agent #{} · SHA-256 {} · five-minute review",r.parent,r.lead_bot,r.digest)).font(kit.ty.small).wrap_anywhere()).child(Button::new("Confirm excerpt withdrawal").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_share_withdrawal(&nonce)).build(kit).key(format!("handoff-withdraw-confirm-{parent}"))).child(Button::new("Discard withdrawal review").on_press(State::clear_share_withdrawal).build(kit));
+                                }
+                            }
+                            if let Some(r) = state.share_withdrawal_receipt.as_ref().filter(|r| {
+                                r.review.parent == parent
+                                    && r.review.source_bot == bot
+                                    && r.review.source_chat == chat
+                            }) {
+                                card = card
+                                    .child(
+                                        text(format!(
+                                            "Excerpt withdrawn UTC {} · SHA-256 {}",
+                                            r.withdrawn_at, r.review.digest
+                                        ))
+                                        .font(kit.ty.small)
+                                        .wrap_anywhere(),
+                                    )
+                                    .child(
+                                        text(crate::team_registry::WITHDRAWAL_SCOPE)
+                                            .font(kit.ty.small)
+                                            .wrap_anywhere(),
+                                    );
+                            }
+                        }
+                    }
                     let snapshot = run.clone();
                     card = card.child(
                         Button::new("Review exact excerpt to share")

@@ -339,6 +339,14 @@ pub struct State {
     pub promotion_policy: TextEdit,
     pub evaluation_cases: TextEdit,
     pub shared_results: Vec<crate::team_registry::Shared>,
+    pub share_withdrawal: Option<(
+        crate::team_registry::Shared,
+        crate::team_registry::ShareWithdrawalReview,
+        Instant,
+    )>,
+    pub share_withdrawable: Vec<crate::team_registry::Shared>,
+    pub share_withdrawal_receipt: Option<crate::team_registry::ShareWithdrawalReceipt>,
+
     pub skill_edit: Option<crate::runs::Run>,
     pub share_edit: Option<crate::runs::Run>,
     pub share_text: TextEdit,
@@ -688,6 +696,9 @@ impl Default for State {
             promotion_policy: TextEdit::default(),
             evaluation_cases: TextEdit::default(),
             shared_results: Vec::new(),
+            share_withdrawal: None,
+            share_withdrawable: Vec::new(),
+            share_withdrawal_receipt: None,
             skill_edit: None,
             share_edit: None,
             share_text: TextEdit::default(),
@@ -1689,6 +1700,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
@@ -6556,7 +6568,112 @@ impl State {
         );
         self.refresh_runs();
     }
+    pub fn clear_share_withdrawal(&mut self) {
+        self.share_withdrawal = None;
+        self.share_withdrawable.clear();
+        self.share_withdrawal_receipt = None;
+    }
+    fn withdrawal_allowed(&self, bot: i64, chat: i64) -> bool {
+        self.live_allowed()
+            && (self.section.is_none() || self.section == Some(Section::Search))
+            && (self.show_activity || self.mobile_pane == MobilePane::Activity)
+            && self.activity_tab == 1
+            && self.active_bot_id() == bot
+            && self.current().id == chat
+            && !self.current().archived
+    }
+    pub fn inspect_share_withdrawal(&mut self, bot: i64, chat: i64, parent: i64) {
+        self.clear_share_withdrawal();
+        if !self.withdrawal_allowed(bot, chat) {
+            return;
+        }
+        let st = self.store.as_ref().unwrap();
+        match crate::team_registry::share_withdrawal_receipt(st.connection(), bot, chat, parent) {
+            Ok(Some(r)) => self.share_withdrawal_receipt = Some(r),
+            Ok(None) => match crate::team_registry::withdrawable_shares(st.connection(), bot, chat)
+            {
+                Ok(rows) => {
+                    self.share_withdrawable =
+                        rows.into_iter().filter(|r| r.parent == parent).collect()
+                }
+                Err(_) => self.run_error = Some("Exact share unavailable.".into()),
+            },
+            Err(_) => self.run_error = Some("Withdrawal receipt unavailable.".into()),
+        }
+    }
+    pub fn review_share_withdrawal(
+        &mut self,
+        bot: i64,
+        chat: i64,
+        shared: &crate::team_registry::Shared,
+    ) {
+        if !self.withdrawal_allowed(bot, chat) || !self.share_withdrawable.contains(shared) {
+            return;
+        }
+        self.share_withdrawal = None;
+        self.share_edit = None;
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::team_registry::preview_share_withdrawal(
+                tx,
+                bot,
+                chat,
+                shared,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.share_withdrawal = result
+            .ok()
+            .map(|r| (shared.clone(), r, Instant::now() + Duration::from_secs(300)));
+        if self.share_withdrawal.is_none() {
+            self.run_error = Some("Exact share changed; review unavailable.".into());
+        }
+    }
+    pub fn confirm_share_withdrawal(&mut self, nonce: &str) {
+        if !self
+            .share_withdrawal
+            .as_ref()
+            .is_some_and(|(_, r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let (_, r, until) = self.share_withdrawal.take().unwrap();
+        if Instant::now() >= until || !self.withdrawal_allowed(r.source_bot, r.source_chat) {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self.store.as_mut().unwrap().intelligence_write(|tx| {
+            crate::team_registry::confirm_share_withdrawal(
+                tx,
+                r.source_bot,
+                r.source_chat,
+                &r,
+                nonce,
+                crate::runs::unix_now() as i64,
+            )
+        });
+        self.clear_share_withdrawal();
+        self.refresh_registry();
+        match result {
+            Ok(receipt) => {
+                self.share_withdrawal_receipt = Some(receipt);
+                self.run_error =
+                    Some("Local excerpt withdrawn. Prior effects are not recalled.".into());
+            }
+            Err(_) => {
+                self.run_error =
+                    Some("Withdrawal rejected: exact evidence changed or expired.".into())
+            }
+        }
+    }
     pub fn begin_handoff_share(&mut self, r: &crate::runs::Run) {
+        self.clear_share_withdrawal();
         if !self.live_allowed()
             || r.bot != self.active_bot_id()
             || r.chat != self.current().id
@@ -6904,6 +7021,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
@@ -7004,6 +7122,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
@@ -7234,6 +7353,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
@@ -7286,6 +7406,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();
@@ -7377,6 +7498,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_share_withdrawal();
         self.clear_dispatch_review();
         self.clear_dashboard_config_history();
         self.clear_plan_stop();

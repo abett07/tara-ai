@@ -187,7 +187,9 @@ impl Store {
         let dashboard_config_history_ready:bool=self.0.query_row("SELECT count(*)=7 FROM sqlite_master WHERE type='trigger' AND name IN ('dashboard_versions_immutable','dashboard_versions_no_delete','dashboard_restores_immutable','dashboard_restores_no_delete','dashboard_version_state_immutable','dashboard_version_state_no_delete','dashboard_versions_cleanup')",[],|r|r.get(0))? && ["SELECT widget_id,bot_id,first_revision,legacy FROM local_dashboard_version_state LIMIT 0","SELECT widget_id,bot_id,revision,snapshot,digest FROM local_dashboard_versions LIMIT 0","SELECT widget_id,bot_id,chat_id,revision,source_revision,source_digest,nonce FROM local_dashboard_restores LIMIT 0"].iter().all(|q|self.0.prepare(q).is_ok());
         let template_restore_ready = crate::agent_template_library::restoration_ready(&self.0);
         let dispatch_history_ready = crate::dispatch_pause::history_ready(&self.0)?;
+        let share_withdrawal_ready = crate::team_registry::withdrawal_ready(&self.0)?;
         if version == 11
+            && share_withdrawal_ready
             && dispatch_history_ready
             && template_restore_ready
             && dashboard_config_history_ready

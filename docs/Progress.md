@@ -799,3 +799,9 @@ Independent acceptance remains pending. Release HOLD.
 ## Queue #85 — reviewed workspace dispatch resume
 
 Immediate pause, supplemental metadata receipt, scoped nonce-bound resume against eight bounded local inventory families, atomic resume receipt. Full offline Rust 892/892, 7 opt-in skipped; focused and check/fmt PASS. Independent acceptance pending.
+
+## Queue #87 — feat: reviewed local shared handoff excerpt withdrawal
+
+Exact child-owner and chat review, five-minute nonce, canonical completed run and approval evidence, atomic withdrawal with immutable metadata receipt and anti-resurrection fence; future synthesis excludes withdrawn excerpt. Native Activity review and readiness.
+
+Independent acceptance remains pending. Release HOLD.
