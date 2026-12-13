@@ -757,3 +757,7 @@ mod synthetic_event_ingress;
 #[cfg(test)]
 #[allow(dead_code)]
 mod price_watch_alert;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod restock_alert;
