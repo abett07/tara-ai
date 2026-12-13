@@ -524,3 +524,5 @@ SR-053/234–235/238/240–241 gain partial registered Library read restriction 
 SR-022/027–030/087/247–248 gain partial shared handoff provenance evidence. No requirement-count or authority change.
 
 SR-214/087 and JB11/12 gain partial exact local match evidence inspection. No requirement-count change or employer action.
+
+SR-006–008/024–025/243 gain partial local explicit grant inventory evidence. No authority expansion or requirement-count change.

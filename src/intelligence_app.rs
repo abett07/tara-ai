@@ -17,6 +17,7 @@ pub struct IntelligenceUi {
     pub preview: bool,
     pub memories: Vec<Memory>,
     pub memory_grants: Vec<intelligence::MemoryGrant>,
+    pub grant_inventory_scope: Option<(i64, i64, Owner)>,
     pub memory_share_source: Option<Memory>,
     pub memory_share_review: Option<(intelligence::ShareReview, std::time::Instant)>,
     pub memory_limit_review: Option<(i64, i64, intelligence::MemoryGrant, u64, std::time::Instant)>,
@@ -133,6 +134,7 @@ impl State {
         }
     }
     pub fn open_memories(&mut self) {
+        self.intelligence.grant_inventory_scope = None;
         self.intelligence.memory_share_source = None;
         self.intelligence.memory_share_review = None;
         if !self.intelligence_ready() {
@@ -141,6 +143,14 @@ impl State {
         self.dialog = Dialog::Memories;
         self.intelligence.error = None;
         self.refresh_memories();
+    }
+    pub fn inspect_context_grants(&mut self) {
+        self.intelligence.grant_inventory_scope = None;
+        if !self.live_allowed() || self.dialog != Dialog::Memories || self.current().archived {
+            return;
+        }
+        self.intelligence.grant_inventory_scope =
+            Some((self.active_bot_id(), self.current().id, self.memory_owner()));
     }
     pub fn refresh_memories(&mut self) {
         self.intelligence.memory_grants.clear();
@@ -159,6 +169,7 @@ impl State {
         }
     }
     pub fn clear_memory_draft(&mut self) {
+        self.intelligence.grant_inventory_scope = None;
         self.intelligence.memory_share_source = None;
         self.intelligence.memory_share_review = None;
         self.intelligence.memory_grant_review = None;

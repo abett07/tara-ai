@@ -1126,6 +1126,7 @@ impl State {
 
     pub fn open_mobile_history(&mut self, trigger: &'static str, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -1137,6 +1138,7 @@ impl State {
 
     pub fn dismiss_mobile_history(&mut self, tx: &mut Tx) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -1418,6 +1420,7 @@ impl State {
     }
     pub fn open_computer(&mut self) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -1629,6 +1632,7 @@ impl State {
     }
     pub fn choose_bot(&mut self, id: i64) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6175,6 +6179,7 @@ impl State {
 
     pub fn open_section(&mut self, section: Section) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6253,6 +6258,7 @@ impl State {
 
     pub fn show_chat(&mut self) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6460,6 +6466,7 @@ impl State {
     }
     pub fn new_conversation(&mut self) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6492,6 +6499,7 @@ impl State {
 
     pub fn open_conversation(&mut self, index: usize) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6562,6 +6570,7 @@ impl State {
     }
     pub fn archive_current(&mut self) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;
@@ -6823,6 +6832,7 @@ impl State {
         self.dialog = Dialog::Shortcuts;
     }
     pub fn close_dialog(&mut self) {
+        self.intelligence.grant_inventory_scope = None;
         self.intelligence.withdrawal_review = None;
         self.intelligence.preparation_review = None;
         self.intelligence.preparations.clear();
@@ -7524,6 +7534,7 @@ impl State {
     }
     fn stop_local_streams(&mut self) {
         self.local_routines.clear_replacement();
+        self.intelligence.grant_inventory_scope = None;
         self.library_read_policy_review = None;
         self.job_match_inspection = None;
         self.dashboard_refresh_review = None;

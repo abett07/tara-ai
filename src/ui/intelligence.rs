@@ -157,6 +157,79 @@ pub fn memories(s: &State, k: &Kit) -> El {
         .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract"))
             .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop")))
         .child(error(s,k));
+    body = body.child(
+        button("Inspect explicit context-grant inventory")
+            .on_press(State::inspect_context_grants)
+            .build(k)
+            .key("context-grant-inventory"),
+    );
+    if s.intelligence.grant_inventory_scope
+        == Some((s.active_bot_id(), s.current().id, s.memory_owner()))
+    {
+        use crate::context_access::{self, GrantState, Owner};
+        body=body.child(text(if s.memory_owner()==Owner::User{"Personal outgoing grants: memories, goals and preferences."}else{"Selected agent: outgoing memory grants and incoming explicit context grants."}).font(k.ty.small).wrap_anywhere())
+            .child(text("Metadata only. Active means eligible for future exact-revision retrieval, not included in a model request. Implicit owner access, removed grant rows and historical context copies are not shown.").font(k.ty.small).wrap_anywhere());
+        match s.store.as_ref().map(|store| {
+            context_access::inventory(
+                store.connection(),
+                s.active_bot_id(),
+                s.current().id,
+                s.memory_owner(),
+                crate::runs::unix_now(),
+            )
+        }) {
+            Some(Ok(rows)) => {
+                let active = rows
+                    .iter()
+                    .filter(|r| r.state == GrantState::Active)
+                    .count();
+                let expired = rows
+                    .iter()
+                    .filter(|r| r.state == GrantState::Expired)
+                    .count();
+                body = body.child(
+                    text(format!(
+                        "{} explicit grant records · {} active · {} expired · {} unavailable",
+                        rows.len(),
+                        active,
+                        expired,
+                        rows.len() - active - expired
+                    ))
+                    .font(k.ty.small)
+                    .wrap_anywhere(),
+                );
+                for r in rows.iter().take(50) {
+                    let owner = match r.owner {
+                        Some(Owner::User) => "Personal".into(),
+                        Some(Owner::Agent(id)) => format!("Agent #{id}"),
+                        None => "Owner unavailable".into(),
+                    };
+                    body=body.child(text(format!("Grant #{} · {} #{} r{} · current r{:?} · {} → agent #{} · {} · expiry {}",r.id,r.kind.key(),r.resource,r.revision,r.current_revision,owner,r.recipient,r.state.label(),r.expires.map(|v|format!("UTC epoch {v}")).unwrap_or_else(||"none recorded".into()))).font(k.ty.small).wrap_anywhere());
+                }
+                if rows.len() > 50 {
+                    body = body.child(
+                        text(format!(
+                            "{} further grant records not displayed.",
+                            rows.len() - 50
+                        ))
+                        .font(k.ty.small),
+                    );
+                }
+            }
+            _ => {
+                body = body.child(
+                    text("Grant inventory unavailable or invalid; no access inferred.")
+                        .font(k.ty.small)
+                        .wrap_anywhere(),
+                )
+            }
+        }
+        body = body.child(
+            button("Close grant inventory")
+                .on_press(|s: &mut State| s.intelligence.grant_inventory_scope = None)
+                .build(k),
+        );
+    }
     if let Some(run) = s
         .intelligence
         .learning_source

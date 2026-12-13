@@ -302,3 +302,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Shared Handoff Result Provenance]] — #58 exact scoped shared excerpt evidence.
 
 - [[Saved Job Match Evidence]] — #59 selected exact observation/skill evidence.
+
+- [[Scoped Context Grant Inventory]] — #60 scoped explicit grant metadata.

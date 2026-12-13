@@ -675,3 +675,7 @@ Exact approved parent/child, handoff and excerpt digest; common revalidation for
 ## Queue #59 — saved-job match evidence
 
 Exact approved observation and current candidate revision, explicit per-term title/description/missing evidence. See [[Saved Job Match Evidence]].
+
+## Queue #60 — scoped context grant inventory
+
+Metadata-only personal/agent scope, exact current eligibility/expiry/unavailable distinction, no disclosure of private source text. See [[Scoped Context Grant Inventory]].
