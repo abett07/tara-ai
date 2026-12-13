@@ -594,3 +594,5 @@ SR-153/187/193 gain partial local exact-source inventory observation evidence on
 SR-146/183 gain partial local exact-source expense/refund observation and reviewed save evidence, separate from budget variance. No banking, tax classification, payment or classification change. See [[Reviewed Local Expense Observations]].
 
 SR-206/080 gain partial exact-source local household responsibility reporting evidence; no assignment, completion, monitoring or classification change. See [[Reviewed Local Household Responsibilities]].
+
+SR-145 gains partial exact-source habit observation and reviewed save evidence, separate from planned habit tables. No inferred failures, health claims, automatic completion, reminders or classification change. See [[Reviewed Local Habit Observations]].

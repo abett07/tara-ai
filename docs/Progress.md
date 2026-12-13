@@ -939,3 +939,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 Exact owned household responsibility source blocks, supplied assignee/status/date comparisons and separate unknowns; inert reviewed save. No assignment, completion, notification or dispatch. Requirement counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #115 — reviewed local habit observations
+
+Exact owned habit source rows, explicit bounded date window, separate planned/unknown/absent observations and consecutive evidenced dates across calendar boundaries; inert reviewed save. Registered retained habit_summary module after initial compile failure, full rerun PASS including its three existing tests. No health claims, completion mutation, reminders or dispatch. Requirement counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

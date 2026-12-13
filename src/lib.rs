@@ -292,6 +292,7 @@ mod domain_tables;
 mod drive_sheet_fixture;
 mod expense_tracker_template;
 mod fitness_tracker_template;
+mod habit_summary;
 mod habit_tracker_template;
 mod inventory_tracker_template;
 mod meal_grocery;

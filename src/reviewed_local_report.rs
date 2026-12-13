@@ -35,6 +35,7 @@ pub enum Kind {
     InventoryObservations,
     ExpenseObservations,
     HouseholdObservations,
+    HabitObservations,
 }
 impl Kind {
     pub const ALL: &'static [Self] = &[
@@ -59,6 +60,7 @@ impl Kind {
         Self::InventoryObservations,
         Self::ExpenseObservations,
         Self::HouseholdObservations,
+        Self::HabitObservations,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -83,6 +85,7 @@ impl Kind {
             Self::InventoryObservations => "Local inventory observations",
             Self::ExpenseObservations => "Local expense observations",
             Self::HouseholdObservations => "Local household responsibilities",
+            Self::HabitObservations => "Local habit observations",
         }
     }
     pub fn key(self) -> &'static str {
@@ -108,10 +111,14 @@ impl Kind {
             Self::InventoryObservations => "inventory_observations",
             Self::ExpenseObservations => "expense_observations",
             Self::HouseholdObservations => "household_observations",
+            Self::HabitObservations => "habit_observations",
         }
     }
     pub fn guidance(self) -> &'static str {
         match self {
+            Self::HabitObservations => {
+                "JSON: start/as_of (inclusive YYYY-MM-DD, at most 366 days), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: habit_alias, date, status (done/not_done/planned/unknown), note (or null). Unique habit/date pairs. Count selected supplied statuses, dates without selected evidence and consecutive supplied done dates. No inferred failures, health advice, completion mutation or reminders."
+            }
             Self::HouseholdObservations => {
                 "JSON: as_of (YYYY-MM-DD), sources (1–20 exact complete owned JSON blocks [{source_id,block_id,excerpt}]). Each block: responsibility_alias, assignee_alias (or null), due (YYYY-MM-DD or null), status (pending/active/done/blocked/unknown), note (or null). Unique responsibility aliases. Supplied status and due-date comparisons only; unknown assignee stays unknown. No actual assignment, completion, reminder or dispatch."
             }
@@ -179,6 +186,9 @@ impl Kind {
     }
     pub fn example(self) -> &'static str {
         match self {
+            Self::HabitObservations => {
+                r#"{"start":"2027-03-01","as_of":"2027-03-07","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"habit_alias\":\"Example habit\",\"date\":\"2027-03-02\",\"status\":\"done\",\"note\":null}"}]}"#
+            }
             Self::HouseholdObservations => {
                 r#"{"as_of":"2027-03-01","sources":[{"source_id":1,"block_id":1,"excerpt":"{\"responsibility_alias\":\"Example task\",\"assignee_alias\":null,\"due\":\"2027-03-02\",\"status\":\"pending\",\"note\":null}"}]}"#
             }
@@ -2959,6 +2969,138 @@ fn household_observations(
     }
     Ok(links)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HabitObservationsInput {
+    start: String,
+    as_of: String,
+    sources: Vec<CustomerSource>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HabitObservation {
+    habit_alias: String,
+    date: String,
+    status: String,
+    note: Option<String>,
+}
+fn habit_observations(
+    docs: &[Record],
+    raw: &str,
+    blocks: &mut Vec<DocumentBlock>,
+) -> rusqlite::Result<Vec<Link>> {
+    use jiff::civil::Date;
+    use std::collections::{BTreeMap, BTreeSet};
+    let input: HabitObservationsInput = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if !date(&input.start)
+        || !date(&input.as_of)
+        || input.start > input.as_of
+        || input.sources.is_empty()
+        || input.sources.len() > 20
+    {
+        return Err(invalid());
+    }
+    let start: Date = input.start.parse().map_err(|_| invalid())?;
+    let end: Date = input.as_of.parse().map_err(|_| invalid())?;
+    // Date succession is checked using calendar arithmetic across month/year boundaries.
+    let mut date_ord = BTreeMap::new();
+    let mut d = start;
+    for n in 0..366i64 {
+        date_ord.insert(d.to_string(), n);
+        if d == end {
+            break;
+        }
+        d = d.tomorrow().map_err(|_| invalid())?;
+    }
+    if !date_ord.contains_key(&input.as_of) {
+        return Err(invalid());
+    }
+    let mut ids = BTreeSet::new();
+    let mut links = vec![];
+    let mut groups: BTreeMap<String, Vec<(HabitObservation, Link, i64, i64)>> = BTreeMap::new();
+    for source in input.sources {
+        if !ids.insert((source.source_id, source.block_id)) {
+            return Err(invalid());
+        }
+        let doc = full_source(docs, &source)?;
+        let t: HabitObservation = serde_json::from_str(&source.excerpt).map_err(|_| invalid())?;
+        if !valid(&t.habit_alias, 100, false)
+            || !matches!(
+                t.status.as_str(),
+                "done" | "not_done" | "planned" | "unknown"
+            )
+            || t.note.as_ref().is_some_and(|s| !valid(s, 700, true))
+        {
+            return Err(invalid());
+        }
+        let ordinal = *date_ord.get(&t.date).ok_or_else(invalid)?;
+        let l = link(doc);
+        if !links.contains(&l) {
+            links.push(l.clone());
+        }
+        let rows = groups.entry(t.habit_alias.clone()).or_default();
+        if rows.iter().any(|(_, _, _, n)| *n == ordinal) {
+            return Err(invalid());
+        }
+        rows.push((t, l, source.block_id, ordinal));
+    }
+    paragraph(
+        blocks,
+        format!(
+            "LOCAL HABIT OBSERVATIONS — {} through {} inclusive, {} calendar dates. Selected source evidence only. Planned, unknown and dates without selected evidence are not failures or completion. No health advice, inferred adherence, completion mutation or reminders.",
+            input.start,
+            input.as_of,
+            date_ord.len()
+        ),
+    );
+    for (habit, mut rows) in groups {
+        rows.sort_by_key(|(_, _, _, n)| *n);
+        let entries = rows
+            .iter()
+            .map(|(t, _, _, n)| crate::habit_summary::HabitEntry {
+                day: *n,
+                done: t.status == "done",
+            })
+            .collect::<Vec<_>>();
+        let summary = crate::habit_summary::summarize(
+            &entries,
+            i64::try_from(date_ord.len() - 1).map_err(|_| invalid())?,
+        )
+        .map_err(|_| invalid())?;
+        let count = |status: &str| {
+            rows.iter()
+                .filter(|(t, _, _, _)| t.status == status)
+                .count()
+        };
+        paragraph(
+            blocks,
+            format!(
+                "Habit {habit} · Supplied done {} · Supplied not done {} · Planned {} · Unknown {} · Dates without selected evidence {} · Longest evidenced consecutive done dates {} · Evidenced consecutive done dates ending on as-of date {}. Zero evidenced dates is not proof of no activity.",
+                summary.total_completed,
+                count("not_done"),
+                count("planned"),
+                count("unknown"),
+                date_ord.len() - rows.len(),
+                summary.longest_streak,
+                summary.current_streak
+            ),
+        );
+        for (t, l, block, _) in rows {
+            paragraph(
+                blocks,
+                format!(
+                    "{} · Supplied status {} · {} · block #{} · Supplied note: {}",
+                    t.date,
+                    t.status,
+                    reference(&l),
+                    block,
+                    t.note.as_deref().unwrap_or("Unknown")
+                ),
+            );
+        }
+    }
+    Ok(links)
+}
 pub fn preview(
     c: &Connection,
     bot: i64,
@@ -2992,6 +3134,7 @@ pub fn preview(
         Kind::InventoryObservations => inventory_observations(&docs, raw, &mut blocks)?,
         Kind::ExpenseObservations => expense_observations(&docs, raw, &mut blocks)?,
         Kind::HouseholdObservations => household_observations(&docs, raw, &mut blocks)?,
+        Kind::HabitObservations => habit_observations(&docs, raw, &mut blocks)?,
     };
     let content = Content::Document(Document {
         title: format!("{} · {}", kind.label(), title),
@@ -3395,6 +3538,91 @@ mod tests {
         s.review_local_report();
         s.save_local_report();
         assert_eq!(s.local_report.receipts[0].kind, "gift_plan");
+        assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
+        assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn habit_observations_calendar_gaps_unknown_and_receipt() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-habit-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let row = |day: &str, status: &str| {
+            serde_json::json!({"habit_alias":"Example","date":day,"status":status,"note":null})
+                .to_string()
+        };
+        let a = row("2027-12-31", "done");
+        let b = row("2028-01-01", "done");
+        let c = row("2028-01-02", "unknown");
+        let d = row("2028-01-04", "done");
+        let dup = row("2028-01-04", "planned");
+        let source = Content::Document(Document {
+            title: "Synthetic habit observations".into(),
+            blocks: [a.clone(), b.clone(), c.clone(), d.clone(), dup.clone()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| DocumentBlock {
+                    id: i as i64 + 1,
+                    kind: BlockKind::Paragraph,
+                    text,
+                })
+                .collect(),
+        });
+        s.store
+            .as_mut()
+            .unwrap()
+            .save_structured(bot, chat, None, &source)
+            .unwrap();
+        let doc = s
+            .store
+            .as_ref()
+            .unwrap()
+            .structured_artifacts(bot)
+            .unwrap()
+            .remove(0);
+        let mk = |block, excerpt: &str| serde_json::json!({"source_id":doc.id,"block_id":block,"excerpt":excerpt});
+        let raw=serde_json::json!({"start":"2027-12-31","as_of":"2028-01-04","sources":[mk(4,&d),mk(2,&b),mk(1,&a),mk(3,&c)]}).to_string();
+        let con = s.store.as_ref().unwrap().connection();
+        let r = preview(con, bot, chat, Kind::HabitObservations, "Review", &raw).unwrap();
+        let out = r.content.encode();
+        assert!(out.contains("Supplied done 3 · Supplied not done 0 · Planned 0 · Unknown 1 · Dates without selected evidence 1 · Longest evidenced consecutive done dates 2 · Evidenced consecutive done dates ending on as-of date 1"));
+        assert_eq!(r.links, vec![link(&doc)]);
+        let bad=serde_json::json!({"start":"2027-12-31","as_of":"2028-01-04","sources":[mk(4,&d),mk(5,&dup)]}).to_string();
+        assert!(preview(con, bot, chat, Kind::HabitObservations, "Review", &bad).is_err());
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::HabitObservations,
+                "Review",
+                &raw.replace("2027-12-31", "2026-12-31")
+            )
+            .is_err()
+        );
+        assert!(
+            preview(
+                con,
+                bot,
+                chat,
+                Kind::HabitObservations,
+                "Review",
+                &raw.replace("unknown", "done")
+            )
+            .is_err()
+        );
+        assert!(preview(con, bot + 1, chat, Kind::HabitObservations, "Review", &raw).is_err());
+        s.open_section(Section::Spaces);
+        s.begin_local_report(Kind::HabitObservations);
+        s.local_report.input.replace_text(&raw);
+        s.review_local_report();
+        s.save_local_report();
+        assert_eq!(s.local_report.receipts[0].kind, "habit_observations");
         assert!(s.local_report.receipts[0].original && s.local_report.receipts[0].current == 1);
         assert!(s.store.as_ref().unwrap().runs().unwrap().is_empty());
         drop(s);
