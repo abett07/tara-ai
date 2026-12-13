@@ -1,0 +1,9 @@
+[project]
+name = "tara-teams"
+version = "0.1.0"
+description = "T.A.R.A. SR-101 (assumed scope): opt-in, privacy-first Microsoft Teams connector over Microsoft Graph v1.0 (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_teams"]

@@ -1,0 +1,193 @@
+{
+  "requirement": "100",
+  "parts": [
+    {
+      "part": 1,
+      "line": 129,
+      "message_sha256": "0bc4689c228802d63232269e54ec81d67f312c8113d7b70d15a5ffd6b30bb947"
+    },
+    {
+      "part": 2,
+      "line": 135,
+      "message_sha256": "0603f9cb06b4bbf9a3b6d180c58dc3f6c2fbed6699cbad84462bc7db17d8b5ee"
+    },
+    {
+      "part": 3,
+      "line": 136,
+      "message_sha256": "5e56f34e171ebed158b7d44c3cf2eac08819abb999981efb1955042af3cd0175"
+    },
+    {
+      "part": 4,
+      "line": 137,
+      "message_sha256": "35f7b29cdc78be88451357bce39b76bafc7c6408914af75c90bb467ab6bdf52b"
+    },
+    {
+      "part": 5,
+      "line": 138,
+      "message_sha256": "e98b785b4389d231be179122bc484b6e67525ba81ec40baac1d79fa67e2f7149"
+    },
+    {
+      "part": 6,
+      "line": 139,
+      "message_sha256": "cbb99cc52664a00d54d9d2d67caaf72f41e8784c6393d831e9ab22450e728f45"
+    },
+    {
+      "part": 7,
+      "line": 140,
+      "message_sha256": "43e8668a44cd9ccc2eb82b18a639d745a25360d9558fb118c9272fe748b3ee07"
+    },
+    {
+      "part": 8,
+      "line": 141,
+      "message_sha256": "9c7c24ec35f7443975e232b5f4d964734edc049c815299fa0ed6f5abb6fa974d"
+    },
+    {
+      "part": 9,
+      "line": 142,
+      "message_sha256": "e459f548b01c89c0379863b59b1d388fcbf26eeea5ef2689cecdd073b5eecd64"
+    },
+    {
+      "part": 10,
+      "line": 143,
+      "message_sha256": "515e06fdbe4a7aea921a34328acbd011a7faee859f518d2f3571cae7337d2f24"
+    },
+    {
+      "part": 11,
+      "line": 144,
+      "message_sha256": "1b775251080dd66101b43a719af643807629a5c5e030e8d2d02eab900d958b7f"
+    },
+    {
+      "part": 12,
+      "line": 145,
+      "message_sha256": "eda12da40807569ec6fa39041a4772affb37416c1947aadcbba83de3a30543c2"
+    },
+    {
+      "part": 13,
+      "line": 146,
+      "message_sha256": "92f5a35d641a72139580d8e5bbb62caae06ae44ca840b88417f10accf5f3fbfe"
+    },
+    {
+      "part": 14,
+      "line": 147,
+      "message_sha256": "3a2475a788aa7fb63345b3b6870748a4588342b0d84d6a31c4d0736c1f2dd653"
+    },
+    {
+      "part": 15,
+      "line": 148,
+      "message_sha256": "23032497d70f35eb48e5f758d37af98b9ca90108610356dc2c1102f4f76604b0"
+    },
+    {
+      "part": 16,
+      "line": 149,
+      "message_sha256": "3796b5a7ee815f3d2b56883e791fd86ebefbc2b4470d0cc6834f40e580ab2d48"
+    },
+    {
+      "part": 17,
+      "line": 150,
+      "message_sha256": "1157b60cb3459f27f28460bf71295dcf0ab2121f32274ffea37fe2bba059d56d"
+    },
+    {
+      "part": 18,
+      "line": 151,
+      "message_sha256": "9e52c322091f96b7b95d81f180f3b25b8bad871821e52477d230fca4cf7e601e"
+    },
+    {
+      "part": 19,
+      "line": 152,
+      "message_sha256": "283d1bdba8ad369a4762e0cfd3afdfdf8a38df39740b1ce234dadda433a001ab"
+    },
+    {
+      "part": 20,
+      "line": 153,
+      "message_sha256": "a3c05d4716da3573adb23aab69707bef74bad14cc3555eb3686fe4b7d5169955"
+    },
+    {
+      "part": 21,
+      "line": 154,
+      "message_sha256": "a33f136144983d1e81a2bee317868eab687e24a0128cdc6db3122ccd43090c39"
+    }
+  ],
+  "files": {
+    "pyproject.toml": {
+      "bytes": 239,
+      "sha256": "b024cd0d7692fafd72392961d667b2167b63a1d633efde2be377079fe74ff253"
+    },
+    "tara_slack/__init__.py": {
+      "bytes": 1286,
+      "sha256": "8b284fa38ba49abda7c9305d2c019d0a657799a97ffb0b3054a851d7cf6f3c98"
+    },
+    "tara_slack/errors.py": {
+      "bytes": 5167,
+      "sha256": "1d455a91bce1c2ee3c0079909f324630b3416b2c292f8de3675bd46dafb2ea51"
+    },
+    "tara_slack/redact.py": {
+      "bytes": 1093,
+      "sha256": "aa72a44e1e70a93ffb704196b2a3db3e33fbf22261edafc15c78e9660d95a695"
+    },
+    "tara_slack/allowlist.py": {
+      "bytes": 3104,
+      "sha256": "0996c9f8c9b86237bab4dec7adcb68204f358e0b4377fbf502a5f40aac1ff283"
+    },
+    "tara_slack/text.py": {
+      "bytes": 3244,
+      "sha256": "c5dca3eb59ba115282fa6063877afa7a6b282f3a0a98b1dedb1e5a81ab3305e3"
+    },
+    "tara_slack/config.py": {
+      "bytes": 1505,
+      "sha256": "1584c465a689f8bb738868fc2278168142818c9e1cc478f2088423b9249a385a"
+    },
+    "tara_slack/policy.py": {
+      "bytes": 2322,
+      "sha256": "917157508b525f20fc6b1e9e121e65d17a8006ba998c22c357213a482ece4cdf"
+    },
+    "tara_slack/http.py": {
+      "bytes": 8102,
+      "sha256": "25237463b3106db1a9e089666c2fb329219cf4fd1d0551d163d3f01555cfa93e"
+    },
+    "tara_slack/tools.py": {
+      "bytes": 14665,
+      "sha256": "fcb0eb1d0844b31df5aa301ae452e3dd57b9a842eece52b5f19643359eff73d8"
+    },
+    "tara_slack/registry.py": {
+      "bytes": 3681,
+      "sha256": "e2201359a6dafa56e81f2e05e8c285dd7b21f1e2ec33d93b4cc22980716de0be"
+    },
+    "tests/helpers.py": {
+      "bytes": 3838,
+      "sha256": "0390b93907a046cc10301abdd20b4c650bbd8343f954f4f24bb43581d6f072e8"
+    },
+    "tests/test_allowlist.py": {
+      "bytes": 7761,
+      "sha256": "87854ae10144fcb762158a094cdab1881dae956ef3ff5a720762f4880827019f"
+    },
+    "tests/test_http.py": {
+      "bytes": 14250,
+      "sha256": "d6b104847ff7acd78f4c92ec243c2644f5af3563c5fc37d1b518a1a2ef4465e8"
+    },
+    "tests/test_live_smoke.py": {
+      "bytes": 939,
+      "sha256": "04a1ecf49e6cab86190a0b365008b4e0e03e53a1404899e9ac2203d9531b9ec5"
+    },
+    "tests/test_registry.py": {
+      "bytes": 5286,
+      "sha256": "8885d8368e35e0c67b5faf5a779d22e889d596d9971ca89d46848e9afeffcc1b"
+    },
+    "tests/test_text.py": {
+      "bytes": 6581,
+      "sha256": "be5871293b685117b35278c31cd1148793ead7ff677286c4752d5c1dd35c7ba8"
+    },
+    "tests/test_tools.py": {
+      "bytes": 25257,
+      "sha256": "f79875a60130ef5c3db85c612540b10a7861ed4113a03be802536daaaffd00fa"
+    },
+    "README.md": {
+      "bytes": 5700,
+      "sha256": "3038bfe23c7e4517372817e637db9f648eaeb9a6991b3846504e457bd7b4ff02"
+    },
+    "DESIGN.md": {
+      "bytes": 3593,
+      "sha256": "17ee300dd325b2373b76e690f48c857ede15014a8731a7cc5d217ec9459ec114"
+    }
+  },
+  "sender_hash_manifest_verified": true
+}

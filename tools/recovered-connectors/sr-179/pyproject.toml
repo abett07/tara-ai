@@ -1,0 +1,9 @@
+[project]
+name = "tara-crm"
+version = "0.1.0"
+description = "T.A.R.A. SR-179 (assumed scope): read-first, provider-neutral CRM connector (HubSpot v3 + local SQLite/CSV), approval-gated local-draft writes (stdlib only)"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["tara_crm"]
