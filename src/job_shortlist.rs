@@ -137,8 +137,202 @@ pub fn save(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Review) -> rusqlite::
     )?;
     Ok(id)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    pub artifact: i64,
+    pub bot: i64,
+    pub chat: i64,
+    pub candidate: i64,
+    pub digest: String,
+    pub sources: String,
+}
+pub fn receipts(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Receipt>> {
+    let mut q=c.prepare("SELECT artifact_id,chat_id,candidate_version,content_digest,sources FROM local_job_shortlist_receipts WHERE bot_id=? ORDER BY artifact_id LIMIT 33")?;
+    let rows = q
+        .query_map([bot], |r| {
+            Ok(Receipt {
+                artifact: r.get(0)?,
+                bot,
+                chat: r.get(1)?,
+                candidate: r.get(2)?,
+                digest: r.get(3)?,
+                sources: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 32 {
+        return Err(invalid());
+    }
+    for r in &rows {
+        let links: Vec<(i64, i64, i64)> =
+            serde_json::from_str(&r.sources).map_err(|_| invalid())?;
+        if r.artifact <= 0
+            || r.candidate <= 0
+            || r.digest.len() != 64
+            || !r
+                .digest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !(2..=8).contains(&links.len())
+            || links
+                .iter()
+                .any(|(id, run, rev)| *id <= 0 || *run <= 0 || *rev < 0)
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(rows)
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub chat: i64,
+    pub artifact: structured_store::Record,
+    pub receipt: Receipt,
+    pub current_digest: String,
+}
+fn no_dependents(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    // Artifact IDs are globally unique. Inspect every typed persisted link,
+    // not just the current owner's rows. Malformed/ambiguous links deny removal.
+    for (table, key) in [
+        ("local_reviewed_report_receipts", "id"),
+        ("local_prospect_plan_receipts", "id"),
+        ("local_content_plan_receipts", "artifact"),
+    ] {
+        let mut q = c.prepare(&format!("SELECT links,link_count FROM {table} LIMIT 1025"))?;
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > 1024 {
+            return Err(invalid());
+        }
+        for (raw, n) in rows {
+            if raw.len() > 16384 || n > 50 {
+                return Err(invalid());
+            }
+            let links: Vec<serde_json::Value> =
+                serde_json::from_str(&raw).map_err(|_| invalid())?;
+            if links.len() != n {
+                return Err(invalid());
+            }
+            for link in links {
+                let target = link
+                    .get(key)
+                    .and_then(|v| v.as_i64())
+                    .filter(|v| *v > 0)
+                    .ok_or_else(invalid)?;
+                if target == id {
+                    return Ok(false);
+                }
+                if link
+                    .get("revision")
+                    .and_then(|v| v.as_i64())
+                    .is_none_or(|v| v <= 0)
+                    || link.get("digest").and_then(|v| v.as_str()).is_none_or(|v| {
+                        v.len() != 64
+                            || !v
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+pub fn removal(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    r: &structured_store::Record,
+) -> rusqlite::Result<Removal> {
+    if r.bot!=bot||!c.query_row("SELECT EXISTS(SELECT 1 FROM chats WHERE id=? AND bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=chats.id))",params![chat,bot],|r|r.get::<_,bool>(0))?||!structured_store::list(c,bot)?.contains(r)||!no_dependents(c,r.id)?{return Err(invalid());}
+    let receipt = receipts(c, bot)?
+        .into_iter()
+        .find(|v| v.artifact == r.id)
+        .ok_or_else(invalid)?;
+    let current_digest = crate::library::digest(r.content.encode().as_bytes());
+    // No generic deletion path: only a recognized shortlist document.
+    if !matches!(r.content, Content::Document(_))
+        || r.revision == 1 && receipt.digest != current_digest
+    {
+        return Err(invalid());
+    }
+    Ok(Removal {
+        chat,
+        artifact: r.clone(),
+        receipt,
+        current_digest,
+    })
+}
+pub fn remove(tx: &Transaction<'_>, bot: i64, chat: i64, r: &Removal) -> rusqlite::Result<()> {
+    if removal(tx, bot, chat, &r.artifact)? != *r {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "DELETE FROM local_job_shortlist_receipts WHERE artifact_id=? AND bot_id=?",
+        params![r.artifact.id, bot],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "DELETE FROM local_structured_artifacts WHERE id=? AND bot_id=? AND revision=?",
+        params![r.artifact.id, bot, r.artifact.revision],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+impl State {
+    pub fn review_shortlist_removal(&mut self, r: &structured_store::Record) {
+        self.job_shortlist.removal_review = None;
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.current().archived
+            || self.structured_edit.is_some()
+        {
+            return;
+        }
+        match removal(self.store.as_ref().unwrap().connection(),self.active_bot_id(),self.current().id,r){
+            Ok(v)=>self.job_shortlist.removal_review=Some((v,Instant::now()+Duration::from_secs(300))),
+            Err(_)=>self.table_notice=Some("Shortlist removal blocked: dependent artifact, stale revision or unavailable receipt. No data removed.".into()),
+        }
+    }
+    pub fn confirm_shortlist_removal(&mut self) {
+        let Some((r, until)) = self.job_shortlist.removal_review.take() else {
+            return;
+        };
+        if !self.live_allowed()
+            || self.section != Some(Section::Spaces)
+            || self.current().archived
+            || self.active_bot_id() != r.artifact.bot
+            || self.current().id != r.chat
+            || self.structured_edit.is_some()
+            || Instant::now() >= until
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| remove(tx, r.artifact.bot, r.chat, &r))
+            .is_ok();
+        self.refresh_tables();
+        self.table_notice=Some(if ok{"Local shortlist document and creation receipt removed. Saved jobs, candidate history and run evidence unchanged. No physical erasure."}else{"Shortlist changed or dependency exists; no data removed."}.into());
+    }
+}
 #[derive(Default)]
 pub struct Panel {
+    pub receipts: Vec<Receipt>,
+    pub removal_review: Option<(Removal, Instant)>,
     pub selected: Vec<Selected>,
     pub review: Option<(Review, Instant)>,
 }
@@ -358,6 +552,80 @@ mod tests {
                 )
                 .unwrap(),
             1
+        );
+        let mut s = s;
+        s.open_section(Section::Spaces);
+        let r = s.structured_artifacts[0].clone();
+        s.review_shortlist_removal(&r);
+        let old = s.job_shortlist.removal_review.as_ref().unwrap().0.clone();
+        let store = s.store.as_mut().unwrap();
+        assert!(removal(store.connection(), bot + 1, chat, &r).is_err());
+        let mut updated = r.content.clone();
+        if let Content::Document(d) = &mut updated {
+            d.title = "Edited local shortlist".into();
+        }
+        store
+            .save_structured(bot, chat, Some(&r), &updated)
+            .unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| remove(tx, bot, chat, &old))
+                .is_err()
+        );
+        s.confirm_shortlist_removal();
+        assert_eq!(s.structured_artifacts.len(), 1);
+        let current = s.structured_artifacts[0].clone();
+        // Create a real reviewed meeting report referencing a shortlist excerpt.
+        let raw=serde_json::json!({"source_id":current.id,"excerpts":[{"block_id":1,"text":"Reviewed local shortlist"}],"actions":[]}).to_string();
+        let store = s.store.as_mut().unwrap();
+        let dep = crate::reviewed_local_report::preview(
+            store.connection(),
+            bot,
+            chat,
+            crate::reviewed_local_report::Kind::Meeting,
+            "Dependency",
+            &raw,
+        )
+        .unwrap();
+        let depid = store
+            .intelligence_write(|tx| crate::reviewed_local_report::save(tx, bot, chat, &dep))
+            .unwrap();
+        assert!(removal(store.connection(), bot, chat, &current).is_err());
+        // Remove synthetic dependency in test setup only; not a product path.
+        store
+            .intelligence_write(|tx| {
+                tx.execute(
+                    "DELETE FROM local_reviewed_report_receipts WHERE artifact_id=?",
+                    [depid],
+                )?;
+                tx.execute("DELETE FROM local_structured_artifacts WHERE id=?", [depid])?;
+                Ok(())
+            })
+            .unwrap();
+        s.refresh_tables();
+        s.review_shortlist_removal(&current);
+        assert!(s.job_shortlist.removal_review.is_some());
+        s.confirm_shortlist_removal();
+        let store = s.store.as_ref().unwrap();
+        assert!(store.structured_artifacts(bot).unwrap().is_empty());
+        assert!(receipts(store.connection(), bot).unwrap().is_empty());
+        assert_eq!(records::list(store.connection(), bot).unwrap().len(), 2);
+        assert_eq!(store.runs().unwrap().len(), 1);
+        assert!(job_store::candidate(store.connection()).unwrap().is_some());
+        assert!(
+            job_store::removal(
+                store.connection(),
+                bot,
+                job_store::RemovalKind::CandidateHistory
+            )
+            .is_ok()
+        );
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(
+            receipts(s.store.as_ref().unwrap().connection(), bot)
+                .unwrap()
+                .is_empty()
         );
         drop(s);
         std::fs::remove_file(path).unwrap();

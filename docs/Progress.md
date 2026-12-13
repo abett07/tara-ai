@@ -571,3 +571,7 @@ Exact endpoint/name selected-agent deny/restore, matching queued cancellation/re
 ## Queue #37 — reviewed delegation recipient restrictions
 
 Exact source-to-recipient restriction with both-transition queued invalidation and affected batch automation hold. Proposal/preflight/approval/claim fences; already transferred recipient work unchanged. See [[Reviewed Delegation Recipient Restrictions]].
+
+## Queue #38 — reviewed shortlist data rights
+
+Owned shortlist document and creation receipt removal through exact revision/scope review; typed dependent links deny removal. Original job, candidate and run records preserved. See [[Reviewed Shortlist Data Rights]].

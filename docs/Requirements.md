@@ -476,3 +476,5 @@ SR-039–040/049–050/240–241 gain partial local synthetic session action lea
 SR-074/234–235/238–241 gain partial exact registered MCP tool restriction evidence including cache path. No network isolation or new access. No status-count change.
 
 SR-022/027–030/235/247 gain partial registered handoff restriction evidence. No cross-agent authority, remote recall or status-count change.
+
+SR-214/242 and JB12/33 gain partial reviewed logical shortlist removal evidence. No physical erasure or status-count change.

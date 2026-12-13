@@ -1736,6 +1736,7 @@ impl State {
         self.tables.clear();
         self.documents.clear();
         self.structured_artifacts.clear();
+        self.job_shortlist.receipts.clear();
         self.grounded_report.receipts.clear();
         self.content_plan.receipts.clear();
         self.prospect_plan.receipts.clear();
@@ -1758,6 +1759,10 @@ impl State {
                 }
             }
             if let Ok(v) = store.structured_artifacts(self.active_bot_id()) {
+                match crate::job_shortlist::receipts(store.connection(), self.active_bot_id()) {
+                    Ok(r) => self.job_shortlist.receipts = r,
+                    Err(_) => self.table_notice = Some("Shortlist provenance unavailable.".into()),
+                }
                 match crate::grounded_report::receipts(store.connection(),self.active_bot_id(),&v){
                     Ok(r)=>self.grounded_report.receipts=r,
                     Err(_)=>self.table_notice=Some("Evidence brief provenance unavailable; do not treat reports as source-verified.".into()),
@@ -1824,6 +1829,7 @@ impl State {
         }
     }
     pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
+        self.job_shortlist.removal_review = None;
         let bot = self.active_bot_id();
         if !self.live_allowed()
             || self.section != Some(Section::Spaces)

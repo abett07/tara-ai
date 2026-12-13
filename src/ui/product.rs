@@ -2439,6 +2439,47 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .key(format!("structured-open-{}", r.id)),
                     );
                 if let Some(v) = state
+                    .job_shortlist
+                    .receipts
+                    .iter()
+                    .find(|v| v.artifact == r.id && v.bot == r.bot)
+                {
+                    let snap = r.clone();
+                    let original = r.revision == 1
+                        && crate::library::digest(r.content.encode().as_bytes()) == v.digest;
+                    body = body
+                        .child(p(
+                            &format!(
+                                "Local shortlist · candidate #{} · {}",
+                                v.candidate,
+                                if original {
+                                    "Original reviewed comparison"
+                                } else {
+                                    "Edited since review"
+                                }
+                            ),
+                            k,
+                        ))
+                        .child(
+                            Button::new("Review local shortlist removal")
+                                .disabled(state.structured_edit.is_some())
+                                .variant(ButtonVariant::Outline)
+                                .on_press(move |s: &mut State| s.review_shortlist_removal(&snap))
+                                .build(k)
+                                .key(format!("shortlist-removal-{}", r.id)),
+                        );
+                    if let Some((v, _)) = state
+                        .job_shortlist
+                        .removal_review
+                        .as_ref()
+                        .filter(|(v, _)| v.artifact == *r)
+                    {
+                        body=body.child(p(&format!("Remove exact local shortlist #{} r{} · SHA-256 {} and creation receipt. Saved jobs, candidate profile, runs, exports and backups unchanged. No physical erasure.",r.id,r.revision,v.current_digest),k))
+                            .child(Button::new("Confirm reviewed shortlist removal").variant(ButtonVariant::Submit).on_press(State::confirm_shortlist_removal).build(k).key("shortlist-removal-confirm"))
+                            .child(Button::new("Keep shortlist").on_press(|s:&mut State|s.job_shortlist.removal_review=None).build(k));
+                    }
+                }
+                if let Some(v) = state
                     .drive_sheet_fixture
                     .receipts
                     .iter()

@@ -250,3 +250,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local MCP Tool Restrictions]] — exact tool eligibility and cache-path restriction.
 
 - [[Reviewed Delegation Recipient Restrictions]] — exact local handoff recipient eligibility.
+
+- [[Reviewed Shortlist Data Rights]] — exact local shortlist removal and dependency fence.
