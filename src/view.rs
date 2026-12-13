@@ -2274,6 +2274,42 @@ mod tests {
         }).unwrap().join().unwrap();
     }
     #[test]
+    fn sr236_native_independent_requirement_denies_without_executor() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
+        use rune::accesskit::Action;
+        use crate::{storage::Store,runs::{self,Decision,Operation,Status},security_preflight::independent_action_review as m};
+        let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.0);};
+        let dir=std::env::temp_dir().join(format!("tara-sr236-{}",crate::native_session_auth::nonce().unwrap()));std::fs::create_dir(&dir).unwrap();let db=dir.join("fixture.sqlite");
+        let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let (bot,chat)=(state.active_bot_id(),state.current().id);
+        let reviewer=bot+1;state.bots.push(crate::profile::Bot::new(reviewer,"Synthetic reviewer identity only".into(),"No real executor".into()));state.mark_dirty();state.checkpoint();
+        let queued=state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
+        state.store.as_mut().unwrap().decide_run(bot,&queued,Decision::Approve).unwrap();state.open_connectors();
+        let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+        activate(&mut r,"independent-review-new");
+        let mut policy=m::Policy{bot,revision:1,reviewer,instructions:"Check exact action; deny unsafe or uncertain.".into(),operations:vec!["open_app".into()]};
+        r.state.independent_review.input.replace_text(&serde_json::to_string(&policy).unwrap());r.invalidate();r.frame(0.);
+        activate(&mut r,"independent-review-preview");activate(&mut r,"independent-review-save");
+        assert_eq!(r.state.independent_review.policy.as_ref().unwrap().as_ref(),Some(&policy),"{:?}",r.state.independent_review.notice);
+        assert_eq!(r.state.store.as_ref().unwrap().runs().unwrap().iter().find(|v|v.id==queued.id).unwrap().status,Status::Revoked);
+        let next=r.state.store.as_mut().unwrap().intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();
+        assert!(r.state.store.as_mut().unwrap().decide_run(bot,&next,Decision::Approve).is_err());
+        assert!(!matches!(r.state.store.as_mut().unwrap().execute_run().unwrap(),runs::Execution::Tool{..}));
+        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_connectors();
+        assert_eq!(state.independent_review.policy.as_ref().unwrap().as_ref(),Some(&policy));
+        let mut r=Runtime::new(state,view,(1440.,5500.),Env::new(false,1.));r.frame(0.);
+        activate(&mut r,"independent-review-new");policy.revision=2;policy.operations.clear();
+        r.state.independent_review.input.replace_text(&serde_json::to_string(&policy).unwrap());r.invalidate();r.frame(0.);
+        activate(&mut r,"independent-review-preview");activate(&mut r,"independent-review-save");
+        assert_eq!(r.state.independent_review.policy.as_ref().unwrap().as_ref(),Some(&policy));
+        let st=r.state.store.as_mut().unwrap();assert_eq!(st.runs().unwrap().iter().find(|v|v.id==next.id).unwrap().status,Status::Cancelled);
+        let fresh=st.intelligence_write(|tx|runs::insert_proposal(tx,bot,chat,Operation::OpenApp,"files",None)).unwrap();assert!(!matches!(st.execute_run().unwrap(),runs::Execution::Tool{..}));
+        st.decide_run(bot,&fresh,Decision::Approve).unwrap();
+        assert!(matches!(st.execute_run().unwrap(),runs::Execution::Tool{run,..} if run.id==fresh.id));
+        // Do not dispatch a returned claim. No independent executor or real tool operation exercised.
+        drop(r);std::fs::remove_dir_all(dir).unwrap();
+        }).unwrap().join().unwrap();
+    }
+    #[test]
     fn linked_threads_native_navigation() {
         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));
         r.frame(0.);

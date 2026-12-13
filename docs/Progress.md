@@ -1083,3 +1083,9 @@ Locked offline all-target checks, focused and full gates PASS. Independent accep
 C2 SR-209 native reviewed exact request, separate approval, supplied/approved-page source provenance, synthetic claim and completion only, save/reopen/export and independent JSON inspection PASS. Initial storage kind registration failure fixed, logs retained. Actual authorized research/quotes/availability unavailable; retain P. Counts unchanged.
 
 Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.
+
+## Queue #134 — independent review policy and fail-closed approval fence
+
+C3 SR-236 separate typed independent reviewer requirement, exact request/outcome and approval fence; native review/revoke/deny/reopen PASS, synthetic lifecycle only, no trusted independently executing reviewer or installed worker acceptance. Retain P. Counts unchanged.
+
+Locked offline all-target checks, focused and full gates PASS. Independent acceptance pending.

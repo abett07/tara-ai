@@ -199,8 +199,11 @@ impl Store {
         let share_retirement_ready = crate::agent_template_library::retirement_ready(&self.0)?;
         let domain_v2_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'itinerary')>0 AND instr(sql,'learning')>0 AND instr(sql,'living_report')>0 AND instr(sql,'inventory_dashboard')>0 AND instr(sql,'travel_research')>0 AND instr(sql,'travel_request')>0)",[],|r|r.get(0))?;
         let custom_safety_ready = crate::custom_safety_rule_store::ready(&self.0)?;
+        let independent_review_ready =
+            crate::security_preflight::independent_action_review::ready(&self.0)?;
         if version == 11
             && custom_safety_ready
+            && independent_review_ready
             && domain_v2_ready
             && share_retirement_ready
             && desktop_history_ready

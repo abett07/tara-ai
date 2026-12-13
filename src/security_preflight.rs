@@ -1,5 +1,8 @@
 //! Optional deny-only local preflight. Not an independent security agent,
 //! external destination verification, or authorization to dispatch.
+#[path = "independent_action_review.rs"]
+pub mod independent_action_review;
+
 use crate::{
     app::State,
     runs::{self, Run, Status},
@@ -17,6 +20,7 @@ pub struct Policy {
     pub required: bool,
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    independent_action_review::migrate(tx)?;
     // Logical run identity + exact digest; no FK to the legacy renamed run table.
     tx.execute_batch("CREATE TABLE IF NOT EXISTS local_preflight_policy(bot_id INTEGER PRIMARY KEY,revision INTEGER NOT NULL CHECK(revision>0),required INTEGER NOT NULL CHECK(required IN(0,1))); CREATE TABLE IF NOT EXISTS local_preflight_receipts(run_id INTEGER PRIMARY KEY,bot_id INTEGER NOT NULL,policy_revision INTEGER NOT NULL,pause_revision INTEGER NOT NULL,digest BLOB NOT NULL CHECK(length(digest)=32),checked_at INTEGER NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS local_preflight_transitions(bot_id INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),chat_id INTEGER NOT NULL,nonce TEXT NOT NULL UNIQUE CHECK(length(nonce)=32),record TEXT NOT NULL CHECK(length(CAST(record AS BLOB))<=262144),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(bot_id,revision));
@@ -351,6 +355,12 @@ pub fn record(
 pub fn permits(c: &Transaction<'_>, run: &Run, now: u64) -> rusqlite::Result<bool> {
     if !run.operation.is_tool() {
         return Ok(true);
+    }
+    if crate::custom_safety_rule_store::check(c, run.bot, run.chat, run.operation, &run.payload)?
+        != crate::custom_safety_rules::Restriction::NoAdditionalDenial
+        || !independent_action_review::permits(c, run, now)?
+    {
+        return Ok(false);
     }
     let p = policy(c, run.bot)?;
     if !p.required {
