@@ -367,3 +367,7 @@ Synthetic-only TLS upstream with exact address, hostname, explicit trust and cer
 ## P2 Agent Builder local identity
 
 Existing Bots directory adds reviewed native Agent Builder: bounded objective/name/instructions, exact five-minute owner/chat-bound confirmation, independent empty conversation and no authority. Existing snapshot persistence, no schema change. See [[Reviewed Agent Builder]]. AI-assisted builder, versioned template import/export, explicit tool/schedule review and independent visual acceptance remain open.
+
+## P2 portable agent templates
+
+Versioned bounded strict JSON import/export, exact reviewed inert capability and schedule proposals, stale picker and no-overwrite fences. Identity-only creation retained; no permission grant or routine activation. See [[Portable Agent Templates]].

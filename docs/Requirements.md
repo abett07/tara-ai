@@ -390,3 +390,5 @@ Build-first directive: complete all source requirements/master-spec implementati
 SR-040/043–045/048–050/054/230/232/233/234/240 gain additional synthetic TLS boundary evidence only: exact fixture certificate/address identity, hard wall timeout and explicit host-controlled lease revocation. No general public TLS egress, durable authenticated session vault or requirement status-count change. See [[Synthetic TLS Boundary]].
 
 SR-010/011/021/023/031/234 gain partial Agent Builder evidence: native structured local identity proposal and explicit exact confirmation, independent empty chat, existing persistence; no tool grants or execution. AI-assisted builder, full template exchange/versioning and independent acceptance remain open; no count or checkbox reclassification. See [[Reviewed Agent Builder]].
+
+SR-031/055/062/069/072/234/235 gain partial template exchange and reviewed inert proposal evidence; no automatic grants, deployment, full template revision history or requirement reclassification. See [[Portable Agent Templates]].

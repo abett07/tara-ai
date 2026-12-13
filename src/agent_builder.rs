@@ -1,24 +1,68 @@
 //! Local, reviewed identity construction. No tool/schedule/provider authority.
 use crate::app::{Dialog, State};
 use rune::TextEdit;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
 pub struct Panel {
+    pub instance: u64,
     pub name: TextEdit,
     pub objective: TextEdit,
     pub instructions: TextEdit,
+    pub tools: TextEdit,
+    pub schedule: TextEdit,
     pub review: Option<Review>,
     pub notice: Option<&'static str>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Default for Panel {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            instance: NEXT.fetch_add(1, Ordering::Relaxed),
+            name: TextEdit::default(),
+            objective: TextEdit::default(),
+            instructions: TextEdit::default(),
+            tools: TextEdit::default(),
+            schedule: TextEdit::default(),
+            review: None,
+            notice: None,
+        }
+    }
+}
+
+const TOOL_IDS: &[&str] = &[
+    "draft_note",
+    "draft_checklist",
+    "reason",
+    "read_library",
+    "open_website",
+    "fetch_website",
+    "open_app",
+    "mcp_list",
+    "mcp_call",
+    "delegate",
+];
+const MAX_FILE: usize = 32 * 1024;
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Draft {
     pub name: String,
     pub objective: String,
     pub instructions: String,
+    pub proposed_tool_ids: Vec<String>,
+    pub schedule_description: Option<String>,
 }
-#[derive(Clone)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Portable {
+    schema_version: u32,
+    draft: Draft,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Review {
     pub draft: Draft,
     owner: i64,
@@ -27,31 +71,79 @@ pub struct Review {
 }
 impl Draft {
     fn checked(panel: &Panel) -> Result<Self, &'static str> {
+        if panel.tools.text.len() > 2048 || panel.schedule.text.len() > 256 {
+            return Err("Proposal fields exceed limits.");
+        }
+        let proposed_tool_ids = if panel.tools.text.trim().is_empty() {
+            Vec::new()
+        } else {
+            panel
+                .tools
+                .text
+                .split(',')
+                .map(|x| x.trim().to_owned())
+                .collect()
+        };
+        let schedule = panel.schedule.text.trim();
+        let result = Self {
+            name: panel.name.text.trim().into(),
+            objective: panel.objective.text.trim().into(),
+            instructions: panel.instructions.text.trim().into(),
+            proposed_tool_ids,
+            schedule_description: (!schedule.is_empty()).then(|| schedule.to_owned()),
+        };
+        result.validate()?;
+        Ok(result)
+    }
+    fn validate(&self) -> Result<(), &'static str> {
+        let ids: Vec<_> = self.proposed_tool_ids.iter().map(String::as_str).collect();
         let review = crate::agent_template_draft::review_template(
             crate::agent_template_draft::TemplateProposal {
-                name: panel.name.text.trim(),
-                objective: panel.objective.text.trim(),
-                instructions: panel.instructions.text.trim(),
-                schedule_description: None,
-                proposed_tool_ids: &[],
+                name: &self.name,
+                objective: &self.objective,
+                instructions: &self.instructions,
+                schedule_description: self.schedule_description.as_deref(),
+                proposed_tool_ids: &ids,
             },
-            &[],
+            TOOL_IDS,
         )?;
         let proposal = review.proposal();
-        let result = Self {
-            name: proposal.name.into(),
-            objective: proposal.objective.into(),
-            instructions: proposal.instructions.into(),
-        };
-        if result.name.chars().count() > 60
-            || [&result.name, &result.objective, &result.instructions]
+        if proposal.name.chars().count() > 60
+            || [&self.name, &self.objective, &self.instructions]
                 .iter()
-                .any(|s| !crate::intelligence::safe_identity(s))
-            || !crate::intelligence::safe_identity(&result.identity())
+                .any(|s| s.trim() != s.as_str() || !crate::intelligence::safe_identity(s))
+            || self
+                .schedule_description
+                .as_ref()
+                .is_some_and(|s| s.trim() != s || !crate::intelligence::safe_identity(s))
+            || !crate::intelligence::safe_identity(&self.identity())
         {
-            return Err("Name too long or identity contains secret-like input.");
+            return Err("Invalid or secret-like identity/proposal.");
         }
-        Ok(result)
+        Ok(())
+    }
+    fn decode(data: &[u8]) -> Result<Self, &'static str> {
+        if data.len() > MAX_FILE {
+            return Err("Template exceeds 32 KiB.");
+        }
+        let value: Portable = serde_json::from_slice(data).map_err(|_| "Invalid template JSON.")?;
+        if value.schema_version != 1 {
+            return Err("Unsupported template version.");
+        }
+        value.draft.validate()?;
+        Ok(value.draft)
+    }
+    fn encode(&self) -> Result<String, &'static str> {
+        self.validate()?;
+        let value = serde_json::to_string_pretty(&Portable {
+            schema_version: 1,
+            draft: self.clone(),
+        })
+        .map_err(|_| "Template encoding failed.")?;
+        if value.len() > MAX_FILE {
+            return Err("Template exceeds 32 KiB.");
+        }
+        Ok(value)
     }
     pub fn identity(&self) -> String {
         format!(
@@ -92,6 +184,66 @@ impl State {
             self.agent_builder.review = None;
             self.dialog = Dialog::AgentBuilder;
         }
+    }
+    pub fn agent_template_import_snapshot(&self) -> (u64, i64, i64, [String; 5]) {
+        (
+            self.agent_builder.instance,
+            self.active_bot_id(),
+            self.current().id,
+            [
+                self.agent_builder.name.text.clone(),
+                self.agent_builder.objective.text.clone(),
+                self.agent_builder.instructions.text.clone(),
+                self.agent_builder.tools.text.clone(),
+                self.agent_builder.schedule.text.clone(),
+            ],
+        )
+    }
+    pub fn import_agent_template(&mut self, snapshot: &(u64, i64, i64, [String; 5]), path: &Path) {
+        if self.dialog != Dialog::AgentBuilder || &self.agent_template_import_snapshot() != snapshot
+        {
+            return;
+        }
+        let result = crate::library::bytes(path, MAX_FILE)
+            .map_err(|_| "Could not read bounded regular template file.")
+            .and_then(|data| Draft::decode(&data));
+        match result {
+            Ok(draft) => {
+                self.agent_builder.name.replace_text(draft.name);
+                self.agent_builder.objective.replace_text(draft.objective);
+                self.agent_builder
+                    .instructions
+                    .replace_text(draft.instructions);
+                self.agent_builder
+                    .tools
+                    .replace_text(draft.proposed_tool_ids.join(", "));
+                self.agent_builder
+                    .schedule
+                    .replace_text(draft.schedule_description.unwrap_or_default());
+                self.agent_builder.review = None;
+                self.agent_builder.notice =
+                    Some("Imported as editable data only. Review before creating.");
+            }
+            Err(error) => self.agent_builder.notice = Some(error),
+        }
+    }
+    pub fn export_agent_template(&mut self, snapshot: &Review, path: &Path) {
+        let valid = self.dialog == Dialog::AgentBuilderReview
+            && self.agent_builder.review.as_ref() == Some(snapshot)
+            && snapshot.owner == self.active_bot_id()
+            && snapshot.chat == self.current().id
+            && Instant::now() < snapshot.expires
+            && Draft::checked(&self.agent_builder).ok().as_ref() == Some(&snapshot.draft);
+        if !valid {
+            return;
+        }
+        self.agent_builder.notice = Some(match snapshot.draft.encode() {
+            Ok(body) => match crate::tools::export_new(path, &body) {
+                Ok(()) => "Template exported as new file. Proposals are inert.",
+                Err(_) => "Export failed; existing files never overwritten.",
+            },
+            Err(error) => error,
+        });
     }
     pub fn confirm_agent_builder(&mut self) {
         if self.dialog != Dialog::AgentBuilderReview {
@@ -227,6 +379,84 @@ mod tests {
         );
         drop(reopened);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn portable_roundtrip_and_inert_proposals() {
+        let mut s = State::default();
+        draft(&mut s);
+        s.agent_builder
+            .tools
+            .replace_text("draft_note, open_website");
+        s.agent_builder
+            .schedule
+            .replace_text("Weekly reviewed summary");
+        s.preview_agent_builder();
+        let review = s.agent_builder.review.clone().unwrap();
+        let path = std::env::temp_dir().join(format!("tara-template-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        s.export_agent_template(&review, &path);
+        let data = std::fs::read(&path).unwrap();
+        assert_eq!(Draft::decode(&data).unwrap(), review.draft);
+        s.export_agent_template(&review, &path);
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        s.revise_agent_builder();
+        let snapshot = s.agent_template_import_snapshot();
+        s.agent_builder.name.replace_text("Later edit");
+        s.import_agent_template(&snapshot, &path);
+        assert_eq!(s.agent_builder.name.text, "Later edit");
+        let snapshot = s.agent_template_import_snapshot();
+        s.import_agent_template(&snapshot, &path);
+        assert_eq!(s.agent_builder.tools.text, "draft_note, open_website");
+        assert!(s.agent_builder.review.is_none());
+        s.preview_agent_builder();
+        s.confirm_agent_builder();
+        let bot = s.bots.last().unwrap();
+        assert!(!bot.instructions.contains("open_website"));
+        assert!(!bot.instructions.contains("Weekly reviewed summary"));
+        assert!(bot.routine.is_empty() && !bot.notifications && s.runs.is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn portable_rejects_unknown_duplicate_invalid_and_oversize() {
+        let mut s = State::default();
+        draft(&mut s);
+        let valid = Draft::checked(&s.agent_builder).unwrap().encode().unwrap();
+        for body in [
+            valid.replace("\"schema_version\": 1", "\"schema_version\": 2"),
+            valid.replace(
+                "\"schema_version\": 1",
+                "\"schema_version\": 1, \"grants\": true",
+            ),
+            valid.replace(
+                "\"schema_version\": 1",
+                "\"schema_version\": 1, \"schema_version\": 1",
+            ),
+        ] {
+            assert!(Draft::decode(body.as_bytes()).is_err());
+        }
+        assert!(Draft::decode(&vec![b' '; MAX_FILE + 1]).is_err());
+        for tools in ["*", "admin", "draft_note, draft_note", "draft_note,"] {
+            s.agent_builder.tools.replace_text(tools);
+            assert!(Draft::checked(&s.agent_builder).is_err());
+        }
+        s.agent_builder.tools.replace_text("");
+        s.agent_builder.schedule.replace_text("password=synthetic");
+        assert!(Draft::checked(&s.agent_builder).is_err());
+    }
+    #[test]
+    fn changed_capability_or_schedule_invalidates_review() {
+        let mut s = State::default();
+        draft(&mut s);
+        let count = s.bots.len();
+        s.preview_agent_builder();
+        s.agent_builder.tools.replace_text("reason");
+        s.confirm_agent_builder();
+        assert_eq!(s.bots.len(), count);
+        s.preview_agent_builder();
+        s.agent_builder.schedule.replace_text("Weekly");
+        s.confirm_agent_builder();
+        assert_eq!(s.bots.len(), count);
+        assert!(s.agent_builder.review.is_none());
     }
     #[test]
     fn changed_chat_cannot_consume_review() {

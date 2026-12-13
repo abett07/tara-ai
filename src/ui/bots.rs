@@ -532,6 +532,7 @@ pub fn builder(s: &State, k: &Kit) -> El {
     let mut body = col().gap(12.0).child(header("Agent Builder", k))
         .child(p("Create a local specialist. No tools, schedules, connectors or execution permissions are granted.",k));
     if s.dialog == Dialog::AgentBuilderReview {
+        body = body.child(p(s.agent_builder.notice.unwrap_or(""), k));
         if let Some(review) = &s.agent_builder.review {
             body = body
                 .child(title("Review exact identity", k))
@@ -544,10 +545,20 @@ pub fn builder(s: &State, k: &Kit) -> El {
                         .color(k.c.text_base)
                         .wrap(),
                 )
-                .child(p(
-                    "Creates one new agent and empty chat. Review expires in five minutes.",
-                    k,
-                ))
+                .child(title("Proposed capabilities (not granted)",k))
+                .child(p(&if review.draft.proposed_tool_ids.is_empty() {"None".into()} else {review.draft.proposed_tool_ids.join(", ")},k))
+                .child(title("Proposed schedule (not deployed)",k))
+                .child(p(review.draft.schedule_description.as_deref().unwrap_or("None"),k))
+                .child(p("Create saves only identity and an empty chat. Export the reviewed template to retain proposed capabilities and schedule. No actions are authorized. Review expires in five minutes.",k))
+                .child({
+                    let snapshot=review.clone();
+                    Button::new("Export reviewed template").on_press(move |_:&mut State,tx:&mut rune::Tx|{
+                        let snapshot=snapshot.clone();
+                        tx.save_file(rune::file_dialog::FileDialogOptions{title:"Export new agent template".into(),file_name:Some("tara-agent-v1.json".into()),..Default::default()},move|s:&mut State,result,_|{
+                            if let Ok(Some(path))=result {s.export_agent_template(&snapshot,&path);}
+                        });
+                    }).build(k).key("agent-builder-export")
+                })
                 .child(
                     Button::new("Create reviewed agent")
                         .variant(ButtonVariant::Submit)
@@ -563,8 +574,28 @@ pub fn builder(s: &State, k: &Kit) -> El {
                 );
         }
     } else {
+        let snapshot = s.agent_template_import_snapshot();
         body = body
             .child(p(s.agent_builder.notice.unwrap_or(""), k))
+            .child(
+                Button::new("Import template JSON")
+                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+                        let snapshot = snapshot.clone();
+                        tx.open_file(
+                            rune::file_dialog::FileDialogOptions {
+                                title: "Choose agent template JSON".into(),
+                                ..Default::default()
+                            },
+                            move |s: &mut State, result, _| {
+                                if let Ok(Some(path)) = result {
+                                    s.import_agent_template(&snapshot, &path);
+                                }
+                            },
+                        );
+                    })
+                    .build(k)
+                    .key("agent-builder-import"),
+            )
             .child(title("Name", k))
             .child(
                 TextInput::new(&s.agent_builder.name)
@@ -591,6 +622,30 @@ pub fn builder(s: &State, k: &Kit) -> El {
                     .on_edit(|s: &mut State| &mut s.agent_builder.instructions)
                     .build(k)
                     .key("agent-builder-instructions"),
+            )
+            .child(title("Proposed capabilities (optional)", k))
+            .child(
+                TextInput::new(&s.agent_builder.tools)
+                    .label("Operation IDs, comma separated")
+                    .placeholder("draft_note, read_library")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.agent_builder.tools)
+                    .build(k)
+                    .key("agent-builder-tools"),
+            )
+            .child(p(
+                "Known operation IDs only; proposals never grant access.",
+                k,
+            ))
+            .child(title("Proposed schedule (optional)", k))
+            .child(
+                TextInput::new(&s.agent_builder.schedule)
+                    .label("Schedule description")
+                    .placeholder("Weekly reviewed summary")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.agent_builder.schedule)
+                    .build(k)
+                    .key("agent-builder-schedule"),
             )
             .child(
                 Button::new("Review agent")

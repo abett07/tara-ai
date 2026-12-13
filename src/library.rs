@@ -48,7 +48,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64)
     );")
 }
-fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     #[cfg(unix)]
     let file = std::fs::File::from(
         rustix::fs::open(
