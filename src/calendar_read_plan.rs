@@ -147,9 +147,12 @@ pub fn project_response(plan: &Plan, raw: &[u8]) -> Result<Page, ()> {
                 if !safe(a, 64) || !safe(b, 64) {
                     return Err(());
                 }
-                let a = a.parse::<jiff::Timestamp>().map_err(|_| ())?.as_second();
-                let b = b.parse::<jiff::Timestamp>().map_err(|_| ())?.as_second();
-                if b <= a || a >= plan.end || b <= plan.start {
+                let a = a.parse::<jiff::Timestamp>().map_err(|_| ())?;
+                let b = b.parse::<jiff::Timestamp>().map_err(|_| ())?;
+                if b <= a
+                    || a >= jiff::Timestamp::from_second(plan.end).map_err(|_| ())?
+                    || b <= jiff::Timestamp::from_second(plan.start).map_err(|_| ())?
+                {
                     return Err(());
                 }
             }
@@ -167,6 +170,100 @@ pub fn project_response(plan: &Plan, raw: &[u8]) -> Result<Page, ()> {
     }
     Ok(p)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlapKind {
+    Timed,
+    CivilDates,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Overlap {
+    pub first: usize,
+    pub second: usize,
+    pub kind: OverlapKind,
+    pub tentative: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Analysis {
+    pub pairs: Vec<Overlap>,
+    pub mixed_unassessed: usize,
+    pub more: bool,
+}
+/// Advisory overlap within one exact returned page, not a free/busy result.
+pub fn analyze(plan: &Plan, page: &Page) -> Result<Analysis, ()> {
+    if prepare(
+        plan.owner,
+        &plan.from,
+        &plan.until,
+        plan.pause_revision,
+        plan.expires.checked_sub(300).ok_or(())?,
+    )
+    .as_ref()
+        != Ok(plan)
+    {
+        return Err(());
+    }
+    let raw = zeroize::Zeroizing::new(serde_json::to_vec(page).map_err(|_| ())?);
+    if project_response(plan, &raw).as_ref() != Ok(page) {
+        return Err(());
+    }
+    let start = jiff::Timestamp::from_second(plan.start).map_err(|_| ())?;
+    let end = jiff::Timestamp::from_second(plan.end).map_err(|_| ())?;
+    enum Span {
+        Timed(jiff::Timestamp, jiff::Timestamp),
+        Civil(i64, i64),
+    }
+    let mut spans = Vec::new();
+    for e in &page.items {
+        spans.push(
+            match (
+                &e.start.date_time,
+                &e.end.date_time,
+                &e.start.date,
+                &e.end.date,
+            ) {
+                (Some(a), Some(b), None, None) => Span::Timed(
+                    a.parse::<jiff::Timestamp>().map_err(|_| ())?.max(start),
+                    b.parse::<jiff::Timestamp>().map_err(|_| ())?.min(end),
+                ),
+                (None, None, Some(a), Some(b)) => Span::Civil(date(a)?, date(b)?),
+                _ => return Err(()),
+            },
+        );
+    }
+    let mut out = Analysis {
+        pairs: vec![],
+        mixed_unassessed: 0,
+        more: page.next_page_token.is_some(),
+    };
+    for (i, a) in spans.iter().enumerate() {
+        for (j, b) in spans.iter().enumerate().skip(i + 1) {
+            let kind = match (a, b) {
+                (Span::Timed(a, b), Span::Timed(c, d)) if a.max(c) < b.min(d) => {
+                    Some(OverlapKind::Timed)
+                }
+                (Span::Civil(a, b), Span::Civil(c, d)) if a.max(c) < b.min(d) => {
+                    Some(OverlapKind::CivilDates)
+                }
+                (Span::Timed(..), Span::Civil(..)) | (Span::Civil(..), Span::Timed(..)) => {
+                    out.mixed_unassessed += 1;
+                    None
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                out.pairs.push(Overlap {
+                    first: i,
+                    second: j,
+                    kind,
+                    tentative: [i, j]
+                        .into_iter()
+                        .any(|n| page.items[n].status.as_deref() != Some("confirmed")),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
 #[derive(Default)]
 pub struct Panel {
     pub connector: crate::calendar_connector::Connector,
@@ -178,6 +275,7 @@ pub struct Panel {
 impl State {
     pub fn review_calendar_read_window(&mut self) {
         self.calendar_read.preview = None;
+        self.calendar_read.connector.clear_page();
         self.calendar_read.connector.review = None;
         if !self.live_allowed()
             || self.section != Some(Section::Connectors)
@@ -219,8 +317,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune_kit::{Button, ButtonVariant, TextInput};
     let mut out=col().gap(6.).child(text("Google Calendar · reviewed read-only access").font(k.ty.ui_medium))
     .child(text("Separate Google Calendar API enablement and consent are required. No Gmail credential reuse. Prepare a primary-calendar read window (UTC, maximum 14 days, first 20 events).").font(k.ty.small).wrap_anywhere())
-    .child(TextInput::new(&s.calendar_read.from).label("UTC start date (YYYY-MM-DD)").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;&mut s.calendar_read.from}).build(k).key("calendar-read-from"))
-    .child(TextInput::new(&s.calendar_read.until).label("UTC end date, exclusive").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;&mut s.calendar_read.until}).build(k).key("calendar-read-until"))
+    .child(TextInput::new(&s.calendar_read.from).label("UTC start date (YYYY-MM-DD)").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.from}).build(k).key("calendar-read-from"))
+    .child(TextInput::new(&s.calendar_read.until).label("UTC end date, exclusive").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.until}).build(k).key("calendar-read-until"))
     .child(Button::new("Prepare read-only Calendar window").variant(ButtonVariant::Outline).on_press(State::review_calendar_read_window).build(k).key("calendar-read-preview"))
     .child(text(&s.calendar_read.notice).font(k.ty.small).wrap_anywhere());
     if let Some(p) = s
@@ -251,6 +349,45 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conflict_analysis_absolute_instants_civil_dates_partial_page_and_touching_edges() {
+        let plan = prepare(0, "2027-01-01", "2027-01-05", 1, 100).unwrap();
+        let raw=br#"{"timeZone":"UTC","nextPageToken":"synthetic-unfetched","items":[
+        {"id":"a","status":"confirmed","start":{"dateTime":"2027-01-02T10:00:00-06:00"},"end":{"dateTime":"2027-01-02T11:00:00-06:00"}},
+        {"id":"b","status":"tentative","start":{"dateTime":"2027-01-02T16:30:00Z"},"end":{"dateTime":"2027-01-02T17:00:00Z"}},
+        {"id":"c","status":"confirmed","start":{"dateTime":"2027-01-02T17:00:00Z"},"end":{"dateTime":"2027-01-02T18:00:00Z"}},
+        {"id":"d","status":"confirmed","start":{"date":"2027-01-02"},"end":{"date":"2027-01-04"}},
+        {"id":"e","status":"confirmed","start":{"date":"2027-01-03"},"end":{"date":"2027-01-04"}},
+        {"id":"f","start":{"date":"2027-01-04"},"end":{"date":"2027-01-05"}}
+        ]}"#;
+        let page = project_response(&plan, raw).unwrap();
+        let a = analyze(&plan, &page).unwrap();
+        assert_eq!(
+            a.pairs,
+            vec![
+                Overlap {
+                    first: 0,
+                    second: 1,
+                    kind: OverlapKind::Timed,
+                    tentative: true
+                },
+                Overlap {
+                    first: 3,
+                    second: 4,
+                    kind: OverlapKind::CivilDates,
+                    tentative: false
+                }
+            ]
+        );
+        assert_eq!(a.mixed_unassessed, 9);
+        assert!(a.more);
+        let mut changed = plan.clone();
+        changed.start += 1;
+        assert!(analyze(&changed, &page).is_err());
+        let fractions=br#"{"items":[{"id":"a","start":{"dateTime":"2027-01-02T10:00:00.100Z"},"end":{"dateTime":"2027-01-02T10:00:00.400Z"}},{"id":"b","start":{"dateTime":"2027-01-02T10:00:00.200Z"},"end":{"dateTime":"2027-01-02T10:00:00.300Z"}}]}"#;
+        let p = project_response(&plan, fractions).unwrap();
+        assert_eq!(analyze(&plan, &p).unwrap().pairs.len(), 1);
+    }
     #[test]
     fn bounded_read_window_and_response_reject_unreviewed_data() {
         let p = prepare(0, "2027-01-01", "2027-01-08", 2, 100).unwrap();

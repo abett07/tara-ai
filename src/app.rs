@@ -1558,6 +1558,8 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.calendar_read.connector.stop();
+        self.calendar_read.preview = None;
         self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;
@@ -5492,6 +5494,8 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.calendar_read.connector.stop();
+        self.calendar_read.preview = None;
         self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.grounded_report = Default::default();
@@ -5541,6 +5545,8 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.calendar_read.connector.stop();
+        self.calendar_read.preview = None;
         self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.grounded_report = Default::default();
@@ -5719,6 +5725,8 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.calendar_read.connector.stop();
+        self.calendar_read.preview = None;
         self.section = None;
         self.push_chat(UNTITLED, Vec::new());
         self.mobile_pane = MobilePane::Chat;
@@ -5727,6 +5735,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.calendar_read.connector.stop();
+        self.calendar_read.preview = None;
         self.briefing_policy_review = None;
         self.file_export = Default::default();
         self.intelligence.withdrawal_review = None;

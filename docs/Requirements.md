@@ -436,3 +436,5 @@ SR-053/060 gain exact reviewed local Library export and destination confinement 
 SR-062–064/078/079/087/088 gain partial local recurring briefing pause/resume and generation-receipt evidence; no live alerts, external calendars or delivery proof. No status-count change.
 
 SR-073/076/077/119/124/241 gain partial native durable renewal attempt/quarantine evidence; standalone CLI and real provider lifecycle remain separate. No status-count change.
+
+SR-121/123/124 gain partial local Calendar overlap analysis; SR-122 event mutation remains gated. No status-count change.

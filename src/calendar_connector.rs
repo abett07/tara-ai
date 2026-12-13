@@ -25,6 +25,8 @@ enum Event {
         claim: String,
         result: Result<Page, ()>,
         renewed: bool,
+        chat: i64,
+        plan: Plan,
     },
 }
 struct Pending {
@@ -39,9 +41,27 @@ pub struct Connector {
     pub review: Option<(i64, Review, Plan)>,
     credential_review: Option<(i64, g::CredentialReview)>,
     revoke_review: Option<(c::RevokeReview, Option<g::CredentialReview>)>,
-    pub page: Option<(Grant, Page)>,
+    page: Option<Snapshot>,
+    analysis: Option<crate::calendar_read_plan::Analysis>,
     pending: Option<Pending>,
     pub notice: String,
+}
+struct Snapshot {
+    chat: i64,
+    id: i64,
+    review: Review,
+    plan: Plan,
+    page: Page,
+}
+impl Snapshot {
+    fn valid(&self, store: &crate::storage::Store, bot: i64, chat: i64) -> bool {
+        self.chat==chat&&self.review.grant.owner==bot&&self.review.grant.active&&self.plan.owner==bot&&self.review.capability=="calendar.events.read"
+        &&c::calendar_dates(&self.review).is_ok_and(|(a,b)|a==self.plan.from&&b==self.plan.until)
+        &&store.connector_grants(bot).is_ok_and(|v|v.contains(&self.review.grant))
+        &&c::refresh_state(store.connection(),&self.review.grant).is_ok_and(|v|!v.blocked())
+        &&serde_json::to_string(&self.review).is_ok_and(|raw|store.connection().query_row("SELECT EXISTS(SELECT 1 FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='completed')",rusqlite::params![self.id,bot,self.review.grant.id,raw],|r|r.get::<_,bool>(0)).unwrap_or(false))
+        &&receipt(&self.page).is_ok_and(|raw|store.connector_read_result(bot,self.id).is_ok_and(|r|r.status=="completed"&&r.public_projection.as_ref()==Some(&raw)))
+    }
 }
 impl Drop for Connector {
     fn drop(&mut self) {
@@ -56,7 +76,11 @@ impl Connector {
         self.review = None;
         self.credential_review = None;
         self.revoke_review = None;
+        self.clear_page();
+    }
+    pub fn clear_page(&mut self) {
         self.page = None;
+        self.analysis = None;
     }
     fn busy(&self) -> bool {
         self.pending.is_some()
@@ -113,8 +137,33 @@ fn receipt(page: &Page) -> Result<String, ()> {
     Ok(serde_json::json!({"count":page.items.len(),"more":page.next_page_token.is_some(),"sha256":crate::library::digest(&bytes)}).to_string())
 }
 impl State {
+    pub fn analyze_calendar_page(&mut self, id: i64) {
+        self.calendar_read.connector.analysis = None;
+        if self.section != Some(Section::Connectors)
+            || self.current().archived
+            || !self.live_allowed()
+        {
+            return;
+        }
+        let Some(v) = self.calendar_read.connector.page.as_ref() else {
+            return;
+        };
+        if v.id != id
+            || self
+                .store
+                .as_ref()
+                .is_none_or(|s| !v.valid(s, self.active_bot_id(), self.current().id))
+        {
+            self.calendar_read.connector.notice =
+                "Calendar snapshot changed; no conflict analysis performed.".into();
+            return;
+        }
+        self.calendar_read.connector.analysis =
+            crate::calendar_read_plan::analyze(&v.plan, &v.page).ok();
+    }
     pub fn refresh_calendar_connector(&mut self) {
         let owner = self.active_bot_id();
+        let chat = self.current().id;
         let panel = &mut self.calendar_read.connector;
         if panel.pending.as_ref().is_some_and(|p| p.owner != owner) {
             panel.stop();
@@ -123,9 +172,9 @@ impl State {
         if panel
             .page
             .as_ref()
-            .is_some_and(|(g, _)| !panel.grants.contains(g) || g.owner != owner)
+            .is_some_and(|v| self.store.as_ref().is_none_or(|s| !v.valid(s, owner, chat)))
         {
-            panel.page = None;
+            panel.clear_page();
         }
         if panel
             .review
@@ -192,7 +241,7 @@ impl State {
         }
         self.calendar_read.connector.review = None;
         self.calendar_read.connector.credential_review = None;
-        self.calendar_read.connector.page = None;
+        self.calendar_read.connector.clear_page();
         let Some(plan) = self.calendar_read.preview.clone() else {
             return;
         };
@@ -245,6 +294,7 @@ impl State {
             return;
         };
         let owner = self.active_bot_id();
+        let chat = self.current().id;
         let result = (|| {
             if owner != review.grant.owner || self.calendar_read.preview.as_ref() != Some(&plan) {
                 return Err(());
@@ -296,6 +346,8 @@ impl State {
                 })();
                 Event::Read {
                     renewed: renew && result.is_ok(),
+                    chat,
+                    plan,
                     id,
                     review,
                     claim,
@@ -478,6 +530,8 @@ impl State {
                 claim,
                 result,
                 renewed,
+                chat,
+                plan,
             }) => {
                 let result = if allowed { result } else { Err(()) };
                 let durable = result.as_ref().map_err(|_| ()).and_then(receipt);
@@ -489,8 +543,19 @@ impl State {
                         && s.connector_read_result(p.owner, id)
                             .is_ok_and(|r| r.status == "completed")
                 });
-                self.calendar_read.connector.page = if finished && allowed {
-                    result.ok().map(|v| (review.grant, v))
+                self.calendar_read.connector.analysis = None;
+                self.calendar_read.connector.page = if finished
+                    && allowed
+                    && chat == self.current().id
+                    && self.calendar_read.preview.as_ref() == Some(&plan)
+                {
+                    result.ok().map(|page| Snapshot {
+                        review,
+                        id,
+                        chat,
+                        plan,
+                        page,
+                    })
                 } else {
                     None
                 };
@@ -616,11 +681,23 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .key("calendar-approve"),
             );
     }
-    if let Some((g, page)) = panel
-        .page
-        .as_ref()
-        .filter(|(g, _)| g.owner == s.active_bot_id() && panel.grants.contains(g))
-    {
+    if let Some(snapshot) = panel.page.as_ref().filter(|v| {
+        s.store
+            .as_ref()
+            .is_some_and(|store| v.valid(store, s.active_bot_id(), s.current().id))
+    }) {
+        let g = &snapshot.review.grant;
+        let page = &snapshot.page;
+        let id = snapshot.id;
+        out = out.child(
+            text(format!(
+                "Completed read #{} · reviewed UTC window {} to {} (exclusive)",
+                id, snapshot.plan.from, snapshot.plan.until
+            ))
+            .font(k.ty.small)
+            .wrap_anywhere(),
+        );
+
         out = out.child(
             text(format!(
                 "{} events · grant #{}{}",
@@ -634,12 +711,17 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
             ))
             .font(k.ty.small),
         );
-        for e in &page.items {
+        for (i, e) in page.items.iter().enumerate() {
             out = out
                 .child(
-                    text(e.summary.as_deref().unwrap_or("Title unavailable"))
-                        .font(k.ty.ui)
-                        .wrap_anywhere(),
+                    text(format!(
+                        "#{} · {} · {}",
+                        i + 1,
+                        e.summary.as_deref().unwrap_or("Title unavailable"),
+                        e.status.as_deref().unwrap_or("status unavailable")
+                    ))
+                    .font(k.ty.ui)
+                    .wrap_anywhere(),
                 )
                 .child(
                     text(format!(
@@ -660,9 +742,48 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
                 );
         }
         out = out.child(
+            Button::new("Review possible overlaps in this returned window")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.analyze_calendar_page(id))
+                .build(k)
+                .key("calendar-conflict-review"),
+        );
+        if let Some(a) = &panel.analysis {
+            out=out.child(text(format!("Local advisory: {} overlapping pairs · {} mixed timed/all-day pairs unassessed. {}. Not a free/busy result; event transparency not retrieved.",a.pairs.len(),a.mixed_unassessed,if a.more{"Partial page, more events not fetched"}else{"Only this returned page analyzed"})).font(k.ty.small).wrap_anywhere());
+            for pair in a.pairs.iter().take(20) {
+                out = out.child(
+                    text(format!(
+                        "#{} and #{} · {}{}",
+                        pair.first + 1,
+                        pair.second + 1,
+                        match pair.kind {
+                            crate::calendar_read_plan::OverlapKind::Timed =>
+                                "timed overlap inside UTC window",
+                            crate::calendar_read_plan::OverlapKind::CivilDates =>
+                                "civil-date overlap (all-day timezone not inferred)",
+                        },
+                        if pair.tentative {
+                            " · tentative or unconfirmed"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .font(k.ty.small)
+                    .wrap_anywhere(),
+                );
+            }
+            if a.pairs.len() > 20 {
+                out = out.child(
+                    text(format!("{} further pairs not shown.", a.pairs.len() - 20))
+                        .font(k.ty.small),
+                );
+            }
+            out=out.child(text("Inert local conflict notes only. No event modification, reschedule, notification or data persistence.").font(k.ty.small).wrap_anywhere());
+        }
+        out = out.child(
             Button::new("Clear temporary Calendar metadata")
                 .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.calendar_read.connector.page = None)
+                .on_press(|s: &mut State| s.calendar_read.connector.clear_page())
                 .build(k),
         );
     }
@@ -671,6 +792,89 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conflict_review_uses_exact_completed_page_and_scope() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-calendar-analysis-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
+        let bot = s.active_bot_id();
+        let chat = s.current().id;
+        let calendar = g::Session::synthetic_calendar();
+        let store = s.store.as_mut().unwrap();
+        let grant = store
+            .intelligence_write(|tx| c::register_calendar(tx, bot, &calendar))
+            .unwrap();
+        let review =
+            c::preview_calendar(store.connection(), bot, &grant, "2027-01-01", "2027-01-03")
+                .unwrap();
+        let plan = crate::calendar_read_plan::prepare(
+            bot,
+            "2027-01-01",
+            "2027-01-03",
+            store.dispatch_pause().unwrap().revision,
+            crate::runs::unix_now(),
+        )
+        .unwrap();
+        let raw=br#"{"items":[{"id":"a","status":"confirmed","start":{"dateTime":"2027-01-01T10:00:00-06:00"},"end":{"dateTime":"2027-01-01T11:00:00-06:00"}},{"id":"b","status":"tentative","start":{"dateTime":"2027-01-01T16:30:00Z"},"end":{"dateTime":"2027-01-01T17:30:00Z"}}]}"#;
+        let page = crate::calendar_read_plan::project_response(&plan, raw).unwrap();
+        let id = store.propose_connector_read(bot, &review).unwrap();
+        let snapshot = Snapshot {
+            chat,
+            id,
+            review: review.clone(),
+            plan,
+            page,
+        };
+        assert!(!snapshot.valid(store, bot, chat));
+        let claim = store
+            .intelligence_write(|tx| {
+                c::approve(tx, bot, id, &review)?;
+                c::claim_calendar(tx, bot, id, &review, &calendar)
+            })
+            .unwrap();
+        let digest = receipt(&snapshot.page).unwrap();
+        store
+            .intelligence_write(|tx| c::finish(tx, bot, id, &review, &claim, &Ok(digest)))
+            .unwrap();
+        assert!(snapshot.valid(store, bot, chat));
+        assert!(!snapshot.valid(store, bot + 1, chat));
+        assert!(!snapshot.valid(store, bot, chat + 1));
+        s.open_connectors();
+        s.calendar_read.connector.page = Some(snapshot);
+        s.analyze_calendar_page(id + 1);
+        assert!(s.calendar_read.connector.analysis.is_none());
+        s.analyze_calendar_page(id);
+        assert_eq!(
+            s.calendar_read
+                .connector
+                .analysis
+                .as_ref()
+                .unwrap()
+                .pairs
+                .len(),
+            1
+        );
+        s.calendar_read.connector.page.as_mut().unwrap().page.items[0].summary =
+            Some("Changed synthetic title".into());
+        s.analyze_calendar_page(id);
+        assert!(s.calendar_read.connector.analysis.is_none());
+        s.calendar_read.connector.page.as_mut().unwrap().page.items[0].summary = None;
+        s.analyze_calendar_page(id);
+        assert!(s.calendar_read.connector.analysis.is_some());
+        s.store
+            .as_mut()
+            .unwrap()
+            .revoke_connector(bot, &grant)
+            .unwrap();
+        s.analyze_calendar_page(id);
+        assert!(s.calendar_read.connector.analysis.is_none());
+        s.show_chat();
+        assert!(s.calendar_read.connector.page.is_none());
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn exact_calendar_grant_window_and_digest_receipt() {
         let path = std::env::temp_dir().join(format!(

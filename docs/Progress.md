@@ -475,3 +475,7 @@ Exact revision-bound pause/resume with future-only resumed dates, bounded metada
 ## Queue #17 — connector renewal quarantine
 
 Native Gmail/Calendar renewal attempts persist atomically with reviewed read claims before dispatch. Pending/unknown outcome blocks further reads; exact successful renewal-and-read completion clears pending only. No live lifecycle calls. See [[Connector Refresh Quarantine]].
+
+## Queue #18 — Calendar conflict review
+
+Temporary exact completed-page analysis: absolute timed overlaps, civil-date overlaps, mixed pairs explicitly unassessed, partial-page disclosure and grant/receipt scope fencing. No event writes or new reads. See [[Calendar Conflict Review]].
