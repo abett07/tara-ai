@@ -764,3 +764,7 @@ mod price_watch_alert;
 #[cfg(test)]
 #[allow(dead_code)]
 mod restock_alert;
+
+#[cfg(test)]
+#[allow(dead_code)]
+mod product_comparison;
