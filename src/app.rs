@@ -61,6 +61,8 @@ pub enum Dialog {
     ProviderSettings,
     Bots,
     CreateBot,
+    AgentBuilder,
+    AgentBuilderReview,
     BotDetails,
     BotComputer,
     BotRoutine,
@@ -188,6 +190,7 @@ pub struct State {
     pub catalog_query: TextEdit,
     pub catalog_division: Option<String>,
     pub catalog_page: usize,
+    pub agent_builder: crate::agent_builder::Panel,
     pub bot_name: TextEdit,
     pub bot_instructions: TextEdit,
     pub bot_routine: TextEdit,
@@ -470,6 +473,7 @@ impl Default for State {
             catalog_query: TextEdit::default(),
             catalog_division: None,
             catalog_page: 0,
+            agent_builder: Default::default(),
             bot_name: TextEdit::default(),
             bot_instructions: TextEdit::default(),
             bot_routine: TextEdit::default(),
@@ -5685,6 +5689,14 @@ impl State {
     }
     pub fn close_dialog(&mut self) {
         self.clear_memory_skill();
+        if matches!(
+            self.dialog,
+            Dialog::AgentBuilder | Dialog::AgentBuilderReview
+        ) {
+            self.agent_builder = Default::default();
+            self.dialog = Dialog::Bots;
+            return;
+        }
         if self.return_to_bot
             && matches!(
                 self.dialog,

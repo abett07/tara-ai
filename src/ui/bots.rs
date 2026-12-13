@@ -3,7 +3,7 @@ use crate::{
     widgets::{self, icon_action},
 };
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextArea, TextInput};
 fn h(s: &str, k: &Kit) -> El {
     text(s)
         .font(TextStyle::new(24.0, 600.0))
@@ -106,6 +106,14 @@ pub fn directory(s: &State, k: &Kit) -> El {
             .w_full()
             .h(44.0)
             .radius(22.0),
+    );
+    body = body.child(
+        Button::new("Agent Builder")
+            .on_press(State::open_agent_builder)
+            .build(k)
+            .key("agent-builder-open")
+            .w_full()
+            .h(44.0),
     );
     let query = s.bot_search.text.trim().to_lowercase();
     if query.is_empty() {
@@ -518,4 +526,79 @@ pub fn routine(s: &State, k: &Kit) -> El {
     frame("bot-routine-page",col().gap(16.0).child(header("Create a routine",k)).child(p("Save a description of a routine for this bot. Scheduling and execution are not connected yet.",k))
         .child(TextInput::new(&s.bot_routine).label("Routine").placeholder("e.g. Prepare a morning brief").width(None).height(46.0).on_edit(|s:&mut State|&mut s.bot_routine).build(k).key("routine-input"))
         .child(Button::new("Save routine").variant(ButtonVariant::Submit).on_press(State::save_bot_routine).build(k).key("routine-save").w_full().h(44.0).radius(22.0)),k)
+}
+
+pub fn builder(s: &State, k: &Kit) -> El {
+    let mut body = col().gap(12.0).child(header("Agent Builder", k))
+        .child(p("Create a local specialist. No tools, schedules, connectors or execution permissions are granted.",k));
+    if s.dialog == Dialog::AgentBuilderReview {
+        if let Some(review) = &s.agent_builder.review {
+            body = body
+                .child(title("Review exact identity", k))
+                .child(title("Name", k))
+                .child(p(&review.draft.name, k))
+                .child(title("Saved instructions", k))
+                .child(
+                    text(review.draft.identity())
+                        .font(k.ty.body)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
+                .child(p(
+                    "Creates one new agent and empty chat. Review expires in five minutes.",
+                    k,
+                ))
+                .child(
+                    Button::new("Create reviewed agent")
+                        .variant(ButtonVariant::Submit)
+                        .on_press(State::confirm_agent_builder)
+                        .build(k)
+                        .key("agent-builder-confirm"),
+                )
+                .child(
+                    Button::new("Edit draft")
+                        .on_press(State::revise_agent_builder)
+                        .build(k)
+                        .key("agent-builder-revise"),
+                );
+        }
+    } else {
+        body = body
+            .child(p(s.agent_builder.notice.unwrap_or(""), k))
+            .child(title("Name", k))
+            .child(
+                TextInput::new(&s.agent_builder.name)
+                    .label("Agent name")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.agent_builder.name)
+                    .build(k)
+                    .key("agent-builder-name"),
+            )
+            .child(title("Objective", k))
+            .child(
+                TextArea::new(&s.agent_builder.objective)
+                    .label("Agent objective")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.agent_builder.objective)
+                    .build(k)
+                    .key("agent-builder-objective"),
+            )
+            .child(title("Instructions", k))
+            .child(
+                TextArea::new(&s.agent_builder.instructions)
+                    .label("Agent instructions")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.agent_builder.instructions)
+                    .build(k)
+                    .key("agent-builder-instructions"),
+            )
+            .child(
+                Button::new("Review agent")
+                    .variant(ButtonVariant::Submit)
+                    .on_press(State::preview_agent_builder)
+                    .build(k)
+                    .key("agent-builder-review"),
+            );
+    }
+    frame("agent-builder", body, k)
 }

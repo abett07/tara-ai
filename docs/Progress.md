@@ -363,3 +363,7 @@ D: OWN directs completion of all features/requirements/master-spec first, then b
 ## P0 synthetic TLS and lease continuation
 
 Synthetic-only TLS upstream with exact address, hostname, explicit trust and certificate pin; hard request/response wall limits; host-controlled nonrenewable generation lease with pre/post-fetch checks and in-process revocation latch. Existing fixture transport unchanged in scope. No enforcing Chromium or external navigation; previous AppArmor attach blocker remains. See [[Synthetic TLS Boundary]]. Release HOLD.
+
+## P2 Agent Builder local identity
+
+Existing Bots directory adds reviewed native Agent Builder: bounded objective/name/instructions, exact five-minute owner/chat-bound confirmation, independent empty conversation and no authority. Existing snapshot persistence, no schema change. See [[Reviewed Agent Builder]]. AI-assisted builder, versioned template import/export, explicit tool/schedule review and independent visual acceptance remain open.

@@ -698,3 +698,6 @@ mod local_routine;
 
 #[cfg(test)]
 mod skilllens_live_acceptance;
+
+mod agent_builder;
+mod agent_template_draft;

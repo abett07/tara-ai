@@ -643,6 +643,55 @@ mod tests {
         assert!(r.state.selected_spaces.is_empty());
     }
     #[test]
+    fn agent_builder_native_review_and_confirmation() {
+        use crate::app::Dialog;
+        let mut r = Runtime::new(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        click(&mut r, "bots");
+        click(&mut r, "agent-builder-open");
+        assert!(r.state.dialog == Dialog::AgentBuilder);
+        let before = r.state.bots.len();
+        r.state.agent_builder.name.replace_text("QA specialist");
+        r.state
+            .agent_builder
+            .objective
+            .replace_text("Review fixture records");
+        r.state
+            .agent_builder
+            .instructions
+            .replace_text("Cite each record.");
+        r.frame(0.0);
+        click(&mut r, "agent-builder-review");
+        assert!(r.state.dialog == Dialog::AgentBuilderReview);
+        assert_eq!(r.state.bots.len(), before);
+        click(&mut r, "agent-builder-revise");
+        assert!(r.state.dialog == Dialog::AgentBuilder);
+        r.state
+            .agent_builder
+            .objective
+            .replace_text("Compare fixture records");
+        r.frame(0.0);
+        click(&mut r, "agent-builder-review");
+        click(&mut r, "agent-builder-confirm");
+        assert!(r.state.dialog == Dialog::BotDetails);
+        assert_eq!(r.state.bots.len(), before + 1);
+        assert_eq!(r.state.profile.name, "QA specialist");
+        assert!(
+            r.state
+                .bots
+                .last()
+                .unwrap()
+                .instructions
+                .contains("Compare fixture records")
+        );
+        assert!(r.state.runs.is_empty());
+    }
+    #[test]
     fn bot_edit_return_and_new_conversation_stays_in_bot() {
         use crate::app::Dialog;
         let mut r = Runtime::new(

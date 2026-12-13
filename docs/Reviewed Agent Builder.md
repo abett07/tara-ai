@@ -1,0 +1,12 @@
+# Reviewed Agent Builder — P2 local slice
+
+Base df1119a, isolated feat/p2-agent-builder. Native Bots directory gains an Agent Builder action alongside existing manual creation and marketplace. This is a local human-authored builder, not an AI-powered generator or an external deployment.
+
+- Structured name, objective and multiline instructions. Reuse the previously standalone template validation contract in production; nonempty normalized text, byte bounds (80/1024/4096), existing 60-character name limit, control-character and secret-like input rejection. No tool IDs or schedule authority accepted in this slice.
+- Separate review shows the exact normalized name and composed saved identity. Editing returns to draft and invalidates the preview. Confirmation consumes an in-memory review once, tied to current owner/conversation and exact normalized draft, with a five-minute monotonic deadline. Closing the builder discards the draft/review. A changed or expired review is rejected.
+- Confirm reuses existing native agent creation and SQLite snapshot persistence: new agent identity, independent empty main chat, no copied memories, credentials, grants, enabled notifications or routine. No inference, tool invocation, or dispatch. Existing temporary-session/storage failure handling applies; no new database schema.
+- Existing marketplace and simple bot creation/edit remain unchanged. Objective is stored in the existing instructions field, not a distinct durable structured template. Future slices can add reviewed AI generation, template import/export/versioning, explicit role/tool/schedule proposals and separate approval paths; no claim of full Agent Builder parity.
+
+## Evidence
+
+SSD evidence/lead-agent-builder: initial and final all-target checks, focused tests and full offline regression. Tests cover standalone template validation, exact confirmation, stale/expired/closed review, owner/chat binding, invalid/secret-like data, SQLite reopen and actual Rune headless pointer navigation (review/edit/confirm). Initial dead-code warning resolved by consuming the reviewed template proposal in production. Final focused 9/9 and full Rust 635/635 (7 opt-in skipped), locked offline all-target check and build PASS. Initial persistence assertion failed because checkpoint returns whether the error state changed, not whether saving succeeded; fixed assertion and verified actual reopen. Earlier failed log retained. No physical native window/screenshot or independent visual/code review, no external provider or production deployment. Release HOLD.
