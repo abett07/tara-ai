@@ -85,6 +85,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     s.local_routines.clear_replacement();
                     s.clear_dispatch_review();
                     s.clear_share_withdrawal();
+                    s.clear_fixture_stop();
                     if i == 3 {
                         s.refresh_deadline_inbox();
                     }

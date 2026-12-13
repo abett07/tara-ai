@@ -45,8 +45,16 @@ impl Kind {
 }
 pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS synthetic_event_sources(id INTEGER PRIMARY KEY AUTOINCREMENT,bot INTEGER NOT NULL,chat INTEGER NOT NULL,kind TEXT NOT NULL,key_digest TEXT NOT NULL CHECK(length(key_digest)=64),pause_revision INTEGER NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),review_until INTEGER NOT NULL,UNIQUE(bot,chat,kind,review_until));
-    CREATE TABLE IF NOT EXISTS synthetic_event_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,source INTEGER NOT NULL REFERENCES synthetic_event_sources(id),delivery TEXT NOT NULL,issued INTEGER NOT NULL,received INTEGER NOT NULL,digest TEXT NOT NULL CHECK(length(digest)=64),run_id INTEGER UNIQUE REFERENCES agent_runs(id),UNIQUE(source,delivery)); CREATE TABLE IF NOT EXISTS synthetic_event_routes(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),receipt_id INTEGER NOT NULL UNIQUE REFERENCES synthetic_event_receipts(id),digest TEXT NOT NULL CHECK(length(digest)=64));")
+    CREATE TABLE IF NOT EXISTS synthetic_event_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,source INTEGER NOT NULL REFERENCES synthetic_event_sources(id),delivery TEXT NOT NULL,issued INTEGER NOT NULL,received INTEGER NOT NULL,digest TEXT NOT NULL CHECK(length(digest)=64),run_id INTEGER UNIQUE REFERENCES agent_runs(id),UNIQUE(source,delivery)); CREATE TABLE IF NOT EXISTS synthetic_event_routes(run_id INTEGER PRIMARY KEY REFERENCES agent_runs(id),receipt_id INTEGER NOT NULL UNIQUE REFERENCES synthetic_event_receipts(id),digest TEXT NOT NULL CHECK(length(digest)=64));")?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS synthetic_source_stops(source_id INTEGER PRIMARY KEY,bot INTEGER NOT NULL,chat INTEGER NOT NULL,nonce TEXT NOT NULL UNIQUE,issued INTEGER NOT NULL,stopped INTEGER NOT NULL,evidence TEXT NOT NULL CHECK(length(evidence)<=32768),digest TEXT NOT NULL CHECK(length(digest)=64));
+    CREATE TRIGGER IF NOT EXISTS synthetic_stop_no_update BEFORE UPDATE ON synthetic_source_stops BEGIN SELECT RAISE(ABORT,'immutable source stop'); END;
+    CREATE TRIGGER IF NOT EXISTS synthetic_stop_no_delete BEFORE DELETE ON synthetic_source_stops BEGIN SELECT RAISE(ABORT,'immutable source stop'); END;
+    CREATE TRIGGER IF NOT EXISTS synthetic_stop_no_reactivate BEFORE UPDATE OF active ON synthetic_event_sources WHEN OLD.active=0 AND NEW.active=1 BEGIN SELECT RAISE(ABORT,'retired source'); END;")
 }
+pub fn stop_ready(c: &Connection) -> rusqlite::Result<bool> {
+    Ok(c.prepare("SELECT source_id,bot,chat,nonce,issued,stopped,evidence,digest FROM synthetic_source_stops LIMIT 0").is_ok()&&c.query_row("SELECT count(*)=3 FROM sqlite_master WHERE type='trigger' AND name IN ('synthetic_stop_no_update','synthetic_stop_no_delete','synthetic_stop_no_reactivate')",[],|r|r.get::<_,bool>(0))?)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     pub id: i64,
@@ -446,36 +454,281 @@ pub fn can_dispatch(tx: &Transaction<'_>, run: &Run, now: u64) -> rusqlite::Resu
         && eligible(tx, &s, now)?)
 }
 
-fn stop(tx: &Transaction<'_>, bot: i64, chat: i64, s: &Source) -> rusqlite::Result<()> {
-    if s.bot != bot || s.chat != chat || !s.active || source(tx, s.id)? != *s {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopRun {
+    id: i64,
+    status: String,
+    after: Option<String>,
+    digest: String,
+    approval_digest: Option<String>,
+    events_digest: String,
+    plan: Option<(i64, String)>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopEvidence {
+    id: i64,
+    bot: i64,
+    chat: i64,
+    kind: Kind,
+    source_generation: i64,
+    expires: u64,
+    pause_revision: i64,
+    paused: bool,
+    source_digest: String,
+    receipts: Vec<(i64, String, Option<i64>)>,
+    runs: Vec<StopRun>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StopReview {
+    source: Source,
+    evidence: StopEvidence,
+    nonce: String,
+    issued: u64,
+    expires: u64,
+}
+fn hash_json<T: Serialize>(v: &T) -> rusqlite::Result<String> {
+    Ok(crate::library::digest(
+        &serde_json::to_vec(v).map_err(|_| invalid())?,
+    ))
+}
+fn metadata(c: &Connection, sql: &str, id: i64) -> rusqlite::Result<String> {
+    let raw: String = c.query_row(sql, [id], |r| r.get(0))?;
+    if raw.len() > 1024 * 1024 {
         return Err(invalid());
     }
-    tx.execute(
-        "UPDATE synthetic_event_sources SET active=0 WHERE id=? AND active=1",
-        [s.id],
-    )?;
-    let mut q=tx.prepare("SELECT run_id FROM synthetic_event_receipts WHERE source=? AND run_id IS NOT NULL UNION SELECT b.run_id FROM synthetic_event_routes b JOIN synthetic_event_receipts r ON r.id=b.receipt_id WHERE r.source=?")?;
-    let ids = q
-        .query_map(params![s.id, s.id], |r| r.get::<_, i64>(0))?
+    Ok(crate::library::digest(raw.as_bytes()))
+}
+fn bounded_rows(c: &Connection, sql: &str, id: i64, max: usize) -> rusqlite::Result<String> {
+    let mut q = c.prepare(sql)?;
+    let rows = q
+        .query_map([id], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in ids {
-        let run = runs::find(tx, id)?.ok_or_else(invalid)?;
+    if rows.len() > max || rows.iter().any(|r| r.len() > 8192) {
+        return Err(invalid());
+    }
+    hash_json(&rows)
+}
+fn stop_evidence(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    s: &Source,
+) -> rusqlite::Result<StopEvidence> {
+    if !stop_ready(c)?
+        || !live_chat(c, bot, chat)?
+        || s.bot != bot
+        || s.chat != chat
+        || !s.active
+        || source(c, s.id)? != *s
+    {
+        return Err(invalid());
+    }
+    let pause = crate::dispatch_pause::get(c)?;
+    let mut e = StopEvidence {
+        id: s.id,
+        bot,
+        chat,
+        kind: s.kind,
+        source_generation: s.pause,
+        expires: s.expires,
+        pause_revision: pause.revision,
+        paused: pause.paused,
+        source_digest: metadata(
+            c,
+            "SELECT json_array(id,bot,chat,kind,key_digest,pause_revision,created,expires,active,review_until) FROM synthetic_event_sources WHERE id=?",
+            s.id,
+        )?,
+        receipts: vec![],
+        runs: vec![],
+    };
+    for r in receipts(c, s)? {
+        e.receipts.push((
+            r.id,
+            hash_json(&(r.id, &r.delivery, r.issued, r.received, &r.digest, r.run))?,
+            r.run,
+        ));
+        let binding: Option<(i64, String)> = c
+            .query_row(
+                "SELECT run_id,digest FROM synthetic_event_routes WHERE receipt_id=?",
+                [r.id],
+                |v| Ok((v.get(0)?, v.get(1)?)),
+            )
+            .optional()?;
+        let Some(id) = r.run else {
+            if binding.is_some() {
+                return Err(invalid());
+            }
+            continue;
+        };
+        if binding != Some((id, route_digest(&r, id)?)) {
+            return Err(invalid());
+        }
+        let run = runs::find(c, id)?.ok_or_else(invalid)?;
+        let target: String =
+            c.query_row("SELECT target FROM agent_runs WHERE id=?", [id], |r| {
+                r.get(0)
+            })?;
         if run.bot != bot
             || run.chat != chat
             || run.operation != Operation::DraftChecklist
             || run.payload != s.kind.checklist()
+            || target != Operation::DraftChecklist.target()
+            || run.context.is_some()
         {
             return Err(invalid());
         }
-        let next = match run.status {
-            Status::AwaitingApproval => Some(Status::Cancelled),
-            Status::Approved => Some(Status::Revoked),
-            _ => None,
-        };
-        if let Some(next) = next {
-            tx.execute("UPDATE agent_runs SET status=?,error='Synthetic source stopped.' WHERE id=? AND status=?",params![next.key(),id,run.status.key()])?;
-            runs::event(tx, id, next.key())?;
+        let approval:Option<String>=c.query_row("SELECT json_array(lower(hex(snapshot_digest)),approved_at) FROM agent_run_approvals WHERE run_id=?",[id],|r|r.get(0)).optional()?;
+        if (approval.is_some() || run.status == Status::Approved)
+            && !runs::approval_matches(c, &run)?
+        {
+            return Err(invalid());
         }
+        // Fixture routes create standalone proposals. Refuse any foreign plan link instead of altering it.
+        let plan: Option<i64> = c
+            .query_row(
+                "SELECT plan_id FROM task_plan_steps WHERE run_id=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if plan.is_some() {
+            return Err(invalid());
+        }
+        e.runs.push(StopRun{id,status:run.status.key().into(),after:match run.status{Status::AwaitingApproval=>Some("cancelled".into()),Status::Approved=>Some("revoked".into()),_=>None},
+            digest:metadata(c,"SELECT json_array(id,bot_id,chat_id,operation,target,payload,status,result,submission_revision,context,error,claim,lease_until) FROM agent_runs WHERE id=?",id)?,
+            approval_digest:approval.map(|a|crate::library::digest(a.as_bytes())),
+            events_digest:bounded_rows(c,"SELECT json_array(seq,event,recorded_at) FROM agent_run_events WHERE run_id=? ORDER BY seq LIMIT 257",id,256)?,plan:None});
+    }
+    Ok(e)
+}
+fn preview_stop(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    s: &Source,
+    now: u64,
+) -> rusqlite::Result<StopReview> {
+    Ok(StopReview {
+        source: s.clone(),
+        evidence: stop_evidence(c, bot, chat, s)?,
+        nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
+        issued: now,
+        expires: now.checked_add(300).ok_or_else(invalid)?,
+    })
+}
+fn confirm_stop(
+    tx: &Transaction<'_>,
+    bot: i64,
+    chat: i64,
+    r: &StopReview,
+    nonce: &str,
+    now: u64,
+) -> rusqlite::Result<()> {
+    if nonce != r.nonce
+        || now < r.issued
+        || now >= r.expires
+        || r.expires.checked_sub(r.issued) != Some(300)
+        || stop_evidence(tx, bot, chat, &r.source)? != r.evidence
+    {
+        return Err(invalid());
+    }
+    let raw = serde_json::to_string(&r.evidence).map_err(|_| invalid())?;
+    if raw.len() > 32768 {
+        return Err(invalid());
+    }
+    tx.execute_batch("SAVEPOINT synthetic_reviewed_stop")?;
+    let result = (|| {
+        if tx.execute("UPDATE synthetic_event_sources SET active=0 WHERE id=? AND bot=? AND chat=? AND active=1",params![r.source.id,bot,chat])?!=1{return Err(invalid());}
+        for run in &r.evidence.runs {
+            if let Some(after) = &run.after {
+                if tx.execute("UPDATE agent_runs SET status=?,error='Reviewed synthetic source stop; no recall.' WHERE id=? AND bot_id=? AND chat_id=? AND status=?",params![after,run.id,bot,chat,run.status])?!=1{return Err(invalid());}
+                runs::event(tx, run.id, after)?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO synthetic_source_stops VALUES(?,?,?,?,?,?,?,?)",
+            params![
+                r.source.id,
+                bot,
+                chat,
+                nonce,
+                r.issued,
+                now,
+                raw,
+                crate::library::digest(raw.as_bytes())
+            ],
+        )?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => tx.execute_batch("RELEASE synthetic_reviewed_stop"),
+        Err(e) => {
+            tx.execute_batch(
+                "ROLLBACK TO synthetic_reviewed_stop; RELEASE synthetic_reviewed_stop",
+            )?;
+            Err(e)
+        }
+    }
+}
+fn stop_receipt(
+    c: &Connection,
+    bot: i64,
+    chat: i64,
+    s: &Source,
+) -> rusqlite::Result<Option<(u64, String, StopEvidence)>> {
+    if !live_chat(c, bot, chat)?
+        || s.bot != bot
+        || s.chat != chat
+        || s.active
+        || source(c, s.id)? != *s
+    {
+        return Err(invalid());
+    }
+    let row:Option<(u64,u64,String,String,String)>=c.query_row("SELECT issued,stopped,evidence,digest,nonce FROM synthetic_source_stops WHERE source_id=? AND bot=? AND chat=?",params![s.id,bot,chat],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+    let Some((issued, stopped, raw, digest, nonce)) = row else {
+        return Ok(None);
+    };
+    if stopped < issued
+        || stopped - issued >= 300
+        || !hex_id(&nonce)
+        || raw.len() > 32768
+        || crate::library::digest(raw.as_bytes()) != digest
+    {
+        return Err(invalid());
+    }
+    let e: StopEvidence = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    if e.id != s.id
+        || e.bot != bot
+        || e.chat != chat
+        || e.kind != s.kind
+        || e.source_generation != s.pause
+        || e.expires != s.expires
+        || e.receipts.len() > 10
+        || e.runs.len() > 10
+    {
+        return Err(invalid());
+    }
+    Ok(Some((stopped, digest, e)))
+}
+/// Immediate source-only safety fence: never infer or mutate linked runs from corrupt evidence.
+/// Worker eligibility rejects all later dispatch from a disabled source.
+fn safety_stop(tx: &Transaction<'_>, bot: i64, chat: i64, s: &Source) -> rusqlite::Result<()> {
+    if s.bot != bot
+        || s.chat != chat
+        || !s.active
+        || source(tx, s.id)? != *s
+        || !live_chat(tx, bot, chat)?
+    {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "UPDATE synthetic_event_sources SET active=0 WHERE id=? AND bot=? AND chat=? AND active=1",
+        params![s.id, bot, chat],
+    )? != 1
+    {
+        return Err(invalid());
     }
     Ok(())
 }
@@ -486,6 +739,8 @@ pub struct Panel {
     receipts: Vec<Receipt>,
     review: Option<SourceReview>,
     route: Option<RouteReview>,
+    stop_review: Option<(StopReview, std::time::Instant)>,
+    stop_history: Option<(i64, Option<(u64, String, StopEvidence)>)>,
     notice: String,
 }
 impl State {
@@ -511,6 +766,13 @@ impl State {
         {
             p.route = None;
         }
+        if p.stop_review
+            .as_ref()
+            .is_some_and(|(r, _)| r.source.bot != bot || r.source.chat != chat)
+        {
+            p.stop_review = None;
+        }
+        p.stop_history = None;
         match self
             .store
             .as_ref()
@@ -642,8 +904,55 @@ impl State {
         .into();
         self.refresh_runs();
     }
-    pub fn stop_fixture_source(&mut self, s: &Source) {
-        if !self.event_fixture_ready() {
+    fn fixture_stop_scope(&self) -> bool {
+        (self.section.is_none() || self.section == Some(crate::workspace::Section::Search))
+            && (self.show_activity || self.mobile_pane == crate::app::MobilePane::Activity)
+            && self.activity_tab == 1
+            && !self.current().archived
+    }
+    pub fn clear_fixture_stop(&mut self) {
+        self.fixture_events.stop_review = None;
+        self.fixture_events.stop_history = None;
+    }
+    pub fn review_fixture_stop(&mut self, s: &Source) {
+        self.clear_fixture_stop();
+        if !self.fixture_stop_scope() || !self.event_fixture_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        self.fixture_events.stop_review = preview_stop(
+            self.store.as_ref().unwrap().connection(),
+            bot,
+            chat,
+            s,
+            runs::unix_now(),
+        )
+        .ok()
+        .map(|r| {
+            (
+                r,
+                std::time::Instant::now() + std::time::Duration::from_secs(300),
+            )
+        });
+        if self.fixture_events.stop_review.is_none() {
+            self.fixture_events.notice="Exact stop evidence unavailable; immediate source-only safety stop remains available.".into();
+        }
+    }
+    pub fn confirm_fixture_stop(&mut self, nonce: &str) {
+        if !self
+            .fixture_events
+            .stop_review
+            .as_ref()
+            .is_some_and(|(r, _)| r.nonce == nonce)
+        {
+            return;
+        }
+        let (r, until) = self.fixture_events.stop_review.take().unwrap();
+        if std::time::Instant::now() >= until
+            || !self.fixture_stop_scope()
+            || !self.event_fixture_ready()
+        {
             return;
         }
         let bot = self.active_bot_id();
@@ -652,21 +961,62 @@ impl State {
             .store
             .as_mut()
             .unwrap()
-            .intelligence_write(|tx| stop(tx, bot, chat, s))
+            .intelligence_write(|tx| confirm_stop(tx, bot, chat, &r, nonce, runs::unix_now()))
             .is_ok();
-        if ok
-            && self
-                .fixture_events
-                .session
-                .as_ref()
-                .is_some_and(|v| v.source.id == s.id)
-        {
+        if ok {
             self.fixture_events.session = None;
+            self.fixture_events.route = None;
+        }
+        self.fixture_events.notice=if ok{"Reviewed source stopped; pending owned proposals cancelled/revoked. Prior effects retained."}else{"Exact source stop evidence changed or expired."}.into();
+        self.refresh_runs();
+        if ok {
+            if let Some(s) = self
+                .fixture_events
+                .sources
+                .iter()
+                .find(|s| s.id == r.source.id)
+                .cloned()
+            {
+                self.inspect_fixture_stop(&s);
+            }
+        }
+    }
+    pub fn inspect_fixture_stop(&mut self, s: &Source) {
+        self.fixture_events.stop_history = None;
+        if !self.fixture_stop_scope() || !self.event_fixture_ready() {
+            return;
+        }
+        match stop_receipt(
+            self.store.as_ref().unwrap().connection(),
+            self.active_bot_id(),
+            self.current().id,
+            s,
+        ) {
+            Ok(r) => self.fixture_events.stop_history = Some((s.id, r)),
+            Err(_) => self.fixture_events.notice = "Stop receipt unavailable or invalid.".into(),
+        }
+    }
+    pub fn safety_fixture_stop(&mut self, s: &Source) {
+        self.clear_fixture_stop();
+        if !self.fixture_stop_scope() || !self.event_fixture_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let ok = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| safety_stop(tx, bot, chat, s))
+            .is_ok();
+        if ok {
+            self.fixture_events.session = None;
+            self.fixture_events.route = None;
         }
         self.fixture_events.notice = if ok {
-            "Source stopped; queued replies cancelled/revoked."
+            "Source disabled; later dispatch blocked. Linked runs not reviewed or recalled."
         } else {
-            "Source changed; review again."
+            "Source changed or unavailable."
         }
         .into();
         self.refresh_runs();
@@ -734,12 +1084,54 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         );
         if source.active {
             out = out.child(
-                Button::new("Stop synthetic source")
+                Button::new("Review permanent synthetic source stop")
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut State| s.stop_fixture_source(&snap))
+                    .on_press(move |s: &mut State| s.review_fixture_stop(&snap))
                     .build(k)
                     .key(format!("fixture-stop-{}", source.id)),
             );
+            let snap = source.clone();
+            out = out.child(
+                Button::new("Immediate source-only safety stop")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut State| s.safety_fixture_stop(&snap))
+                    .build(k)
+                    .key(format!("fixture-safety-stop-{}", source.id)),
+            );
+            if let Some((r, until)) = p.stop_review.as_ref().filter(|(r, _)| r.source == *source) {
+                let nonce = r.nonce.clone();
+                out=out.child(text("Five-minute exact review; only linked awaiting/approved runs cancelled/revoked. No recall.").font(k.ty.small).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(k.ty.small).wrap_anywhere()).child(Button::new("Confirm permanent source stop").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_fixture_stop(&nonce)).build(k).key(format!("fixture-stop-confirm-{}",source.id))).child(Button::new("Discard stop review").on_press(State::clear_fixture_stop).build(k));
+            }
+        } else {
+            let snap = source.clone();
+            out = out.child(
+                Button::new("Inspect source stop receipt")
+                    .on_press(move |s: &mut State| s.inspect_fixture_stop(&snap))
+                    .build(k)
+                    .key(format!("fixture-stop-history-{}", source.id)),
+            );
+            if let Some((id, r)) = p.stop_history.as_ref().filter(|(id, _)| *id == source.id) {
+                let _ = id;
+                if let Some((at, digest, e)) = r {
+                    out = out
+                        .child(
+                            text(format!("Reviewed stop UTC {at} · SHA-256 {digest}"))
+                                .font(k.ty.small)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            text(serde_json::to_string_pretty(e).unwrap_or_default())
+                                .font(k.ty.small)
+                                .wrap_anywhere(),
+                        );
+                } else {
+                    out = out.child(
+                        text("No reviewed receipt; source-only safety stop or legacy unknown.")
+                            .font(k.ty.small)
+                            .wrap_anywhere(),
+                    );
+                }
+            }
         }
     }
     for r in p
@@ -807,6 +1199,184 @@ mod tests {
         hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &s.key), raw)
             .as_ref()
             .to_vec()
+    }
+    #[test]
+    fn reviewed_stop_exact_scope_expiry_nonce_and_receipt_restart() {
+        let (p, mut state, chat) = fixture();
+        let store = state.store.as_mut().unwrap();
+        let now = runs::unix_now();
+        let r = preview_source(store.connection(), 0, chat, Kind::GithubPushFixture, now).unwrap();
+        let session = store
+            .intelligence_write(|tx| open_fixture(tx, &r, now))
+            .unwrap();
+        let (raw, tag) = signed(&session, now).unwrap();
+        let receipt = store
+            .intelligence_write(|tx| ingest(tx, &session, &raw, &tag, now))
+            .unwrap();
+        let r = preview_route(store.connection(), 0, chat, &receipt, now).unwrap();
+        let run = store
+            .intelligence_write(|tx| route(tx, 0, chat, &r, now))
+            .unwrap();
+        let r = preview_stop(store.connection(), 0, chat, &session.source, now).unwrap();
+        for (bot, scope, nonce, t) in [
+            (1, chat, r.nonce.as_str(), now),
+            (0, chat + 1, r.nonce.as_str(), now),
+            (0, chat, "wrong", now),
+            (0, chat, r.nonce.as_str(), now + 300),
+        ] {
+            assert!(
+                store
+                    .intelligence_write(|tx| confirm_stop(tx, bot, scope, &r, nonce, t))
+                    .is_err()
+            );
+        }
+        assert!(
+            source(store.connection(), session.source.id)
+                .unwrap()
+                .active
+        );
+        store
+            .intelligence_write(|tx| confirm_stop(tx, 0, chat, &r, &r.nonce, now + 1))
+            .unwrap();
+        assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
+        let stopped = source(store.connection(), session.source.id).unwrap();
+        assert!(!stopped.active);
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &r, &r.nonce, now + 2))
+                .is_err()
+        );
+        assert!(
+            store
+                .connection()
+                .execute(
+                    "UPDATE synthetic_event_sources SET active=1 WHERE id=?",
+                    [stopped.id]
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection()
+                .execute(
+                    "DELETE FROM synthetic_source_stops WHERE source_id=?",
+                    [stopped.id]
+                )
+                .is_err()
+        );
+        let saved = stop_receipt(store.connection(), 0, chat, &stopped)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.2.runs[0].id, run.id);
+        drop(state);
+        let state = State::from_store(Store::open(&p).unwrap()).unwrap();
+        assert_eq!(
+            stop_receipt(
+                state.store.as_ref().unwrap().connection(),
+                0,
+                chat,
+                &stopped
+            )
+            .unwrap()
+            .unwrap(),
+            saved
+        );
+        drop(state);
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn reviewed_stop_stale_approval_and_atomic_receipt_failure() {
+        let (p, mut state, chat) = fixture();
+        let store = state.store.as_mut().unwrap();
+        let now = runs::unix_now();
+        let r =
+            preview_source(store.connection(), 0, chat, Kind::SlackMessageFixture, now).unwrap();
+        let session = store
+            .intelligence_write(|tx| open_fixture(tx, &r, now))
+            .unwrap();
+        let (raw, tag) = signed(&session, now).unwrap();
+        let receipt = store
+            .intelligence_write(|tx| ingest(tx, &session, &raw, &tag, now))
+            .unwrap();
+        let r = preview_route(store.connection(), 0, chat, &receipt, now).unwrap();
+        let run = store
+            .intelligence_write(|tx| route(tx, 0, chat, &r, now))
+            .unwrap();
+        let review = preview_stop(store.connection(), 0, chat, &session.source, now).unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        assert!(
+            store
+                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &review, &review.nonce, now))
+                .is_err()
+        );
+        let review = preview_stop(store.connection(), 0, chat, &session.source, now).unwrap();
+        store.connection().execute_batch("CREATE TRIGGER fixture_stop_failure BEFORE INSERT ON synthetic_source_stops BEGIN SELECT RAISE(ABORT,'fixture failure'); END;").unwrap();
+        store
+            .intelligence_write(|tx| {
+                assert!(confirm_stop(tx, 0, chat, &review, &review.nonce, now).is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            source(store.connection(), session.source.id)
+                .unwrap()
+                .active
+        );
+        assert_eq!(store.runs().unwrap()[0].status, Status::Approved);
+        store
+            .connection()
+            .execute_batch("DROP TRIGGER fixture_stop_failure")
+            .unwrap();
+        store
+            .intelligence_write(|tx| confirm_stop(tx, 0, chat, &review, &review.nonce, now))
+            .unwrap();
+        assert_eq!(store.runs().unwrap()[0].status, Status::Revoked);
+        drop(state);
+        std::fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn reviewed_stop_corrupt_route_has_separate_source_only_safety_fence() {
+        let (p, mut state, chat) = fixture();
+        let store = state.store.as_mut().unwrap();
+        let now = runs::unix_now();
+        let r =
+            preview_source(store.connection(), 0, chat, Kind::SlackMessageFixture, now).unwrap();
+        let session = store
+            .intelligence_write(|tx| open_fixture(tx, &r, now))
+            .unwrap();
+        let (raw, tag) = signed(&session, now).unwrap();
+        let receipt = store
+            .intelligence_write(|tx| ingest(tx, &session, &raw, &tag, now))
+            .unwrap();
+        let r = preview_route(store.connection(), 0, chat, &receipt, now).unwrap();
+        let run = store
+            .intelligence_write(|tx| route(tx, 0, chat, &r, now))
+            .unwrap();
+        store.decide_run(0, &run, Decision::Approve).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE synthetic_event_routes SET digest=? WHERE run_id=?",
+                params!["0".repeat(64), run.id],
+            )
+            .unwrap();
+        assert!(preview_stop(store.connection(), 0, chat, &session.source, now).is_err());
+        store
+            .intelligence_write(|tx| safety_stop(tx, 0, chat, &session.source))
+            .unwrap();
+        let stopped = source(store.connection(), session.source.id).unwrap();
+        assert_eq!(
+            stop_receipt(store.connection(), 0, chat, &stopped).unwrap(),
+            None
+        );
+        assert_eq!(store.runs().unwrap()[0].status, Status::Approved);
+        assert!(matches!(
+            store.execute_run().unwrap(),
+            runs::Execution::Changed
+        ));
+        assert_ne!(store.runs().unwrap()[0].status, Status::Completed);
+        drop(state);
+        std::fs::remove_file(p).unwrap();
     }
     #[test]
     fn synthetic_event_authentication_replay_bounds_and_scope() {
@@ -971,7 +1541,18 @@ mod tests {
         state.refresh_fixture_events();
         let source = state.fixture_events.sources[0].clone();
         assert_eq!(state.fixture_events.receipts[0].run, Some(run.id));
-        state.stop_fixture_source(&source);
+        state.show_activity = true;
+        state.activity_tab = 1;
+        state.review_fixture_stop(&source);
+        let nonce = state
+            .fixture_events
+            .stop_review
+            .as_ref()
+            .unwrap()
+            .0
+            .nonce
+            .clone();
+        state.confirm_fixture_stop(&nonce);
         let store = state.store.as_mut().unwrap();
         assert_eq!(store.runs().unwrap()[0].status, Status::Revoked);
         assert!(matches!(
@@ -1030,7 +1611,7 @@ mod tests {
         ));
         assert_eq!(store.runs().unwrap()[0].status, Status::Cancelled);
         store
-            .intelligence_write(|tx| stop(tx, 0, chat, &s.source))
+            .intelligence_write(|tx| safety_stop(tx, 0, chat, &s.source))
             .unwrap();
         assert!(!source(store.connection(), s.source.id).unwrap().active);
         drop(state);

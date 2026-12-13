@@ -833,3 +833,7 @@ Independent acceptance remains pending. Release HOLD.
 ## Queue #91 — reviewed local sales performance
 
 Exact owned-source observation blocks, bounded prior/current comparisons and unknown handling, atomic report/source receipt and nonce-bound native save. Full offline Rust 950/950, 7 opt-in skipped; focused and check/fmt PASS. Independent acceptance pending.
+
+## Queue #92 — reviewed synthetic source stop
+
+Exact source, receipt and standalone proposal metadata review, immutable stop receipt, pending cancellation/revocation and distinct source-only safety path. Full offline Rust 953/953, seven opt-in skipped; focused/check/fmt PASS. Independent acceptance pending.

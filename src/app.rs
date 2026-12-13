@@ -1732,6 +1732,7 @@ impl State {
         }
     }
     pub fn choose_bot(&mut self, id: i64) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();
@@ -7343,6 +7344,7 @@ impl State {
         }
     }
     pub fn open_section(&mut self, section: Section) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();
@@ -7449,6 +7451,7 @@ impl State {
     }
 
     pub fn show_chat(&mut self) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();
@@ -7685,6 +7688,7 @@ impl State {
         self.open_owned_chat(owner, parent);
     }
     pub fn new_conversation(&mut self) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();
@@ -7743,6 +7747,7 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();
@@ -7841,6 +7846,7 @@ impl State {
         self.settings_error = None;
     }
     pub fn archive_current(&mut self) {
+        self.clear_fixture_stop();
         self.job_cancel_confirm = None;
         self.job_cancel_history = None;
         self.clear_layout_history();

@@ -558,3 +558,5 @@ SR-087/091/234/242 and JB04–06/33: reviewed exact local Library copy removal w
 SR-087/234/241 gain partial evidence from immediate workspace dispatch pause, supplemental immutable local receipt and exact scoped reviewed resume. Not independent release acceptance; see [[Reviewed Workspace Dispatch Resume]].
 
 SR-177–181/187 gain partial local supplied-source sales performance evidence from exact reviewed source revisions, bounded period comparisons and metadata receipts. No actual CRM, ledger verification, financial forecast or status-count change. See [[Reviewed Local Sales Performance]].
+
+SR-065–069/087/234/241 gain partial reviewed synthetic source stop evidence, metadata-only receipts and separate source-only safety fencing. No live webhook, recall or status-count change. See [[Reviewed Synthetic Source Stop]].

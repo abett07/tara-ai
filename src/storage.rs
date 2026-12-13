@@ -192,7 +192,9 @@ impl Store {
         let milestone_stop_ready = crate::local_event_trigger::stop_schema_ready(&self.0)?;
         let layout_history_ready = crate::dashboard_layout_store::ready(&self.0)?;
         let draft_cancellation_ready = crate::job_store::cancellation::ready(&self.0)?;
+        let synthetic_stop_ready = crate::synthetic_event_ingress::stop_ready(&self.0)?;
         if version == 11
+            && synthetic_stop_ready
             && draft_cancellation_ready
             && layout_history_ready
             && milestone_stop_ready
