@@ -31,7 +31,14 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         history = history.child(
             row()
                 .w_full()
-                .h(37.0)
+                .radius(crate::theme::RADIUS_MD)
+                .fill(if index == state.active {
+                    kit.c.layer_01
+                } else {
+                    kit.c.page
+                })
+                .a11y_selected(index == state.active)
+                .h(crate::theme::TOUCH_TARGET)
                 .center_y()
                 .gap(2.0)
                 .child(
@@ -82,7 +89,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         })
                         .build(kit)
                         .key(format!("conversation-menu-{index}"))
-                        .size(20.0, 26.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         );
     }
@@ -111,7 +118,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .placeholder("Search")
                         .leading_icon(kit.glyph.search)
                         .width(None)
-                        .height(36.0)
+                        .height(crate::theme::TOUCH_TARGET)
                         .on_edit(|s: &mut State| &mut s.search)
                         .build(kit)
                         .key("history-search")
@@ -124,7 +131,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .on_press(|s: &mut State| s.history_menu = !s.history_menu)
                         .build(kit)
                         .key("history-menu")
-                        .size(28.0, 28.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         );
     let panel = if layout.handheld {
@@ -163,7 +170,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .build(kit)
                     .key(format!("drawer-{}", label.to_lowercase()))
                     .w_full()
-                    .h(34.)
+                    .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
             );
         }
@@ -192,7 +199,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .build(kit)
                     .key(format!("drawer-{}", label.to_lowercase()))
                     .w_full()
-                    .h(34.)
+                    .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
             );
         }
@@ -273,14 +280,14 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .on_press(move |s: &mut State| s.start_side_chat(owner, parent))
                         .build(kit)
                         .key("new-linked-side-chat")
-                        .h(28.0),
+                        .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     icon_action(&widgets::PLUS, "New conversation")
                         .on_press(State::new_conversation)
                         .build(kit)
                         .key("new-chat")
-                        .size(28.0, 28.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(
@@ -301,7 +308,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .build(kit)
                 .key("drawer-settings")
                 .w_full()
-                .h(36.)
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
     } else {
