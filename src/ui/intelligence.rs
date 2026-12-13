@@ -258,20 +258,69 @@ Five-minute review. Local save only; controlled live benchmark required before r
                         .key(format!("memory-{id}-reject")),
                 );
         }
-        if s.intelligence.personal && m.status == "accepted" {
-            actions = actions
-                .child(
-                    button("Share with this agent")
-                        .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, true))
-                        .build(k)
-                        .key(format!("memory-{id}-share")),
-                )
-                .child(
-                    button("Revoke")
-                        .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, false))
-                        .build(k)
-                        .key(format!("memory-{id}-revoke")),
+        if s.intelligence.personal
+            && m.status == "accepted"
+            && !s
+                .intelligence
+                .memory_grants
+                .iter()
+                .any(|g| g.memory == id && g.recipient == s.active_bot_id())
+        {
+            actions = actions.child(
+                button("Share with this agent")
+                    .on_press(move |s: &mut State| s.share_memory_with_active(id, rev, true))
+                    .build(k)
+                    .key(format!("memory-{id}-share")),
+            );
+        }
+        if m.status == "accepted" {
+            let grants = s
+                .intelligence
+                .memory_grants
+                .iter()
+                .filter(|g| g.memory == id && g.revision == rev)
+                .collect::<Vec<_>>();
+            actions = actions.child(
+                text(if grants.is_empty() {
+                    "No explicit recipient grants"
+                } else {
+                    "Explicit recipient grants"
+                })
+                .font(k.ty.small),
+            );
+            for grant in grants {
+                let snap = grant.clone();
+                let name = s
+                    .bots
+                    .iter()
+                    .find(|b| b.id == grant.recipient)
+                    .map(|b| b.profile.name.as_str())
+                    .unwrap_or("Unknown agent");
+                actions = actions.child(
+                    text(format!(
+                        "{name} · grant #{} · memory r{}",
+                        grant.id, grant.revision
+                    ))
+                    .font(k.ty.small)
+                    .wrap_anywhere(),
                 );
+                if s.intelligence
+                    .memory_grant_review
+                    .as_ref()
+                    .is_some_and(|(_, _, g, _)| g == grant)
+                {
+                    actions=actions.child(text("Revoke this exact recipient grant. Future retrieval and claims are fenced; already sent context cannot be recalled.").font(k.ty.small).wrap_anywhere())
+                        .child(button("Confirm revocation").on_press(State::confirm_memory_grant_revoke).build(k).key("memory-grant-confirm"))
+                        .child(button("Keep grant").on_press(|s:&mut State|s.intelligence.memory_grant_review=None).build(k));
+                } else {
+                    actions = actions.child(
+                        button("Review revoke grant")
+                            .on_press(move |s: &mut State| s.review_memory_grant_revoke(&snap))
+                            .build(k)
+                            .key(format!("memory-grant-revoke-{}", grant.id)),
+                    );
+                }
+            }
         }
         body = body.child(
             col()

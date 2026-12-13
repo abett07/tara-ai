@@ -411,3 +411,7 @@ Derived preparation status and reviewed stale/cancelled draft reset to exact cur
 ## Queue #4b — reviewed job data rights
 
 Exact reviewed local logical deletion of unreferenced profile history, agent resume selections and cancelled drafts. Dependencies block deletion; source, run history and file data retained. See [[Reviewed Job Data Rights]].
+
+## Queue #5 — scoped memory/proactive suggestions
+
+Exact recipient grant inventory/revocation in memory management and deterministic local suggestions for currently shared unplanned goal revisions. Separate review creates only an awaiting-approval checklist plan. See [[Scoped Proactive Suggestions]]. SkillLens remains inactive.

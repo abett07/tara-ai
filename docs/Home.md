@@ -177,3 +177,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
 - [[Local Job Recovery]] — local preparation lifecycle and reviewed reset.
 
 - [[Reviewed Job Data Rights]] — explicit bounded local preparation-data deletion.
+
+- [[Scoped Proactive Suggestions]] — current memory grants and deterministic reviewed goal suggestions.

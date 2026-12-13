@@ -16,6 +16,8 @@ pub struct IntelligenceUi {
     pub fields: Vec<TextEdit>,
     pub preview: bool,
     pub memories: Vec<Memory>,
+    pub memory_grants: Vec<intelligence::MemoryGrant>,
+    pub memory_grant_review: Option<(i64, i64, intelligence::MemoryGrant, std::time::Instant)>,
     pub personal: bool,
     pub query: TextEdit,
     pub topic: TextEdit,
@@ -132,7 +134,11 @@ impl State {
         self.refresh_memories();
     }
     pub fn refresh_memories(&mut self) {
+        self.intelligence.memory_grants.clear();
         if let Some(store) = &self.store {
+            self.intelligence.memory_grants =
+                intelligence::memory_grants(store.connection(), self.memory_owner())
+                    .unwrap_or_default();
             match intelligence::list_user(
                 store.connection(),
                 self.memory_owner(),
@@ -144,6 +150,7 @@ impl State {
         }
     }
     pub fn clear_memory_draft(&mut self) {
+        self.intelligence.memory_grant_review = None;
         self.intelligence.topic.replace_text("");
         self.intelligence.body.replace_text("");
         self.intelligence.selected = None;
@@ -317,6 +324,49 @@ impl State {
             }
             intelligence::forget(tx, id, revision)
         });
+        self.memory_result(result);
+    }
+    pub fn review_memory_grant_revoke(&mut self, expected: &intelligence::MemoryGrant) {
+        self.intelligence.memory_grant_review = None;
+        if !self.live_allowed()
+            || self.dialog != Dialog::Memories
+            || expected.owner != self.memory_owner()
+        {
+            return;
+        }
+        self.refresh_memories();
+        if self.intelligence.memory_grants.contains(expected) {
+            self.intelligence.memory_grant_review = Some((
+                self.active_bot_id(),
+                self.current().id,
+                expected.clone(),
+                std::time::Instant::now() + std::time::Duration::from_secs(300),
+            ));
+        }
+    }
+    pub fn confirm_memory_grant_revoke(&mut self) {
+        let Some((bot, chat, expected, expiry)) = self.intelligence.memory_grant_review.take()
+        else {
+            return;
+        };
+        if self.dialog != Dialog::Memories
+            || !self.live_allowed()
+            || bot != self.active_bot_id()
+            || chat != self.current().id
+            || expected.owner != self.memory_owner()
+            || std::time::Instant::now() >= expiry
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| intelligence::revoke_exact_memory_grant(tx, &expected));
         self.memory_result(result);
     }
     pub fn share_memory_with_active(&mut self, id: i64, revision: i64, allow: bool) {

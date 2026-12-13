@@ -703,3 +703,4 @@ mod agent_builder;
 mod agent_template_draft;
 mod agent_template_library;
 mod group_discussion;
+mod scoped_proactive;

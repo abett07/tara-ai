@@ -508,6 +508,36 @@ pub fn goals(state: &State, k: &Kit) -> El {
         body = body.child(p(error, k));
     }
     if !state.is_demo() {
+        if !state.scoped_suggestions.is_empty() {
+            body=body.child(sub("Suggested next steps · shared goals",k)).child(p("Local deterministic suggestions only. Private and completed goals are excluded. No model call or automatic action.",k));
+            for suggestion in &state.scoped_suggestions {
+                let snap = suggestion.clone();
+                body = body.child(p(
+                    &format!(
+                        "Goal #{} r{} · {} — no plan yet for this revision",
+                        suggestion.goal.id, suggestion.goal.revision, suggestion.goal.body
+                    ),
+                    k,
+                ));
+                if state
+                    .scoped_suggestion_review
+                    .as_ref()
+                    .is_some_and(|(r, _)| r == suggestion)
+                {
+                    body=body.child(p(&format!("Exact proposed plan: {}. Separate checklist approval still required.",suggestion.steps()),k))
+                        .child(Button::new("Prepare reviewed local plan").variant(ButtonVariant::Submit).on_press(State::accept_scoped_suggestion).build(k).key("scoped-suggestion-confirm"))
+                        .child(Button::new("Discard review").on_press(|s:&mut State|s.scoped_suggestion_review=None).build(k));
+                } else {
+                    body = body.child(
+                        Button::new("Review suggested next step")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(move |s: &mut State| s.review_scoped_suggestion(&snap))
+                            .build(k)
+                            .key(format!("scoped-suggestion-{}", suggestion.goal.id)),
+                    );
+                }
+            }
+        }
         use crate::{context_access::Kind, personal::Change};
         body=body.child(sub("Personal goals and preferences",k))
             .child(p("Private by default. Share an exact revision with the selected agent; editing or completing revokes sharing.",k))

@@ -219,6 +219,8 @@ pub struct State {
     pub feed_generation: u32,
     pub goal_category: String,
     pub personal: Vec<crate::personal::Record>,
+    pub scoped_suggestions: Vec<crate::scoped_proactive::Suggestion>,
+    pub scoped_suggestion_review: Option<(crate::scoped_proactive::Suggestion, std::time::Instant)>,
     pub tracking: Vec<crate::goal_tracking::Item>,
     pub projects: Vec<crate::project_store::Project>,
     pub project_sharing: crate::project_status_sharing::Panel,
@@ -512,6 +514,8 @@ impl Default for State {
             feed_generation: 0,
             goal_category: String::new(),
             personal: Vec::new(),
+            scoped_suggestions: Vec::new(),
+            scoped_suggestion_review: None,
             tracking: Vec::new(),
             projects: Vec::new(),
             project_links: Vec::new(),
@@ -4193,6 +4197,18 @@ impl State {
     }
     pub fn refresh_personal(&mut self) {
         self.refresh_projects();
+        self.scoped_suggestions = self
+            .store
+            .as_ref()
+            .and_then(|store| {
+                crate::scoped_proactive::suggestions(
+                    store.connection(),
+                    self.active_bot_id(),
+                    self.current().id,
+                )
+                .ok()
+            })
+            .unwrap_or_default();
         if let Some(store) = &self.store {
             self.tracking.clear();
             if let Ok(v) = store.goal_tracking() {
@@ -5397,6 +5413,7 @@ impl State {
     }
 
     pub fn open_section(&mut self, section: Section) {
+        self.scoped_suggestion_review = None;
         self.clear_memory_skill();
         self.memory_skill_reuse = None;
         self.memory_skill_task.replace_text("");
@@ -5622,6 +5639,8 @@ impl State {
     }
 
     pub fn open_conversation(&mut self, index: usize) {
+        self.scoped_suggestions.clear();
+        self.scoped_suggestion_review = None;
         self.job_edit = None;
         self.job_field_edit = None;
         self.job_data = crate::job_store::Snapshot::default();

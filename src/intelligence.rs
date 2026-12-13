@@ -664,6 +664,49 @@ pub fn set_share(
     }
     context_access::set_grant(tx, &m.resource(), bot, allowed)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryGrant {
+    pub id: i64,
+    pub memory: i64,
+    pub revision: i64,
+    pub recipient: i64,
+    pub owner: Owner,
+}
+pub fn memory_grants(c: &Connection, owner: Owner) -> rusqlite::Result<Vec<MemoryGrant>> {
+    validate_owner(c, owner)?;
+    let mut q=c.prepare("SELECT g.grant_id,g.resource_id,g.revision,g.bot_id FROM context_read_grants g JOIN memories m ON m.id=g.resource_id AND m.revision=g.revision JOIN bots b ON b.id=g.bot_id WHERE g.kind='memory' AND m.owner=? AND m.status='accepted' ORDER BY g.resource_id,g.bot_id LIMIT 1001")?;
+    let rows = q
+        .query_map([owner_key(owner)], |r| {
+            Ok(MemoryGrant {
+                id: r.get(0)?,
+                memory: r.get(1)?,
+                revision: r.get(2)?,
+                recipient: r.get(3)?,
+                owner,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.len() > 1000 {
+        return Err(invalid());
+    }
+    Ok(rows)
+}
+pub fn revoke_exact_memory_grant(
+    tx: &Transaction<'_>,
+    expected: &MemoryGrant,
+) -> rusqlite::Result<()> {
+    if !memory_grants(tx, expected.owner)?.contains(expected) {
+        return Err(invalid());
+    }
+    let m = get(tx, expected.memory)?;
+    if m.owner != expected.owner || m.revision != expected.revision || m.status != "accepted" {
+        return Err(invalid());
+    }
+    if context_access::grant_id(tx, &m.resource(), expected.recipient)? != Some(expected.id) {
+        return Err(invalid());
+    }
+    set_share(tx, m.id, m.revision, expected.recipient, false)
+}
 pub fn retrieve(
     c: &Connection,
     bot: i64,
