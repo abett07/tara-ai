@@ -2925,6 +2925,83 @@ mod tests {
         }
     }
     #[test]
+    fn avatar_studio_touch44_and_escape_focus_return() {
+        for width in [390.0, 1440.0] {
+            let mut state = State::default();
+            state.open_profile();
+            state.open_avatar_studio();
+            let mut runtime =
+                super::boxed_test_runtime(state, view, (width, 1600.0), Env::new(false, 1.0));
+            runtime.on_key = Some(State::on_key);
+            runtime.frame(0.0);
+            let assert44 = |runtime: &Runtime<State>, keys: &[&str]| {
+                for key in keys {
+                    let rect = runtime
+                        .elements()
+                        .iter()
+                        .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                        .map(|e| e.rect)
+                        .next()
+                        .unwrap_or_else(|| panic!("missing {key} at {width}"));
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{key} touch target at {width}: {rect:?}"
+                    );
+                }
+            };
+            assert44(
+                &runtime,
+                &[
+                    "avatar-tab-0",
+                    "avatar-tab-1",
+                    "avatar-tab-2",
+                    "studio-reset",
+                    "avatar-color-0",
+                    "avatar-color-7",
+                    "avatar-motion",
+                    "avatar-studio-cancel",
+                    "avatar-studio-done",
+                ],
+            );
+            for prefix in ["avatar-shape-", "avatar-pose-"] {
+                let rects: Vec<_> = runtime
+                    .elements()
+                    .iter()
+                    .filter(|e| {
+                        e.key.as_deref().is_some_and(|k| k.starts_with(prefix)) && !e.exiting
+                    })
+                    .map(|e| e.rect)
+                    .collect();
+                assert_eq!(rects.len(), 4, "{prefix} count at {width}");
+                for rect in rects {
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{prefix} touch target at {width}: {rect:?}"
+                    );
+                }
+            }
+            click(&mut runtime, "avatar-tab-1");
+            assert44(&runtime, &["avatar-variation"]);
+            click(&mut runtime, "avatar-tab-2");
+            assert44(&runtime, &["avatar-upload"]);
+            // Escape closes the studio and returns focus to the launcher,
+            // matching Done/Cancel (AT-measured gap: focus hit the frame).
+            runtime.focus_by_role("button", "Done");
+            key(&mut runtime, Key::Escape);
+            assert!(
+                runtime.state.dialog != crate::app::Dialog::AvatarStudio,
+                "Escape must close studio at {width}"
+            );
+            assert!(
+                runtime
+                    .elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("edit-avatar") && e.focused && !e.exiting),
+                "Escape must restore focus to Edit avatar at {width}"
+            );
+        }
+    }
+    #[test]
     fn shortcuts_panel_opens_from_menu_and_settings_and_dismisses() {
         let mut runtime = super::boxed_test_runtime(
             State::default(),

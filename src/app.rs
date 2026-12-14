@@ -1580,10 +1580,21 @@ impl State {
             return true;
         }
         if event.key == Key::Escape && self.dialog != Dialog::None {
-            let profile = matches!(self.dialog, Dialog::AvatarMenu | Dialog::EditProfile);
+            // Avatar surfaces return focus to their launcher (Bot settings
+            // when opened from Bot details, else Edit avatar). AvatarStudio
+            // was missing here, so Escape stranded focus on the frame.
+            let launcher = matches!(
+                self.dialog,
+                Dialog::AvatarMenu | Dialog::EditProfile | Dialog::AvatarStudio
+            )
+            .then_some(if self.return_to_bot {
+                "bot-more"
+            } else {
+                "edit-avatar"
+            });
             self.close_dialog();
-            if profile {
-                tx.focus_when_shown("edit-avatar", true);
+            if let Some(launcher) = launcher {
+                tx.focus_when_shown(launcher, true);
             }
             return true;
         }
