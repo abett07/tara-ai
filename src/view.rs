@@ -3808,7 +3808,7 @@ mod intelligence_native_tests {
             state.agent_stop.review = Some(
                 serde_json::from_value(serde_json::json!({
                     "owner": state.active_bot_id(), "chat": state.current().id,
-                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "nonce": "geometry-only", "issued": crate::runs::unix_now(), "expires": crate::runs::unix_now() + 300,
                     "targets": [], "stream": null, "pause_revision": 0
                 }))
                 .unwrap(),
@@ -3907,7 +3907,7 @@ mod intelligence_native_tests {
             state.agent_stop.review = Some(
                 serde_json::from_value(serde_json::json!({
                     "owner": state.active_bot_id(), "chat": state.current().id,
-                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "nonce": "geometry-only", "issued": crate::runs::unix_now(), "expires": crate::runs::unix_now() + 300,
                     "targets": [], "stream": null, "pause_revision": 0
                 }))
                 .unwrap(),
@@ -3925,6 +3925,135 @@ mod intelligence_native_tests {
                 focused(&r, "agent-stop-review"),
                 "discard click restore at {width}"
             );
+            drop(r);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn agent_stop_focus_and_stale_reject_restore_focus() {
+        fn focused(r: &Runtime<State>, k: &str) -> bool {
+            r.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
+        }
+        for width in [390.0, 1440.0] {
+            let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "tara-g1-fix1510-{}-{}",
+                width as i64,
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let db = dir.join("fixture.sqlite");
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            let bot = state.active_bot_id();
+            let chat = state.current().id;
+            let propose = |state: &mut State| {
+                state
+                    .store
+                    .as_mut()
+                    .unwrap()
+                    .intelligence_write(|tx| {
+                        crate::runs::insert_proposal(
+                            tx,
+                            bot,
+                            chat,
+                            crate::runs::Operation::DraftNote,
+                            "Synthetic reviewed work",
+                            None,
+                        )
+                    })
+                    .unwrap()
+            };
+            let queued = propose(&mut state);
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            state.activity_tab = 1;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 5500.0), Env::new(false, 1.0));
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            // Review moves keyboard/AT focus to the safe Discard action.
+            click(&mut r, "agent-stop-review");
+            assert!(r.state.agent_stop.review.is_some(), "review at {width}");
+            assert!(focused(&r, "agent-stop-discard"), "review focus at {width}");
+            // Confirm via keyboard; success restores focus to Review.
+            r.focus_by_role("button", "Confirm exact agent stop");
+            assert!(
+                focused(&r, "agent-stop-confirm"),
+                "confirm focus at {width}"
+            );
+            r.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.agent_stop.review.is_none(),
+                "confirm clears at {width}"
+            );
+            assert_eq!(
+                r.state
+                    .store
+                    .as_ref()
+                    .unwrap()
+                    .runs()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v.id == queued.id)
+                    .unwrap()
+                    .status,
+                crate::runs::Status::Cancelled,
+                "queued cancelled at {width}"
+            );
+            assert!(
+                focused(&r, "agent-stop-review"),
+                "confirm restore at {width}"
+            );
+            // Stale review: new own work after review -> confirm rejected,
+            // review cleared (not retryable), focus restored, work untouched.
+            let stale_target = propose(&mut r.state);
+            click(&mut r, "agent-stop-review");
+            assert!(
+                r.state.agent_stop.review.is_some(),
+                "stale review at {width}"
+            );
+            let _new_work = propose(&mut r.state);
+            r.focus_by_role("button", "Confirm exact agent stop");
+            r.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.agent_stop.review.is_none(),
+                "stale cleared at {width}"
+            );
+            assert!(
+                r.state
+                    .agent_stop
+                    .notice
+                    .as_deref()
+                    .is_some_and(|n| n.contains("rejected")),
+                "stale notice at {width}: {:?}",
+                r.state.agent_stop.notice
+            );
+            assert_eq!(
+                r.state
+                    .store
+                    .as_ref()
+                    .unwrap()
+                    .runs()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v.id == stale_target.id)
+                    .unwrap()
+                    .status,
+                crate::runs::Status::AwaitingApproval,
+                "stale target untouched at {width}"
+            );
+            assert!(focused(&r, "agent-stop-review"), "stale restore at {width}");
             drop(r);
             let _ = std::fs::remove_dir_all(&dir);
         }

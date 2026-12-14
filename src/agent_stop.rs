@@ -47,9 +47,19 @@ pub struct Receipt {
 #[derive(Default)]
 pub struct Panel {
     pub owner: Option<i64>,
+    pub chat: Option<i64>,
     pub review: Option<Review>,
     pub history: Vec<Receipt>,
     pub notice: Option<String>,
+}
+impl Panel {
+    /// A review is only visible/confirmable in its exact owner+chat scope
+    /// and only inside its issued..expires window; anything else is stale.
+    pub fn visible_review(&self, owner: i64, chat: i64, now: u64) -> Option<&Review> {
+        self.review
+            .as_ref()
+            .filter(|r| r.owner == owner && r.chat == chat && r.issued <= now && now < r.expires)
+    }
 }
 fn scope(c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<bool> {
     Ok(owner>=0&&chat>0&&c.query_row("SELECT EXISTS(SELECT 1 FROM chats JOIN bots ON bots.id=chats.bot_id WHERE chats.id=? AND chats.bot_id=? AND NOT EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id))",params![chat,owner],|r|r.get::<_,bool>(0))?)
@@ -175,6 +185,14 @@ pub fn load(
     }
     Ok(r)
 }
+/// Discard deletes the persisted review so it cannot be resurrected after
+/// restart. Foreign owner/nonce pairs delete nothing.
+pub fn discard(tx: &Transaction<'_>, owner: i64, nonce: &str) -> rusqlite::Result<bool> {
+    Ok(tx.execute(
+        "DELETE FROM local_agent_stop_reviews WHERE bot_id=? AND nonce=?",
+        params![owner, nonce],
+    )? == 1)
+}
 pub fn confirm(
     tx: &Transaction<'_>,
     owner: i64,
@@ -253,16 +271,24 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
     out = out.child(
         Button::new("Review selected agent stop")
             .variant(ButtonVariant::Outline)
-            .on_press(crate::app::State::review_agent_stop)
+            .on_press(|s: &mut crate::app::State, tx: &mut rune::Tx| {
+                s.review_agent_stop();
+                tx.focus_when_shown(
+                    if s.agent_stop.review.is_some() {
+                        "agent-stop-discard"
+                    } else {
+                        "agent-stop-review"
+                    },
+                    true,
+                );
+            })
             .build(k)
             .key("agent-stop-review")
             .h(crate::theme::TOUCH_TARGET),
     );
-    if let Some(r) = s
-        .agent_stop
-        .review
-        .as_ref()
-        .filter(|r| r.owner == s.active_bot_id() && r.chat == s.current().id)
+    if let Some(r) =
+        s.agent_stop
+            .visible_review(s.active_bot_id(), s.current().id, runs::unix_now())
     {
         let nonce = r.nonce.clone();
         let detail = r
@@ -277,10 +303,10 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
             .collect::<Vec<_>>()
             .join("\n");
         out=out.child(text(format!("Agent #{} · exact current stream: {}\n{}\nReview expires at UTC {}. Unknown outcomes are never replayed.",r.owner,r.stream.is_some(),detail,r.expires)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
-   .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State|s.confirm_agent_stop(&nonce)).build(k).key("agent-stop-confirm").h(crate::theme::TOUCH_TARGET))
-   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State,tx:&mut rune::Tx|{s.agent_stop.review=None;tx.focus_when_shown("agent-stop-review",true);}).build(k).key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
+   .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State,tx:&mut rune::Tx|{s.confirm_agent_stop(&nonce);if s.agent_stop.review.is_none(){tx.focus_when_shown("agent-stop-review",true);}}).build(k).key("agent-stop-confirm").h(crate::theme::TOUCH_TARGET))
+   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State,tx:&mut rune::Tx|{s.discard_agent_stop();tx.focus_when_shown("agent-stop-review",true);}).build(k).key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
     }
-    if s.agent_stop.owner == Some(s.active_bot_id()) {
+    if s.agent_stop.owner == Some(s.active_bot_id()) && s.agent_stop.chat == Some(s.current().id) {
         if let Some(n) = &s.agent_stop.notice {
             out = out.child(
                 text(n)
@@ -543,6 +569,44 @@ mod tests {
         crate::dispatch_pause::set(&tx, p, true).unwrap();
         tx.commit().unwrap();
         assert!(load(&f.c, 0, r.chat, Some("a".repeat(64)), f.now + 1).is_err());
+    }
+    #[test]
+    fn discard_deletes_persisted_review_and_foreign_discard_is_denied() {
+        let mut f = fixture();
+        put(&mut f, 0, Operation::DraftNote, false);
+        let r = review(&mut f, 0);
+        {
+            let tx = f.c.transaction().unwrap();
+            assert!(!discard(&tx, 1, &r.nonce).unwrap());
+            assert!(!discard(&tx, 0, "wrong-nonce").unwrap());
+            tx.commit().unwrap();
+        }
+        assert_eq!(load(&f.c, 0, r.chat, None, f.now + 1).unwrap(), r);
+        {
+            let tx = f.c.transaction().unwrap();
+            assert!(discard(&tx, 0, &r.nonce).unwrap());
+            tx.commit().unwrap();
+        }
+        let reopened = Connection::open(&f.path).unwrap();
+        assert!(load(&reopened, 0, r.chat, None, f.now + 1).is_err());
+        assert!(history(&reopened, 0).unwrap().is_empty());
+    }
+    #[test]
+    fn visible_review_hides_expired_and_foreign_scope() {
+        let mut f = fixture();
+        put(&mut f, 0, Operation::DraftNote, false);
+        let r = review(&mut f, 0);
+        let panel = Panel {
+            owner: Some(0),
+            chat: Some(r.chat),
+            review: Some(r.clone()),
+            ..Default::default()
+        };
+        assert_eq!(panel.visible_review(0, r.chat, f.now), Some(&r));
+        assert!(panel.visible_review(1, r.chat, f.now).is_none());
+        assert!(panel.visible_review(0, f.chats[1], f.now).is_none());
+        assert!(panel.visible_review(0, r.chat, r.expires).is_none());
+        assert!(panel.visible_review(0, r.chat, r.issued - 1).is_none());
     }
     #[test]
     fn additive_ready_guard_upgrades_existing_complete_schema_without_data_loss() {

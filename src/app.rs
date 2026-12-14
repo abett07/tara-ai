@@ -9367,9 +9367,22 @@ impl State {
 
     fn refresh_agent_stop_history(&mut self) {
         let owner = self.active_bot_id();
+        let chat = self.current().id;
         if self.agent_stop.owner != Some(owner) {
             self.agent_stop = Default::default();
             self.agent_stop.owner = Some(owner);
+            self.agent_stop.chat = Some(chat);
+        } else if self.agent_stop.chat != Some(chat) {
+            // Chat switch isolates the panel: a review/notice from another
+            // chat must not resurface or stay confirmable here.
+            self.agent_stop.review = None;
+            self.agent_stop.notice = None;
+            self.agent_stop.chat = Some(chat);
+        }
+        if self.agent_stop.review.as_ref().is_some_and(|r| {
+            r.owner != owner || r.chat != chat || crate::runs::unix_now() >= r.expires
+        }) {
+            self.agent_stop.review = None;
         }
         self.agent_stop.history = self
             .store
@@ -10553,11 +10566,15 @@ impl State {
     pub fn review_agent_stop(&mut self) {
         self.agent_stop = Default::default();
         self.agent_stop.owner = Some(self.active_bot_id());
+        self.agent_stop.chat = Some(self.current().id);
         if !self.live_allowed() || self.current().archived {
+            self.agent_stop.notice = Some("Exact stop review unavailable in this scope.".into());
             return;
         }
         self.checkpoint();
         if !self.backend_snapshot_ready() {
+            self.agent_stop.notice =
+                Some("Exact stop review unavailable; storage not ready.".into());
             return;
         }
         let owner = self.active_bot_id();
@@ -10576,6 +10593,20 @@ impl State {
             crate::agent_stop::history(self.store.as_ref().unwrap().connection(), owner)
                 .unwrap_or_default();
     }
+    pub fn discard_agent_stop(&mut self) {
+        let Some(r) = self.agent_stop.review.take() else {
+            return;
+        };
+        self.agent_stop.owner = Some(r.owner);
+        self.agent_stop.chat = Some(r.chat);
+        self.agent_stop.notice = None;
+        if self.active_bot_id() == r.owner {
+            if let Some(store) = self.store.as_mut() {
+                let _ = store
+                    .intelligence_write(|tx| crate::agent_stop::discard(tx, r.owner, &r.nonce));
+            }
+        }
+    }
     pub fn confirm_agent_stop(&mut self, nonce: &str) {
         let Some(r) = self.agent_stop.review.clone().filter(|r| r.nonce == nonce) else {
             return;
@@ -10585,10 +10616,18 @@ impl State {
             || self.active_bot_id() != r.owner
             || self.current().id != r.chat
         {
+            // Scope moved: the review is stale and must not stay confirmable.
+            self.agent_stop = Default::default();
+            self.agent_stop.owner = Some(self.active_bot_id());
+            self.agent_stop.chat = Some(self.current().id);
+            self.agent_stop.notice =
+                Some("Stop review discarded: scope changed. Review again.".into());
             return;
         }
         self.checkpoint();
         if !self.backend_snapshot_ready() {
+            self.agent_stop.notice =
+                Some("Stop not applied; storage not ready. Review again.".into());
             return;
         }
         let stream = self.agent_stream_binding(r.owner);
@@ -10610,6 +10649,8 @@ impl State {
                 self.pending_runs
                     .retain(|p| !r.targets.iter().any(|t| t.id == p.id));
                 self.agent_stop.review = None;
+                self.agent_stop.owner = Some(r.owner);
+                self.agent_stop.chat = Some(r.chat);
                 self.agent_stop.notice=Some("Exact selected-agent work cancelled or stop requested. Running outcomes remain unknown; no automatic replay. Other agents and future policies remain unchanged.".into());
                 self.refresh_runs();
                 self.agent_stop.history =
@@ -10617,6 +10658,11 @@ impl State {
                         .unwrap_or_default();
             }
             Err(_) => {
+                // Rejected = stale/foreign/expired: clear it so the same
+                // review cannot be retried; focus returns to Review.
+                self.agent_stop.review = None;
+                self.agent_stop.owner = Some(r.owner);
+                self.agent_stop.chat = Some(r.chat);
                 self.agent_stop.notice =
                     Some("Stop rejected: scope, work or review changed. Review again.".into())
             }
