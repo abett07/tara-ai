@@ -546,12 +546,14 @@ pub fn parse_call_response(
         return Err(invalid());
     }
     let error = match obj.get("isError") {
-        None => false,
+        // M3 dd00254 fence: missing isError is malformed, never Completed.
+        None => return Err(invalid()),
         Some(Value::Bool(v)) => *v,
         _ => return Err(invalid()),
     };
     let content = result["content"].as_array().ok_or_else(invalid)?;
-    if content.len() > 64
+    if content.is_empty()
+        || content.len() > 64
         || content.iter().any(|item| {
             !item
                 .as_object()
@@ -756,7 +758,7 @@ mod tests {
         (*run, claim, scope)
     }
     fn response(scope: &CallScope) -> Value {
-        json!({"jsonrpc":"2.0","id":scope.request_id(),"result":{"content":[{"type":"text","text":"SYNTHETIC PRIVATE BODY"}]}})
+        json!({"jsonrpc":"2.0","id":scope.request_id(),"result":{"isError":false,"content":[{"type":"text","text":"SYNTHETIC PRIVATE BODY"}]}})
     }
     #[test]
     fn exact_registry_never_infers_unknown_names_from_tokens() {
@@ -973,6 +975,8 @@ mod tests {
             json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text"}]}}),
             json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"image","data":"hidden"}]}}),
             json!({"jsonrpc":"2.0","id":id,"result":{"content":[],"successful":false}}),
+            json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"x"}]}}),
+            json!({"jsonrpc":"2.0","id":id,"result":{"content":[],"isError":false}}),
             json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"x".repeat(MAX_RECEIPT_BYTES)}]}}),
         ] {
             assert!(parse_call_response(&f.c, &scope, &bad, f.now + 2).is_err());
