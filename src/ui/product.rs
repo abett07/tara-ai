@@ -2298,7 +2298,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                         .on_press(|s: &mut State| s.begin_space())
                         .build(k)
                         .key("create-space")
-                        .radius(20.0),
+                        .radius(20.0)
+                        .min_w(crate::theme::TOUCH_TARGET)
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(sub("Recent", k));
@@ -2313,7 +2315,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     .on_press(State::toggle_space_select)
                     .build(k)
                     .key("space-select")
-                    .radius(20.0),
+                    .radius(20.0)
+                    .min_w(crate::theme::TOUCH_TARGET)
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 text(if state.space_select {
