@@ -3753,6 +3753,46 @@ mod intelligence_native_tests {
         }
     }
     #[test]
+    fn appearance_create_touch_targets_at_least_44() {
+        fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| if width { e.rect[2] } else { e.rect[3] })
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        let mut r = super::boxed_test_runtime(
+            State::default(),
+            view,
+            (390.0, 1200.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        r.state.open_settings();
+        r.invalidate();
+        r.frame(0.0);
+        for key in ["appearance-light", "appearance-dark", "appearance-system"] {
+            assert!(
+                extent_of_key(&r, key, false) >= 44.0,
+                "{key} height {}",
+                extent_of_key(&r, key, false)
+            );
+        }
+        r.state.open_bots();
+        r.invalidate();
+        r.frame(0.0);
+        assert!(
+            extent_of_key(&r, "create-bot", false) >= 44.0,
+            "create-bot height {}",
+            extent_of_key(&r, "create-bot", false)
+        );
+        assert!(
+            extent_of_key(&r, "create-bot", true) >= 44.0,
+            "create-bot width {}",
+            extent_of_key(&r, "create-bot", true)
+        );
+    }
+    #[test]
     fn close_toggle_touch_targets_at_least_44() {
         fn height_of_key(r: &Runtime<State>, key: &str) -> f32 {
             r.elements()

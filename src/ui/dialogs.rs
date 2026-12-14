@@ -992,8 +992,8 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                     .build(k)
                                     .key(format!("appearance-{}", a.label().to_lowercase()))
                                     .grow(1.0)
-                                    .h(42.0)
-                                    .radius(21.0)
+                                    .h(crate::theme::TOUCH_TARGET)
+                                    .radius(22.0)
                                     .fill(if state.appearance == a {
                                         k.c.layer_02
                                     } else {

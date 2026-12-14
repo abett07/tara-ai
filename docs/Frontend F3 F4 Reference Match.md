@@ -36,3 +36,5 @@ Close/toggle touch targets (muse2-close-toggle-44, base c663a2b): parity ranked 
 Starter touch targets (muse2-starter-44, base c663a2b): parity ranked starter-0..2 h36 -> 44 TOUCH_TARGET; native test starter_touch_targets_at_least_44 (fail-first height 36). Dot remeasure pending; Partial retained, counts unchanged, release HOLD.
 
 Back/cancel touch targets (muse2-back-cancel-44, base c663a2b): parity ranked#6 bot-back, dialog-cancel (Cancel/Close/settings close) and workspace-back h40 -> 44 TOUCH_TARGET; native test back_cancel_touch_targets_at_least_44. Dot remeasure pending; Partial retained, counts unchanged, release HOLD.
+
+Appearance/create touch targets (muse2-appearance-create-44, base 44869f6): parity-next3 ranked appearance-light/dark/system h42 and create-bot 42x42 raised to the 44px TOUCH_TARGET (radius 21->22); appearance-mode-* already h44 untouched; native test appearance_create_touch_targets_at_least_44. Dot remeasure pending; Partial retained, counts unchanged, release HOLD.

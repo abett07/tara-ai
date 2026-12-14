@@ -95,8 +95,8 @@ pub fn directory(s: &State, k: &Kit) -> El {
                     .on_press(State::start_bot)
                     .build(k)
                     .key("create-bot")
-                    .size(42.0, 42.0)
-                    .radius(21.0)
+                    .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                    .radius(22.0)
                     .fill(k.c.layer_01),
             ),
         )
