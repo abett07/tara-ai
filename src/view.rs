@@ -4215,6 +4215,78 @@ mod intelligence_native_tests {
             assert!(r.state.dialog == crate::app::Dialog::None);
         }
     }
+    #[test]
+    fn product_icon_touch_targets_at_least_44() {
+        use crate::workspace::Section;
+        fn assert_44(r: &Runtime<State>, key: &str, width: f32, height: f32) {
+            let rect = r
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing {key}; section={:?} keys={:?}",
+                        r.state.section,
+                        r.elements()
+                            .iter()
+                            .filter_map(|e| e.key.clone())
+                            .collect::<Vec<_>>()
+                    )
+                })
+                .rect;
+            assert!(
+                rect[2] >= 44.0 && rect[3] >= 44.0,
+                "{key} at {width}x{height}: {rect:?}"
+            );
+            assert!(
+                rect[0] >= 0.0
+                    && rect[1] >= 0.0
+                    && rect[0] + rect[2] <= width
+                    && rect[1] + rect[3] <= height,
+                "{key} clipped at {width}x{height}: {rect:?}"
+            );
+        }
+        for (width, height) in [(390.0, 4200.0), (1440.0, 4200.0)] {
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, height),
+                Env::new(false, 1.0),
+            );
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            click(&mut r, "feed");
+            assert_44(&r, "feed-save-0", width, height);
+            assert_44(&r, "feed-like-0", width, height);
+            click(&mut r, "feed-like-0");
+            assert!(r.state.feed_liked.contains(&0));
+            click(&mut r, "feed-save-0");
+            assert!(
+                r.state
+                    .workspace_items
+                    .iter()
+                    .any(|i| i.section == Section::Collections)
+            );
+            click(&mut r, "ideas");
+            assert_44(&r, "idea-save-0-0", width, height);
+            click(&mut r, "idea-save-0-0");
+            let id = r
+                .state
+                .workspace_items
+                .iter()
+                .find(|i| i.section == Section::Ideas)
+                .expect("saved idea")
+                .id;
+            for _ in 0..4 {
+                r.frame(0.1);
+            }
+            let remove_key = format!("idea-remove-{id}");
+            assert_44(&r, &remove_key, width, height);
+            click(&mut r, &remove_key);
+            assert!(!r.state.workspace_items.iter().any(|i| i.id == id));
+            assert!(r.find(&remove_key).is_none());
+        }
+    }
 }
 
 #[cfg(test)]

@@ -206,7 +206,11 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                             )
                                         })
                                         .build(k)
-                                        .size(26.0, 26.0)
+                                        .size(
+                                            crate::theme::TOUCH_TARGET,
+                                            crate::theme::TOUCH_TARGET,
+                                        )
+                                        .radius(22.0)
                                         .key(format!("feed-save-{i}")),
                                 ),
                         )
@@ -229,8 +233,8 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                     .on_press(move |s: &mut State| s.toggle_feed_like(i))
                                     .build(k)
                                     .key(format!("feed-like-{i}"))
-                                    .size(32.0, 32.0)
-                                    .radius(16.0)
+                                    .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                                    .radius(22.0)
                                     .fill(
                                         if state.feed_liked.contains(&i) {
                                             k.c.layer_02
@@ -389,7 +393,8 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                             })
                             .build(k)
                             .key(format!("idea-save-{group_index}-{i}"))
-                            .size(28.0, 28.0),
+                            .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                            .radius(22.0),
                     ),
             );
         }
@@ -416,7 +421,8 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                             .on_press(move |s: &mut State| s.remove_workspace_item(id))
                             .build(k)
                             .key(format!("idea-remove-{id}"))
-                            .size(24.0, 24.0),
+                            .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                            .radius(22.0),
                     ),
             );
         }
