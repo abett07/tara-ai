@@ -85,6 +85,35 @@ pub fn sign_manifest(
     ))
 }
 
+/// Signer-root rotation fence: a rotation must move exactly one
+/// epoch forward and must change the root key. Same-key "rotation",
+/// epoch skips, and rollback are all denied, so a compromised or
+/// stale root cannot be silently re-blessed under a new epoch.
+pub fn validate_signer_rotation(
+    old_epoch: u64,
+    old_public_key_hex: &str,
+    new_epoch: u64,
+    new_public_key_hex: &str,
+) -> Result<(), String> {
+    if old_epoch == 0
+        || new_epoch != old_epoch + 1
+        || !valid_public_key_hex(old_public_key_hex)
+        || !valid_public_key_hex(new_public_key_hex)
+        || old_public_key_hex == new_public_key_hex
+    {
+        return Err("denied: signer rotation must be epoch+1 with a fresh root key".into());
+    }
+    Ok(())
+}
+
+fn valid_public_key_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && hex_decode(text).is_ok_and(|bytes| bytes.len() == 32)
+}
+
 fn verify_signature(
     public_key_hex: &str,
     signature_hex: &str,
