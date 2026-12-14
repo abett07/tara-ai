@@ -3730,6 +3730,54 @@ mod intelligence_native_tests {
         assert!(r.find("context-trace-text").is_some());
     }
     #[test]
+    fn frontend6_soul_memory_record_actions_and_export_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let s = State::from_store(Store::memory().unwrap()).unwrap();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 2200.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        click(&mut r, "activity-tab-2");
+        click(&mut r, "identity-soul");
+        assert!(r.find("soul-export").is_none());
+        click(&mut r, "soul-preview");
+        assert!(r.find("soul-export").is_some());
+        assert!(
+            height_of(&r, "Export Markdown") >= 44.0,
+            "soul export {}",
+            height_of(&r, "Export Markdown")
+        );
+        click(&mut r, "soul-cancel");
+        click(&mut r, "identity-memory");
+        type_text(&mut r, "memory-topic", "garden");
+        type_text(&mut r, "memory-body", "I grow basil");
+        click(&mut r, "memory-save");
+        assert_eq!(r.state.intelligence.memories.len(), 1);
+        for label in ["Edit", "Review withdrawal", "Preview Markdown"] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} {}",
+                height_of(&r, label)
+            );
+        }
+        let id = r.state.intelligence.memories[0].id;
+        click(&mut r, &format!("memory-{id}-forget"));
+        for label in ["Confirm reviewed withdrawal", "Keep memory"] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} {}",
+                height_of(&r, label)
+            );
+        }
+    }
+    #[test]
     fn dot_touch_remainder_targets_at_least_44() {
         // Dot rev434 measured undersize: history38, identity links24,
         // memory search28, memory save24 (tab28/soul40 fixed in 8c25472).
