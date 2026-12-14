@@ -1,5 +1,8 @@
 //! Native, state-independent pieces for a chat workspace.
 use crate::theme::{BODY, ChatSurfaces};
+
+/// Message hover actions (reaction/reply/more) touch size.
+pub const HOVER_ACTION_SIZE: f32 = crate::theme::TOUCH_TARGET;
 use rune::{El, Icon, Span, col, el, icon, rich, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
@@ -277,7 +280,7 @@ pub fn message_bubble_colored(
     };
     let actions = row()
         .gap(4.0)
-        .h(24.0)
+        .h(HOVER_ACTION_SIZE)
         .child(
             small_action(
                 if incoming { &SMILE } else { kit.glyph.copy },
@@ -305,8 +308,8 @@ pub fn message_bubble_colored(
             })
             .build(kit)
             .key(format!("{key}-reaction"))
-            .size(24.0, 24.0)
-            .radius(12.0)
+            .size(HOVER_ACTION_SIZE, HOVER_ACTION_SIZE)
+            .radius(HOVER_ACTION_SIZE / 2.0)
             .fill(if reacted { kit.c.layer_02 } else { kit.c.page }),
         )
         .child(
@@ -319,7 +322,7 @@ pub fn message_bubble_colored(
                 })
                 .build(kit)
                 .key(format!("{key}-reply"))
-                .size(24.0, 24.0),
+                .size(HOVER_ACTION_SIZE, HOVER_ACTION_SIZE),
         )
         .child(
             small_action(&MORE, "Message options")
@@ -330,7 +333,7 @@ pub fn message_bubble_colored(
                 })
                 .build(kit)
                 .key(format!("{key}-more"))
-                .size(24.0, 24.0),
+                .size(HOVER_ACTION_SIZE, HOVER_ACTION_SIZE),
         );
     align.key(&key).w_full().child(
         (if incoming {
@@ -354,4 +357,16 @@ pub fn message_bubble_colored(
         )
         .child(actions),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hover_action_touch_targets_at_least_44() {
+        assert!(
+            super::HOVER_ACTION_SIZE >= crate::theme::TOUCH_TARGET,
+            "hover action size {} below 44",
+            super::HOVER_ACTION_SIZE
+        );
+    }
 }
