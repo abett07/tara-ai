@@ -772,3 +772,6 @@ mod restock_alert;
 #[cfg(test)]
 #[allow(dead_code)]
 mod product_comparison;
+
+#[allow(dead_code)]
+mod browser_custody_ledger;
