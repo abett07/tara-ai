@@ -130,7 +130,7 @@ pub fn directory(s: &State, k: &Kit) -> El {
     );
     body=body.child(Button::new(if s.show_hidden_bots {"Show visible agents"} else {"Show hidden agents"})
         .variant(ButtonVariant::Outline).on_press(|s:&mut State|s.show_hidden_bots=!s.show_hidden_bots)
-        .build(k).key("bot-hidden-filter"))
+        .build(k).key("bot-hidden-filter").h(crate::theme::TOUCH_TARGET))
         .child(p("Hiding only removes an agent from the default directory. Histories, routines and existing permissions are unchanged. Switch agents before hiding the current one.",k));
     body = body.child(
         Button::new("Group discussions")
@@ -240,13 +240,15 @@ pub fn details(s: &State, k: &Kit) -> El {
             Button::new("Soul and personality")
                 .on_press(State::open_soul)
                 .build(k)
-                .key("bot-soul"),
+                .key("bot-soul")
+                .h(crate::theme::TOUCH_TARGET),
         )
         .child(
             Button::new("Memories")
                 .on_press(State::open_memories)
                 .build(k)
-                .key("bot-memory"),
+                .key("bot-memory")
+                .h(crate::theme::TOUCH_TARGET),
         )
         .gap(19.0)
         .child(
@@ -353,7 +355,8 @@ pub fn details(s: &State, k: &Kit) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(|s: &mut State| s.bot_suggestions = !s.bot_suggestions)
                         .build(k)
-                        .key("bot-suggestions"),
+                        .key("bot-suggestions")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         );
         if s.bot_suggestions {

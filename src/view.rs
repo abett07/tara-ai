@@ -3675,6 +3675,36 @@ mod intelligence_native_tests {
         assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
     }
     #[test]
+    fn bot_secondary_touch_targets_at_least_44() {
+        fn height_of_key(r: &Runtime<State>, key: &str) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect[3])
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        let mut s = State::default();
+        s.bot_details();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for key in ["bot-soul", "bot-memory", "bot-suggestions"] {
+            assert!(
+                height_of_key(&r, key) >= 44.0,
+                "{key} height {}",
+                height_of_key(&r, key)
+            );
+        }
+        let mut s = State::default();
+        s.open_bots();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        assert!(
+            height_of_key(&r, "bot-hidden-filter") >= 44.0,
+            "bot-hidden-filter height {}",
+            height_of_key(&r, "bot-hidden-filter")
+        );
+    }
+    #[test]
     #[test]
     fn input_touch_targets_at_least_44() {
         // TextInput a11y bounds report the text line (22px), not the
