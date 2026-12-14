@@ -1580,10 +1580,24 @@ impl State {
             return true;
         }
         if event.key == Key::Escape && self.dialog != Dialog::None {
-            let profile = matches!(self.dialog, Dialog::AvatarMenu | Dialog::EditProfile);
+            // Mirror Cancel/Done in avatar_studio: focus returns to the
+            // launcher (Bot settings from Bot details, else Edit avatar).
+            // Capture before close_dialog clears return_to_bot.
+            let launcher = if matches!(
+                self.dialog,
+                Dialog::AvatarMenu | Dialog::AvatarStudio | Dialog::EditProfile
+            ) {
+                Some(if self.return_to_bot {
+                    "bot-more"
+                } else {
+                    "edit-avatar"
+                })
+            } else {
+                None
+            };
             self.close_dialog();
-            if profile {
-                tx.focus_when_shown("edit-avatar", true);
+            if let Some(launcher) = launcher {
+                tx.focus_when_shown(launcher, true);
             }
             return true;
         }

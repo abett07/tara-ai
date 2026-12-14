@@ -1753,6 +1753,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         })
                         .build(k)
                         .key("avatar-studio-cancel")
+                        .focusable(true)
                         .size(44.0, 44.0)
                         .radius(22.0)
                         .fill(k.c.layer_01),
@@ -1772,6 +1773,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         })
                         .build(k)
                         .key("avatar-studio-done")
+                        // Explicit focusable parity with the studio radios:
+                        // AT grab_focus must land here so press_on_return
+                        // Enter activates Done (a1-exec12: grab returned
+                        // true but focus stayed on the Orange radio).
+                        .focusable(true)
                         .h(44.0)
                         .radius(24.0),
                 ),
