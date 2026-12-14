@@ -409,7 +409,13 @@ pub fn inspect(
     } else if crate::dispatch_pause::get(c)?.paused {
         "Workspace dispatch paused".into()
     } else {
-        let cron = cron_rule(c, current.id)?;
+        // Malformed cron bytes are unreadable evidence, like malformed zoned
+        // bytes below: report no eligibility instead of failing inspection.
+        let (cron, cron_unreadable) = match cron_rule(c, current.id) {
+            Ok(v) => (v, false),
+            Err(rusqlite::Error::InvalidQuery) => (None, true),
+            Err(e) => return Err(e),
+        };
         let rule = crate::zoned_calendar::rule(c, current.id);
         match rule {
             Err(rusqlite::Error::InvalidQuery) => {
@@ -418,8 +424,12 @@ pub fn inspect(
             Err(e) => return Err(e),
             Ok(rule) => {
                 let due = current.due;
-                let recurring = current.interval.is_some() || rule.is_some() || cron.is_some();
-                let invalid_rule = (rule.is_some() && cron.is_some())
+                let recurring = current.interval.is_some()
+                    || rule.is_some()
+                    || cron.is_some()
+                    || cron_unreadable;
+                let invalid_rule = cron_unreadable
+                    || (rule.is_some() && cron.is_some())
                     || rule.as_ref().is_some_and(|r| {
                         current.interval.is_some()
                             || !r.next_after(due as i64 - 1).is_ok_and(|o| {
@@ -1516,8 +1526,36 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
     if !runs::owner_exists(&tx, s.bot, s.chat)? {
         cancel(&tx, s.bot, s.id)?;
     } else {
-        let cron = cron_rule(&tx, s.id)?;
-        let zoned = crate::zoned_calendar::rule(&tx, s.id)?;
+        // A malformed persisted rule must not propagate: this row is the
+        // earliest due on every poll, so an error would exit the worker,
+        // exhaust the systemd restart burst, and starve every later
+        // schedule after each service restart. Pause fail-closed, exactly
+        // like conflicting or invalid-identity rules below; the lifecycle
+        // cancel safety stop remains available for the paused row.
+        let cron = match cron_rule(&tx, s.id) {
+            Ok(v) => v,
+            Err(rusqlite::Error::InvalidQuery) => {
+                tx.execute(
+                    "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                    [s.id],
+                )?;
+                tx.commit()?;
+                return Ok(true);
+            }
+            Err(e) => return Err(e),
+        };
+        let zoned = match crate::zoned_calendar::rule(&tx, s.id) {
+            Ok(v) => v,
+            Err(rusqlite::Error::InvalidQuery) => {
+                tx.execute(
+                    "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                    [s.id],
+                )?;
+                tx.commit()?;
+                return Ok(true);
+            }
+            Err(e) => return Err(e),
+        };
         if cron.is_some() && zoned.is_some() {
             tx.execute(
                 "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
@@ -3336,5 +3374,88 @@ mod tests {
             0
         );
         remove_fixture(path, c);
+    }
+
+    #[test]
+    fn malformed_named_rule_pauses_instead_of_poisoning_worker_tick() {
+        for table in ["schedule_cron_rules", "zoned_schedule_rules"] {
+            let (path, mut c, chat) = lifecycle_fixture(false);
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            create(&tx, 0, chat, "10 note: healthy later", 1000, false).unwrap();
+            tx.commit().unwrap();
+            let bad = list(&c)
+                .unwrap()
+                .valid
+                .into_iter()
+                .find(|s| s.payload == "one shot")
+                .unwrap();
+            assert_eq!(bad.due, 1005);
+            c.execute(
+                &format!("INSERT INTO {table} VALUES(?,'malformed rule')"),
+                [bad.id],
+            )
+            .unwrap();
+            // Service restart: the malformed bytes survive reopening and must
+            // neither fail inspection nor poison the first due tick.
+            drop(c);
+            let mut c = Connection::open(&path).unwrap();
+            c.pragma_update(None, "foreign_keys", "ON").unwrap();
+            let inspection = inspect(&c, 0, chat, &bad, 1001).unwrap();
+            assert!(
+                inspection.next.contains("no eligibility asserted"),
+                "{table}: {}",
+                inspection.next
+            );
+            assert!(tick(&mut c, 1005).unwrap(), "{table}");
+            let paused = list(&c)
+                .unwrap()
+                .valid
+                .into_iter()
+                .find(|s| s.id == bad.id)
+                .unwrap();
+            assert_eq!(paused.status, "paused", "{table}");
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                    [bad.id],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0,
+                "{table}"
+            );
+            // Head-of-line cleared: the healthy later schedule still fires.
+            assert!(tick(&mut c, 1010).unwrap(), "{table}");
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM agent_runs WHERE status='awaiting' AND payload='healthy later'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1,
+                "{table}"
+            );
+            // Safety stop remains available for the paused malformed row.
+            let tx = c
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            cancel(&tx, 0, bad.id).unwrap();
+            tx.commit().unwrap();
+            assert_eq!(
+                list(&c)
+                    .unwrap()
+                    .valid
+                    .into_iter()
+                    .find(|s| s.id == bad.id)
+                    .unwrap()
+                    .status,
+                "cancelled",
+                "{table}"
+            );
+            remove_fixture(path, c);
+        }
     }
 }
