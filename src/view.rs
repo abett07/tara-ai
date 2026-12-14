@@ -2954,6 +2954,43 @@ mod tests {
                 "Cancel must not persist at width {width}"
             );
             assert_eq!(focused_label(&runtime).as_deref(), Some("Edit avatar"));
+            // Escape from the studio: closes without persisting and focus
+            // returns to Edit avatar, mirroring the edit-dialog Escape path
+            // (a1-exec12 AT: focus landed on the frame instead). Done must
+            // also be explicitly focusable so AT grab_focus + Enter works.
+            let mut state = State::default();
+            state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+            state.open_profile();
+            state.open_avatar_studio();
+            let mut runtime =
+                super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
+            runtime.on_key = Some(State::on_key);
+            runtime.frame(0.0);
+            assert!(
+                runtime
+                    .elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("avatar-studio-done") && e.focusable),
+                "Done must be focusable at width {width}"
+            );
+            runtime.focus_by_role("radio", "Orange color");
+            key(&mut runtime, Key::Enter);
+            key(&mut runtime, Key::Escape);
+            runtime.frame(0.1);
+            assert!(
+                runtime.state.dialog != crate::app::Dialog::AvatarStudio,
+                "Escape must close studio at width {width}"
+            );
+            assert_eq!(
+                runtime.state.profile.character,
+                Some(crate::avatar3d::Selection { shape: 1, color: 0 }),
+                "Escape must not persist at width {width}"
+            );
+            assert_eq!(
+                focused_label(&runtime).as_deref(),
+                Some("Edit avatar"),
+                "Escape focus must return to Edit avatar at width {width}"
+            );
         }
     }
     #[test]
