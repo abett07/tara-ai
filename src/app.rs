@@ -279,7 +279,16 @@ pub struct State {
     /// Latest Rune host preference, observed during view commit.
     pub reduced_motion: std::cell::Cell<bool>,
     /// Actual host visibility at the last poll (hidden/minimized pause).
+    /// Starts false: unknown visibility is treated as hidden, per the
+    /// frame-budget policy, until the shell reports otherwise.
     avatar_window_visible: bool,
+    /// When animation last paused (hidden or reduced-motion static hold);
+    /// the animation clock is shifted by this span on resume so the pose
+    /// continues instead of jumping by the paused duration.
+    avatar_paused_since: Option<Instant>,
+    /// Whether the held frame is the canonical static (t=0) frame, as
+    /// opposed to an arbitrary animated phase frozen by reduced motion.
+    avatar_static_frame: bool,
 
     pub feed_prompt: TextEdit,
     pub feed_draft: TextEdit,
@@ -734,7 +743,9 @@ impl Default for State {
             avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             window_focused: false,
             reduced_motion: std::cell::Cell::new(false),
-            avatar_window_visible: true,
+            avatar_window_visible: false,
+            avatar_paused_since: None,
+            avatar_static_frame: false,
 
             feed_prompt: TextEdit::new(
                 "Make me a feed about my interests. Keep the tone clear and direct, ensure it is quick to skim, and avoid clickbait.",
@@ -1388,7 +1399,7 @@ impl State {
                 tx.scroll_to_bottom_instant(format!("transcript-{id}"));
             }
         }
-        self.avatar_window_visible = tx.window_visible();
+        self.set_window_visible(tx.window_visible());
         let changed = changed
             | self.poll_intelligence()
             | self.poll_auth()
@@ -1464,6 +1475,8 @@ impl State {
             self.avatar_ticker
                 .store(0, std::sync::atomic::Ordering::Relaxed);
             self.avatar_live_selection = None;
+            self.avatar_paused_since = None;
+            self.avatar_static_frame = false;
             return self.avatar_live.take().is_some();
         };
         let pose = if studio {
@@ -1485,6 +1498,8 @@ impl State {
             self.avatar_live_pose = pose;
             self.avatar_live_started = now;
             self.avatar_last_frame = None;
+            self.avatar_paused_since = None;
+            self.avatar_static_frame = false;
         }
         // Rune supplies host visibility via Tx and motion preference via Cx.
         let decision =
@@ -1504,20 +1519,40 @@ impl State {
             crate::avatar_frame_budget::interval_ms(decision).unwrap_or(0),
             std::sync::atomic::Ordering::Relaxed,
         );
-        let elapsed_ms = self
-            .avatar_last_frame
-            .map(|t| now.duration_since(t).as_millis() as u64);
+        use crate::avatar_frame_budget::FrameDecision;
+        // Pause/resume clock: hidden and static-hold spans never advance
+        // the animation phase. On resume, shift the start instant by the
+        // paused span and render immediately at the pre-pause phase.
+        let animating = matches!(decision, FrameDecision::Animate { .. });
+        if animating {
+            if let Some(since) = self.avatar_paused_since.take() {
+                self.avatar_live_started += now.duration_since(since);
+                self.avatar_last_frame = None;
+            }
+            self.avatar_static_frame = false;
+        } else if self.avatar_paused_since.is_none() {
+            self.avatar_paused_since = Some(now);
+        }
+        // A static hold must show the canonical t=0 frame exactly once,
+        // even if reduced motion engaged mid-animation (last_frame set).
+        let elapsed_ms = if decision == FrameDecision::Static && !self.avatar_static_frame {
+            None
+        } else {
+            self.avatar_last_frame
+                .map(|t| now.duration_since(t).as_millis() as u64)
+        };
         if !crate::avatar_frame_budget::frame_due(decision, elapsed_ms) {
             return false;
         }
         self.avatar_last_frame = Some(now);
         let size = if studio { 224 } else { 128 };
-        let bytes = crate::avatar3d::render(
-            selection,
-            pose,
-            now.duration_since(self.avatar_live_started).as_secs_f32(),
-            size,
-        );
+        let time = if decision == FrameDecision::Static {
+            self.avatar_static_frame = true;
+            0.0
+        } else {
+            now.duration_since(self.avatar_live_started).as_secs_f32()
+        };
+        let bytes = crate::avatar3d::render(selection, pose, time, size);
         self.avatar_live = Some(rune::Pixels::from_rgba(size, size, bytes));
         true
     }
@@ -1732,6 +1767,26 @@ impl State {
     /// Shell window activation fact, fed by the root `on_window_focus`.
     pub fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
+    }
+    /// Shell visibility fact (minimize/hide/restore), fed by Tx each poll
+    /// and callable directly by the host. Hiding stops avatar wakeups at
+    /// once; restoring wakes one poll so the paused phase resumes without
+    /// waiting for an unrelated event.
+    pub fn set_window_visible(&mut self, visible: bool) {
+        if self.avatar_window_visible == visible {
+            return;
+        }
+        self.avatar_window_visible = visible;
+        if !visible {
+            self.avatar_ticker
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            if self.avatar_paused_since.is_none() {
+                self.avatar_paused_since = Some(Instant::now());
+            }
+        }
+        if let Some(wake) = &self.wake {
+            wake();
+        }
     }
     /// Called by the view on a host preference change. Wake poll once so
     /// an inactive ticker cannot strand a changed preference.
@@ -11317,6 +11372,9 @@ mod provider_context_tests {
         use crate::avatar3d::{Pose, Selection};
         let mut s = State::default();
         s.open_avatar_studio();
+        // Unknown visibility at startup is paused until the shell reports.
+        assert!(!s.poll_avatar());
+        s.set_window_visible(true);
         assert!(s.poll_avatar());
         let initial = s.avatar_live.as_ref().unwrap().rgba();
         s.avatar_live_started = Instant::now() - Duration::from_millis(1680);
@@ -11347,6 +11405,7 @@ mod provider_context_tests {
     fn avatar_frame_budget_uses_live_focus_and_reduced_motion() {
         let mut s = State::default();
         s.open_avatar_studio();
+        s.set_window_visible(true);
         // Focus unknown at startup maps to visible-unfocused: 250ms budget.
         assert!(s.poll_avatar());
         assert_eq!(
@@ -11361,10 +11420,11 @@ mod provider_context_tests {
             s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
             crate::avatar_frame_budget::MIN_FRAME_INTERVAL_MS
         );
-        // Reduced motion: exactly one static frame, ticker stopped.
+        // Reduced motion mid-animation: exactly one canonical static
+        // frame (no manual last_frame reset), ticker stopped.
         s.set_reduced_motion(true);
-        s.avatar_last_frame = None;
         assert!(s.poll_avatar());
+        assert!(s.avatar_static_frame);
         assert_eq!(
             s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
             0
@@ -11376,23 +11436,54 @@ mod provider_context_tests {
     fn avatar_host_visibility_pauses_and_restores_frame_budget() {
         let mut s = State::default();
         s.open_avatar_studio();
+        s.set_window_visible(true);
         assert!(s.poll_avatar());
-        s.avatar_window_visible = false;
-        s.avatar_last_frame = Some(Instant::now() - Duration::from_secs(2));
-        assert!(!s.poll_avatar());
+        // Simulate 2s of animation, then hide for a simulated 60s: the
+        // restored frame must resume the pre-hide phase, not jump 60s.
+        s.avatar_live_started = Instant::now() - Duration::from_secs(2);
+        s.avatar_last_frame = None;
+        assert!(s.poll_avatar());
+        let pre_hide = s.avatar_live.as_ref().unwrap().rgba().to_vec();
+        s.set_window_visible(false);
         assert_eq!(
             s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
-            0
+            0,
+            "hide stops wakeups immediately, before the next poll"
         );
-        s.avatar_window_visible = true;
-        assert!(s.poll_avatar());
+        // Age the start instant by the simulated hidden span too.
+        s.avatar_live_started -= Duration::from_secs(60);
+        s.avatar_paused_since = Some(Instant::now() - Duration::from_secs(60));
+        assert!(!s.poll_avatar());
+        s.set_window_visible(true);
+        assert!(s.poll_avatar(), "restore renders immediately");
+        let resumed_age = Instant::now().duration_since(s.avatar_live_started);
+        assert!(
+            resumed_age < Duration::from_secs(10),
+            "hidden span excluded from animation clock: {resumed_age:?}"
+        );
+        let resumed = s.avatar_live.as_ref().unwrap().rgba();
+        // Mean absolute byte difference: millisecond phase jitter rounds
+        // many shaded pixels by one unit, a phase jump does not.
+        let total_diff: u64 = pre_hide
+            .iter()
+            .copied()
+            .zip(resumed.iter().copied())
+            .map(|(a, b)| u64::from(a.abs_diff(b)))
+            .sum();
+        assert!(
+            total_diff < pre_hide.len() as u64 * 2,
+            "resumed frame diverged: mean byte diff {}",
+            total_diff as f64 / pre_hide.len() as f64
+        );
         assert!(s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed) > 0);
         s.set_reduced_motion(true);
         assert_eq!(
             s.avatar_ticker.load(std::sync::atomic::Ordering::Relaxed),
             0
         );
-        assert!(!s.poll_avatar());
+        assert!(s.poll_avatar(), "canonical static frame renders once");
+        assert!(s.avatar_static_frame);
+        assert!(!s.poll_avatar(), "static frame does not repeat");
     }
     #[test]
     fn demo_and_temporary_dispatch_are_mock_only_even_with_live_config() {

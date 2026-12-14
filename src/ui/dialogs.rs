@@ -1513,6 +1513,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .w_full()
                 .center_y()
                 .gap(5.0)
+                .role("tablist")
+                .label("Avatar editor sections")
                 .children(
                     ["Characters", "Variation", "Custom"]
                         .into_iter()
@@ -1563,8 +1565,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     .key(format!("avatar-color-{i}"))
                     .role("radio")
                     .label(format!(
-                        "Color {}{}",
-                        i + 1,
+                        "{} color{}",
+                        crate::profile::COLOR_NAMES[i],
                         if !a.custom && a.color == i {
                             ", selected"
                         } else {
@@ -1801,7 +1803,22 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 },
                                 rune::SurfaceFit::Fit,
                             )
-                            .key("avatar-live-viewport"),
+                            .key("avatar-live-viewport")
+                            .role("img")
+                            .label(if a.custom {
+                                "Custom avatar image preview".to_string()
+                            } else {
+                                format!(
+                                    "{} character avatar preview, {} pose{}",
+                                    crate::profile::SHAPES[a.shape.min(8)],
+                                    a.pose.name(),
+                                    if state.reduced_motion.get() || !a.animate {
+                                        ", held still"
+                                    } else {
+                                        ""
+                                    }
+                                )
+                            }),
                         )
                         .child(
                             text(&state.profile.name)
@@ -1819,25 +1836,44 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                         .font(k.ty.small)
                                         .color(k.c.text_base),
                                 )
-                                .child(row().w_full().gap(4.).children(
-                                    crate::avatar3d::Pose::ALL.into_iter().map(|pose| {
-                                        Button::new(pose.name())
-                                            .pressed(a.pose == pose)
-                                            .variant(ButtonVariant::Ghost)
-                                            .on_press(move |s: &mut State| {
-                                                s.avatar_studio.pose = pose
-                                            })
-                                            .build(k)
-                                            .key(format!("avatar-pose-{}", pose.name()))
-                                            .a11y_selected(a.pose == pose)
-                                            .grow(1.)
-                                            .h(38.)
-                                    }),
-                                ))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(4.)
+                                        .role("radiogroup")
+                                        .label("Preview pose")
+                                        .children(crate::avatar3d::Pose::ALL.into_iter().map(
+                                            |pose| {
+                                                Button::new(pose.name())
+                                                    .pressed(a.pose == pose)
+                                                    .variant(ButtonVariant::Ghost)
+                                                    .on_press(move |s: &mut State| {
+                                                        s.avatar_studio.pose = pose
+                                                    })
+                                                    .build(k)
+                                                    .key(format!("avatar-pose-{}", pose.name()))
+                                                    .role("radio")
+                                                    .label(format!(
+                                                        "{} pose{}",
+                                                        pose.name(),
+                                                        if a.pose == pose {
+                                                            ", selected"
+                                                        } else {
+                                                            ""
+                                                        }
+                                                    ))
+                                                    .checked(a.pose == pose)
+                                                    .a11y_selected(a.pose == pose)
+                                                    .grow(1.)
+                                                    .h(38.)
+                                            },
+                                        )),
+                                )
                                 .child(if state.reduced_motion.get() {
                                     text("Reduced motion is on: preview is held still.")
                                         .font(k.ty.small)
                                         .color(k.c.text_base)
+                                        .role("status")
                                 } else {
                                     text("").font(k.ty.small)
                                 })
@@ -1851,8 +1887,10 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .on_press(|s: &mut State| {
                                         s.avatar_studio.animate = !s.avatar_studio.animate
                                     })
+                                    .pressed(!a.animate)
                                     .build(k)
-                                    .key("avatar-motion"),
+                                    .key("avatar-motion")
+                                    .a11y_selected(!a.animate),
                                 )
                         } else {
                             col().child(

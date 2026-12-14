@@ -2798,10 +2798,10 @@ mod tests {
         assert_eq!(runtime.state.avatar_studio.shape, 7);
         // Selected state is conveyed in the accessible name, not color alone.
         runtime.focus_by_role("radio", "Frog character preset, selected");
-        runtime.focus_by_role("radio", "Color 3");
+        runtime.focus_by_role("radio", "Coral color");
         key(&mut runtime, Key::Enter);
         assert_eq!(runtime.state.avatar_studio.color, 2);
-        runtime.focus_by_role("radio", "Color 3, selected");
+        runtime.focus_by_role("radio", "Coral color, selected");
         // A saved legacy character is announced as kept, by name (fresh
         // runtime, as after a restart with a legacy selection saved).
         let mut legacy_state = State::default();
@@ -2837,15 +2837,15 @@ mod tests {
                 .map(|(_, n)| n)
                 .filter(|n| n.role() == Role::RadioButton)
                 .collect();
-            assert_eq!(radios.len(), 12, "4 presets + 8 colors");
+            assert_eq!(radios.len(), 16, "4 presets + 8 colors + 4 poses");
             let checked: Vec<_> = radios
                 .iter()
                 .filter(|n| n.toggled() == Some(Toggled::True))
                 .collect();
             assert_eq!(
                 checked.len(),
-                2,
-                "one preset + one color checked: {radios:?}"
+                3,
+                "one preset + one color + one pose checked: {radios:?}"
             );
             for n in &radios {
                 let selected_name = n.label().is_some_and(|l| l.ends_with(", selected"));
@@ -2882,7 +2882,7 @@ mod tests {
                 runtime.focus_by_role("radio", "Frog character preset");
                 key(&mut runtime, Key::Enter);
                 assert_eq!(runtime.state.avatar_studio.shape, 7);
-                runtime.focus_by_role("radio", "Color 4");
+                runtime.focus_by_role("radio", "Orange color");
                 key(&mut runtime, Key::Enter);
                 assert_eq!(runtime.state.avatar_studio.color, 3);
                 assert_checked(&runtime);
