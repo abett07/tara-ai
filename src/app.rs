@@ -1580,10 +1580,19 @@ impl State {
             return true;
         }
         if event.key == Key::Escape && self.dialog != Dialog::None {
-            let profile = matches!(self.dialog, Dialog::AvatarMenu | Dialog::EditProfile);
+            // AvatarStudio Escape must return focus to its launcher like
+            // Done/Cancel do; without this AT focus lands on the frame
+            // (A1-EXEC12 live AT: at_pass=false, focused=T.A.R.A frame).
+            let launcher = match self.dialog {
+                Dialog::AvatarStudio if self.return_to_bot => Some("bot-more"),
+                Dialog::AvatarMenu | Dialog::EditProfile | Dialog::AvatarStudio => {
+                    Some("edit-avatar")
+                }
+                _ => None,
+            };
             self.close_dialog();
-            if profile {
-                tx.focus_when_shown("edit-avatar", true);
+            if let Some(launcher) = launcher {
+                tx.focus_when_shown(launcher, true);
             }
             return true;
         }

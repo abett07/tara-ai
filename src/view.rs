@@ -2925,6 +2925,46 @@ mod tests {
         }
     }
     #[test]
+    fn avatar_studio_escape_returns_focus_to_edit_avatar() {
+        // Regression for A1-EXEC12 live AT: Escape from the studio closed
+        // it but AT focus landed on the T.A.R.A frame, not Edit avatar,
+        // because on_key only restored focus for AvatarMenu/EditProfile.
+        for width in [390.0, 1440.0] {
+            let mut state = State::default();
+            state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+            state.open_profile();
+            state.open_avatar_studio();
+            let mut runtime =
+                super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
+            runtime.on_key = Some(State::on_key);
+            runtime.frame(0.0);
+            runtime.focus_by_role("radio", "Orange color");
+            key(&mut runtime, Key::Enter);
+            assert_eq!(runtime.state.avatar_studio.color, 3);
+            key(&mut runtime, Key::Escape);
+            assert!(
+                runtime.state.dialog != crate::app::Dialog::AvatarStudio,
+                "Escape must close studio at width {width}"
+            );
+            assert_eq!(
+                runtime.state.profile.character,
+                Some(crate::avatar3d::Selection { shape: 1, color: 0 }),
+                "Escape must not persist draft at width {width}"
+            );
+            let tree = runtime.accessibility_tree();
+            let focused = tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == tree.focus)
+                .and_then(|(_, n)| n.label().map(str::to_owned));
+            assert_eq!(
+                focused.as_deref(),
+                Some("Edit avatar"),
+                "Escape focus must return to launcher at width {width}"
+            );
+        }
+    }
+    #[test]
     fn shortcuts_panel_opens_from_menu_and_settings_and_dismisses() {
         let mut runtime = super::boxed_test_runtime(
             State::default(),
