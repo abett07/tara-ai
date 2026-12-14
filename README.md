@@ -257,3 +257,8 @@ Ordered exact deltas: builder cb937f9, builder review 3ea4f00, library header c4
 ## INTEGRATE-CREDIT-0435 — qualified engineering stack
 
 Chat/attachment/bots/catalog/workspace/connector/feed/spaces; exact source 824d2e04680a7c18cc99e34b62dfce506360093f; Rust 1407/0/7 (1399 baseline retained + 8 exact new tests), Node 39/39, fmt/check PASS, rebuilt Cargo application artifacts (fresh=false). Archive SHA-256 f676697bca078088eb54129f3a8e09af5a4500be703b60f5980415da101d7f86. Strict serial wrapper, dual locks, resource/competitor snapshots and release proof PASS. Independent native P0 verdicts pending; strict P0 credit 0/10; release HOLD. Production 3c1153c remains untouched.
+
+
+## MONITOR-0527 P0 engineering stack
+
+Source 51e5e6f531d1641846ec7b0980cdb0b5c37445af; M4 zoned rules +5, M2 offline custody ledger +8, I1 offline manifest verifier +9, Rust1429/0/7 baseline1407+22, Node39/39, rebuilt app provenance eee569c4e63d5c062415ed53fea418e5e9221554f16987032145355dc9337d29. No live worker/isolation or publisher trust root claim. Independent native lane verdicts pending; credit0; release HOLD.
