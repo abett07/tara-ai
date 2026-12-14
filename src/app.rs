@@ -261,6 +261,7 @@ pub struct State {
     pub computer_preview: Option<(i64, i64, rune::Pixels)>,
     pub computer_live: Option<crate::desktop_live::Viewer>,
     pub browser_dispatch_rx: Option<std::sync::mpsc::Receiver<String>>,
+    pub signer_status: Option<String>,
     pub bot_suggestions: bool,
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
@@ -721,6 +722,7 @@ impl Default for State {
             computer_preview: None,
             computer_live: None,
             browser_dispatch_rx: None,
+            signer_status: None,
             bot_suggestions: true,
             return_to_bot: false,
             profile_draft: TextEdit::default(),
@@ -1850,6 +1852,7 @@ impl State {
             }
         }
         self.computer_notice = None;
+        self.signer_status = Some(crate::browser_dispatch::signer_status_message());
         self.computer_from_details = self.dialog == Dialog::BotDetails;
         self.computer_from_activity_tab = false;
         self.dialog = Dialog::BotComputer;
@@ -1892,6 +1895,8 @@ impl State {
             match rx.try_recv() {
                 Ok(msg) => {
                     self.computer_notice = Some(msg);
+                    self.signer_status =
+                        Some(crate::browser_dispatch::signer_status_message());
                     self.browser_dispatch_rx = None;
                     return true;
                 }
@@ -1945,6 +1950,30 @@ impl State {
             let msg = match crate::browser_dispatch::dispatch_from_settings(bot) {
                 Ok(status) => status.ui_message,
                 Err(e) => format!("Browser worker dispatch blocked: {e}"),
+            };
+            let _ = tx.send(msg);
+        });
+    }
+
+    /// M2 signer-rotation UI action: background thread runs the
+    /// fence-checked epoch+1 fresh-key rotation (same-key denied,
+    /// old key archived 0600 and revoked via settings CAS); the
+    /// result, including any denial, lands in computer_notice and
+    /// the epoch label refreshes via poll_computer_live.
+    pub fn rotate_browser_signer(&mut self) {
+        if self.dialog != Dialog::BotComputer
+            || !self.live_allowed()
+            || self.browser_dispatch_rx.is_some()
+        {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.browser_dispatch_rx = Some(rx);
+        self.computer_notice = Some("Signer rotation started (epoch+1, fresh key).".into());
+        std::thread::spawn(move || {
+            let msg = match crate::browser_dispatch::rotate_browser_signer() {
+                Ok(message) => message,
+                Err(e) => format!("Signer rotation denied: {e}"),
             };
             let _ = tx.send(msg);
         });

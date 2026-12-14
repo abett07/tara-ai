@@ -323,6 +323,262 @@ pub fn dispatch_from_settings(bot_id: i64) -> Result<BrowserDispatchStatus, Stri
     dispatch_browser_action(&settings.config, &action)
 }
 
+/// Signer status for the settings UI: current epoch + public-key
+/// fingerprint only. The private key is never read or shown here.
+pub fn signer_status_message() -> String {
+    let loaded = browser_settings_path().and_then(|path| load_browser_settings(&path));
+    match loaded {
+        Ok(settings) => {
+            let epoch = settings.config.worker.signer_epoch;
+            let public = &settings.config.worker.manifest_public_key_hex;
+            format!(
+                "Current signer epoch: {epoch}. Public key {}...{}.",
+                &public[..8.min(public.len())],
+                &public[public.len().saturating_sub(8)..]
+            )
+        }
+        Err(e) => format!("Current signer epoch: unavailable ({e})"),
+    }
+}
+
+fn write_0600_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let staged = (|| -> Result<(), String> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&tmp)
+            .map_err(|e| format!("signer: cannot stage {}: {e}", path.display()))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("signer: cannot write {}: {e}", path.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("signer: cannot fsync {}: {e}", path.display()))?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+            .map_err(|e| format!("signer: cannot commit {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("signer: cannot chmod 0600 {}: {e}", path.display()))?;
+        }
+        Ok(())
+    })();
+    if staged.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    staged
+}
+
+fn pem_pkcs8(pkcs8: &[u8]) -> Vec<u8> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(pkcs8);
+    let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
+    let bytes = encoded.as_bytes();
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let end = (offset + 64).min(bytes.len());
+        pem.push_str(std::str::from_utf8(&bytes[offset..end]).unwrap_or(""));
+        pem.push('\n');
+        offset = end;
+    }
+    pem.push_str("-----END PRIVATE KEY-----\n");
+    pem.into_bytes()
+}
+
+/// Signer-rotation UI action, wired to the existing fence/script
+/// semantics (`validate_signer_rotation` +
+/// scripts/provision-browser-signer.py --rotate): epoch+1 with a
+/// FRESH key (same-key denied), old key archived 0600 as
+/// retired-epoch<old>.pem and revoked by moving settings to the new
+/// epoch, settings compare-and-swap on the exact bytes read. The old
+/// private key is archived by rename, never read; no private key is
+/// printed or returned.
+pub fn rotate_browser_signer() -> Result<String, String> {
+    let settings_path = browser_settings_path()?;
+    rotate_signer_at(
+        &settings_path,
+        crate::browser_manifest::generate_signing_key,
+    )
+}
+
+fn rotate_signer_at(
+    settings_path: &std::path::Path,
+    generate: impl FnOnce() -> Result<crate::browser_manifest::SigningMaterial, String>,
+) -> Result<String, String> {
+    rotate_signer_inner(settings_path, generate, &mut || {})
+}
+
+fn rotate_signer_inner(
+    settings_path: &std::path::Path,
+    generate: impl FnOnce() -> Result<crate::browser_manifest::SigningMaterial, String>,
+    pre_commit: &mut dyn FnMut(),
+) -> Result<String, String> {
+    let settings = load_browser_settings(settings_path)?;
+    let old_epoch = settings.config.worker.signer_epoch;
+    let old_public = settings.config.worker.manifest_public_key_hex.clone();
+    let chromium = settings.config.worker.chromium.clone();
+    let pinned_sha = settings.config.worker.expected_manifest_sha256.clone();
+    let settings_bytes =
+        std::fs::read(settings_path).map_err(|e| format!("signer: cannot read settings: {e}"))?;
+    let settings_hash = crate::browser_manifest::sha256_bytes(&settings_bytes);
+    let mut settings_value: serde_json::Value = serde_json::from_slice(&settings_bytes)
+        .map_err(|_| "denied: browser-worker settings malformed (fail closed)".to_string())?;
+
+    let config_dir = settings_path
+        .parent()
+        .ok_or("denied: browser-worker settings path has no parent")?;
+    let signer_dir = config_dir.join("signer");
+    let key_path = signer_dir.join("browser-manifest-signing-key.pem");
+    let meta_path = signer_dir.join("browser-manifest-signer.json");
+    let retired_path = signer_dir.join(format!("retired-epoch{old_epoch}.pem"));
+    if retired_path.exists() {
+        return Err(format!(
+            "denied: retired epoch {old_epoch} archive already exists (refusing to overwrite)"
+        ));
+    }
+    let key_metadata = std::fs::metadata(&key_path)
+        .map_err(|_| "denied: signer key not provisioned (fail closed)".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if !key_metadata.is_file() || key_metadata.permissions().mode() & 0o077 != 0 {
+            return Err("denied: signer key must be a regular file mode 0600".into());
+        }
+    }
+    let meta_bytes = std::fs::read(&meta_path)
+        .map_err(|_| "denied: signer metadata missing (fail closed)".to_string())?;
+    let mut meta_value: serde_json::Value = serde_json::from_slice(&meta_bytes)
+        .map_err(|_| "denied: signer metadata malformed (fail closed)".to_string())?;
+    if meta_value.get("epoch").and_then(|v| v.as_u64()) != Some(old_epoch)
+        || meta_value.get("public_key_hex").and_then(|v| v.as_str()) != Some(old_public.as_str())
+    {
+        return Err(
+            "denied: signer metadata does not match settings epoch/key (fail closed)".into(),
+        );
+    }
+
+    let chromium_bytes = std::fs::read(&chromium)
+        .map_err(|e| format!("signer: cannot read pinned browser binary: {e}"))?;
+    let chromium_sha = crate::browser_manifest::sha256_bytes(&chromium_bytes);
+    if chromium_sha != pinned_sha {
+        return Err(
+            "denied: pinned browser binary changed; re-provision same epoch before rotating".into(),
+        );
+    }
+    let new_epoch = old_epoch
+        .checked_add(1)
+        .ok_or("denied: signer epoch overflow (fail closed)")?;
+    let material = generate()?;
+    // Fence: epoch+1 and a fresh root key. Same-key "rotation" is
+    // denied here and surfaced verbatim to the UI; nothing mutated yet.
+    crate::browser_manifest::validate_signer_rotation(
+        old_epoch,
+        &old_public,
+        new_epoch,
+        &material.public_key_hex,
+    )?;
+    let signature = crate::browser_manifest::sign_manifest(
+        &material.pkcs8,
+        &chromium_sha,
+        chromium_bytes.len() as u64,
+        new_epoch,
+    )?;
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(object) = settings_value.as_object_mut() {
+        object.insert(
+            "manifest_public_key_hex".into(),
+            serde_json::Value::String(material.public_key_hex.clone()),
+        );
+        object.insert(
+            "manifest_signature_hex".into(),
+            serde_json::Value::String(signature),
+        );
+        object.insert(
+            "manifest_signer_epoch".into(),
+            serde_json::Value::Number(new_epoch.into()),
+        );
+    } else {
+        return Err("denied: browser-worker settings malformed (fail closed)".into());
+    }
+    if let Some(object) = meta_value.as_object_mut() {
+        object.insert("epoch".into(), serde_json::Value::Number(new_epoch.into()));
+        object.insert(
+            "public_key_hex".into(),
+            serde_json::Value::String(material.public_key_hex.clone()),
+        );
+        object.insert(
+            "provisioned_at".into(),
+            serde_json::Value::Number(now.into()),
+        );
+        object.insert(
+            "manifest_sha256".into(),
+            serde_json::Value::String(chromium_sha),
+        );
+        object.insert(
+            "manifest_len".into(),
+            serde_json::Value::Number((chromium_bytes.len() as u64).into()),
+        );
+    } else {
+        return Err("denied: signer metadata malformed (fail closed)".into());
+    }
+    let new_settings = serde_json::to_vec_pretty(&settings_value)
+        .map_err(|e| format!("signer: cannot encode settings: {e}"))?;
+    let new_meta = serde_json::to_vec_pretty(&meta_value)
+        .map_err(|e| format!("signer: cannot encode signer metadata: {e}"))?;
+    let new_key_pem = pem_pkcs8(&material.pkcs8);
+
+    pre_commit();
+    // Settings CAS: refuse if settings changed since they were read.
+    let current_hash = std::fs::read(settings_path)
+        .map(|bytes| crate::browser_manifest::sha256_bytes(&bytes))
+        .unwrap_or_default();
+    if current_hash != settings_hash {
+        return Err(
+            "denied: browser-worker settings changed during rotation (CAS conflict)".into(),
+        );
+    }
+
+    // Archive old key by rename (never read), then commit new key,
+    // metadata, and finally settings (the revocation commit point).
+    std::fs::rename(&key_path, &retired_path)
+        .map_err(|e| format!("signer: cannot archive old key 0600: {e}"))?;
+    let commit = (|| -> Result<(), String> {
+        write_0600_atomic(&key_path, &new_key_pem)?;
+        write_0600_atomic(&meta_path, &new_meta)?;
+        let hash_now = std::fs::read(settings_path)
+            .map(|bytes| crate::browser_manifest::sha256_bytes(&bytes))
+            .unwrap_or_default();
+        if hash_now != settings_hash {
+            return Err(
+                "denied: browser-worker settings changed during rotation (CAS conflict)".into(),
+            );
+        }
+        write_0600_atomic(settings_path, &new_settings)
+    })();
+    if let Err(error) = commit {
+        // Best-effort rollback to the old root; settings were not
+        // committed, so the old epoch remains the configured root.
+        let _ = write_0600_atomic(&meta_path, &meta_bytes);
+        let _ = std::fs::remove_file(&key_path);
+        let _ = std::fs::rename(&retired_path, &key_path);
+        return Err(error);
+    }
+    Ok(format!(
+        "Signer rotated: epoch {old_epoch} -> {new_epoch} with a fresh key. Old epoch {old_epoch} key archived 0600 as retired-epoch{old_epoch}.pem and revoked (settings now epoch {new_epoch}); rerun the dispatch receipt to verify. Private key not shown."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,6 +902,163 @@ mod m2_residuals_tests {
         let err = dispatch_browser_action(&cfg, &action).unwrap_err();
         assert!(err.contains("bubblewrap"), "{err}");
         assert!(!root.join("profiles").exists(), "worker never spawned");
+    }
+
+    fn setup_signer_rotation(name: &str) -> (PathBuf, PathBuf, String) {
+        let root =
+            std::env::temp_dir().join(format!("tara-m2-signer-ui-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = root.join("config/tara");
+        let signer = config.join("signer");
+        std::fs::create_dir_all(&signer).unwrap();
+        let chromium = root.join("fake-chromium");
+        std::fs::write(&chromium, b"synthetic-browser-bytes").unwrap();
+        let bytes = std::fs::read(&chromium).unwrap();
+        let sha = crate::browser_manifest::sha256_bytes(&bytes);
+        let key = crate::browser_manifest::generate_signing_key().unwrap();
+        let sig = crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 1)
+            .unwrap();
+        let settings = serde_json::json!({
+            "ledger_path": root.join("custody/ledger.db").to_string_lossy(),
+            "chromium": chromium.to_string_lossy(),
+            "profile_root": root.join("profiles").to_string_lossy(),
+            "manifest_sha256": sha,
+            "manifest_public_key_hex": key.public_key_hex,
+            "manifest_signature_hex": sig,
+            "manifest_signer_epoch": 1,
+            "sandbox": "chromium",
+            "fixture_origin": "https://127.0.0.1",
+            "fixture_url": "http://127.0.0.1:18134/fixture",
+            "fixture_marker": "M2-DISPATCH-MARKER",
+            "timeout_secs": 20,
+            "allowed_origins": []
+        });
+        let settings_path = config.join("browser-worker.json");
+        std::fs::write(
+            &settings_path,
+            serde_json::to_vec_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let key_path = signer.join("browser-manifest-signing-key.pem");
+        std::fs::write(&key_path, b"synthetic-old-key-not-real").unwrap();
+        std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let meta = serde_json::json!({
+            "epoch": 1,
+            "public_key_hex": key.public_key_hex,
+            "delegate": "synthetic test",
+            "provisioned_at": 1,
+            "chromium": chromium.to_string_lossy(),
+            "manifest_sha256": sha,
+            "manifest_len": bytes.len()
+        });
+        let meta_path = signer.join("browser-manifest-signer.json");
+        std::fs::write(&meta_path, serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
+        std::fs::set_permissions(&meta_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        (root, settings_path, key.public_key_hex)
+    }
+
+    #[test]
+    fn browser_signer_rotation_ui_rotates_epoch_plus_one_archives_old_0600() {
+        let (root, settings_path, old_public) = setup_signer_rotation("rotate");
+        let message = rotate_signer_at(
+            &settings_path,
+            crate::browser_manifest::generate_signing_key,
+        )
+        .unwrap();
+        assert!(message.contains("epoch 1 -> 2"), "{message}");
+        assert!(message.contains("archived 0600"), "{message}");
+        assert!(message.contains("revoked"), "{message}");
+        let loaded = load_browser_settings(&settings_path).unwrap();
+        assert_eq!(loaded.config.worker.signer_epoch, 2);
+        assert_ne!(loaded.config.worker.manifest_public_key_hex, old_public);
+        let signer = root.join("config/tara/signer");
+        let retired = signer.join("retired-epoch1.pem");
+        assert_eq!(
+            std::fs::read(&retired).unwrap(),
+            b"synthetic-old-key-not-real"
+        );
+        assert_eq!(
+            std::fs::metadata(&retired).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let new_key = signer.join("browser-manifest-signing-key.pem");
+        assert_eq!(
+            std::fs::metadata(&new_key).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            String::from_utf8_lossy(&std::fs::read(&new_key).unwrap())
+                .contains("BEGIN PRIVATE KEY")
+        );
+        assert_eq!(
+            std::fs::metadata(&settings_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let meta: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(signer.join("browser-manifest-signer.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(meta["epoch"], 2);
+    }
+
+    #[test]
+    fn browser_signer_rotation_ui_same_key_denied_settings_unchanged() {
+        let (root, settings_path, old_public) = setup_signer_rotation("samekey");
+        let before = std::fs::read(&settings_path).unwrap();
+        let same = old_public.clone();
+        let error = rotate_signer_at(&settings_path, move || {
+            Ok(crate::browser_manifest::SigningMaterial {
+                pkcs8: Vec::new(),
+                public_key_hex: same,
+            })
+        })
+        .unwrap_err();
+        assert!(error.contains("fresh root key"), "{error}");
+        assert_eq!(std::fs::read(&settings_path).unwrap(), before);
+        let signer = root.join("config/tara/signer");
+        assert!(!signer.join("retired-epoch1.pem").exists());
+        assert_eq!(
+            std::fs::read(signer.join("browser-manifest-signing-key.pem")).unwrap(),
+            b"synthetic-old-key-not-real"
+        );
+    }
+
+    #[test]
+    fn browser_signer_rotation_ui_cas_conflict_denied_no_mutation() {
+        let (root, settings_path, _old_public) = setup_signer_rotation("cas");
+        let mutate_path = settings_path.clone();
+        let error = rotate_signer_inner(
+            &settings_path,
+            crate::browser_manifest::generate_signing_key,
+            &mut move || {
+                let mut bytes = std::fs::read(&mutate_path).unwrap();
+                bytes.push(b'\n');
+                std::fs::write(&mutate_path, bytes).unwrap();
+                std::fs::set_permissions(&mutate_path, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("CAS conflict"), "{error}");
+        let signer = root.join("config/tara/signer");
+        assert!(!signer.join("retired-epoch1.pem").exists());
+        assert_eq!(
+            std::fs::read(signer.join("browser-manifest-signing-key.pem")).unwrap(),
+            b"synthetic-old-key-not-real"
+        );
+        assert_eq!(
+            load_browser_settings(&settings_path)
+                .unwrap()
+                .config
+                .worker
+                .signer_epoch,
+            1
+        );
     }
 
     #[test]
