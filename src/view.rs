@@ -3813,6 +3813,8 @@ mod intelligence_native_tests {
                 }))
                 .unwrap(),
             );
+            state.agent_stop.owner = Some(state.active_bot_id());
+            state.agent_stop.chat = Some(state.current().id);
             state.show_activity = true;
             state.mobile_pane = crate::app::MobilePane::Activity;
             state.activity_tab = 1;
@@ -3912,6 +3914,8 @@ mod intelligence_native_tests {
                 }))
                 .unwrap(),
             );
+            state.agent_stop.owner = Some(state.active_bot_id());
+            state.agent_stop.chat = Some(state.current().id);
             state.show_activity = true;
             state.mobile_pane = crate::app::MobilePane::Activity;
             state.activity_tab = 1;
