@@ -236,6 +236,33 @@ impl State {
             .into(),
         );
     }
+    /// Export the previewed Soul draft as a new Markdown file.
+    /// The snapshot must still equal the current draft (any edit
+    /// after the picker opened rejects), belong to the active
+    /// agent, pass the same identity-safety check as saving, and
+    /// the Soul dialog must still be open with preview on.
+    /// Existing files are never overwritten (export_new).
+    pub fn export_soul_markdown(&mut self, snapshot: &Soul, path: &std::path::Path) {
+        let valid = self.dialog == Dialog::Soul
+            && self.intelligence.preview
+            && snapshot.bot == self.active_bot_id()
+            && self.draft_soul().as_ref() == Some(snapshot)
+            && snapshot.checked_context().is_ok();
+        if !valid {
+            self.intelligence.error =
+                Some("Soul changed; preview the current draft before export.".into());
+            return;
+        }
+        self.intelligence.error = Some(
+            match crate::tools::export_new(path, &snapshot.markdown()) {
+                Ok(()) => {
+                    "Soul Markdown exported as a new file. Existing files are never overwritten."
+                }
+                Err(_) => "Export failed; existing files are never overwritten.",
+            }
+            .into(),
+        );
+    }
     pub fn clear_memory_draft(&mut self) {
         self.intelligence.memory_preview = None;
         self.intelligence.memory_history = None;
