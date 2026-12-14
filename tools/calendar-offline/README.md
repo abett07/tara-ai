@@ -3,7 +3,7 @@ Executable stdlib-only fake-transport reference, not the Rust/native connector.
 No OAuth, credentials, network client, UI hook, actual account or durable ledger.
 Implements the stricter current UI contract (14 days, 20 events, exact primary GET,
 calendar.events.readonly only, no auto pagination), exact local owner/chat/grant/
-revision/pause/approval/expiry matching, process-local one-use consumption and
+revision/pause/approval/expiry matching, exact registered review binding, process-local one-use consumption and
 response recheck/projection. It does not establish trusted clock, durable atomic
 admission, independent authority, concurrency with real revocation or live
 transport. The injected context and transport are fixtures, not trusted services.

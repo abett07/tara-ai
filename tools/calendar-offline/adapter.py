@@ -38,8 +38,13 @@ class Response:
     body: bytes
     redirected: bool = False
 class Adapter:
-    def __init__(self, transport):
+    def __init__(self, transport, approved_reviews):
         self.transport=transport
+        self.approved_reviews={}
+        for review in approved_reviews:
+            key=(review.owner,review.grant,review.review_id)
+            if key in self.approved_reviews:raise Denied("duplicate review identity")
+            self.approved_reviews[key]=review
         self.used=set()
         self.lock=Lock()
     def read(self, review, current):
@@ -61,7 +66,7 @@ class Adapter:
                 return False
         key=(r.owner,r.grant,r.review_id)
         with self.lock:
-            if key in self.used or not valid(current()):
+            if self.approved_reviews.get(key)!=r or key in self.used or not valid(current()):
                 raise Denied("stale, unapproved or replayed review")
             self.used.add(key)
         params={"timeMin":r.start+"T00:00:00Z","timeMax":r.end+"T00:00:00Z",

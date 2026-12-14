@@ -13,7 +13,7 @@ class Cases(unittest.TestCase):
     def setUp(self):
         self.r=Review(1,2,3,4,5,6,"2026-12-14","2026-12-15",100,400,True)
         self.c=Context(1,2,3,4,5,True,False,(SCOPE,),101)
-        self.f=Fake();self.a=Adapter(self.f)
+        self.f=Fake();self.a=Adapter(self.f,[self.r])
     def read(self,r=None,c=None):
         return self.a.read(r or self.r,lambda:c or self.c)
     def reject(self,r=None,c=None):
@@ -22,6 +22,10 @@ class Cases(unittest.TestCase):
     def test_approved_exact_get(self):
         self.assertEqual(self.read(),[])
         self.assertEqual(self.f.calls,[("GET",ENDPOINT,{"timeMin":"2026-12-14T00:00:00Z","timeMax":"2026-12-15T00:00:00Z","singleEvents":"true","showDeleted":"false","orderBy":"startTime","maxResults":"20","timeZone":"UTC","fields":FIELDS})])
+    def test_changed_review_window(self):
+        self.reject(replace(self.r,end="2026-12-16"))
+    def test_unregistered_review_id(self):
+        self.reject(replace(self.r,review_id=99))
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
