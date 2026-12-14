@@ -26,6 +26,21 @@ class Cases(unittest.TestCase):
         self.reject(replace(self.r,end="2026-12-16"))
     def test_unregistered_review_id(self):
         self.reject(replace(self.r,review_id=99))
+    def test_bool_context_owner_not_integer_identity(self):
+        self.reject(c=replace(self.c,owner=True))
+    def test_bool_review_owner_not_integer_identity(self):
+        self.reject(replace(self.r,owner=True))
+    def test_fractional_context_clock_rejected(self):
+        self.reject(c=replace(self.c,now=101.5))
+    def test_float_review_expiry_not_integer_identity(self):
+        self.reject(replace(self.r,expires=400.0))
+    def test_bool_grant_active_flag_not_integer(self):
+        self.reject(c=replace(self.c,active=1))
+    def test_response_expired_during_transport(self):
+        state=[self.c]
+        self.f.hook=lambda:state.__setitem__(0,replace(self.c,now=self.r.expires))
+        with self.assertRaises(Denied):self.a.read(self.r,lambda:state[0])
+        self.assertEqual(len(self.f.calls),1)
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))

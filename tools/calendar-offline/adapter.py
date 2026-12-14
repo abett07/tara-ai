@@ -54,7 +54,11 @@ class Adapter:
         def valid(c):
             try:
                 a,b=date.fromisoformat(r.start),date.fromisoformat(r.end)
-                return (a.isoformat()==r.start and b.isoformat()==r.end
+                return (all(type(v) is int for v in
+                        (r.owner,r.chat,r.grant,r.revision,r.pause_revision,
+                         r.review_id,r.issued,r.expires,c.owner,c.chat,c.grant,
+                         c.revision,c.pause_revision,c.now))
+                    and a.isoformat()==r.start and b.isoformat()==r.end
                     and 0<(b-a).days<=14 and r.owner>=0 and r.chat>0
                     and r.grant>0 and r.revision>0 and r.review_id>0
                     and r.pause_revision>=0 and r.approved is True

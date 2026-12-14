@@ -9,3 +9,5 @@ admission, independent authority, concurrency with real revocation or live
 transport. The injected context and transport are fixtures, not trusted services.
 The date/time projection rejects out-of-window events rather than silently clipping.
 Test run under separate network namespace with read-only source mount.
+
+Identity and clock fields require exact integer types: bool and float aliases are rejected.
