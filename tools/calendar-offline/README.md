@@ -11,3 +11,5 @@ The date/time projection rejects out-of-window events rather than silently clipp
 Test run under separate network namespace with read-only source mount.
 
 Identity and clock fields require exact integer types: bool and float aliases are rejected.
+
+Response framing requires UTF-8, exact integer HTTP 200, valid Unicode scalar text, and matching all-day or timed endpoint kinds.

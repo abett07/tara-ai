@@ -80,7 +80,7 @@ class Adapter:
             reply=self.transport.send("GET",ENDPOINT,params)
         except Exception as ex:
             raise Denied("transport failed; review consumed") from ex
-        if reply.status!=200 or reply.redirected or not valid(current()):
+        if type(reply.status) is not int or reply.status!=200 or reply.redirected is not False or not valid(current()):
             raise Denied("response rejected")
         return project(r,reply.body)
 
@@ -92,7 +92,7 @@ def project(r,raw):
             d[k]=v
         return d
     def safe(v,n):
-        return isinstance(v,str) and 0<len(v)<=n and not any(ord(x)<32 or 127<=ord(x)<=159 for x in v)
+        return isinstance(v,str) and 0<len(v)<=n and not any(ord(x)<32 or 127<=ord(x)<=159 or 0xd800<=ord(x)<=0xdfff for x in v)
     def moment(v):
         if not isinstance(v,dict) or set(v)-{"date","dateTime","timeZone"}:
             raise Denied("event time schema")
@@ -107,7 +107,7 @@ def project(r,raw):
         return d.astimezone(timezone.utc)
     if not isinstance(raw,bytes) or len(raw)>65536:raise Denied("response size")
     try:
-        page=json.loads(raw,object_pairs_hook=unique)
+        page=json.loads(raw.decode("utf-8",errors="strict"),object_pairs_hook=unique)
         if not isinstance(page,dict) or set(page)-{"items","timeZone","nextPageToken"}:
             raise Denied("page schema")
         for k,n in (("timeZone",100),("nextPageToken",2048)):
@@ -123,6 +123,7 @@ def project(r,raw):
             for k,n in (("summary",1024),("status",32)):
                 if k in x and not safe(x[k],n):raise Denied("event field")
             a,b=moment(x["start"]),moment(x["end"])
+            if ("date" in x["start"])!=("date" in x["end"]):raise Denied("mixed event time kinds")
             if not lo<=a<b<=hi:raise Denied("event outside reviewed window")
         return items
     except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,OverflowError) as ex:

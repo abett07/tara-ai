@@ -41,6 +41,26 @@ class Cases(unittest.TestCase):
         self.f.hook=lambda:state.__setitem__(0,replace(self.c,now=self.r.expires))
         with self.assertRaises(Denied):self.a.read(self.r,lambda:state[0])
         self.assertEqual(len(self.f.calls),1)
+    def test_mixed_all_day_and_timed_event_rejected(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"date":"2026-12-14"},"end":{"dateTime":"2026-12-14T12:00:00Z"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_utf16_response_rejected(self):
+        self.f.response=Response(200,'{"items":[]}'.encode("utf-16"))
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_float_http_status_rejected(self):
+        self.f.response=Response(200.0,b'{"items":[]}')
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_surrogate_in_event_title_rejected(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","summary":chr(0xd800),"start":{"date":"2026-12-14"},"end":{"date":"2026-12-15"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_timed_event_positive(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14T10:00:00+01:00"},"end":{"dateTime":"2026-12-14T11:00:00+01:00"}}]}).encode())
+        self.assertEqual(len(self.read()),1)
+        self.assertEqual(len(self.f.calls),1)
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
