@@ -1942,7 +1942,7 @@ impl State {
         self.browser_dispatch_rx = Some(rx);
         self.computer_notice = Some("Browser worker dispatch started (local fixture).".into());
         std::thread::spawn(move || {
-            let msg = match crate::browser_dispatch::dispatch_from_env(bot) {
+            let msg = match crate::browser_dispatch::dispatch_from_settings(bot) {
                 Ok(status) => status.ui_message,
                 Err(e) => format!("Browser worker dispatch blocked: {e}"),
             };

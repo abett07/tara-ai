@@ -171,6 +171,7 @@ fn verify_head_conn(
         "active" => matches!(kind.as_str(), "claim" | "regrant"),
         "claimed" => kind == "claim",
         "revoked" => kind == "revoke",
+        "consumed" => kind == "ingest",
         "unknown" => kind == "unknown",
         _ => false,
     };
@@ -304,8 +305,44 @@ impl CustodyLedger {
         self.authorize(claim)
     }
 
-    pub fn ingest_result(&self, claim: &CustodyClaim) -> Result<(), String> {
-        self.authorize(claim)
+    /// One-use result ingest: atomically consumes the exact active
+    /// (owner, agent, session, generation, revision) tuple in one
+    /// immediate transaction (CAS update + chain event). Replay,
+    /// double-ingest, and a concurrent second ingester all lose:
+    /// the tuple moves to `consumed` at revision+1 exactly once.
+    pub fn ingest_result(&mut self, claim: &CustodyClaim) -> Result<CustodyClaim, String> {
+        let tx = self.tx()?;
+        if fence_closed_conn(&tx) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
+        let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
+        if state != "active"
+            || owner != claim.owner
+            || agent != claim.agent
+            || session != claim.session
+            || revision != claim.revision
+            || generation != claim.generation
+        {
+            return Err("denied: custody tuple, state, revision, or generation mismatch".into());
+        }
+        verify_chain_conn(&tx, claim.ledger_id)?;
+        verify_head_conn(&tx, claim.ledger_id, &state, revision, generation)?;
+        let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
+        let changed = tx
+            .execute(
+                "UPDATE custody_ledger SET state='consumed', authorization_revision=?2 WHERE ledger_id=?1 AND state='active' AND authorization_revision=?3 AND generation=?4 AND owner_id=?5 AND agent_id=?6 AND session_id=?7",
+                params![claim.ledger_id, next_revision, revision, generation, owner, agent, session],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed != 1 {
+            return Err("denied: concurrent custody change".into());
+        }
+        event_conn(&tx, claim.ledger_id, "ingest", next_revision, generation)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(CustodyClaim {
+            revision: next_revision,
+            ..claim.clone()
+        })
     }
 
     pub fn revoke(&mut self, claim: &CustodyClaim) -> Result<CustodyClaim, String> {
@@ -799,5 +836,21 @@ mod tests {
             )
             .unwrap();
         assert!(l.authorize_dispatch(&next).is_ok());
+    }
+
+    #[test]
+    fn browser_custody_ingest_consumes_exactly_once_cas() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c = l.claim(&req("agent-a", "s-ingest", "p-ingest")).unwrap();
+        let consumed = l.ingest_result(&c).unwrap();
+        assert_eq!(consumed.generation, c.generation);
+        assert_eq!(consumed.revision, c.revision + 1);
+        assert!(l.ingest_result(&c).is_err(), "replay of old tuple denied");
+        assert!(l.ingest_result(&consumed).is_err(), "double ingest denied");
+        assert!(
+            l.authorize_dispatch(&c).is_err(),
+            "consumed cannot dispatch"
+        );
+        l.verify_chain(c.ledger_id).unwrap();
     }
 }

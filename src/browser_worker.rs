@@ -5,13 +5,34 @@
 //! provenance credit is claimed.
 
 use crate::browser_custody_ledger::{ClaimRequest, CustodyClaim, CustodyLedger};
+use crate::browser_manifest::verify_and_stage;
 use std::path::PathBuf;
 use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SandboxMode {
+    /// Chromium's own sandbox stays on (no --no-sandbox). Verified
+    /// working with the distro Chromium on Ubuntu.
+    Chromium,
+    /// Bubblewrap outer isolation: user/pid/ipc/uts namespaces,
+    /// read-only system binds, only the per-generation profile is
+    /// writable, die-with-parent. Chromium's inner sandbox is off
+    /// in this mode (SUID/userns sandbox cannot nest under bwrap +
+    /// AppArmor userns restrictions); the namespace/filesystem
+    /// boundary is the enforcing layer. Network namespace is
+    /// shared so the loopback fixture stays reachable; DNS is
+    /// fenced by host-resolver-rules to the claimed host.
+    Bubblewrap { bwrap: PathBuf },
+}
 
 pub struct WorkerConfig {
     pub chromium: PathBuf,
     pub profile_root: PathBuf,
     pub expected_manifest_sha256: String,
+    pub manifest_public_key_hex: String,
+    pub manifest_signature_hex: String,
+    pub sandbox: SandboxMode,
+    pub max_dom_bytes: usize,
     pub timeout: Duration,
 }
 
@@ -38,6 +59,7 @@ pub struct RunningWorker {
     child: std::process::Child,
     profile_dir: PathBuf,
     timeout: Duration,
+    max_dom_bytes: usize,
 }
 
 pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {
@@ -86,6 +108,111 @@ fn valid_worker_url(origin: &str, url: &str) -> bool {
         && origin_url.port_or_known_default() == parsed.port_or_known_default()
 }
 
+fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Chromium argv. Network fence: DNS resolves only the claimed host
+/// (MAP * ~NOTFOUND,EXCLUDE <host>); direct-IP subresources remain a
+/// documented residual until a proxy/netns fence lands.
+pub fn chromium_args(
+    sandbox: &SandboxMode,
+    profile_dir: &std::path::Path,
+    url: &str,
+    host: &str,
+) -> Vec<String> {
+    let mut args = vec![
+        "--headless=new".to_string(),
+        "--dump-dom".to_string(),
+        "--no-first-run".to_string(),
+        "--disable-gpu".to_string(),
+        "--disable-dev-shm-usage".to_string(),
+        "--disable-extensions".to_string(),
+        "--mute-audio".to_string(),
+        format!("--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE {host}"),
+        format!("--user-data-dir={}", profile_dir.display()),
+    ];
+    if matches!(sandbox, SandboxMode::Bubblewrap { .. }) {
+        args.push("--no-sandbox".to_string());
+    }
+    args.push(url.to_string());
+    args
+}
+
+/// Bubblewrap argv (excluding the bwrap binary itself): namespaces,
+/// read-only system + Chromium-resource binds, writable profile
+/// only, cleared env. Existing system dirs only, so the same argv
+/// shape works across distro layouts.
+pub fn bwrap_args(
+    profile_dir: &std::path::Path,
+    chromium_dir: &std::path::Path,
+    staged: &std::path::Path,
+    inner_args: &[String],
+) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for dir in ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc"] {
+        if std::path::Path::new(dir).exists() {
+            args.push("--ro-bind".into());
+            args.push(dir.into());
+            args.push(dir.into());
+        }
+    }
+    if chromium_dir.exists() {
+        args.push("--ro-bind".into());
+        args.push(chromium_dir.display().to_string());
+        args.push(chromium_dir.display().to_string());
+    }
+    args.push("--proc".into());
+    args.push("/proc".into());
+    args.push("--dev".into());
+    args.push("/dev".into());
+    args.push("--tmpfs".into());
+    args.push("/tmp".into());
+    args.push("--bind".into());
+    args.push(profile_dir.display().to_string());
+    args.push(profile_dir.display().to_string());
+    args.push("--setenv".into());
+    args.push("HOME".into());
+    args.push(profile_dir.display().to_string());
+    args.push("--setenv".into());
+    args.push("PATH".into());
+    args.push("/usr/bin:/bin".into());
+    args.push(staged.display().to_string());
+    args.extend(inner_args.iter().cloned());
+    args
+}
+
+/// Resource limits via prlimit(1) wrapper (crate forbids unsafe,
+/// so no pre_exec setrlimit): CPU, address space, file size,
+/// open files, no core dumps. Limits inherit into Chromium/bwrap.
+/// (RLIMIT_AS is unusable: Chromium's caged-heap reservation
+/// traps under any tested cap, so RLIMIT_DATA bounds instead.)
+fn limit_args(timeout: Duration) -> Vec<String> {
+    let cpu_secs = timeout.as_secs().saturating_add(10).max(10);
+    vec![
+        format!("--cpu={cpu_secs}"),
+        "--data=4294967296".to_string(),
+        "--fsize=67108864".to_string(),
+        "--nofile=1024".to_string(),
+        "--core=0".to_string(),
+        "--".to_string(),
+    ]
+}
+
 pub fn spawn_worker(
     ledger: &mut CustodyLedger,
     cfg: &WorkerConfig,
@@ -97,11 +224,18 @@ pub fn spawn_worker(
     if !valid_worker_url(req.origin, req.url) {
         return Err("denied: worker url does not match claimed origin".into());
     }
-    // Fail closed on signer gap: only an exact coordinator-pinned
-    // digest of the actual binary may proceed; empty/wrong pin denies.
+    // Fail closed: exact coordinator-pinned digest AND a valid
+    // ed25519 manifest signature are both required; the staged-copy
+    // verification below re-checks both over the bytes executed.
     let manifest = sha256_file(&cfg.chromium)?;
     if cfg.expected_manifest_sha256.is_empty() || manifest != cfg.expected_manifest_sha256 {
-        return Err("denied: worker manifest pin mismatch (no signer; fail closed)".into());
+        return Err("denied: worker manifest pin mismatch (fail closed)".into());
+    }
+    if cfg.manifest_public_key_hex.is_empty() || cfg.manifest_signature_hex.is_empty() {
+        return Err("denied: worker manifest signer not configured (fail closed)".into());
+    }
+    if cfg.max_dom_bytes == 0 || cfg.max_dom_bytes > 16 * 1024 * 1024 {
+        return Err("denied: worker output cap out of bounds".into());
     }
     let claim = ledger.claim(&ClaimRequest {
         owner: req.owner,
@@ -134,18 +268,35 @@ pub fn spawn_worker(
             .map_err(|e| e.to_string())?;
         let stderr = std::fs::File::create(profile_dir.join("worker-stderr.log"))
             .map_err(|e| e.to_string())?;
-        let mut command = std::process::Command::new(&cfg.chromium);
+        // Verify + stage: only the signed, re-hashed staged copy in
+        // the 0700 profile dir is ever executed (no path TOCTOU).
+        let staged = verify_and_stage(
+            &cfg.chromium,
+            &cfg.expected_manifest_sha256,
+            &cfg.manifest_public_key_hex,
+            &cfg.manifest_signature_hex,
+            &profile_dir,
+        )?;
+        let inner = chromium_args(&cfg.sandbox, &profile_dir, req.url, &host_of(req.url));
+        let (program, program_args): (PathBuf, Vec<String>) = match &cfg.sandbox {
+            SandboxMode::Chromium => (staged.clone(), inner),
+            SandboxMode::Bubblewrap { bwrap } => {
+                let chromium_dir = cfg
+                    .chromium
+                    .parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("/usr/bin"));
+                (
+                    bwrap.clone(),
+                    bwrap_args(&profile_dir, &chromium_dir, &staged, &inner),
+                )
+            }
+        };
+        let mut command = std::process::Command::new("/usr/bin/prlimit");
+        command.args(limit_args(cfg.timeout));
+        command.arg(&program);
+        command.args(&program_args);
         command
-            .args([
-                "--headless=new",
-                "--dump-dom",
-                "--no-first-run",
-                "--disable-gpu",
-                "--disable-dev-shm-usage",
-                "--no-sandbox",
-            ])
-            .arg(format!("--user-data-dir={}", profile_dir.display()))
-            .arg(req.url)
             .env_clear()
             .env("HOME", &profile_dir)
             .env("PATH", "/usr/bin:/bin")
@@ -167,6 +318,7 @@ pub fn spawn_worker(
             child,
             profile_dir,
             timeout: cfg.timeout,
+            max_dom_bytes: cfg.max_dom_bytes,
         }),
         Err(e) => {
             let _ = ledger.revoke(&claim);
@@ -196,12 +348,13 @@ impl RunningWorker {
 
     pub fn wait_ingest(
         &mut self,
-        ledger: &CustodyLedger,
+        ledger: &mut CustodyLedger,
         marker: &str,
     ) -> Result<WorkerOutcome, String> {
-        // Ingest gate first: revoked/superseded/unknown generation can
+        // Gate first: revoked/superseded/consumed generation can
         // never ingest, even if the process already produced output.
-        ledger.ingest_result(&self.claim)?;
+        ledger.authorize_dispatch(&self.claim)?;
+        let stdout_path = self.profile_dir.join("worker-stdout.log");
         let deadline = std::time::Instant::now() + self.timeout;
         let status = loop {
             match self.child.try_wait().map_err(|e| e.to_string())? {
@@ -210,13 +363,39 @@ impl RunningWorker {
                     self.kill_group();
                     return Err("worker timeout; process group killed".into());
                 }
-                None => std::thread::sleep(Duration::from_millis(25)),
+                None => {
+                    // Enforcing output cap: kill the group as soon
+                    // as stdout grows past the bound.
+                    let size = std::fs::metadata(&stdout_path)
+                        .map(|m| m.len())
+                        .unwrap_or(0);
+                    if size > self.max_dom_bytes as u64 {
+                        self.kill_group();
+                        return Err("worker output cap exceeded; process group killed".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
             }
         };
-        // Re-check after exit: a revoke during the run fences ingest.
+        // Fast producers can finish before the poll sees the cap
+        // crossed; enforce on final size before consuming ingest.
+        let final_size = std::fs::metadata(&stdout_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if final_size > self.max_dom_bytes as u64 {
+            return Err("worker output cap exceeded".into());
+        }
+        // One-use CAS consume after exit: a revoke during the run,
+        // a replay, or a second wait_ingest all fail here.
         ledger.ingest_result(&self.claim)?;
-        let dom =
-            std::fs::read_to_string(self.profile_dir.join("worker-stdout.log")).unwrap_or_default();
+        let dom = {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            if let Ok(file) = std::fs::File::open(&stdout_path) {
+                let _ = file.take(self.max_dom_bytes as u64).read_to_end(&mut buf);
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        };
         Ok(WorkerOutcome {
             marker_found: !marker.is_empty() && dom.contains(marker),
             dom,
@@ -286,11 +465,27 @@ mod tests {
     }
 
     fn config(root: &std::path::Path, chromium: PathBuf) -> WorkerConfig {
+        let bytes = std::fs::read(&chromium).unwrap();
+        let sha = crate::browser_manifest::sha256_bytes(&bytes);
+        let key = crate::browser_manifest::generate_signing_key().unwrap();
+        let sig =
+            crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64).unwrap();
+        let sandbox = if std::env::var("TARA_SANDBOX").as_deref() == Ok("bubblewrap") {
+            SandboxMode::Bubblewrap {
+                bwrap: PathBuf::from("/usr/bin/bwrap"),
+            }
+        } else {
+            SandboxMode::Chromium
+        };
         WorkerConfig {
-            expected_manifest_sha256: sha256_file(&chromium).unwrap(),
+            expected_manifest_sha256: sha,
+            manifest_public_key_hex: key.public_key_hex,
+            manifest_signature_hex: sig,
+            sandbox,
+            max_dom_bytes: 4 * 1024 * 1024,
             chromium,
             profile_root: root.join("profiles"),
-            timeout: Duration::from_secs(10),
+            timeout: Duration::from_secs(20),
         }
     }
 
@@ -349,7 +544,7 @@ mod tests {
         let revoked = worker.revoke_and_kill(&mut ledger).unwrap();
         assert_eq!(revoked.generation, 1);
         assert!(ledger.authorize_dispatch(worker.claim()).is_err());
-        assert!(worker.wait_ingest(&ledger, "x").is_err());
+        assert!(worker.wait_ingest(&mut ledger, "x").is_err());
         worker.cleanup_profile().unwrap();
         assert!(!worker.profile_dir.exists());
     }
@@ -415,5 +610,111 @@ mod tests {
             "REAL_CHROMIUM generation={} exit={:?} marker_found={}",
             outcome.generation, outcome.exit_code, outcome.marker_found
         );
+    }
+
+    #[test]
+    fn browser_manifest_signed_stage_and_tamper_rejected() {
+        use crate::browser_manifest::{
+            generate_signing_key, sha256_bytes, sign_manifest, verify_and_stage,
+        };
+        let root = temp_root("manifest");
+        let bin = fake_chromium(&root, "echo signed-ok");
+        let bytes = std::fs::read(&bin).unwrap();
+        let sha = sha256_bytes(&bytes);
+        let key = generate_signing_key().unwrap();
+        let sig = sign_manifest(&key.pkcs8, &sha, bytes.len() as u64).unwrap();
+        let stage = root.join("stage");
+        std::fs::create_dir_all(&stage).unwrap();
+        let staged = verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, &stage).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), bytes);
+        // Tampered binary: digest and signature no longer match.
+        std::fs::write(&bin, "#!/bin/sh\necho evil\n").unwrap();
+        let stage2 = root.join("stage2");
+        std::fs::create_dir_all(&stage2).unwrap();
+        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, &stage2).is_err());
+        // Forged signature over correct digest rejected.
+        let bad_sig = "00".repeat(64);
+        let stage3 = root.join("stage3");
+        std::fs::create_dir_all(&stage3).unwrap();
+        assert!(verify_and_stage(&staged, &sha, &key.public_key_hex, &bad_sig, &stage3).is_err());
+        // Empty signer material fails closed.
+        let stage4 = root.join("stage4");
+        std::fs::create_dir_all(&stage4).unwrap();
+        assert!(verify_and_stage(&staged, &sha, "", "", &stage4).is_err());
+    }
+
+    #[test]
+    fn browser_worker_sandbox_modes_and_network_fence_args() {
+        let profile = std::path::Path::new("/tmp/profile-gen1");
+        let direct_args = chromium_args(
+            &SandboxMode::Chromium,
+            profile,
+            "http://127.0.0.1:18134/fixture",
+            "127.0.0.1",
+        );
+        assert!(!direct_args.iter().any(|a| a == "--no-sandbox"));
+        assert!(
+            direct_args
+                .iter()
+                .any(|a| a.contains("host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1"))
+        );
+        let bwrap_mode = SandboxMode::Bubblewrap {
+            bwrap: PathBuf::from("/usr/bin/bwrap"),
+        };
+        let inner = chromium_args(&bwrap_mode, profile, "https://example.com/", "example.com");
+        assert!(inner.iter().any(|a| a == "--no-sandbox"));
+        let outer = bwrap_args(
+            profile,
+            std::path::Path::new("/usr/bin"),
+            std::path::Path::new("/tmp/profile-gen1/worker-bin"),
+            &inner,
+        );
+        for flag in [
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--die-with-parent",
+            "--new-session",
+        ] {
+            assert!(outer.iter().any(|a| a == flag), "missing {flag}");
+        }
+        assert!(
+            !outer.iter().any(|a| a == "--unshare-net"),
+            "loopback fixture needs shared net"
+        );
+    }
+
+    #[test]
+    fn browser_worker_output_cap_kills_and_double_ingest_rejected() {
+        let root = temp_root("cap");
+        let chromium = fake_chromium(
+            &root,
+            "head -c 200000 /dev/zero | tr '\\0' 'x'; echo M2-CAP-MARKER",
+        );
+        let mut cfg = config(&root, chromium);
+        cfg.max_dom_bytes = 4096;
+        let mut ledger = CustodyLedger::open_in_memory().unwrap();
+        let err = run_worker(
+            &mut ledger,
+            &cfg,
+            &request("s-cap", "profile-cap"),
+            "M2-CAP-MARKER",
+        )
+        .unwrap_err();
+        assert!(err.contains("output cap"), "{err}");
+
+        let root2 = temp_root("double");
+        let chromium2 = fake_chromium(&root2, "echo '<html>M2-DOUBLE</html>'");
+        let cfg2 = config(&root2, chromium2);
+        let mut ledger2 = CustodyLedger::open_in_memory().unwrap();
+        let mut worker =
+            spawn_worker(&mut ledger2, &cfg2, &request("s-double", "profile-double")).unwrap();
+        let outcome = worker.wait_ingest(&mut ledger2, "M2-DOUBLE").unwrap();
+        assert!(outcome.marker_found);
+        assert!(
+            worker.wait_ingest(&mut ledger2, "M2-DOUBLE").is_err(),
+            "second ingest of same generation rejected"
+        );
+        worker.cleanup_profile().unwrap();
     }
 }
