@@ -4734,4 +4734,34 @@ mod p0_computer_keyboard_tests {
             );
         }
     }
+
+    #[test]
+    fn attachment_menu_touch_targets_at_least_44() {
+        for (width, height) in [(390.0, 900.0), (1440.0, 900.0)] {
+            let mut state = State::default();
+            state.dialog = Dialog::AttachMenu;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+            r.frame(0.0);
+            for key in ["attachment-file", "attachment-library"] {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
+                    .rect;
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} size at {width}x{height}: {rect:?}"
+                );
+                assert!(
+                    rect[0] >= 0.0
+                        && rect[1] >= 0.0
+                        && rect[0] + rect[2] <= width
+                        && rect[1] + rect[3] <= height,
+                    "{key} clipped at {width}x{height}: {rect:?}"
+                );
+            }
+        }
+    }
 }

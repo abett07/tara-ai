@@ -57,8 +57,8 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 .child(Button::new("Attach text file").on_press(move|s:&mut State,tx:&mut rune::Tx|{
                     s.close_dialog();
                     tx.open_file(super::library::file_options(false),move|s:&mut State,result,_|{if s.active_bot_id()==bot&&s.current().id==chat&&let Ok(Some(path))=result{s.attach_text_file(chat,&path);}});
-                }).build(kit).key("attachment-file"))
-                .child(Button::new("Browse Files and Media").on_press(State::open_library).build(kit).key("attachment-library"))
+                }).build(kit).key("attachment-file").h(crate::theme::TOUCH_TARGET))
+                .child(Button::new("Browse Files and Media").on_press(State::open_library).build(kit).key("attachment-library").h(crate::theme::TOUCH_TARGET))
                 .footer(cancel()).build(kit,&mut layer);
         }
         Dialog::CreateSpace => {
