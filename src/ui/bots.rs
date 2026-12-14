@@ -884,7 +884,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .variant(ButtonVariant::Submit)
                     .on_press(State::preview_agent_builder)
                     .build(k)
-                    .key("agent-builder-review"),
+                    .key("agent-builder-review").h(crate::theme::TOUCH_TARGET),
             );
         let mut orbit = if width >= 900. {
             row().w_full().gap(8.)
