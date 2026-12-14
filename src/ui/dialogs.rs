@@ -820,6 +820,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Bots")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::open_bots)
                 .build(kit)
                 .key("menu-bots")
@@ -829,6 +830,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Library")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::open_library)
                 .build(kit)
                 .key("menu-library")
@@ -838,6 +840,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Spaces")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(|s: &mut State| {
                     s.close_dialog();
                     s.open_section(crate::workspace::Section::Spaces);
@@ -850,6 +853,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Connectors")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::open_connectors)
                 .build(kit)
                 .key("menu-connectors")
@@ -859,6 +863,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Keyboard shortcuts")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::open_shortcuts)
                 .build(kit)
                 .key("menu-shortcuts")
@@ -868,6 +873,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new(format!("Appearance · {}", state.appearance.label()))
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::cycle_theme)
                 .build(kit)
                 .key("menu-appearance")
@@ -877,6 +883,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Settings")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::open_settings)
                 .build(kit)
                 .key("menu-settings")
@@ -886,13 +893,21 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Close")
                 .variant(ButtonVariant::Ghost)
-                .on_press(State::close_dialog)
+                .press_on_return(true)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    s.close_dialog();
+                    tx.focus_when_shown("app-menu", true);
+                })
                 .build(kit)
                 .key("menu-close")
                 .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     menu.key("app-menu-popover")
+        .modal_tx(true, |s: &mut State, tx: &mut rune::Tx| {
+            s.close_dialog();
+            tx.focus_when_shown("app-menu", true);
+        })
 }
 
 fn menu_row(label: &str, glyph: &'static rune::Icon, _kit: &Kit) -> Button {
@@ -1933,4 +1948,78 @@ fn shortcut_panel(k: &Kit, width: f32) -> El {
         }
     }
     panel.radius(24.0).fill(k.c.layer_01)
+}
+
+#[cfg(test)]
+mod app_menu_keyboard_regression {
+    use crate::app::{Dialog, State};
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    #[test]
+    fn menu_keyboard_focus_trap_and_restore() {
+        for width in [390.0, 1024.0, 1440.0] {
+            let mut r = Box::new(Runtime::new(
+                State::default(),
+                crate::view::view,
+                (width, 900.0),
+                Env::new(false, 1.0),
+            ));
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            fn focused(r: &Runtime<State>, k: &str) -> bool {
+                r.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
+            }
+            fn key(r: &mut Runtime<State>, key: Key) {
+                r.key(KeyEvent {
+                    key,
+                    mods: Mods::default(),
+                });
+                r.frame(0.0);
+            }
+            for _ in 0..100 {
+                if focused(&r, "app-menu") {
+                    break;
+                }
+                key(&mut r, Key::Tab);
+            }
+            assert!(focused(&r, "app-menu"), "launcher focus at {width}");
+            key(&mut r, Key::Enter);
+            assert!(r.state.dialog == Dialog::AppMenu, "menu open at {width}");
+            assert!(focused(&r, "menu-bots"), "initial menu focus at {width}");
+            let keys = [
+                "menu-bots",
+                "menu-library",
+                "menu-spaces",
+                "menu-connectors",
+                "menu-shortcuts",
+                "menu-appearance",
+                "menu-settings",
+                "menu-close",
+            ];
+            for _ in 0..8 {
+                key(&mut r, Key::Tab);
+                assert!(
+                    keys.iter().any(|k| focused(&r, k)),
+                    "Tab escaped menu at {width}"
+                );
+            }
+            for _ in 0..8 {
+                if focused(&r, "menu-close") {
+                    break;
+                }
+                key(&mut r, Key::Tab);
+            }
+            assert!(focused(&r, "menu-close"), "Close not reachable at {width}");
+            key(&mut r, Key::Enter);
+            assert!(r.state.dialog == Dialog::None, "Enter close at {width}");
+            assert!(focused(&r, "app-menu"), "Enter restore at {width}");
+            key(&mut r, Key::Enter);
+            assert!(r.state.dialog == Dialog::AppMenu);
+            key(&mut r, Key::Escape);
+            assert!(r.state.dialog == Dialog::None, "Escape close at {width}");
+            assert!(focused(&r, "app-menu"), "Escape restore at {width}");
+        }
+    }
 }

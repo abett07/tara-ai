@@ -452,7 +452,10 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .key("settings")
         .size(44.0, 44.0);
     let menu = icon_action(&widgets::MENU, "Application menu")
-        .on_press(|s: &mut State| s.dialog = crate::app::Dialog::AppMenu)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+            s.dialog = crate::app::Dialog::AppMenu;
+            tx.focus_when_shown("menu-bots", true);
+        })
         .build(kit)
         .key("app-menu")
         .size(44.0, 44.0);
