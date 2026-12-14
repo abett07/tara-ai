@@ -108,7 +108,8 @@ pub fn directory(s: &State, k: &Kit) -> El {
                 .leading_icon(k.glyph.search)
                 .on_edit(|s: &mut State| &mut s.bot_search)
                 .build(k)
-                .key("bot-search"),
+                .key("bot-search")
+                .h(crate::theme::TOUCH_TARGET),
         );
     body = body.child(
         Button::new("Discover specialist agents")
@@ -137,7 +138,8 @@ pub fn directory(s: &State, k: &Kit) -> El {
             .disabled(!s.live_allowed() || s.current().archived)
             .on_press(State::open_group_discussions)
             .build(k)
-            .key("group-discussions-open"),
+            .key("group-discussions-open")
+            .h(crate::theme::TOUCH_TARGET),
     );
     let query = s.bot_search.text.trim().to_lowercase();
     if query.is_empty() {
