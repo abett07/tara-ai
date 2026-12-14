@@ -13,3 +13,5 @@ Test run under separate network namespace with read-only source mount.
 Identity and clock fields require exact integer types: bool and float aliases are rejected.
 
 Response framing requires UTF-8, exact integer HTTP 200, valid Unicode scalar text, and matching all-day or timed endpoint kinds.
+
+Fixture response context must not move backward relative to admission. Timed event strings use a bounded RFC3339 subset (T separator, minute-resolution offsets and up to six fractional digits). Non-Response objects fail closed. This is not trusted clock or network enforcement.

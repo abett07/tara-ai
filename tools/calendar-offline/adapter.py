@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
+import re
 from threading import Lock
 
 SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
@@ -70,7 +71,8 @@ class Adapter:
                 return False
         key=(r.owner,r.grant,r.review_id)
         with self.lock:
-            if self.approved_reviews.get(key)!=r or key in self.used or not valid(current()):
+            admitted=current()
+            if self.approved_reviews.get(key)!=r or key in self.used or not valid(admitted):
                 raise Denied("stale, unapproved or replayed review")
             self.used.add(key)
         params={"timeMin":r.start+"T00:00:00Z","timeMax":r.end+"T00:00:00Z",
@@ -80,7 +82,10 @@ class Adapter:
             reply=self.transport.send("GET",ENDPOINT,params)
         except Exception as ex:
             raise Denied("transport failed; review consumed") from ex
-        if type(reply.status) is not int or reply.status!=200 or reply.redirected is not False or not valid(current()):
+        observed=current()
+        if (type(reply) is not Response or type(reply.status) is not int or reply.status!=200
+                or reply.redirected is not False or not valid(observed)
+                or observed.now<admitted.now):
             raise Denied("response rejected")
         return project(r,reply.body)
 
@@ -102,7 +107,10 @@ def project(r,raw):
             d=date.fromisoformat(v["date"])
             if d.isoformat()!=v["date"]:raise Denied("noncanonical date")
             return datetime(d.year,d.month,d.day,tzinfo=timezone.utc)
-        d=datetime.fromisoformat(v["dateTime"].replace("Z","+00:00"))
+        raw=v["dateTime"]
+        if not isinstance(raw,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})",raw):
+            raise Denied("unsupported RFC3339 fixture timestamp")
+        d=datetime.fromisoformat(raw.replace("Z","+00:00"))
         if d.tzinfo is None:raise Denied("missing offset")
         return d.astimezone(timezone.utc)
     if not isinstance(raw,bytes) or len(raw)>65536:raise Denied("response size")

@@ -61,6 +61,24 @@ class Cases(unittest.TestCase):
         self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14T10:00:00+01:00"},"end":{"dateTime":"2026-12-14T11:00:00+01:00"}}]}).encode())
         self.assertEqual(len(self.read()),1)
         self.assertEqual(len(self.f.calls),1)
+    def test_clock_rollback_during_response(self):
+        state=[self.c]
+        self.f.hook=lambda:state.__setitem__(0,replace(self.c,now=100))
+        with self.assertRaises(Denied):self.a.read(self.r,lambda:state[0])
+        self.assertEqual(len(self.f.calls),1)
+    def test_space_separated_datetime_rejected(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14 10:00:00Z"},"end":{"dateTime":"2026-12-14T11:00:00Z"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+    def test_offset_seconds_rejected(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14T10:00:00+01:00:01"},"end":{"dateTime":"2026-12-14T11:00:00+01:00"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+    def test_invalid_response_object_denied(self):
+        self.f.response=object()
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_fractional_rfc3339_positive(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14T10:00:00.123Z"},"end":{"dateTime":"2026-12-14T11:00:00.456Z"}}]}).encode())
+        self.assertEqual(len(self.read()),1)
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
