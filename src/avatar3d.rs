@@ -264,6 +264,35 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
     let bob = (time * std::f32::consts::TAU / 4.).sin() * 0.025;
     let color = crate::profile::COLORS[selection.color.min(crate::profile::COLORS.len() - 1)]
         .map(|v| v as f32 / 255.);
+    // Soft elliptical contact shadow under the character (alpha-blended
+    // dark disc, shrinks as the bob rises). Pure raster polish on the
+    // bundled assets; no new art or generation.
+    {
+        let lift = (bob / 0.025).clamp(-1., 1.);
+        let rx = scale * (0.62 - 0.05 * lift);
+        let ry = rx * 0.22;
+        let cy = center + scale * 0.92;
+        let lo_x = (center - rx).floor().max(0.) as usize;
+        let hi_x = (center + rx).ceil().min((size - 1) as f32) as usize;
+        let lo_y = (cy - ry).floor().max(0.) as usize;
+        let hi_y = (cy + ry).ceil().min((size - 1) as f32) as usize;
+        for y in lo_y..=hi_y {
+            for x in lo_x..=hi_x {
+                let dx = (x as f32 + 0.5 - center) / rx;
+                let dy = (y as f32 + 0.5 - cy) / ry;
+                let d2 = dx * dx + dy * dy;
+                if d2 < 1. {
+                    let a = ((1. - d2).sqrt() * 0.28) as f32;
+                    let index = y * size + x;
+                    for k in 0..3 {
+                        rgba[index * 4 + k] = (26. * a) as u8;
+                    }
+                    rgba[index * 4 + 3] = (a * 255.) as u8;
+                    depth[index] = f32::NEG_INFINITY + 1.;
+                }
+            }
+        }
+    }
     for part in &model.parts {
         let base = if part.body { color } else { part.color };
         let vertices: Vec<Screen> = part
@@ -280,14 +309,21 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                 let v = rotate(v, sin, cos);
                 let normal = rotate(part.normals[i], sin, cos);
                 let diffuse = dot(normal, [-0.42, 0.63, 0.65]).max(0.);
+                // Hemisphere ambient: sky tint from above, warm bounce
+                // from below, so undersides read as shaded not flat gray.
+                let hemi = 0.5 + 0.5 * normal[1];
+                let ambient = [0.42 + 0.10 * hemi, 0.44 + 0.08 * hemi, 0.50 + 0.04 * hemi];
                 let rim = (1. - normal[2].abs()).powi(2) * 0.10;
                 let spec =
                     dot(normal, [-0.23, 0.31, 0.92])
                         .max(0.)
                         .powi(if part.body { 28 } else { 45 })
                         * if part.body { 0.13 } else { 0.40 };
-                let rgb = base
-                    .map(|c| ((c * (0.46 + 0.64 * diffuse + rim) + spec) * 255.).clamp(0., 255.));
+                let mut rgb = [0.; 3];
+                for k in 0..3 {
+                    rgb[k] = ((base[k] * (ambient[k] + 0.62 * diffuse + rim) + spec) * 255.)
+                        .clamp(0., 255.);
+                }
                 Screen {
                     x: center + v[0] * scale,
                     y: center - (v[1] + bob) * scale,
@@ -383,6 +419,11 @@ mod tests {
             assert_eq!(Selection::from_id(s.id(), 2), Some(s));
         }
         assert_eq!(thumbnails().len(), 9);
+        // Contact shadow: faint alpha near bottom center, corners clear.
+        let s = render(Selection::default(), Pose::Idle, 0., 128);
+        let shadow = s[((118 * 128 + 64) * 4 + 3) as usize];
+        assert!(shadow > 0 && shadow < 128, "soft shadow alpha {shadow}");
+        assert_eq!(s[3], 0);
     }
     #[test]
     fn v1_presets_are_cloud_bean_frog_star_and_legacy_ids_stay_valid() {

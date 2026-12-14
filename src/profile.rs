@@ -92,6 +92,10 @@ pub const COLORS: [[u8; 3]; 8] = [
     [116, 112, 131],
 ];
 pub const SHAPES: [&str; 9] = crate::avatar3d::NAMES;
+/// Human names for COLORS, for assistive-tech labels (never "Color 3").
+pub const COLOR_NAMES: [&str; 8] = [
+    "Cream", "Mustard", "Coral", "Orange", "Green", "Blue", "Purple", "Slate",
+];
 pub struct AvatarStudio {
     pub bytes: Vec<u8>,
     pub pixels: rune::Pixels,
