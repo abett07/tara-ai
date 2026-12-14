@@ -48,3 +48,52 @@ generic provider endpoint still rejects OmniRoute Free Auto
    independent QA on the exact pin.
 
 Until then I2 remains uncredited: P0 0/10, release HOLD.
+
+## Receipt harness (I2-RECEIPT-0825, ready-to-run, credit 0)
+
+`scripts/i2-groq-receipt-harness.py` (+ `scripts/test_i2_groq_receipt_harness.py`,
+mock-transport tests only) is the ready-to-run proof path for when the owner
+provisions a Groq Free-plan key. It creates no account/key and makes no
+payment. Key custody: `GROQ_API_KEY` env or `--key-file` with mode 600
+(group/other-readable refused); the key is never logged or written to evidence.
+
+- **Routing assertion first** (before key read/network, mirrored in Rust
+  `RoutingConfig::assert_no_paid_fallback`): provider exactly `groq`, base URL
+  exactly `https://api.groq.com/openai/v1`, model an exact free catalog entry,
+  any fallback provider/URL denied, `auto:free`/port 20128 rejected. Failure
+  fails closed; there is no paid fallback path.
+- **One exact completion** with `--live`: single POST, `max_tokens=16`,
+  temperature 0, no stream, redirects refused. Evidence records request id,
+  requested/returned model id, content, and usage prompt/completion/total
+  tokens (arithmetic checked), plus `x-ratelimit-*` headers.
+- **Zero-charge fields**: the Groq API returns no cost, plan, or payment-method
+  field, so evidence marks them `NOT_RETURNED_BY_API` and requires a dashboard
+  screenshot (plan shows Free, no payment method on file, usage/billing $0.00
+  for the request date). A sealed `live_provider` I2 receipt
+  (`cost_microunits=0`, `billing_plan=free`, catalog-digest bound, same seal
+  encoding as this module, shared digest test vector) is emitted only with
+  `--attest-dashboard`; without it the run records the completion as pending
+  attestation at credit 0.
+- **429 handling**: mocked 429 in tests proves exactly one call, terminal,
+  no auto-retry, no fallback (exit 3, `Retry-After` captured). The live-safe
+  probe design (`--probe-429-design`) deliberately does not burn quota to
+  force a 429; a real 429 is terminal and any re-run is a new explicit
+  operator invocation after `Retry-After`. Rust `classify_provider_status`
+  encodes the same terminal/no-retry/no-fallback contract.
+
+Exact run command once a key + reviewed catalog exist (dry-run first):
+
+```bash
+cd /run/media/gypsy/frr/tara-build/i2-receipt-0825
+python3 scripts/i2-groq-receipt-harness.py --model <exact-free-model> \
+  --catalog <reviewed-catalog.json> --key-file <mode600-key-file> \
+  --out-dir /run/media/gypsy/frr/tara-build/evidence/i2-receipt-0825/live
+# then, after dashboard screenshot verifies Free / no payment method / $0.00:
+python3 scripts/i2-groq-receipt-harness.py --model <exact-free-model> \
+  --catalog <reviewed-catalog.json> --key-file <mode600-key-file> \
+  --live --attest-dashboard \
+  --out-dir /run/media/gypsy/frr/tara-build/evidence/i2-receipt-0825/live
+```
+
+Until a live receipt passes `verify_live_zero_cost_receipt` plus independent
+QA, I2 remains uncredited: P0 0/10, release HOLD, production untouched.

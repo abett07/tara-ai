@@ -473,6 +473,95 @@ pub(crate) fn receipt_to_json(receipt: &Receipt) -> String {
     .to_string()
 }
 
+/// Exact pinned Groq route for the I2 receipt harness
+/// (`scripts/i2-groq-receipt-harness.py` asserts the same values).
+pub(crate) const GROQ_BASE_URL: &str = "https://api.groq.com/openai/v1";
+
+/// Routing configuration under assertion. `fallback_provider` exists only
+/// so a configured fallback can be rejected: there is no paid fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RoutingConfig {
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub fallback_provider: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoutingError {
+    PaidFallbackConfigured,
+    WrongProvider,
+    WrongBaseUrl,
+    AutoFreeModel,
+    UnknownModel,
+    PaidModel,
+}
+
+impl RoutingConfig {
+    /// No-paid-fallback routing assertion, checked before any key use or
+    /// network dispatch. Failure is terminal and fails closed.
+    pub(crate) fn assert_no_paid_fallback(
+        &self,
+        catalog: &FreeCatalog,
+    ) -> Result<(), RoutingError> {
+        if self.fallback_provider.is_some() {
+            return Err(RoutingError::PaidFallbackConfigured);
+        }
+        if self.provider != "groq" {
+            return Err(RoutingError::WrongProvider);
+        }
+        if self.base_url.trim_end_matches('/') != GROQ_BASE_URL {
+            // Rejects OmniRoute gateways (port 20128) and every other host.
+            return Err(RoutingError::WrongBaseUrl);
+        }
+        if self.model.trim().eq_ignore_ascii_case("auto:free") {
+            return Err(RoutingError::AutoFreeModel);
+        }
+        let entry = catalog
+            .lookup(&self.provider, &self.model)
+            .ok_or(RoutingError::UnknownModel)?;
+        if !entry.free || entry.cost_microunits_per_1k_tokens != 0 {
+            return Err(RoutingError::PaidModel);
+        }
+        Ok(())
+    }
+}
+
+/// Terminal classification of one provider attempt. Every non-200 outcome
+/// is terminal: no automatic retry (a 429 waits for an explicit operator
+/// re-run after Retry-After) and no fallback of any kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProviderOutcome {
+    Completed,
+    RateLimited { retry_after_secs: Option<u64> },
+    Terminal { status: u16 },
+}
+
+impl ProviderOutcome {
+    pub(crate) fn fallback(&self) -> Fallback {
+        Fallback::None
+    }
+
+    pub(crate) fn auto_retry(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_terminal(&self) -> bool {
+        !matches!(self, Self::Completed)
+    }
+}
+
+pub(crate) fn classify_provider_status(
+    status: u16,
+    retry_after_secs: Option<u64>,
+) -> ProviderOutcome {
+    match status {
+        200 => ProviderOutcome::Completed,
+        429 => ProviderOutcome::RateLimited { retry_after_secs },
+        other => ProviderOutcome::Terminal { status: other },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -878,5 +967,100 @@ mod tests {
         let mut changed = a.entries().to_vec();
         changed[0].model = "mock-free-model-c".into();
         assert_ne!(a.digest(), FreeCatalog::new(changed).unwrap().digest());
+    }
+
+    fn groq_route(model: &str) -> RoutingConfig {
+        RoutingConfig {
+            provider: "groq".into(),
+            base_url: GROQ_BASE_URL.into(),
+            model: model.into(),
+            fallback_provider: None,
+        }
+    }
+
+    #[test]
+    fn i2_routing_assertion_accepts_exact_groq_free_route() {
+        assert_eq!(
+            groq_route("mock-free-model-a").assert_no_paid_fallback(&mock_catalog()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn i2_routing_assertion_rejects_paid_fallback_and_gateways() {
+        let catalog = mock_catalog();
+        let mut paid_fallback = groq_route("mock-free-model-a");
+        paid_fallback.fallback_provider = Some("openai".into());
+        assert_eq!(
+            paid_fallback.assert_no_paid_fallback(&catalog),
+            Err(RoutingError::PaidFallbackConfigured)
+        );
+        let mut wrong_provider = groq_route("mock-free-model-a");
+        wrong_provider.provider = "openai".into();
+        assert_eq!(
+            wrong_provider.assert_no_paid_fallback(&catalog),
+            Err(RoutingError::WrongProvider)
+        );
+        let mut gateway = groq_route("mock-free-model-a");
+        gateway.base_url = "http://127.0.0.1:20128/v1".into();
+        assert_eq!(
+            gateway.assert_no_paid_fallback(&catalog),
+            Err(RoutingError::WrongBaseUrl)
+        );
+        assert_eq!(
+            groq_route("auto:free").assert_no_paid_fallback(&catalog),
+            Err(RoutingError::AutoFreeModel)
+        );
+        assert_eq!(
+            groq_route("mock-paid-model").assert_no_paid_fallback(&catalog),
+            Err(RoutingError::PaidModel)
+        );
+        assert_eq!(
+            groq_route("unknown-model").assert_no_paid_fallback(&catalog),
+            Err(RoutingError::UnknownModel)
+        );
+        assert_eq!(
+            groq_route("mock-free-model-a").assert_no_paid_fallback(&FreeCatalog::empty()),
+            Err(RoutingError::UnknownModel)
+        );
+    }
+
+    #[test]
+    fn i2_429_is_terminal_no_retry_no_paid_fallback() {
+        let outcome = classify_provider_status(429, Some(30));
+        assert_eq!(
+            outcome,
+            ProviderOutcome::RateLimited {
+                retry_after_secs: Some(30)
+            }
+        );
+        assert!(outcome.is_terminal());
+        assert!(!outcome.auto_retry());
+        assert_eq!(outcome.fallback(), Fallback::None);
+    }
+
+    #[test]
+    fn i2_non200_failures_are_terminal_without_fallback() {
+        for status in [400, 401, 403, 500, 503] {
+            let outcome = classify_provider_status(status, None);
+            assert_eq!(outcome, ProviderOutcome::Terminal { status });
+            assert!(outcome.is_terminal());
+            assert!(!outcome.auto_retry());
+            assert_eq!(outcome.fallback(), Fallback::None);
+        }
+        assert_eq!(
+            classify_provider_status(200, None),
+            ProviderOutcome::Completed
+        );
+    }
+
+    #[test]
+    fn i2_catalog_digest_matches_harness_vector() {
+        // Shared cross-language vector with
+        // scripts/test_i2_groq_receipt_harness.py (same mock catalog).
+        assert_eq!(
+            mock_catalog().digest(),
+            "221b0d2159146e758da3329c932557583ba12742abee4f1aa0f7ce07f0073e04"
+        );
     }
 }
