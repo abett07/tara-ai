@@ -124,7 +124,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 })
                 .build(kit)
-                .size(38.0, 38.0)
+                .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
         } else {
             Button::new(label)
                 .label_with(move |style, ink| {
@@ -144,7 +144,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 })
                 .build(kit)
-                .h(38.0)
+                .h(crate::theme::TOUCH_TARGET)
                 .px(14.0)
         };
         control

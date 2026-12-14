@@ -3676,6 +3676,34 @@ mod intelligence_native_tests {
     }
     #[test]
     #[test]
+    fn call_invite_touch_targets_at_least_44() {
+        fn rect_of_key(r: &Runtime<State>, key: &str) -> [f32; 4] {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect)
+                .next()
+                .unwrap_or([0.0; 4])
+        }
+        for width in [1440.0, 390.0] {
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, 900.0),
+                Env::new(false, 1.0),
+            );
+            r.frame(0.0);
+            for key in ["call-control", "invite-control"] {
+                let rect = rect_of_key(&r, key);
+                assert!(rect[3] >= 44.0, "{key} width {width} height {}", rect[3]);
+                if width < 600.0 {
+                    assert!(rect[2] >= 44.0, "{key} width {width} w {}", rect[2]);
+                }
+            }
+        }
+    }
+    #[test]
+    #[test]
     fn input_touch_targets_at_least_44() {
         // TextInput a11y bounds report the text line (22px), not the
         // control box. Prove 44px height by tapping 21px below center:
