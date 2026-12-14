@@ -430,7 +430,6 @@ mod attachment_observation_check;
 mod browser_observation_card;
 #[allow(dead_code)]
 mod browser_observation_revision;
-#[cfg(test)]
 #[allow(dead_code)]
 mod browser_profile_identity;
 #[cfg(test)]
@@ -558,7 +557,6 @@ mod mcp_wire_projection_diff;
 #[cfg(test)]
 #[allow(dead_code)]
 mod persistent_profile_selector;
-#[cfg(test)]
 #[allow(dead_code)]
 mod profile_storage_generation;
 #[cfg(test)]
@@ -615,7 +613,6 @@ mod gmail_header_receipt_card;
 #[cfg(test)]
 #[allow(dead_code)]
 mod gmail_metadata_review_expiry;
-#[cfg(test)]
 #[allow(dead_code)]
 mod profile_pause_generation_fence;
 #[cfg(test)]
@@ -729,13 +726,14 @@ mod reminder_delivery_state;
 #[allow(dead_code)]
 mod routine_deployment_preview;
 
-#[cfg(test)]
 #[allow(dead_code)]
 mod routine_deployment_review;
 
-#[cfg(test)]
 #[allow(dead_code)]
 mod routine_dispatch_attempt_fence;
+
+#[allow(dead_code)]
+mod routine_sealed_slot;
 
 #[cfg(test)]
 #[allow(dead_code)]
