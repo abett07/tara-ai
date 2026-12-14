@@ -79,6 +79,51 @@ class Cases(unittest.TestCase):
     def test_fractional_rfc3339_positive(self):
         self.f.response=Response(200,json.dumps({"items":[{"id":"a","start":{"dateTime":"2026-12-14T10:00:00.123Z"},"end":{"dateTime":"2026-12-14T11:00:00.456Z"}}]}).encode())
         self.assertEqual(len(self.read()),1)
+    def test_review_consumed_across_adapter_reopen(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"fixture.sqlite3"
+            first=Adapter(self.f,[self.r],ledger_path=path)
+            self.assertEqual(first.read(self.r,lambda:self.c),[])
+            second=Adapter(self.f,[self.r],ledger_path=path)
+            with self.assertRaises(Denied):second.read(self.r,lambda:self.c)
+            self.assertEqual(len(self.f.calls),1)
+    def test_failed_transport_stays_consumed_on_reopen(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"fixture.sqlite3"
+            self.f.response=Response(500,b'{}')
+            first=Adapter(self.f,[self.r],ledger_path=path)
+            with self.assertRaises(Denied):first.read(self.r,lambda:self.c)
+            self.f.response=Response(200,b'{"items":[]}')
+            second=Adapter(self.f,[self.r],ledger_path=path)
+            with self.assertRaises(Denied):second.read(self.r,lambda:self.c)
+            self.assertEqual(len(self.f.calls),1)
+    def test_shared_ledger_two_instances_one_dispatch(self):
+        import tempfile,concurrent.futures,threading
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"fixture.sqlite3"
+            adapters=[Adapter(self.f,[self.r],ledger_path=path) for _ in range(2)]
+            start=threading.Barrier(2)
+            def attempt(a):
+                start.wait(timeout=2)
+                try:a.read(self.r,lambda:self.c);return True
+                except Denied:return False
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes=list(pool.map(attempt,adapters))
+            self.assertEqual(sorted(outcomes),[False,True])
+            self.assertEqual(len(self.f.calls),1)
+    def test_unavailable_ledger_fails_closed(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"missing"/"fixture.sqlite3"
+            with self.assertRaises(Denied):
+                Adapter(self.f,[self.r],ledger_path=path).read(self.r,lambda:self.c)
+            self.assertEqual(self.f.calls,[])
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))

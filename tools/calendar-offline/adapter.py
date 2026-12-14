@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import json
 import re
+import sqlite3
+from contextlib import closing
 from threading import Lock
 
 SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
@@ -39,7 +41,7 @@ class Response:
     body: bytes
     redirected: bool = False
 class Adapter:
-    def __init__(self, transport, approved_reviews):
+    def __init__(self, transport, approved_reviews, *, ledger_path=None):
         self.transport=transport
         self.approved_reviews={}
         for review in approved_reviews:
@@ -48,9 +50,30 @@ class Adapter:
             self.approved_reviews[key]=review
         self.used=set()
         self.lock=Lock()
+        # Optional disposable SQLite fixture ledger. Not a trusted external
+        # checkpoint or a production authority, and not rollback-resistant.
+        self.ledger_path=ledger_path
+        if ledger_path is not None:
+            try:
+                with closing(sqlite3.connect(ledger_path, timeout=2)) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")
+                    db.commit()
+            except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
+                raise Denied("fixture ledger unavailable") from ex
+    def _consume(self,key):
+        if self.ledger_path is None:
+            if key in self.used:raise Denied("replayed review")
+            self.used.add(key)
+            return
+        try:
+            with closing(sqlite3.connect(self.ledger_path,timeout=2)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO consumed VALUES (?,?,?)",tuple(str(v) for v in key))
+                db.commit()
+        except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
+            raise Denied("fixture ledger rejected review") from ex
     def read(self, review, current):
-        # This process-local ledger is only a fake-transport reference, not
-        # durable authorization or a cross-process atomic effect boundary.
+        # The fixture ledger is not a trusted authority or an atomic effect boundary.
         r=review
         def valid(c):
             try:
@@ -72,9 +95,9 @@ class Adapter:
         key=(r.owner,r.grant,r.review_id)
         with self.lock:
             admitted=current()
-            if self.approved_reviews.get(key)!=r or key in self.used or not valid(admitted):
-                raise Denied("stale, unapproved or replayed review")
-            self.used.add(key)
+            if self.approved_reviews.get(key)!=r or not valid(admitted):
+                raise Denied("stale or unapproved review")
+            self._consume(key)
         params={"timeMin":r.start+"T00:00:00Z","timeMax":r.end+"T00:00:00Z",
                 "singleEvents":"true","showDeleted":"false","orderBy":"startTime",
                 "maxResults":"20","timeZone":"UTC","fields":FIELDS}
