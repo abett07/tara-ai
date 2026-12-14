@@ -202,9 +202,24 @@ fn mcp_payload(raw: &str) -> Option<(Url, String, Value, Option<Value>)> {
     if o.len() != 3 && o.len() != 4 {
         return None;
     }
-    let url = endpoint(v["endpoint"].as_str()?)?;
+    let url = match endpoint(v["endpoint"].as_str()?) {
+        Some(u) => u,
+        None if v["endpoint"].as_str() == Some(crate::composio_rest::REST_ENDPOINT) => {
+            Url::parse(crate::composio_rest::REST_ENDPOINT).ok()?
+        }
+        None => return None,
+    };
     let name = v["name"].as_str()?;
     if !valid_tool_name(name) || !v["arguments"].is_object() {
+        return None;
+    }
+    if url.as_str() == crate::composio_rest::REST_ENDPOINT
+        && !crate::composio_adapter::rest_definition_matches(
+            name,
+            &v["arguments"],
+            o.get("definition"),
+        )
+    {
         return None;
     }
     let definition = if let Some(def) = o.get("definition") {
@@ -1056,6 +1071,12 @@ pub async fn invoke(
     };
     if url.as_str() == crate::composio_adapter::OFFLINE_FIXTURE_ENDPOINT {
         return Err("Synthetic Composio identity is not a network endpoint.".into());
+    }
+    if url.as_str() == crate::composio_rest::REST_ENDPOINT {
+        if op != Operation::McpCall {
+            return Err("Composio REST identity is read-call only.".into());
+        }
+        return crate::composio_rest::execute_payload(payload, dispatch).await;
     }
     sdk_transport::run(op, url, name, args, definition, dispatch.clone()).await
 }

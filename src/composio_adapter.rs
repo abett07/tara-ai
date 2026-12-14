@@ -298,7 +298,47 @@ pub const OFFLINE_FIXTURE_TOOL: &str = "SLACK_LIST_CHANNELS";
 pub fn offline_endpoint(op: Operation, raw: &str) -> bool {
     crate::tools::mcp_endpoint(op, raw).as_deref() == Some(OFFLINE_FIXTURE_ENDPOINT)
 }
+/// Exact Composio REST read identity. This is not an MCP endpoint and the
+/// hosted connect.composio.dev/mcp route remains rejected: only the fixed
+/// backend REST base, the one reviewed read tool, empty arguments and the
+/// exact fixture definition are admitted through the shared queue.
+pub const REST_ENDPOINT: &str = crate::composio_rest::REST_ENDPOINT;
+pub const REST_READ_TOOL: &str = crate::composio_rest::READ_TOOL;
+pub fn rest_endpoint(op: Operation, raw: &str) -> bool {
+    crate::tools::mcp_endpoint(op, raw).as_deref() == Some(REST_ENDPOINT)
+}
+pub fn rest_definition_matches(name: &str, args: &Value, definition: Option<&Value>) -> bool {
+    if name != REST_READ_TOOL || args != &json!({}) {
+        return false;
+    }
+    let Ok(catalog) = fixture_catalog() else {
+        return false;
+    };
+    let Some(tool) = catalog.tool(REST_READ_TOOL) else {
+        return false;
+    };
+    definition == Some(&tool.raw)
+}
+pub fn rest_payload_allowed(op: Operation, raw: &str) -> bool {
+    if op != Operation::McpCall {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    let Some(o) = v.as_object() else { return false };
+    o.len() == 4
+        && v["endpoint"] == REST_ENDPOINT
+        && rest_definition_matches(
+            v["name"].as_str().unwrap_or(""),
+            &v["arguments"],
+            o.get("definition"),
+        )
+}
 pub fn offline_payload_allowed(op: Operation, raw: &str) -> bool {
+    if rest_endpoint(op, raw) {
+        return rest_payload_allowed(op, raw);
+    }
     if !offline_endpoint(op, raw) {
         return true;
     }

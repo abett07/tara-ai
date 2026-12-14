@@ -1643,6 +1643,26 @@ impl Store {
             crate::composio_adapter::OFFLINE_FIXTURE_ENDPOINT,
         )
     }
+    pub fn propose_composio_rest_read(
+        &mut self,
+        bot: i64,
+        chat: i64,
+    ) -> rusqlite::Result<crate::runs::Run> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let c = crate::composio_adapter::fixture_catalog()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        crate::composio_adapter::propose(
+            &mut self.0,
+            bot,
+            chat,
+            &c,
+            crate::composio_adapter::REST_READ_TOOL,
+            &serde_json::json!({}),
+            crate::composio_adapter::REST_ENDPOINT,
+        )
+    }
     pub fn decide_run(
         &mut self,
         bot: i64,
@@ -1650,7 +1670,8 @@ impl Store {
         decision: crate::runs::Decision,
     ) -> rusqlite::Result<()> {
         if matches!(decision, crate::runs::Decision::Approve)
-            && crate::composio_adapter::offline_endpoint(run.operation, &run.payload)
+            && (crate::composio_adapter::offline_endpoint(run.operation, &run.payload)
+                || crate::composio_adapter::rest_endpoint(run.operation, &run.payload))
         {
             let c = crate::composio_adapter::fixture_catalog()
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
