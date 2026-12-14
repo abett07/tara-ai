@@ -4,6 +4,11 @@
 //! coordinator key pin + rotation policy) and is never invented or
 //! self-signed here. An empty trust root fails closed, so a fixture
 //! signature proves verifier behaviour with zero provenance credit.
+//! `VerifiedManifest` has private fields and an integrity seal, so an
+//! `Accept` cannot be forged outside this module; duplicate key pins
+//! fail closed and validity arithmetic is checked. Receipt audit binds
+//! the exact package/version, model digest, bounds, validity window,
+//! and the caller-expected run/input/output digests.
 //! No paid/provider call, download, install, or inference is performed;
 //! a downloaded artifact stays quarantined until verification accepts.
 
@@ -64,12 +69,73 @@ pub struct VerifyRequest<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedManifest {
-    pub manifest_sha256: String,
-    pub publisher_id: String,
-    pub package_id: String,
-    pub artifact_sha256: String,
-    pub model_id: String,
-    pub model_sha256: String,
+    manifest_sha256: String,
+    publisher_id: String,
+    package_id: String,
+    package_version: String,
+    artifact_sha256: String,
+    artifact_size_bytes: u64,
+    model_id: String,
+    model_sha256: String,
+    key_id: String,
+    issued_at: i64,
+    expires_at: i64,
+    max_input_bytes: u64,
+    max_output_tokens: u64,
+    max_runtime_ms: u64,
+    /// Integrity seal over every field above. Not authentication (no
+    /// secret); non-forgeability comes from the private fields, the
+    /// seal catches substituted/tampered values at release/audit.
+    seal: String,
+}
+
+impl VerifiedManifest {
+    fn compute_seal(&self) -> String {
+        sha256_hex(
+            format!(
+                "verified-v1|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                self.manifest_sha256,
+                self.publisher_id,
+                self.package_id,
+                self.package_version,
+                self.artifact_sha256,
+                self.artifact_size_bytes,
+                self.model_id,
+                self.model_sha256,
+                self.key_id,
+                self.issued_at,
+                self.expires_at,
+                self.max_input_bytes,
+                self.max_output_tokens,
+                self.max_runtime_ms
+            )
+            .as_bytes(),
+        )
+    }
+    fn seal_valid(&self) -> bool {
+        !self.seal.is_empty() && self.seal == self.compute_seal()
+    }
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
+    }
+    pub fn publisher_id(&self) -> &str {
+        &self.publisher_id
+    }
+    pub fn package_id(&self) -> &str {
+        &self.package_id
+    }
+    pub fn package_version(&self) -> &str {
+        &self.package_version
+    }
+    pub fn artifact_sha256(&self) -> &str {
+        &self.artifact_sha256
+    }
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+    pub fn model_sha256(&self) -> &str {
+        &self.model_sha256
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,13 +153,29 @@ impl Decision {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProvenanceReceipt {
     pub manifest_sha256: String,
+    pub package_id: String,
+    pub package_version: String,
     pub artifact_sha256: String,
     pub model_id: String,
+    pub model_sha256: String,
     pub bounded_run_id: String,
     pub input_sha256: String,
     pub output_sha256: String,
+    pub input_bytes: u64,
+    pub output_tokens: u64,
+    pub runtime_ms: u64,
     pub started_at: i64,
     pub finished_at: i64,
+}
+
+/// Caller-reviewed expectation a receipt must match exactly; a receipt
+/// for a different run or substituted input/output is denied even if
+/// it is internally consistent with the verified manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedReceipt {
+    pub bounded_run_id: String,
+    pub input_sha256: String,
+    pub output_sha256: String,
 }
 
 /// Downloaded artifact: quarantined until a matching Accept releases it.
@@ -118,7 +200,7 @@ impl QuarantinedArtifact {
 
     pub fn attempt_release(&mut self, decision: &Decision) -> bool {
         if let Decision::Accept(verified) = decision {
-            if verified.artifact_sha256 == self.artifact_sha256 {
+            if verified.seal_valid() && verified.artifact_sha256 == self.artifact_sha256 {
                 self.released = true;
             }
         }
@@ -185,8 +267,9 @@ pub fn verify_manifest(root: &TrustRoot, req: &VerifyRequest<'_>) -> Decision {
     {
         return Decision::Deny("manifest-bounds");
     }
+    let lifetime = manifest.expires_at.checked_sub(manifest.issued_at);
     if manifest.expires_at <= manifest.issued_at
-        || manifest.expires_at - manifest.issued_at > MAX_LIFETIME_SECS
+        || lifetime.is_none_or(|l| l > MAX_LIFETIME_SECS)
         || req.now_unix < manifest.issued_at
         || req.now_unix >= manifest.expires_at
     {
@@ -194,9 +277,11 @@ pub fn verify_manifest(root: &TrustRoot, req: &VerifyRequest<'_>) -> Decision {
     }
     // Fail closed: no supplied pin for this key, no acceptance. This is
     // the exact external trust-root blocker, not a code path to bypass.
-    let pin = match root.pins.iter().find(|p| p.key_id == manifest.key_id) {
-        Some(p) => p,
-        None => return Decision::Deny("unknown-key"),
+    let mut matching = root.pins.iter().filter(|p| p.key_id == manifest.key_id);
+    let pin = match (matching.next(), matching.next()) {
+        (Some(p), None) => p,
+        (None, _) => return Decision::Deny("unknown-key"),
+        (Some(_), Some(_)) => return Decision::Deny("ambiguous-key"),
     };
     if pin.revoked {
         return Decision::Deny("revoked-key");
@@ -228,23 +313,44 @@ pub fn verify_manifest(root: &TrustRoot, req: &VerifyRequest<'_>) -> Decision {
     {
         return Decision::Deny("bounds-exceeded");
     }
-    Decision::Accept(VerifiedManifest {
+    let mut verified = VerifiedManifest {
         manifest_sha256: sha256_hex(req.manifest_json),
         publisher_id: manifest.publisher_id,
         package_id: manifest.package_id,
+        package_version: manifest.package_version,
         artifact_sha256: manifest.artifact_sha256,
+        artifact_size_bytes: manifest.artifact_size_bytes,
         model_id: manifest.model_id,
         model_sha256: manifest.model_sha256,
-    })
+        key_id: manifest.key_id,
+        issued_at: manifest.issued_at,
+        expires_at: manifest.expires_at,
+        max_input_bytes: manifest.max_input_bytes,
+        max_output_tokens: manifest.max_output_tokens,
+        max_runtime_ms: manifest.max_runtime_ms,
+        seal: String::new(),
+    };
+    verified.seal = verified.compute_seal();
+    Decision::Accept(verified)
 }
 
 pub fn audit_receipt(
     verified: &VerifiedManifest,
     receipt: &ProvenanceReceipt,
+    expected: &ExpectedReceipt,
 ) -> Result<(), &'static str> {
+    if !verified.seal_valid() {
+        return Err("verified-manifest-seal");
+    }
     if receipt.manifest_sha256 != verified.manifest_sha256
+        || receipt.package_id != verified.package_id
+        || receipt.package_version != verified.package_version
         || receipt.artifact_sha256 != verified.artifact_sha256
         || receipt.model_id != verified.model_id
+        || receipt.model_sha256 != verified.model_sha256
+        || receipt.bounded_run_id != expected.bounded_run_id
+        || receipt.input_sha256 != expected.input_sha256
+        || receipt.output_sha256 != expected.output_sha256
     {
         return Err("receipt-binding-mismatch");
     }
@@ -252,6 +358,14 @@ pub fn audit_receipt(
         || !valid_digest(&receipt.input_sha256)
         || !valid_digest(&receipt.output_sha256)
         || receipt.finished_at < receipt.started_at
+        || receipt.started_at < verified.issued_at
+        || receipt.finished_at >= verified.expires_at
+        || receipt.input_bytes == 0
+        || receipt.input_bytes > verified.max_input_bytes
+        || receipt.output_tokens == 0
+        || receipt.output_tokens > verified.max_output_tokens
+        || receipt.runtime_ms == 0
+        || receipt.runtime_ms > verified.max_runtime_ms
     {
         return Err("receipt-fields");
     }
@@ -490,16 +604,27 @@ mod tests {
             panic!("fixture must accept");
         };
         let receipt = ProvenanceReceipt {
-            manifest_sha256: verified.manifest_sha256.clone(),
-            artifact_sha256: verified.artifact_sha256.clone(),
-            model_id: verified.model_id.clone(),
+            manifest_sha256: verified.manifest_sha256().into(),
+            package_id: verified.package_id().into(),
+            package_version: verified.package_version().into(),
+            artifact_sha256: verified.artifact_sha256().into(),
+            model_id: verified.model_id().into(),
+            model_sha256: verified.model_sha256().into(),
             bounded_run_id: "run-1".into(),
             input_sha256: sha256_hex(b"in"),
             output_sha256: sha256_hex(b"out"),
+            input_bytes: 1024,
+            output_tokens: 128,
+            runtime_ms: 1_000,
             started_at: 1_500,
             finished_at: 1_501,
         };
-        assert_eq!(audit_receipt(&verified, &receipt), Ok(()));
+        let expected = ExpectedReceipt {
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+        };
+        assert_eq!(audit_receipt(&verified, &receipt, &expected), Ok(()));
         for swapped in [
             ProvenanceReceipt {
                 artifact_sha256: sha256_hex(b"swapped"),
@@ -515,8 +640,182 @@ mod tests {
             },
         ] {
             assert_eq!(
-                audit_receipt(&verified, &swapped),
+                audit_receipt(&verified, &swapped, &expected),
                 Err("receipt-binding-mismatch")
+            );
+        }
+    }
+
+    #[test]
+    fn extreme_validity_endpoints_deny_without_overflow() {
+        let f = fixture();
+        let mut m = f.manifest.clone();
+        m.issued_at = i64::MIN;
+        m.expires_at = i64::MAX;
+        let json = serde_json::to_vec(&m).unwrap();
+        let mut req = request(&f);
+        req.manifest_json = &json;
+        req.now_unix = 0;
+        assert_eq!(
+            verify_manifest(&f.root, &req),
+            Decision::Deny("manifest-validity-window")
+        );
+        let mut m = f.manifest.clone();
+        m.issued_at = i64::MAX - 10;
+        m.expires_at = i64::MAX;
+        let json = serde_json::to_vec(&m).unwrap();
+        let mut req = request(&f);
+        req.manifest_json = &json;
+        req.now_unix = i64::MAX - 5;
+        assert_eq!(verify_manifest(&f.root, &req), Decision::Deny("signature"));
+    }
+
+    #[test]
+    fn duplicate_key_id_pins_fail_closed_even_if_first_matches() {
+        let mut f = fixture();
+        let mut dup = f.root.pins[0].clone();
+        dup.public_key = [7u8; 32];
+        f.root.pins.push(dup);
+        assert_eq!(
+            verify_manifest(&f.root, &request(&f)),
+            Decision::Deny("ambiguous-key")
+        );
+        let mut f = fixture();
+        let dup = f.root.pins[0].clone();
+        f.root.pins.push(dup);
+        assert_eq!(
+            verify_manifest(&f.root, &request(&f)),
+            Decision::Deny("ambiguous-key")
+        );
+    }
+
+    #[test]
+    fn forged_accept_and_substituted_receipt_denied() {
+        let f = fixture();
+        // Forged token: correct artifact digest, no valid seal.
+        let forged = VerifiedManifest {
+            manifest_sha256: sha256_hex(b"forged"),
+            publisher_id: "fixture-publisher".into(),
+            package_id: "fixture-package".into(),
+            package_version: "1.0.0".into(),
+            artifact_sha256: f.artifact_sha256.clone(),
+            artifact_size_bytes: 4096,
+            model_id: "fixture-model".into(),
+            model_sha256: f.model_sha256.clone(),
+            key_id: "fixture-key-1".into(),
+            issued_at: 1_000,
+            expires_at: 2_000,
+            max_input_bytes: 8192,
+            max_output_tokens: 512,
+            max_runtime_ms: 30_000,
+            seal: String::new(),
+        };
+        let mut q = QuarantinedArtifact::new(f.artifact_sha256.clone());
+        assert!(!q.attempt_release(&Decision::Accept(forged.clone())));
+        assert!(!q.is_released());
+        let receipt = ProvenanceReceipt {
+            manifest_sha256: forged.manifest_sha256().into(),
+            package_id: forged.package_id().into(),
+            package_version: forged.package_version().into(),
+            artifact_sha256: forged.artifact_sha256().into(),
+            model_id: forged.model_id().into(),
+            model_sha256: forged.model_sha256().into(),
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+            input_bytes: 1,
+            output_tokens: 1,
+            runtime_ms: 1,
+            started_at: 1_500,
+            finished_at: 1_501,
+        };
+        let expected = ExpectedReceipt {
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+        };
+        assert_eq!(
+            audit_receipt(&forged, &receipt, &expected),
+            Err("verified-manifest-seal")
+        );
+
+        // Real verified token, substituted receipt fields must deny.
+        let Decision::Accept(verified) = verify_manifest(&f.root, &request(&f)) else {
+            panic!("fixture must accept");
+        };
+        let good = ProvenanceReceipt {
+            manifest_sha256: verified.manifest_sha256().into(),
+            package_id: verified.package_id().into(),
+            package_version: verified.package_version().into(),
+            artifact_sha256: verified.artifact_sha256().into(),
+            model_id: verified.model_id().into(),
+            model_sha256: verified.model_sha256().into(),
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+            input_bytes: 1024,
+            output_tokens: 128,
+            runtime_ms: 1_000,
+            started_at: 1_500,
+            finished_at: 1_501,
+        };
+        assert_eq!(audit_receipt(&verified, &good, &expected), Ok(()));
+        for swapped in [
+            ProvenanceReceipt {
+                model_sha256: sha256_hex(b"swapped"),
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                package_version: "9.9.9".into(),
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                package_id: "other-package".into(),
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                bounded_run_id: "run-2".into(),
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                input_sha256: sha256_hex(b"other-in"),
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                output_sha256: sha256_hex(b"other-out"),
+                ..good.clone()
+            },
+        ] {
+            assert_eq!(
+                audit_receipt(&verified, &swapped, &expected),
+                Err("receipt-binding-mismatch")
+            );
+        }
+        for out_of_bounds in [
+            ProvenanceReceipt {
+                input_bytes: 8193,
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                output_tokens: 513,
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                runtime_ms: 30_001,
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                started_at: 999,
+                ..good.clone()
+            },
+            ProvenanceReceipt {
+                finished_at: 2_000,
+                ..good.clone()
+            },
+        ] {
+            assert_eq!(
+                audit_receipt(&verified, &out_of_bounds, &expected),
+                Err("receipt-fields")
             );
         }
     }

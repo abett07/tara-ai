@@ -5,10 +5,18 @@
 //! coordinator-pinned worker-manifest digest; dispatch and result ingest
 //! both require the exact (owner, agent, session, generation, revision)
 //! tuple, so a revoked or superseded grant can never replay cross-agent.
-//! Cold restore fails closed to `unknown` (pause-no-resume): approval is
-//! never reconstructed, a fresh reviewed regrant is required.
+//! State mutation and its event append commit in one immediate
+//! transaction with a conditional (CAS) update, so an event-insert
+//! failure or a concurrent winner cannot leave state advanced without
+//! its chain event. Regrant requires the exact current revision and
+//! generation (a stale prior claim is denied) and an untampered chain.
+//! Cold restore quarantines every live-looking row to `unknown`
+//! (pause-no-resume) even when one chain is tampered; approval is never
+//! reconstructed, a fresh reviewed regrant is required. The chain has
+//! no external anchor here, so a writer with raw DB access could forge
+//! it; external anchoring and fresh-review authority remain external.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustodyClaim {
@@ -48,6 +56,96 @@ fn valid_manifest(m: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+/// Exact canonical https origin: parsed, no credentials, no path/query/
+/// fragment, default port omitted, host lower-case as supplied.
+fn valid_origin(origin: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+    {
+        return false;
+    }
+    let canonical = match url.port() {
+        Some(port) => format!("https://{}:{port}", url.host_str().unwrap()),
+        None => format!("https://{}", url.host_str().unwrap()),
+    };
+    canonical == origin
+}
+
+type Row = (String, String, String, String, i64, i64);
+
+fn row_conn(conn: &Connection, ledger_id: i64) -> Result<Row, String> {
+    conn.query_row(
+        "SELECT owner_id,agent_id,session_id,state,authorization_revision,generation FROM custody_ledger WHERE ledger_id=?1",
+        params![ledger_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+    )
+    .map_err(|_| "denied: unknown ledger".to_string())
+}
+
+fn event_conn(
+    conn: &Connection,
+    ledger_id: i64,
+    kind: &str,
+    revision: i64,
+    generation: i64,
+) -> Result<(), String> {
+    let (seq, prev): (i64, String) = conn
+        .query_row(
+            "SELECT COALESCE(MAX(seq),0)+1, COALESCE((SELECT digest FROM custody_events WHERE ledger_id=?1 ORDER BY seq DESC LIMIT 1),'genesis') FROM custody_events WHERE ledger_id=?1",
+            params![ledger_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let digest = sha256_hex(&format!("{prev}|{seq}|{kind}|{revision}|{generation}"));
+    conn.execute(
+        "INSERT INTO custody_events(ledger_id,seq,kind,authorization_revision,generation,digest) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![ledger_id, seq, kind, revision, generation, digest],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn verify_chain_conn(conn: &Connection, ledger_id: i64) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("SELECT seq,kind,authorization_revision,generation,digest FROM custody_events WHERE ledger_id=?1 ORDER BY seq")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![ledger_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut prev = "genesis".to_string();
+    let mut expect_seq = 1;
+    for row in rows {
+        let (seq, kind, revision, generation, digest) = row.map_err(|e| e.to_string())?;
+        if seq != expect_seq
+            || digest != sha256_hex(&format!("{prev}|{seq}|{kind}|{revision}|{generation}"))
+        {
+            return Err("denied: custody event chain tampered".into());
+        }
+        prev = digest;
+        expect_seq += 1;
+    }
+    if expect_seq == 1 {
+        return Err("denied: custody event chain empty".into());
+    }
+    Ok(())
+}
+
 impl CustodyLedger {
     pub fn open_in_memory() -> Result<Self, String> {
         Self::init(Connection::open_in_memory().map_err(|e| e.to_string())?)
@@ -59,7 +157,8 @@ impl CustodyLedger {
 
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS custody_ledger(
+            "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+             CREATE TABLE IF NOT EXISTS custody_ledger(
                ledger_id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL,
                agent_id TEXT NOT NULL, session_id TEXT NOT NULL,
                profile_id TEXT NOT NULL, origin TEXT NOT NULL,
@@ -69,7 +168,8 @@ impl CustodyLedger {
                ON custody_ledger(session_id)
                WHERE state IN ('claimed','active','unknown');
              CREATE TABLE IF NOT EXISTS custody_events(
-               event_id INTEGER PRIMARY KEY, ledger_id INTEGER NOT NULL,
+               event_id INTEGER PRIMARY KEY,
+               ledger_id INTEGER NOT NULL REFERENCES custody_ledger(ledger_id),
                seq INTEGER NOT NULL, kind TEXT NOT NULL,
                authorization_revision INTEGER NOT NULL,
                generation INTEGER NOT NULL, digest TEXT NOT NULL,
@@ -79,36 +179,17 @@ impl CustodyLedger {
         Ok(Self { conn })
     }
 
-    fn event(
-        &self,
-        ledger_id: i64,
-        kind: &str,
-        revision: i64,
-        generation: i64,
-    ) -> Result<(), String> {
-        let (seq, prev): (i64, String) = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(seq),0)+1, COALESCE((SELECT digest FROM custody_events WHERE ledger_id=?1 ORDER BY seq DESC LIMIT 1),'genesis') FROM custody_events WHERE ledger_id=?1",
-                params![ledger_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(|e| e.to_string())?;
-        let digest = sha256_hex(&format!("{prev}|{seq}|{kind}|{revision}|{generation}"));
+    fn tx(&mut self) -> Result<Transaction<'_>, String> {
         self.conn
-            .execute(
-                "INSERT INTO custody_events(ledger_id,seq,kind,authorization_revision,generation,digest) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![ledger_id, seq, kind, revision, generation, digest],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())
     }
 
     pub fn claim(&mut self, req: &ClaimRequest<'_>) -> Result<CustodyClaim, String> {
         if [req.owner, req.agent, req.session, req.profile]
             .iter()
             .any(|s| s.trim().is_empty())
-            || !req.origin.starts_with("https://")
+            || !valid_origin(req.origin)
         {
             return Err("denied: incomplete claim identity or origin".into());
         }
@@ -117,8 +198,8 @@ impl CustodyLedger {
         {
             return Err("denied: worker manifest missing or mismatch".into());
         }
-        let profile_owner: Option<String> = self
-            .conn
+        let tx = self.tx()?;
+        let profile_owner: Option<String> = tx
             .query_row(
                 "SELECT agent_id FROM custody_ledger WHERE profile_id=?1 LIMIT 1",
                 params![req.profile],
@@ -131,14 +212,14 @@ impl CustodyLedger {
                 return Err("denied: profile bound to another agent".into());
             }
         }
-        self.conn
-            .execute(
-                "INSERT INTO custody_ledger(owner_id,agent_id,session_id,profile_id,origin,state,authorization_revision,generation,worker_manifest_sha256) VALUES(?1,?2,?3,?4,?5,'active',1,1,?6)",
-                params![req.owner, req.agent, req.session, req.profile, req.origin, req.manifest_sha256],
-            )
-            .map_err(|_| "denied: session already claimed".to_string())?;
-        let ledger_id = self.conn.last_insert_rowid();
-        self.event(ledger_id, "claim", 1, 1)?;
+        tx.execute(
+            "INSERT INTO custody_ledger(owner_id,agent_id,session_id,profile_id,origin,state,authorization_revision,generation,worker_manifest_sha256) VALUES(?1,?2,?3,?4,?5,'active',1,1,?6)",
+            params![req.owner, req.agent, req.session, req.profile, req.origin, req.manifest_sha256],
+        )
+        .map_err(|_| "denied: session already claimed".to_string())?;
+        let ledger_id = tx.last_insert_rowid();
+        event_conn(&tx, ledger_id, "claim", 1, 1)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(CustodyClaim {
             ledger_id,
             owner: req.owner.into(),
@@ -149,18 +230,9 @@ impl CustodyLedger {
         })
     }
 
-    fn row(&self, ledger_id: i64) -> Result<(String, String, String, String, i64, i64), String> {
-        self.conn
-            .query_row(
-                "SELECT owner_id,agent_id,session_id,state,authorization_revision,generation FROM custody_ledger WHERE ledger_id=?1",
-                params![ledger_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
-            )
-            .map_err(|_| "denied: unknown ledger".to_string())
-    }
-
     fn authorize(&self, claim: &CustodyClaim) -> Result<(), String> {
-        let (owner, agent, session, state, revision, generation) = self.row(claim.ledger_id)?;
+        let (owner, agent, session, state, revision, generation) =
+            row_conn(&self.conn, claim.ledger_id)?;
         if state != "active"
             || owner != claim.owner
             || agent != claim.agent
@@ -169,6 +241,21 @@ impl CustodyLedger {
             || generation != claim.generation
         {
             return Err("denied: custody tuple, state, revision, or generation mismatch".into());
+        }
+        verify_chain_conn(&self.conn, claim.ledger_id)?;
+        let (kind, ev_revision, ev_generation): (String, i64, i64) = self
+            .conn
+            .query_row(
+                "SELECT kind,authorization_revision,generation FROM custody_events WHERE ledger_id=?1 ORDER BY seq DESC LIMIT 1",
+                params![claim.ledger_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|_| "denied: custody event chain empty".to_string())?;
+        if !matches!(kind.as_str(), "claim" | "regrant")
+            || ev_revision != claim.revision
+            || ev_generation != claim.generation
+        {
+            return Err("denied: custody chain head does not match claim".into());
         }
         Ok(())
     }
@@ -182,17 +269,32 @@ impl CustodyLedger {
     }
 
     pub fn revoke(&mut self, claim: &CustodyClaim) -> Result<CustodyClaim, String> {
-        self.authorize(claim)?;
-        let revision = claim.revision + 1;
-        self.conn
+        let tx = self.tx()?;
+        let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
+        if state != "active"
+            || owner != claim.owner
+            || agent != claim.agent
+            || session != claim.session
+            || revision != claim.revision
+            || generation != claim.generation
+        {
+            return Err("denied: custody tuple, state, revision, or generation mismatch".into());
+        }
+        verify_chain_conn(&tx, claim.ledger_id)?;
+        let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
+        let changed = tx
             .execute(
-                "UPDATE custody_ledger SET state='revoked', authorization_revision=?2 WHERE ledger_id=?1",
-                params![claim.ledger_id, revision],
+                "UPDATE custody_ledger SET state='revoked', authorization_revision=?2 WHERE ledger_id=?1 AND state='active' AND authorization_revision=?3 AND generation=?4 AND owner_id=?5 AND agent_id=?6 AND session_id=?7",
+                params![claim.ledger_id, next_revision, revision, generation, owner, agent, session],
             )
             .map_err(|e| e.to_string())?;
-        self.event(claim.ledger_id, "revoke", revision, claim.generation)?;
+        if changed != 1 {
+            return Err("denied: concurrent custody change".into());
+        }
+        event_conn(&tx, claim.ledger_id, "revoke", next_revision, generation)?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(CustodyClaim {
-            revision,
+            revision: next_revision,
             ..claim.clone()
         })
     }
@@ -206,93 +308,89 @@ impl CustodyLedger {
         if !valid_manifest(manifest_sha256) || manifest_sha256 != expected_manifest_sha256 {
             return Err("denied: worker manifest missing or mismatch".into());
         }
-        let (owner, agent, session, state, revision, generation) = self.row(claim.ledger_id)?;
+        let tx = self.tx()?;
+        let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
         if !matches!(state.as_str(), "revoked" | "unknown")
             || owner != claim.owner
             || agent != claim.agent
             || session != claim.session
+            || revision != claim.revision
+            || generation != claim.generation
         {
-            return Err("denied: regrant requires revoked/unknown same-agent custody".into());
+            return Err(
+                "denied: regrant requires exact current revoked/unknown same-agent custody".into(),
+            );
         }
+        verify_chain_conn(&tx, claim.ledger_id)?;
         let next = CustodyClaim {
-            generation: generation + 1,
-            revision: revision + 1,
+            generation: generation
+                .checked_add(1)
+                .ok_or("denied: generation overflow")?,
+            revision: revision.checked_add(1).ok_or("denied: revision overflow")?,
             ..claim.clone()
         };
-        self.conn
+        let changed = tx
             .execute(
-                "UPDATE custody_ledger SET state='active', authorization_revision=?2, generation=?3, worker_manifest_sha256=?4 WHERE ledger_id=?1",
-                params![claim.ledger_id, next.revision, next.generation, manifest_sha256],
+                "UPDATE custody_ledger SET state='active', authorization_revision=?2, generation=?3, worker_manifest_sha256=?4 WHERE ledger_id=?1 AND state IN ('revoked','unknown') AND authorization_revision=?5 AND generation=?6 AND owner_id=?7 AND agent_id=?8 AND session_id=?9",
+                params![claim.ledger_id, next.revision, next.generation, manifest_sha256, revision, generation, owner, agent, session],
             )
             .map_err(|e| e.to_string())?;
-        self.event(claim.ledger_id, "regrant", next.revision, next.generation)?;
+        if changed != 1 {
+            return Err("denied: concurrent custody change".into());
+        }
+        event_conn(
+            &tx,
+            claim.ledger_id,
+            "regrant",
+            next.revision,
+            next.generation,
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(next)
     }
 
     pub fn verify_chain(&self, ledger_id: i64) -> Result<(), String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT seq,kind,authorization_revision,generation,digest FROM custody_events WHERE ledger_id=?1 ORDER BY seq")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![ledger_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        let mut prev = "genesis".to_string();
-        let mut expect_seq = 1;
-        for row in rows {
-            let (seq, kind, revision, generation, digest) = row.map_err(|e| e.to_string())?;
-            if seq != expect_seq
-                || digest != sha256_hex(&format!("{prev}|{seq}|{kind}|{revision}|{generation}"))
-            {
-                return Err("denied: custody event chain tampered".into());
-            }
-            prev = digest;
-            expect_seq += 1;
-        }
-        Ok(())
+        verify_chain_conn(&self.conn, ledger_id)
     }
 
-    /// Cold restore: live-looking custody without a verified live worker
-    /// becomes `unknown` (pause-no-resume); tampered chains fail closed too.
+    /// Cold restore: every live-looking custody row without a verified
+    /// live worker becomes `unknown` (pause-no-resume) in one
+    /// transaction, including rows after a tampered chain; tampering is
+    /// reported only after all rows are quarantined.
     pub fn cold_restore(&mut self) -> Result<usize, String> {
+        let tx = self.tx()?;
         let ids: Vec<i64> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT ledger_id FROM custody_ledger WHERE state IN ('claimed','active')")
+            let mut stmt = tx
+                .prepare("SELECT ledger_id FROM custody_ledger WHERE state IN ('claimed','active') ORDER BY ledger_id")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| r.get::<_, i64>(0))
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
         };
-        let mut moved = 0;
-        for id in ids {
-            let tampered = self.verify_chain(id).is_err();
-            let (_, _, _, _, revision, generation) = self.row(id)?;
-            let revision = revision + 1;
-            self.conn
+        let mut any_tampered = false;
+        for id in &ids {
+            let tampered = verify_chain_conn(&tx, *id).is_err();
+            any_tampered |= tampered;
+            let (_, _, _, _, revision, generation) = row_conn(&tx, *id)?;
+            let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
+            let changed = tx
                 .execute(
-                    "UPDATE custody_ledger SET state='unknown', authorization_revision=?2 WHERE ledger_id=?1",
-                    params![id, revision],
+                    "UPDATE custody_ledger SET state='unknown', authorization_revision=?2 WHERE ledger_id=?1 AND state IN ('claimed','active') AND authorization_revision=?3 AND generation=?4",
+                    params![id, next_revision, revision, generation],
                 )
                 .map_err(|e| e.to_string())?;
+            if changed != 1 {
+                return Err("denied: concurrent custody change".into());
+            }
             if !tampered {
-                self.event(id, "unknown", revision, generation)?;
+                event_conn(&tx, *id, "unknown", next_revision, generation)?;
             }
-            moved += 1;
-            if tampered {
-                return Err(
-                    "denied: custody event chain tampered; failed closed to unknown".into(),
-                );
-            }
+        }
+        let moved = ids.len();
+        tx.commit().map_err(|e| e.to_string())?;
+        if any_tampered {
+            return Err("denied: custody event chain tampered; failed closed to unknown".into());
         }
         Ok(moved)
     }
@@ -343,7 +441,15 @@ mod tests {
         let c = l.claim(&req("a", "s1", "p1")).unwrap();
         assert_eq!(l.cold_restore().unwrap(), 1);
         assert!(l.authorize_dispatch(&c).is_err());
-        let next = l.regrant(&c, MANIFEST, MANIFEST).unwrap();
+        let unknown = CustodyClaim {
+            revision: 2,
+            ..c.clone()
+        };
+        assert!(
+            l.regrant(&c, MANIFEST, MANIFEST).is_err(),
+            "stale pre-restore tuple"
+        );
+        let next = l.regrant(&unknown, MANIFEST, MANIFEST).unwrap();
         assert!(l.authorize_dispatch(&next).is_ok());
     }
 
@@ -418,6 +524,150 @@ mod tests {
         let mut l = CustodyLedger::open(&path).unwrap();
         assert_eq!(l.cold_restore().unwrap(), 1);
         assert!(l.authorize_dispatch(&c).is_err());
+        drop(l);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn stale_regrant_after_revoke_regrant_revoke_denied() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c = l.claim(&req("a", "s1", "p1")).unwrap();
+        let revoked = l.revoke(&c).unwrap();
+        let next = l.regrant(&revoked, MANIFEST, MANIFEST).unwrap();
+        let revoked2 = l.revoke(&next).unwrap();
+        assert!(l.regrant(&c, MANIFEST, MANIFEST).is_err(), "original claim");
+        assert!(
+            l.regrant(&revoked, MANIFEST, MANIFEST).is_err(),
+            "stale revoked"
+        );
+        assert!(
+            l.regrant(&next, MANIFEST, MANIFEST).is_err(),
+            "stale active tuple"
+        );
+        let next2 = l.regrant(&revoked2, MANIFEST, MANIFEST).unwrap();
+        assert_eq!((next2.generation, next2.revision), (3, 5));
+        assert!(l.authorize_dispatch(&next2).is_ok());
+    }
+
+    #[test]
+    fn cold_restore_tampered_first_row_still_quarantines_all_rows() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c1 = l.claim(&req("a", "s1", "p1")).unwrap();
+        let c2 = l.claim(&req("a", "s2", "p2")).unwrap();
+        l.conn
+            .execute(
+                "UPDATE custody_events SET kind='regrant' WHERE ledger_id=?1",
+                params![c1.ledger_id],
+            )
+            .unwrap();
+        assert!(l.cold_restore().is_err());
+        assert!(l.authorize_dispatch(&c1).is_err());
+        assert!(
+            l.authorize_dispatch(&c2).is_err(),
+            "later row must not stay active"
+        );
+        // Tampered chain must not be regrantable; clean unknown row is, with exact tuple.
+        assert!(
+            l.regrant(
+                &CustodyClaim {
+                    revision: 2,
+                    ..c1.clone()
+                },
+                MANIFEST,
+                MANIFEST
+            )
+            .is_err()
+        );
+        let next = l
+            .regrant(
+                &CustodyClaim {
+                    revision: 2,
+                    ..c2.clone()
+                },
+                MANIFEST,
+                MANIFEST,
+            )
+            .unwrap();
+        assert!(l.authorize_dispatch(&next).is_ok());
+    }
+
+    #[test]
+    fn event_insert_failure_rolls_back_claim_and_revoke() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        l.conn.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON custody_events BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        assert!(l.claim(&req("a", "s1", "p1")).is_err());
+        l.conn.execute_batch("DROP TRIGGER fail_event;").unwrap();
+        let c = l
+            .claim(&req("a", "s1", "p1"))
+            .expect("claim row must have rolled back");
+        l.conn.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON custody_events BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        assert!(l.revoke(&c).is_err());
+        l.conn.execute_batch("DROP TRIGGER fail_event;").unwrap();
+        assert!(
+            l.authorize_dispatch(&c).is_ok(),
+            "revoke must have rolled back"
+        );
+        assert!(l.verify_chain(c.ledger_id).is_ok());
+        assert!(l.revoke(&c).is_ok());
+    }
+
+    #[test]
+    fn origin_must_be_exact_canonical_https_origin() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        for (i, origin) in [
+            "https://example.invalid@evil.invalid",
+            "https://example.invalid/path",
+            "https://example.invalid?x=1",
+            "https://example.invalid#frag",
+            "https://EXAMPLE.invalid",
+            "https://example.invalid:443",
+            "https://user:pass@example.invalid",
+            "https://",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let session = format!("s{i}");
+            let profile = format!("p{i}");
+            let mut r = req("a", &session, &profile);
+            r.origin = origin;
+            assert!(l.claim(&r).is_err(), "origin {origin} must deny");
+        }
+        let mut r = req("a", "s-ok", "p-ok");
+        r.origin = "https://example.invalid:8443";
+        assert!(l.claim(&r).is_ok());
+    }
+
+    #[test]
+    fn concurrent_regrant_two_connections_exactly_one_winner() {
+        let path = std::env::temp_dir().join(format!("custody-race-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let revoked = {
+            let mut l = CustodyLedger::open(&path).unwrap();
+            let c = l.claim(&req("a", "s1", "p1")).unwrap();
+            l.revoke(&c).unwrap()
+        };
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let path = path.clone();
+            let revoked = revoked.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut l = CustodyLedger::open(&path).unwrap();
+                barrier.wait();
+                l.regrant(&revoked, MANIFEST, MANIFEST)
+                    .map(|c| (c.generation, c.revision))
+            }));
+        }
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(
+            results.iter().filter(|r| r.is_ok()).count(),
+            1,
+            "{results:?}"
+        );
+        let l = CustodyLedger::open(&path).unwrap();
+        assert!(l.verify_chain(revoked.ledger_id).is_ok());
         drop(l);
         let _ = std::fs::remove_file(&path);
     }
