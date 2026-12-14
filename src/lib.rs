@@ -775,3 +775,6 @@ mod product_comparison;
 
 #[allow(dead_code)]
 mod browser_custody_ledger;
+
+#[allow(dead_code)]
+mod publisher_manifest_verify;
