@@ -71,6 +71,11 @@ pub fn dispatch_browser_action(
         }
     }
     let mut ledger = CustodyLedger::open(&cfg.ledger_path)?;
+    // Cold-restore fence wired into every dispatch: any live-looking
+    // custody row left by a crashed prior incarnation is quarantined
+    // to unknown (pause-no-resume) before this claim exists; a
+    // tampered chain fails the dispatch closed.
+    crate::browser_worker::cold_restore_pause(&mut ledger)?;
     let mut worker = cfg.worker.clone();
     worker.allowed_origins = cfg.allowed_origins.clone();
     let outcome = run_worker(
@@ -97,10 +102,11 @@ pub fn dispatch_browser_action(
         marker_found: outcome.marker_found,
         exit_code: outcome.exit_code,
         ui_message: format!(
-            "Browser worker {state}: generation {}, exit {:?}, marker_found={}. {}; no credential used.",
+            "Browser worker {state}: generation {}, exit {:?}, marker_found={}, result_digest={}. {}; no credential used.",
             outcome.generation,
             outcome.exit_code,
             outcome.marker_found,
+            &outcome.result_digest[..12.min(outcome.result_digest.len())],
             if live {
                 "Allowlisted live origin via deny-by-default egress proxy"
             } else {
@@ -131,6 +137,7 @@ struct RawBrowserSettings {
     manifest_sha256: String,
     manifest_public_key_hex: String,
     manifest_signature_hex: String,
+    manifest_signer_epoch: Option<u64>,
     sandbox: String,
     bwrap_path: Option<String>,
     fixture_origin: String,
@@ -173,6 +180,10 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
         &raw.fixture_url,
         &raw.fixture_marker,
     ];
+    let signer_epoch = raw.manifest_signer_epoch.unwrap_or(0);
+    if signer_epoch == 0 {
+        return Err("denied: browser-worker signer epoch missing or zero (fail closed)".into());
+    }
     if required.iter().any(|v| v.trim().is_empty())
         || !valid_hex(&raw.manifest_sha256, 64)
         || !valid_hex(&raw.manifest_public_key_hex, 64)
@@ -224,6 +235,7 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
                 expected_manifest_sha256: raw.manifest_sha256,
                 manifest_public_key_hex: raw.manifest_public_key_hex,
                 manifest_signature_hex: raw.manifest_signature_hex,
+                signer_epoch,
                 sandbox,
                 allowed_origins: allowed_origins.clone(),
                 max_dom_bytes: 4 * 1024 * 1024,
@@ -268,7 +280,10 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
-    fn setup(name: &str, body: &str) -> (PathBuf, BrowserDispatchConfig, BrowserDispatchAction) {
+    pub fn setup_pub(
+        name: &str,
+        body: &str,
+    ) -> (PathBuf, BrowserDispatchConfig, BrowserDispatchAction) {
         let root =
             std::env::temp_dir().join(format!("tara-m2-dispatch-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -281,14 +296,15 @@ mod tests {
         let bytes = std::fs::read(&chromium).unwrap();
         let sha = crate::browser_manifest::sha256_bytes(&bytes);
         let key = crate::browser_manifest::generate_signing_key().unwrap();
-        let sig =
-            crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64).unwrap();
+        let sig = crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 1)
+            .unwrap();
         let cfg = BrowserDispatchConfig {
             ledger_path: root.join("custody/ledger.db"),
             worker: WorkerConfig {
                 expected_manifest_sha256: sha,
                 manifest_public_key_hex: key.public_key_hex,
                 manifest_signature_hex: sig,
+                signer_epoch: 1,
                 sandbox: crate::browser_worker::SandboxMode::Chromium,
                 allowed_origins: Vec::new(),
                 max_dom_bytes: 4 * 1024 * 1024,
@@ -312,7 +328,7 @@ mod tests {
 
     #[test]
     fn browser_dispatch_user_action_claims_spawns_ingests_ui_state() {
-        let (_root, cfg, action) = setup("ok", "echo '<html>M2-DISPATCH-MARKER</html>'");
+        let (_root, cfg, action) = setup_pub("ok", "echo '<html>M2-DISPATCH-MARKER</html>'");
         let status = dispatch_browser_action(&cfg, &action).unwrap();
         assert_eq!(status.state, "completed");
         assert_eq!(status.generation, 1);
@@ -324,7 +340,8 @@ mod tests {
 
     #[test]
     fn browser_dispatch_non_loopback_fails_closed_before_spawn() {
-        let (root, cfg, mut action) = setup("live", "touch \"$HOME/ran\"; echo M2-DISPATCH-MARKER");
+        let (root, cfg, mut action) =
+            setup_pub("live", "touch \"$HOME/ran\"; echo M2-DISPATCH-MARKER");
         action.origin = "https://example.com".into();
         action.url = "https://example.com/".into();
         let err = dispatch_browser_action(&cfg, &action).unwrap_err();
@@ -334,7 +351,8 @@ mod tests {
 
     #[test]
     fn browser_dispatch_allowlisted_live_origin_spawns_and_unlisted_denied() {
-        let (_root, mut cfg, mut action) = setup("allow", "echo '<html>M2-DISPATCH-MARKER</html>'");
+        let (_root, mut cfg, mut action) =
+            setup_pub("allow", "echo '<html>M2-DISPATCH-MARKER</html>'");
         cfg.allowed_origins = vec!["https://example.com".into()];
         action.origin = "https://example.com".into();
         action.url = "https://example.com/".into();
@@ -346,7 +364,7 @@ mod tests {
             status.ui_message
         );
         // Same config, unlisted origin: denied before spawn.
-        let (root2, mut cfg2, mut action2) = setup("unlisted", "echo M2-DISPATCH-MARKER");
+        let (root2, mut cfg2, mut action2) = setup_pub("unlisted", "echo M2-DISPATCH-MARKER");
         cfg2.allowed_origins = vec!["https://example.com".into()];
         action2.origin = "https://evil.example".into();
         action2.url = "https://evil.example/".into();
@@ -354,7 +372,7 @@ mod tests {
         assert!(err.contains("allowlist"), "{err}");
         assert!(!root2.join("profiles").exists(), "worker never spawned");
         // Allowlist entry must not widen to subdomains or other ports.
-        let (_r3, mut cfg3, mut action3) = setup("subdom", "echo M2-DISPATCH-MARKER");
+        let (_r3, mut cfg3, mut action3) = setup_pub("subdom", "echo M2-DISPATCH-MARKER");
         cfg3.allowed_origins = vec!["https://example.com".into()];
         action3.origin = "https://sub.example.com".into();
         action3.url = "https://sub.example.com/".into();
@@ -363,7 +381,7 @@ mod tests {
 
     #[test]
     fn browser_dispatch_pin_mismatch_fails_closed() {
-        let (_root, mut cfg, action) = setup("pin", "echo M2-DISPATCH-MARKER");
+        let (_root, mut cfg, action) = setup_pub("pin", "echo M2-DISPATCH-MARKER");
         cfg.worker.expected_manifest_sha256 = "0".repeat(64);
         let err = dispatch_browser_action(&cfg, &action).unwrap_err();
         assert!(err.contains("manifest"), "{err}");
@@ -376,7 +394,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("browser-worker.json");
         let json = format!(
-            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/usr/bin/chromium-browser\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20,\"allowed_origins\":[\"https://example.com\"]}}",
+            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/usr/bin/chromium-browser\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"manifest_signer_epoch\":1,\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20,\"allowed_origins\":[\"https://example.com\"]}}",
             root.display(),
             root.display(),
             "a".repeat(64),
@@ -451,5 +469,47 @@ mod tests {
         );
         assert!(status.marker_found, "live marker missing: {status:?}");
         assert_eq!(status.exit_code, Some(0));
+    }
+}
+
+#[cfg(test)]
+mod broker_dispatch_tests {
+    use super::*;
+    #[test]
+    fn browser_broker_dispatch_cold_fence_quarantines_stale_claim() {
+        // Pre-seed ledger file with a live-looking claim from a
+        // crashed incarnation, then dispatch: cold fence must
+        // quarantine it (old tuple can never ingest) while the new
+        // dispatch completes.
+        let (_root, cfg, action) =
+            tests::setup_pub("coldfence", "echo '<html>M2-DISPATCH-MARKER</html>'");
+        std::fs::create_dir_all(cfg.ledger_path.parent().unwrap()).unwrap();
+        let stale = {
+            let mut ledger = CustodyLedger::open(&cfg.ledger_path).unwrap();
+            ledger
+                .claim(&crate::browser_custody_ledger::ClaimRequest {
+                    owner: "owner-1",
+                    agent: "agent-a",
+                    session: "stale-session",
+                    profile: "profile-stale",
+                    origin: "https://127.0.0.1",
+                    manifest_sha256: &cfg.worker.expected_manifest_sha256,
+                    expected_manifest_sha256: &cfg.worker.expected_manifest_sha256,
+                })
+                .unwrap()
+        };
+        let status = dispatch_browser_action(&cfg, &action).unwrap();
+        assert!(status.marker_found);
+        assert!(
+            status.ui_message.contains("result_digest="),
+            "{}",
+            status.ui_message
+        );
+        let mut ledger = CustodyLedger::open(&cfg.ledger_path).unwrap();
+        assert!(
+            ledger.authorize_dispatch(&stale).is_err(),
+            "stale quarantined"
+        );
+        assert!(ledger.ingest_result(&stale).is_err());
     }
 }

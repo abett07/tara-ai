@@ -1,6 +1,9 @@
 //! M2 worker manifest signer: ed25519-signed digest + staged exec.
 //!
-//! The coordinator signs `tara-browser-manifest-v1\n<sha256>\n<len>`
+//! The coordinator signs `tara-browser-manifest-v2\n<epoch>\n<sha256>\n<len>`;
+//! epoch is the signer-root generation: rotation bumps it and a
+//! signature minted under an older epoch never verifies under a
+//! newer configured epoch (rollback denied). Epoch 0 is invalid.
 //! with an ed25519 key kept outside the worker. Before spawn the
 //! binary bytes are read once, hashed, checked against the pinned
 //! digest, signature-verified, written to a fresh 0700 stage file
@@ -49,8 +52,8 @@ fn hex_decode(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-pub fn manifest_message(sha256_hex: &str, len: u64) -> Vec<u8> {
-    format!("tara-browser-manifest-v1\n{sha256_hex}\n{len}").into_bytes()
+pub fn manifest_message(sha256_hex: &str, len: u64, signer_epoch: u64) -> Vec<u8> {
+    format!("tara-browser-manifest-v2\n{signer_epoch}\n{sha256_hex}\n{len}").into_bytes()
 }
 
 pub fn generate_signing_key() -> Result<SigningMaterial, String> {
@@ -65,11 +68,20 @@ pub fn generate_signing_key() -> Result<SigningMaterial, String> {
     })
 }
 
-pub fn sign_manifest(pkcs8: &[u8], sha256_hex: &str, len: u64) -> Result<String, String> {
+pub fn sign_manifest(
+    pkcs8: &[u8],
+    sha256_hex: &str,
+    len: u64,
+    signer_epoch: u64,
+) -> Result<String, String> {
+    if signer_epoch == 0 {
+        return Err("signer: epoch 0 invalid (fail closed)".into());
+    }
     let pair =
         Ed25519KeyPair::from_pkcs8(pkcs8).map_err(|_| "signer: key parse failed".to_string())?;
     Ok(hex_encode(
-        pair.sign(&manifest_message(sha256_hex, len)).as_ref(),
+        pair.sign(&manifest_message(sha256_hex, len, signer_epoch))
+            .as_ref(),
     ))
 }
 
@@ -78,14 +90,18 @@ fn verify_signature(
     signature_hex: &str,
     sha256_hex: &str,
     len: u64,
+    signer_epoch: u64,
 ) -> Result<(), String> {
+    if signer_epoch == 0 {
+        return Err("denied: signer epoch 0 invalid (fail closed)".into());
+    }
     let public_key = hex_decode(public_key_hex)?;
     let signature = hex_decode(signature_hex)?;
     if public_key.len() != 32 || signature.len() != 64 {
         return Err("denied: malformed signer material".into());
     }
     UnparsedPublicKey::new(&ED25519, &public_key)
-        .verify(&manifest_message(sha256_hex, len), &signature)
+        .verify(&manifest_message(sha256_hex, len, signer_epoch), &signature)
         .map_err(|_| "denied: worker manifest signature invalid".to_string())
 }
 
@@ -112,6 +128,7 @@ pub fn verify_and_stage(
     expected_sha256: &str,
     public_key_hex: &str,
     signature_hex: &str,
+    signer_epoch: u64,
     stage_dir: &Path,
 ) -> Result<PathBuf, String> {
     if expected_sha256.len() != 64 {
@@ -131,7 +148,13 @@ pub fn verify_and_stage(
     if digest != expected_sha256 {
         return Err("denied: worker manifest pin mismatch".into());
     }
-    verify_signature(public_key_hex, signature_hex, &digest, bytes.len() as u64)?;
+    verify_signature(
+        public_key_hex,
+        signature_hex,
+        &digest,
+        bytes.len() as u64,
+        signer_epoch,
+    )?;
     let staged = stage_dir.join("worker-bin");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

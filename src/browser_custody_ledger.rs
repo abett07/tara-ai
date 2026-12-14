@@ -47,6 +47,41 @@ pub struct CustodyLedger {
     conn: Connection,
 }
 
+/// Reviewed worker permit: the ONLY token spawn/ingest accept for a
+/// reserved dispatch. Fields are private and there is no public
+/// constructor: a permit exists only if `reserve_dispatch` minted it
+/// inside the ledger transaction that CAS-reserved the exact custody
+/// tuple under a pinned manifest + signer epoch. Not Clone: one
+/// permit, one worker, one result digest.
+pub struct ReviewedWorkerPermit {
+    ledger_id: i64,
+    generation: i64,
+    revision: i64,
+    manifest_sha256: String,
+    signer_epoch: u64,
+    nonce: String,
+}
+
+impl ReviewedWorkerPermit {
+    pub fn generation(&self) -> i64 {
+        self.generation
+    }
+    pub fn signer_epoch(&self) -> u64 {
+        self.signer_epoch
+    }
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
+    }
+    pub fn nonce(&self) -> &str {
+        &self.nonce
+    }
+    fn matches(&self, claim: &CustodyClaim) -> bool {
+        self.ledger_id == claim.ledger_id
+            && self.generation == claim.generation
+            && self.revision == claim.revision
+    }
+}
+
 fn sha256_hex(text: &str) -> String {
     ring::digest::digest(&ring::digest::SHA256, text.as_bytes())
         .as_ref()
@@ -221,6 +256,12 @@ impl CustodyLedger {
                UNIQUE(ledger_id, seq));
              CREATE TABLE IF NOT EXISTS custody_meta(
                k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS custody_reservations(
+               ledger_id INTEGER NOT NULL, generation INTEGER NOT NULL,
+               revision INTEGER NOT NULL, nonce TEXT NOT NULL,
+               manifest_sha256 TEXT NOT NULL, signer_epoch INTEGER NOT NULL,
+               state TEXT NOT NULL, result_digest TEXT,
+               PRIMARY KEY(ledger_id, generation, revision));
              INSERT OR IGNORE INTO custody_meta(k,v) VALUES('startup_fence','open');",
         )
         .map_err(|e| e.to_string())?;
@@ -343,6 +384,149 @@ impl CustodyLedger {
             revision: next_revision,
             ..claim.clone()
         })
+    }
+
+    /// Atomic dispatch reservation (broker Step1): in one immediate
+    /// transaction, verify the exact active tuple + chain, then
+    /// INSERT the reservation row keyed by (ledger, generation,
+    /// revision). A second reservation for the same tuple violates
+    /// the primary key and loses; only the winner receives a
+    /// ReviewedWorkerPermit bound to manifest + signer epoch + nonce.
+    pub fn reserve_dispatch(
+        &mut self,
+        claim: &CustodyClaim,
+        manifest_sha256: &str,
+        signer_epoch: u64,
+    ) -> Result<ReviewedWorkerPermit, String> {
+        if signer_epoch == 0 {
+            return Err("denied: signer epoch 0 invalid (fail closed)".into());
+        }
+        if !valid_manifest(manifest_sha256) {
+            return Err("denied: worker manifest missing or mismatch".into());
+        }
+        let tx = self.tx()?;
+        if fence_closed_conn(&tx) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
+        let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
+        if state != "active"
+            || owner != claim.owner
+            || agent != claim.agent
+            || session != claim.session
+            || revision != claim.revision
+            || generation != claim.generation
+        {
+            return Err("denied: custody tuple, state, revision, or generation mismatch".into());
+        }
+        let pinned: String = tx
+            .query_row(
+                "SELECT worker_manifest_sha256 FROM custody_ledger WHERE ledger_id=?1",
+                params![claim.ledger_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if pinned != manifest_sha256 {
+            return Err("denied: reservation manifest does not match pinned manifest".into());
+        }
+        verify_chain_conn(&tx, claim.ledger_id)?;
+        verify_head_conn(&tx, claim.ledger_id, &state, revision, generation)?;
+        let nonce = {
+            use ring::rand::SecureRandom;
+            let mut buf = [0u8; 16];
+            ring::rand::SystemRandom::new()
+                .fill(&mut buf)
+                .map_err(|_| "denied: reservation nonce generation failed".to_string())?;
+            buf.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        tx.execute(
+            "INSERT INTO custody_reservations(ledger_id,generation,revision,nonce,manifest_sha256,signer_epoch,state,result_digest) VALUES(?1,?2,?3,?4,?5,?6,'reserved',NULL)",
+            params![claim.ledger_id, generation, revision, nonce, manifest_sha256, signer_epoch as i64],
+        )
+        .map_err(|_| "denied: dispatch already reserved for this custody tuple".to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(ReviewedWorkerPermit {
+            ledger_id: claim.ledger_id,
+            generation,
+            revision,
+            manifest_sha256: manifest_sha256.to_string(),
+            signer_epoch,
+            nonce,
+        })
+    }
+
+    /// Result-digest-bound one-use ingest: the permit's reservation
+    /// moves reserved->consumed with the exact result digest in the
+    /// same immediate transaction that consumes the custody tuple.
+    /// Replay, a different digest, a foreign permit, or a second
+    /// ingester all lose the CAS.
+    pub fn ingest_result_digest(
+        &mut self,
+        claim: &CustodyClaim,
+        permit: &ReviewedWorkerPermit,
+        result_digest: &str,
+    ) -> Result<CustodyClaim, String> {
+        if !valid_manifest(result_digest) {
+            return Err("denied: result digest malformed".into());
+        }
+        if !permit.matches(claim) {
+            return Err("denied: permit does not match custody tuple".into());
+        }
+        let tx = self.tx()?;
+        if fence_closed_conn(&tx) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
+        let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
+        if state != "active"
+            || owner != claim.owner
+            || agent != claim.agent
+            || session != claim.session
+            || revision != claim.revision
+            || generation != claim.generation
+        {
+            return Err("denied: custody tuple, state, revision, or generation mismatch".into());
+        }
+        verify_chain_conn(&tx, claim.ledger_id)?;
+        verify_head_conn(&tx, claim.ledger_id, &state, revision, generation)?;
+        let reserved = tx
+            .execute(
+                "UPDATE custody_reservations SET state='consumed', result_digest=?2 WHERE ledger_id=?1 AND generation=?3 AND revision=?4 AND nonce=?5 AND manifest_sha256=?6 AND signer_epoch=?7 AND state='reserved' AND result_digest IS NULL",
+                params![claim.ledger_id, result_digest, generation, revision, permit.nonce, permit.manifest_sha256, permit.signer_epoch as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        if reserved != 1 {
+            return Err("denied: reservation already consumed or permit mismatch".into());
+        }
+        let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
+        let changed = tx
+            .execute(
+                "UPDATE custody_ledger SET state='consumed', authorization_revision=?2 WHERE ledger_id=?1 AND state='active' AND authorization_revision=?3 AND generation=?4 AND owner_id=?5 AND agent_id=?6 AND session_id=?7",
+                params![claim.ledger_id, next_revision, revision, generation, owner, agent, session],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed != 1 {
+            return Err("denied: concurrent custody change".into());
+        }
+        event_conn(&tx, claim.ledger_id, "ingest", next_revision, generation)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(CustodyClaim {
+            revision: next_revision,
+            ..claim.clone()
+        })
+    }
+
+    pub fn reservation_result_digest(
+        &self,
+        claim: &CustodyClaim,
+    ) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT result_digest FROM custody_reservations WHERE ledger_id=?1 AND generation=?2 AND revision=?3",
+                params![claim.ledger_id, claim.generation, claim.revision],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|v| v.flatten())
+            .map_err(|e| e.to_string())
     }
 
     pub fn revoke(&mut self, claim: &CustodyClaim) -> Result<CustodyClaim, String> {
@@ -852,5 +1036,63 @@ mod tests {
             "consumed cannot dispatch"
         );
         l.verify_chain(c.ledger_id).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod broker_tests {
+    use super::*;
+    const M: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    fn req<'a>(session: &'a str, profile: &'a str) -> ClaimRequest<'a> {
+        ClaimRequest {
+            owner: "owner",
+            agent: "a",
+            session,
+            profile,
+            origin: "https://example.invalid",
+            manifest_sha256: M,
+            expected_manifest_sha256: M,
+        }
+    }
+    #[test]
+    fn browser_broker_reservation_permit_and_result_digest_cas() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c = l.claim(&req("s-broker", "p-broker")).unwrap();
+        // Epoch 0 / wrong manifest denied.
+        assert!(l.reserve_dispatch(&c, M, 0).is_err());
+        assert!(l.reserve_dispatch(&c, &"b".repeat(64), 1).is_err());
+        let permit = l.reserve_dispatch(&c, M, 3).unwrap();
+        assert_eq!(permit.signer_epoch(), 3);
+        assert_eq!(permit.generation(), c.generation);
+        assert!(!permit.nonce().is_empty());
+        // Second reservation for same tuple loses (atomic CAS).
+        assert!(l.reserve_dispatch(&c, M, 3).is_err());
+        let digest = "c".repeat(64);
+        // Malformed digest denied, reservation stays live.
+        assert!(l.ingest_result_digest(&c, &permit, "xyz").is_err());
+        let consumed = l.ingest_result_digest(&c, &permit, &digest).unwrap();
+        assert_eq!(consumed.revision, c.revision + 1);
+        assert_eq!(
+            l.reservation_result_digest(&c).unwrap().as_deref(),
+            Some(digest.as_str())
+        );
+        // Replay with same or different digest denied.
+        assert!(l.ingest_result_digest(&c, &permit, &digest).is_err());
+        assert!(
+            l.ingest_result_digest(&c, &permit, &"d".repeat(64))
+                .is_err()
+        );
+        l.verify_chain(c.ledger_id).unwrap();
+    }
+    #[test]
+    fn browser_broker_permit_from_other_claim_denied() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c1 = l.claim(&req("s-b1", "p-b1")).unwrap();
+        let c2 = l.claim(&req("s-b2", "p-b2")).unwrap();
+        let permit = l.reserve_dispatch(&c1, M, 1).unwrap();
+        assert!(
+            l.ingest_result_digest(&c2, &permit, &"e".repeat(64))
+                .is_err()
+        );
     }
 }

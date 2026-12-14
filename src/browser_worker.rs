@@ -5,7 +5,9 @@
 //! deny-by-default CONNECT proxy (direct-IP/unlisted denied, resolved
 //! IPs must be public), with QUIC/WebRTC UDP bypass fenced off.
 
-use crate::browser_custody_ledger::{ClaimRequest, CustodyClaim, CustodyLedger};
+use crate::browser_custody_ledger::{
+    ClaimRequest, CustodyClaim, CustodyLedger, ReviewedWorkerPermit,
+};
 use crate::browser_manifest::verify_and_stage;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -33,6 +35,9 @@ pub struct WorkerConfig {
     pub expected_manifest_sha256: String,
     pub manifest_public_key_hex: String,
     pub manifest_signature_hex: String,
+    /// Signer-root generation bound into the manifest signature and
+    /// the reservation permit. 0 is invalid, fail closed.
+    pub signer_epoch: u64,
     pub sandbox: SandboxMode,
     /// Exact https origins (normalized) allowed for non-loopback
     /// dispatch. Empty = loopback fixture only, fail closed.
@@ -56,6 +61,9 @@ pub struct WorkerOutcome {
     pub marker_found: bool,
     pub generation: i64,
     pub exit_code: Option<i32>,
+    /// sha256 of the exact stdout bytes ingested, bound into the
+    /// reservation CAS at consume time.
+    pub result_digest: String,
     pub profile_dir: PathBuf,
 }
 
@@ -63,6 +71,7 @@ pub struct RunningWorker {
     // Held for its Drop: stops the egress proxy accept loop.
     _proxy: Option<EgressProxy>,
     claim: CustodyClaim,
+    permit: ReviewedWorkerPermit,
     child: std::process::Child,
     profile_dir: PathBuf,
     timeout: Duration,
@@ -204,12 +213,24 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
                 || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])))
         }
         std::net::IpAddr::V6(v6) => {
+            // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible
+            // (::a.b.c.d) forms are judged by the IPv4 rules, so a
+            // mapped loopback/private address can never pass as a
+            // public IPv6 dial target.
+            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+                return public_ip(std::net::IpAddr::V4(v4));
+            }
             let seg = v6.segments();
             !(v6.is_loopback()
                 || v6.is_multicast()
                 || v6.is_unspecified()
                 || (seg[0] & 0xfe00) == 0xfc00
-                || (seg[0] & 0xffc0) == 0xfe80)
+                || (seg[0] & 0xffc0) == 0xfe80
+                // documentation 2001:db8::/32, discard 100::/64,
+                // benchmarking 2001:2::/48
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+                || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0)
+                || (seg[0] == 0x2001 && seg[1] == 0x0002 && seg[2] == 0))
         }
     }
 }
@@ -391,6 +412,9 @@ pub fn bwrap_args(
         "--die-with-parent",
         "--new-session",
         "--clearenv",
+        "--cap-drop",
+        "ALL",
+        "--unshare-cgroup-try",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -492,6 +516,9 @@ pub fn spawn_worker(
     if cfg.manifest_public_key_hex.is_empty() || cfg.manifest_signature_hex.is_empty() {
         return Err("denied: worker manifest signer not configured (fail closed)".into());
     }
+    if cfg.signer_epoch == 0 {
+        return Err("denied: signer epoch 0 invalid (fail closed)".into());
+    }
     if cfg.max_dom_bytes == 0 || cfg.max_dom_bytes > 16 * 1024 * 1024 {
         return Err("denied: worker output cap out of bounds".into());
     }
@@ -505,6 +532,16 @@ pub fn spawn_worker(
         expected_manifest_sha256: &cfg.expected_manifest_sha256,
     })?;
     ledger.authorize_dispatch(&claim)?;
+    // Broker Step1: atomic reservation mints the only permit this
+    // worker may spawn/ingest under; a second reservation for the
+    // same tuple loses before any process exists.
+    let permit = match ledger.reserve_dispatch(&claim, &manifest, cfg.signer_epoch) {
+        Ok(permit) => permit,
+        Err(e) => {
+            let _ = ledger.revoke(&claim);
+            return Err(e);
+        }
+    };
     // Fresh per-generation profile: a stale or planted directory from
     // an earlier incarnation is never reused or trusted.
     let profile_dir = cfg
@@ -533,6 +570,7 @@ pub fn spawn_worker(
             &cfg.expected_manifest_sha256,
             &cfg.manifest_public_key_hex,
             &cfg.manifest_signature_hex,
+            cfg.signer_epoch,
             &profile_dir,
         )?;
         let inner = chromium_args_proxied(
@@ -580,6 +618,7 @@ pub fn spawn_worker(
         Ok(child) => Ok(RunningWorker {
             _proxy: proxy,
             claim,
+            permit,
             child,
             profile_dir,
             timeout: cfg.timeout,
@@ -650,22 +689,26 @@ impl RunningWorker {
         if final_size > self.max_dom_bytes as u64 {
             return Err("worker output cap exceeded".into());
         }
-        // One-use CAS consume after exit: a revoke during the run,
-        // a replay, or a second wait_ingest all fail here.
-        ledger.ingest_result(&self.claim)?;
-        let dom = {
+        let dom_bytes = {
             use std::io::Read;
             let mut buf = Vec::new();
             if let Ok(file) = std::fs::File::open(&stdout_path) {
                 let _ = file.take(self.max_dom_bytes as u64).read_to_end(&mut buf);
             }
-            String::from_utf8_lossy(&buf).into_owned()
+            buf
         };
+        let result_digest = crate::browser_manifest::sha256_bytes(&dom_bytes);
+        // One-use CAS consume after exit, bound to the exact result
+        // digest + permit nonce: a revoke during the run, a replay,
+        // a swapped result, or a second wait_ingest all fail here.
+        ledger.ingest_result_digest(&self.claim, &self.permit, &result_digest)?;
+        let dom = String::from_utf8_lossy(&dom_bytes).into_owned();
         Ok(WorkerOutcome {
             marker_found: !marker.is_empty() && dom.contains(marker),
             dom,
             generation: self.claim.generation,
             exit_code: status.code(),
+            result_digest,
             profile_dir: self.profile_dir.clone(),
         })
     }
@@ -733,8 +776,8 @@ mod tests {
         let bytes = std::fs::read(&chromium).unwrap();
         let sha = crate::browser_manifest::sha256_bytes(&bytes);
         let key = crate::browser_manifest::generate_signing_key().unwrap();
-        let sig =
-            crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64).unwrap();
+        let sig = crate::browser_manifest::sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 1)
+            .unwrap();
         let sandbox = if std::env::var("TARA_SANDBOX").as_deref() == Ok("bubblewrap") {
             SandboxMode::Bubblewrap {
                 bwrap: PathBuf::from("/usr/bin/bwrap"),
@@ -746,6 +789,7 @@ mod tests {
             expected_manifest_sha256: sha,
             manifest_public_key_hex: key.public_key_hex,
             manifest_signature_hex: sig,
+            signer_epoch: 1,
             sandbox,
             allowed_origins: vec!["https://example.com".into()],
             max_dom_bytes: 4 * 1024 * 1024,
@@ -888,25 +932,27 @@ mod tests {
         let bytes = std::fs::read(&bin).unwrap();
         let sha = sha256_bytes(&bytes);
         let key = generate_signing_key().unwrap();
-        let sig = sign_manifest(&key.pkcs8, &sha, bytes.len() as u64).unwrap();
+        let sig = sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 1).unwrap();
         let stage = root.join("stage");
         std::fs::create_dir_all(&stage).unwrap();
-        let staged = verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, &stage).unwrap();
+        let staged = verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, 1, &stage).unwrap();
         assert_eq!(std::fs::read(&staged).unwrap(), bytes);
         // Tampered binary: digest and signature no longer match.
         std::fs::write(&bin, "#!/bin/sh\necho evil\n").unwrap();
         let stage2 = root.join("stage2");
         std::fs::create_dir_all(&stage2).unwrap();
-        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, &stage2).is_err());
+        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig, 1, &stage2).is_err());
         // Forged signature over correct digest rejected.
         let bad_sig = "00".repeat(64);
         let stage3 = root.join("stage3");
         std::fs::create_dir_all(&stage3).unwrap();
-        assert!(verify_and_stage(&staged, &sha, &key.public_key_hex, &bad_sig, &stage3).is_err());
+        assert!(
+            verify_and_stage(&staged, &sha, &key.public_key_hex, &bad_sig, 1, &stage3).is_err()
+        );
         // Empty signer material fails closed.
         let stage4 = root.join("stage4");
         std::fs::create_dir_all(&stage4).unwrap();
-        assert!(verify_and_stage(&staged, &sha, "", "", &stage4).is_err());
+        assert!(verify_and_stage(&staged, &sha, "", "", 1, &stage4).is_err());
     }
 
     #[test]
@@ -948,6 +994,7 @@ mod tests {
             !outer.iter().any(|a| a == "--unshare-net"),
             "loopback fixture needs shared net"
         );
+        assert!(outer.iter().any(|a| a == "--cap-drop"), "{outer:?}");
     }
 
     #[test]
@@ -1062,5 +1109,62 @@ mod tests {
             "second ingest of same generation rejected"
         );
         worker.cleanup_profile().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod broker_worker_tests {
+    use super::*;
+    #[test]
+    fn browser_broker_public_ip_denies_mapped_and_special_v6() {
+        for ip in [
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.1.1",
+            "::ffff:169.254.1.1",
+            "::ffff:100.64.0.1",
+            "::127.0.0.1",
+            "2001:db8::1",
+            "100::1",
+            "fe80::1",
+            "fd00::1",
+            "::1",
+        ] {
+            assert!(!public_ip(ip.parse().unwrap()), "{ip} must be denied");
+        }
+        for ip in [
+            "93.184.216.34",
+            "2606:2800:21f:cb07:6820:80da:af6b:8b2c",
+            "::ffff:93.184.216.34",
+        ] {
+            assert!(public_ip(ip.parse().unwrap()), "{ip} must be public");
+        }
+    }
+    #[test]
+    fn browser_broker_signer_epoch_bound_in_manifest() {
+        use crate::browser_manifest::{
+            generate_signing_key, sha256_bytes, sign_manifest, verify_and_stage,
+        };
+        let root = std::env::temp_dir().join(format!("tara-m2-epoch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let bin = root.join("bin");
+        std::fs::write(&bin, "#!/bin/sh\necho ok\n").unwrap();
+        let bytes = std::fs::read(&bin).unwrap();
+        let sha = sha256_bytes(&bytes);
+        let key = generate_signing_key().unwrap();
+        let sig3 = sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 3).unwrap();
+        let stage = root.join("s3");
+        std::fs::create_dir_all(&stage).unwrap();
+        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig3, 3, &stage).is_ok());
+        // Same signature under a different epoch (rotation rollback) denied.
+        let stage2 = root.join("s2");
+        std::fs::create_dir_all(&stage2).unwrap();
+        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig3, 2, &stage2).is_err());
+        // Epoch 0 never valid.
+        assert!(sign_manifest(&key.pkcs8, &sha, bytes.len() as u64, 0).is_err());
+        let stage0 = root.join("s0");
+        std::fs::create_dir_all(&stage0).unwrap();
+        assert!(verify_and_stage(&bin, &sha, &key.public_key_hex, &sig3, 0, &stage0).is_err());
     }
 }
