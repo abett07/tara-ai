@@ -168,7 +168,9 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .pressed(item.done)
                         .on_press(move |s: &mut State| s.toggle_workspace_item(id))
                         .build(kit)
-                        .key(format!("workspace-toggle-{id}")),
+                        .key(format!("workspace-toggle-{id}"))
+                        .min_w(crate::theme::TOUCH_TARGET)
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             line = line
