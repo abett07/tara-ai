@@ -19,3 +19,5 @@ Fixture response context must not move backward relative to admission. Timed eve
 Optional disposable SQLite ledger: consumes an approved review before the fake send, rejects replay across reopened adapters and concurrent connections, and retains consumption on a failed response. The default remains process-local. This does not protect against deletion, database rollback, forged registrations, or an external effect/revocation race; no production authority or trusted witness is implemented.
 
 Fixture ledger creation uses owner-only mode0600; existing nonregular, symlink, hardlink and unsafe-mode files are rejected. Open-existing mode refuses automatic recreation during consumption. This metadata precheck is not race-resistant path resolution, external custody or rollback protection.
+
+A failed policy-context read or unrecognized context object is denied before dispatch or response publication. Failure after fake dispatch retains the consumed review. This is fixture behavior, not an actual policy authority.

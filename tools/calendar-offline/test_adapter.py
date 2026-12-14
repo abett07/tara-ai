@@ -161,6 +161,23 @@ class Cases(unittest.TestCase):
             p.chmod(0o644)
             with self.assertRaises(Denied):Adapter(self.f,[self.r],ledger_path=p)
             self.assertEqual(self.f.calls,[])
+    def test_policy_read_failure_before_dispatch_denied(self):
+        def unavailable():raise OSError("fixture policy unavailable")
+        with self.assertRaises(Denied):self.a.read(self.r,unavailable)
+        self.assertEqual(self.f.calls,[])
+    def test_policy_read_failure_after_dispatch_denied_and_consumed(self):
+        def current():
+            if self.f.calls:raise OSError("fixture policy unavailable")
+            return self.c
+        with self.assertRaises(Denied):self.a.read(self.r,current)
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_policy_wrong_object_denied(self):
+        class ContextAlias:
+            def __getattr__(self,name):return getattr(context,name)
+        context=self.c
+        with self.assertRaises(Denied):self.a.read(self.r,lambda:ContextAlias())
+        self.assertEqual(self.f.calls,[])
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))

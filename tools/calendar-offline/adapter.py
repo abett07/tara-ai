@@ -114,9 +114,17 @@ class Adapter:
                     and c.active is True and c.paused is False and c.scopes==(SCOPE,))
             except (ValueError,TypeError,AttributeError):
                 return False
+        def observe():
+            try:
+                c=current()
+            except Exception as ex:
+                raise Denied("fixture policy unavailable") from ex
+            if type(c) is not Context:
+                raise Denied("invalid fixture policy context")
+            return c
         key=(r.owner,r.grant,r.review_id)
         with self.lock:
-            admitted=current()
+            admitted=observe()
             if self.approved_reviews.get(key)!=r or not valid(admitted):
                 raise Denied("stale or unapproved review")
             self._consume(key)
@@ -127,7 +135,7 @@ class Adapter:
             reply=self.transport.send("GET",ENDPOINT,params)
         except Exception as ex:
             raise Denied("transport failed; review consumed") from ex
-        observed=current()
+        observed=observe()
         if (type(reply) is not Response or type(reply.status) is not int or reply.status!=200
                 or reply.redirected is not False or not valid(observed)
                 or observed.now<admitted.now):
