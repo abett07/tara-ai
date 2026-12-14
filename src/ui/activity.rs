@@ -1954,7 +1954,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .on_press(|s: &mut State| s.dialog = crate::app::Dialog::EmailPreview)
                             .build(kit)
                             .key("create-email")
-                            .radius(24.0),
+                            .h(crate::theme::TOUCH_TARGET)
+                            .radius(22.0),
                     ),
             );
     }
