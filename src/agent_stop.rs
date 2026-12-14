@@ -267,10 +267,11 @@ pub fn history(c: &Connection, owner: i64) -> rusqlite::Result<Vec<Receipt>> {
 pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
     use rune::{col, text};
     use rune_kit::{Button, ButtonVariant};
-    let mut out=col().key("agent-stop-card").w_full().gap(6.).child(text("Selected agent · stop reviewed current work").font(k.ty.ui_medium).color(k.c.text_base)).child(text("Cancels this agent’s queued work and requests stop of its running work. Other agents, future schedules and connector grants are outside this finite review. Dispatched outcomes remain unknown.").font(k.ty.small).color(k.c.text_base).wrap_anywhere());
+    let mut out=col().key("agent-stop-card").role("group").label("Selected agent stop review").w_full().gap(6.).child(text("Selected agent · stop reviewed current work").font(k.ty.ui_medium).color(k.c.text_base)).child(text("Cancels this agent’s queued work and requests stop of its running work. Other agents, future schedules and connector grants are outside this finite review. Dispatched outcomes remain unknown.").font(k.ty.small).color(k.c.text_base).wrap_anywhere());
     out = out.child(
         Button::new("Review selected agent stop")
             .variant(ButtonVariant::Outline)
+            .press_on_return(true)
             .on_press(|s: &mut crate::app::State, tx: &mut rune::Tx| {
                 s.review_agent_stop();
                 tx.focus_when_shown(
@@ -283,6 +284,7 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
                 );
             })
             .build(k)
+            .label("Review selected agent stop")
             .key("agent-stop-review")
             .h(crate::theme::TOUCH_TARGET),
     );
@@ -303,8 +305,8 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
             .collect::<Vec<_>>()
             .join("\n");
         out=out.child(text(format!("Agent #{} · exact current stream: {}\n{}\nReview expires at UTC {}. Unknown outcomes are never replayed.",r.owner,r.stream.is_some(),detail,r.expires)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
-   .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State,tx:&mut rune::Tx|{s.confirm_agent_stop(&nonce);if s.agent_stop.review.is_none(){tx.focus_when_shown("agent-stop-review",true);}}).build(k).key("agent-stop-confirm").h(crate::theme::TOUCH_TARGET))
-   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State,tx:&mut rune::Tx|{s.discard_agent_stop();tx.focus_when_shown("agent-stop-review",true);}).build(k).key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
+   .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State,tx:&mut rune::Tx|{s.confirm_agent_stop(&nonce);if s.agent_stop.review.is_none(){tx.focus_when_shown("agent-stop-review",true);}}).build(k).label("Confirm exact agent stop").key("agent-stop-confirm").h(crate::theme::TOUCH_TARGET))
+   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State,tx:&mut rune::Tx|{s.discard_agent_stop();tx.focus_when_shown("agent-stop-review",true);}).build(k).label("Discard stop review").key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
     }
     if s.agent_stop.owner == Some(s.active_bot_id()) && s.agent_stop.chat == Some(s.current().id) {
         if let Some(n) = &s.agent_stop.notice {
