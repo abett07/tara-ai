@@ -52,6 +52,17 @@ pub fn dispatch_browser_action(
     }
     let live = !loopback_host(&action.origin) || !loopback_host(&action.url);
     if live
+        && !matches!(
+            cfg.worker.sandbox,
+            crate::browser_worker::SandboxMode::Bubblewrap { .. }
+        )
+    {
+        return Err(
+            "denied: live dispatch requires bubblewrap isolation (netns residual: proxy fence only)"
+                .into(),
+        );
+    }
+    if live
         && !crate::browser_worker::origin_allowlisted(
             &cfg.allowed_origins,
             &action.origin,
@@ -145,6 +156,7 @@ struct RawBrowserSettings {
     fixture_marker: String,
     timeout_secs: Option<u64>,
     allowed_origins: Option<Vec<String>>,
+    allowed_origins_review_expires_at: Option<i64>,
 }
 
 fn valid_hex(text: &str, len: usize) -> bool {
@@ -163,8 +175,10 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o002 != 0 {
-            return Err("denied: browser-worker settings world-writable".into());
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(
+                "denied: browser-worker settings must be mode 0600 (signer root material)".into(),
+            );
         }
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -196,6 +210,19 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
             return Err("denied: browser-worker settings paths must be absolute".into());
         }
     }
+    // Snap chrome is a shim (snapd confinement + auto-refresh swaps
+    // bytes under the pin); only a real staged binary may be pinned.
+    let chromium_path = std::path::Path::new(&raw.chromium);
+    let snap_shim = raw.chromium.starts_with("/snap/")
+        || raw.chromium == "/usr/bin/chromium-browser"
+        || raw.chromium == "/bin/chromium-browser"
+        || std::fs::canonicalize(chromium_path)
+            .is_ok_and(|resolved| resolved.starts_with("/snap/") || resolved.ends_with("snapd"));
+    if snap_shim {
+        return Err(
+            "denied: snap chromium shim cannot be pinned; provision a real chromium binary".into(),
+        );
+    }
     let sandbox = match raw.sandbox.as_str() {
         "chromium" => crate::browser_worker::SandboxMode::Chromium,
         "bubblewrap" => {
@@ -220,6 +247,28 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
         };
         if !allowed_origins.contains(&normalized) {
             allowed_origins.push(normalized);
+        }
+    }
+    if !allowed_origins.is_empty() {
+        // Cross-origin review expiry: an allowlist without a live
+        // review window is stale by definition and fails closed.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        match raw.allowed_origins_review_expires_at {
+            Some(expires_at) if expires_at > now => {}
+            _ => {
+                return Err(
+                    "denied: allowed_origins review missing or expired (fail closed)".into(),
+                );
+            }
+        }
+        if !matches!(
+            sandbox,
+            crate::browser_worker::SandboxMode::Bubblewrap { .. }
+        ) {
+            return Err("denied: live allowlist requires bubblewrap sandbox".into());
         }
     }
     let timeout_secs = raw.timeout_secs.unwrap_or(20);
@@ -345,7 +394,10 @@ mod tests {
         action.origin = "https://example.com".into();
         action.url = "https://example.com/".into();
         let err = dispatch_browser_action(&cfg, &action).unwrap_err();
-        assert!(err.contains("local-fixture only"), "{err}");
+        assert!(
+            err.contains("bubblewrap") || err.contains("local-fixture only"),
+            "{err}"
+        );
         assert!(!root.join("profiles").exists(), "worker never spawned");
     }
 
@@ -354,6 +406,9 @@ mod tests {
         let (_root, mut cfg, mut action) =
             setup_pub("allow", "echo '<html>M2-DISPATCH-MARKER</html>'");
         cfg.allowed_origins = vec!["https://example.com".into()];
+        cfg.worker.sandbox = crate::browser_worker::SandboxMode::Bubblewrap {
+            bwrap: PathBuf::from("/usr/bin/bwrap"),
+        };
         action.origin = "https://example.com".into();
         action.url = "https://example.com/".into();
         let status = dispatch_browser_action(&cfg, &action).unwrap();
@@ -366,6 +421,9 @@ mod tests {
         // Same config, unlisted origin: denied before spawn.
         let (root2, mut cfg2, mut action2) = setup_pub("unlisted", "echo M2-DISPATCH-MARKER");
         cfg2.allowed_origins = vec!["https://example.com".into()];
+        cfg2.worker.sandbox = crate::browser_worker::SandboxMode::Bubblewrap {
+            bwrap: PathBuf::from("/usr/bin/bwrap"),
+        };
         action2.origin = "https://evil.example".into();
         action2.url = "https://evil.example/".into();
         let err = dispatch_browser_action(&cfg2, &action2).unwrap_err();
@@ -374,6 +432,9 @@ mod tests {
         // Allowlist entry must not widen to subdomains or other ports.
         let (_r3, mut cfg3, mut action3) = setup_pub("subdom", "echo M2-DISPATCH-MARKER");
         cfg3.allowed_origins = vec!["https://example.com".into()];
+        cfg3.worker.sandbox = crate::browser_worker::SandboxMode::Bubblewrap {
+            bwrap: PathBuf::from("/usr/bin/bwrap"),
+        };
         action3.origin = "https://sub.example.com".into();
         action3.url = "https://sub.example.com/".into();
         assert!(dispatch_browser_action(&cfg3, &action3).is_err());
@@ -394,7 +455,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("browser-worker.json");
         let json = format!(
-            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/usr/bin/chromium-browser\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"manifest_signer_epoch\":1,\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20,\"allowed_origins\":[\"https://example.com\"]}}",
+            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/opt/chromium/chrome\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"manifest_signer_epoch\":1,\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20,\"allowed_origins\":[\"https://example.com\"],\"allowed_origins_review_expires_at\":4102444800}}",
             root.display(),
             root.display(),
             "a".repeat(64),
@@ -469,6 +530,134 @@ mod tests {
         );
         assert!(status.marker_found, "live marker missing: {status:?}");
         assert_eq!(status.exit_code, Some(0));
+    }
+}
+
+#[cfg(test)]
+mod m2_residuals_tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn settings_json(root: &std::path::Path, chromium: &str, sandbox: &str, extra: &str) -> String {
+        format!(
+            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"{chromium}\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"manifest_signer_epoch\":2,\"sandbox\":\"{sandbox}\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20{extra}}}",
+            root.display(),
+            root.display(),
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(128)
+        )
+    }
+
+    #[test]
+    fn browser_m2_residuals_settings_fail_closed() {
+        let root = std::env::temp_dir().join(format!("tara-m2-resid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("browser-worker.json");
+        let write = |json: &str, mode: u32| {
+            std::fs::write(&path, json).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let live = ",\"allowed_origins\":[\"https://example.com\"],\"allowed_origins_review_expires_at\":4102444800";
+        // Snap shim rejected even with bubblewrap + live review.
+        write(
+            &settings_json(&root, "/snap/bin/chromium", "bubblewrap", live),
+            0o600,
+        );
+        assert!(load_browser_settings(&path).err().unwrap().contains("snap"));
+        write(
+            &settings_json(&root, "/usr/bin/chromium-browser", "bubblewrap", live),
+            0o600,
+        );
+        assert!(load_browser_settings(&path).is_err());
+        // Group-readable signer settings rejected.
+        write(
+            &settings_json(&root, "/opt/chromium/chrome", "bubblewrap", live),
+            0o640,
+        );
+        assert!(load_browser_settings(&path).is_err());
+        // Live allowlist without review expiry rejected.
+        write(
+            &settings_json(
+                &root,
+                "/opt/chromium/chrome",
+                "bubblewrap",
+                ",\"allowed_origins\":[\"https://example.com\"]",
+            ),
+            0o600,
+        );
+        assert!(
+            load_browser_settings(&path)
+                .err()
+                .unwrap()
+                .contains("review")
+        );
+        // Expired review rejected.
+        write(
+            &settings_json(
+                &root,
+                "/opt/chromium/chrome",
+                "bubblewrap",
+                ",\"allowed_origins\":[\"https://example.com\"],\"allowed_origins_review_expires_at\":1",
+            ),
+            0o600,
+        );
+        assert!(load_browser_settings(&path).is_err());
+        // Live allowlist with chromium-only sandbox rejected.
+        write(
+            &settings_json(&root, "/opt/chromium/chrome", "chromium", live),
+            0o600,
+        );
+        assert!(
+            load_browser_settings(&path)
+                .err()
+                .unwrap()
+                .contains("bubblewrap")
+        );
+        // Punycode origin rejected.
+        write(
+            &settings_json(
+                &root,
+                "/opt/chromium/chrome",
+                "bubblewrap",
+                ",\"allowed_origins\":[\"https://xn--exmple-cua.com\"],\"allowed_origins_review_expires_at\":4102444800",
+            ),
+            0o600,
+        );
+        assert!(load_browser_settings(&path).is_err());
+        // Good live config loads.
+        write(
+            &settings_json(&root, "/opt/chromium/chrome", "bubblewrap", live),
+            0o600,
+        );
+        assert!(load_browser_settings(&path).is_ok());
+        let _ = writeln!(std::io::sink());
+    }
+
+    #[test]
+    fn browser_m2_residuals_live_dispatch_requires_bubblewrap() {
+        let (root, mut cfg, mut action) =
+            tests::setup_pub("livebwrap", "echo '<html>M2-DISPATCH-MARKER</html>'");
+        cfg.allowed_origins = vec!["https://example.com".into()];
+        action.origin = "https://example.com".into();
+        action.url = "https://example.com/".into();
+        let err = dispatch_browser_action(&cfg, &action).unwrap_err();
+        assert!(err.contains("bubblewrap"), "{err}");
+        assert!(!root.join("profiles").exists(), "worker never spawned");
+    }
+
+    #[test]
+    fn browser_m2_residuals_signer_rotation_fence() {
+        let old = "a".repeat(64);
+        let new = "b".repeat(64);
+        assert!(crate::browser_manifest::validate_signer_rotation(1, &old, 2, &new).is_ok());
+        assert!(crate::browser_manifest::validate_signer_rotation(1, &old, 2, &old).is_err());
+        assert!(crate::browser_manifest::validate_signer_rotation(1, &old, 3, &new).is_err());
+        assert!(crate::browser_manifest::validate_signer_rotation(2, &old, 1, &new).is_err());
+        assert!(crate::browser_manifest::validate_signer_rotation(0, &old, 1, &new).is_err());
+        assert!(crate::browser_manifest::validate_signer_rotation(1, "zz", 2, &new).is_err());
     }
 }
 

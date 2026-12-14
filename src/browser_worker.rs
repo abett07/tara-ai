@@ -154,6 +154,9 @@ pub fn normalize_allowed_origin(text: &str) -> Option<String> {
                 || label.len() > 63
                 || label.starts_with('-')
                 || label.ends_with('-')
+                // Punycode labels need a separate homograph review;
+            // an exact-origin entry must never smuggle one in.
+                || label.starts_with("xn--")
                 || !label
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
