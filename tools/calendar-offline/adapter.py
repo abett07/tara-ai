@@ -1,0 +1,120 @@
+"""Offline reference adapter; never imports network/OAuth or reads credentials."""
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+import json
+from threading import Lock
+
+SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
+ENDPOINT = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+FIELDS = "timeZone,nextPageToken,items(id,status,summary,start(date,dateTime,timeZone),end(date,dateTime,timeZone))"
+class Denied(Exception): pass
+@dataclass(frozen=True)
+class Review:
+    owner: int
+    chat: int
+    grant: int
+    revision: int
+    pause_revision: int
+    review_id: int
+    start: str
+    end: str
+    issued: int
+    expires: int
+    approved: bool
+@dataclass(frozen=True)
+class Context:
+    owner: int
+    chat: int
+    grant: int
+    revision: int
+    pause_revision: int
+    active: bool
+    paused: bool
+    scopes: tuple
+    now: int
+@dataclass(frozen=True)
+class Response:
+    status: int
+    body: bytes
+    redirected: bool = False
+class Adapter:
+    def __init__(self, transport):
+        self.transport=transport
+        self.used=set()
+        self.lock=Lock()
+    def read(self, review, current):
+        # This process-local ledger is only a fake-transport reference, not
+        # durable authorization or a cross-process atomic effect boundary.
+        r=review
+        def valid(c):
+            try:
+                a,b=date.fromisoformat(r.start),date.fromisoformat(r.end)
+                return (a.isoformat()==r.start and b.isoformat()==r.end
+                    and 0<(b-a).days<=14 and r.owner>=0 and r.chat>0
+                    and r.grant>0 and r.revision>0 and r.review_id>0
+                    and r.pause_revision>=0 and r.approved is True
+                    and 0<=r.issued<=c.now<r.expires<=r.issued+300
+                    and (c.owner,c.chat,c.grant,c.revision,c.pause_revision)==
+                        (r.owner,r.chat,r.grant,r.revision,r.pause_revision)
+                    and c.active is True and c.paused is False and c.scopes==(SCOPE,))
+            except (ValueError,TypeError,AttributeError):
+                return False
+        key=(r.owner,r.grant,r.review_id)
+        with self.lock:
+            if key in self.used or not valid(current()):
+                raise Denied("stale, unapproved or replayed review")
+            self.used.add(key)
+        params={"timeMin":r.start+"T00:00:00Z","timeMax":r.end+"T00:00:00Z",
+                "singleEvents":"true","showDeleted":"false","orderBy":"startTime",
+                "maxResults":"20","timeZone":"UTC","fields":FIELDS}
+        try:
+            reply=self.transport.send("GET",ENDPOINT,params)
+        except Exception as ex:
+            raise Denied("transport failed; review consumed") from ex
+        if reply.status!=200 or reply.redirected or not valid(current()):
+            raise Denied("response rejected")
+        return project(r,reply.body)
+
+def project(r,raw):
+    def unique(pairs):
+        d={}
+        for k,v in pairs:
+            if k in d:raise Denied("duplicate JSON key")
+            d[k]=v
+        return d
+    def safe(v,n):
+        return isinstance(v,str) and 0<len(v)<=n and not any(ord(x)<32 or 127<=ord(x)<=159 for x in v)
+    def moment(v):
+        if not isinstance(v,dict) or set(v)-{"date","dateTime","timeZone"}:
+            raise Denied("event time schema")
+        if "timeZone" in v and not safe(v["timeZone"],100):raise Denied("timezone")
+        if ("date" in v)==("dateTime" in v):raise Denied("event time ambiguity")
+        if "date" in v:
+            d=date.fromisoformat(v["date"])
+            if d.isoformat()!=v["date"]:raise Denied("noncanonical date")
+            return datetime(d.year,d.month,d.day,tzinfo=timezone.utc)
+        d=datetime.fromisoformat(v["dateTime"].replace("Z","+00:00"))
+        if d.tzinfo is None:raise Denied("missing offset")
+        return d.astimezone(timezone.utc)
+    if not isinstance(raw,bytes) or len(raw)>65536:raise Denied("response size")
+    try:
+        page=json.loads(raw,object_pairs_hook=unique)
+        if not isinstance(page,dict) or set(page)-{"items","timeZone","nextPageToken"}:
+            raise Denied("page schema")
+        for k,n in (("timeZone",100),("nextPageToken",2048)):
+            if k in page and not safe(page[k],n):raise Denied("page metadata")
+        items=page.get("items",[])
+        if not isinstance(items,list) or len(items)>20:raise Denied("page limit")
+        seen=set();lo=moment({"date":r.start});hi=moment({"date":r.end})
+        for x in items:
+            if not isinstance(x,dict) or set(x)-{"id","status","summary","start","end"}:
+                raise Denied("event projection")
+            if not safe(x.get("id"),256) or x["id"] in seen:raise Denied("event id")
+            seen.add(x["id"])
+            for k,n in (("summary",1024),("status",32)):
+                if k in x and not safe(x[k],n):raise Denied("event field")
+            a,b=moment(x["start"]),moment(x["end"])
+            if not lo<=a<b<=hi:raise Denied("event outside reviewed window")
+        return items
+    except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,OverflowError) as ex:
+        raise Denied("invalid projection") from ex

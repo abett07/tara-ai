@@ -1,0 +1,80 @@
+import unittest,json
+from dataclasses import replace
+from adapter import Adapter,Review,Context,Response,Denied,SCOPE,ENDPOINT,FIELDS
+
+class Fake:
+    def __init__(self,response=None,hook=None):
+        self.calls=[];self.response=response or Response(200,b'{"items":[]}');self.hook=hook
+    def send(self,method,url,params):
+        self.calls.append((method,url,params))
+        if self.hook:self.hook()
+        return self.response
+class Cases(unittest.TestCase):
+    def setUp(self):
+        self.r=Review(1,2,3,4,5,6,"2026-12-14","2026-12-15",100,400,True)
+        self.c=Context(1,2,3,4,5,True,False,(SCOPE,),101)
+        self.f=Fake();self.a=Adapter(self.f)
+    def read(self,r=None,c=None):
+        return self.a.read(r or self.r,lambda:c or self.c)
+    def reject(self,r=None,c=None):
+        with self.assertRaises(Denied):self.read(r,c)
+        self.assertEqual(self.f.calls,[])
+    def test_approved_exact_get(self):
+        self.assertEqual(self.read(),[])
+        self.assertEqual(self.f.calls,[("GET",ENDPOINT,{"timeMin":"2026-12-14T00:00:00Z","timeMax":"2026-12-15T00:00:00Z","singleEvents":"true","showDeleted":"false","orderBy":"startTime","maxResults":"20","timeZone":"UTC","fields":FIELDS})])
+    def test_no_approval(self):self.reject(replace(self.r,approved=False))
+    def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
+    def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
+    def test_owner_changed(self):self.reject(c=replace(self.c,owner=2))
+    def test_chat_changed(self):self.reject(c=replace(self.c,chat=9))
+    def test_grant_changed(self):self.reject(c=replace(self.c,grant=9))
+    def test_revision_changed(self):self.reject(c=replace(self.c,revision=9))
+    def test_revoked(self):self.reject(c=replace(self.c,active=False))
+    def test_pause(self):self.reject(c=replace(self.c,paused=True))
+    def test_pause_generation(self):self.reject(c=replace(self.c,pause_revision=6))
+    def test_expired(self):self.reject(c=replace(self.c,now=400))
+    def test_before_issue(self):self.reject(c=replace(self.c,now=99))
+    def test_overlong_window(self):self.reject(replace(self.r,end="2027-01-01"))
+    def test_noncanonical_date(self):self.reject(replace(self.r,start="20261214"))
+    def test_replay(self):
+        self.read()
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_redirect(self):
+        self.f.response=Response(302,b'{}',True)
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_next_link(self):
+        self.f.response=Response(200,b'{"items":[],"nextLink":"https://example.invalid/"}')
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+    def test_no_auto_pagination(self):
+        self.f.response=Response(200,b'{"items":[],"nextPageToken":"token"}')
+        self.assertEqual(self.read(),[]);self.assertEqual(len(self.f.calls),1)
+    def test_response_bounds(self):
+        self.f.response=Response(200,b' '*65537)
+        with self.assertRaises(Denied):self.read()
+    def test_duplicate_json(self):
+        self.f.response=Response(200,b'{"items":[],"items":[]}')
+        with self.assertRaises(Denied):self.read()
+    def test_revoke_during_response(self):
+        state=[self.c]
+        self.f.hook=lambda:state.__setitem__(0,replace(self.c,active=False))
+        with self.assertRaises(Denied):self.a.read(self.r,lambda:state[0])
+        self.assertEqual(len(self.f.calls),1)
+    def test_projection(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","summary":"meeting","start":{"date":"2026-12-14"},"end":{"date":"2026-12-15"}}]}).encode())
+        self.assertEqual(self.read()[0]["summary"],"meeting")
+    def test_private_field(self):
+        self.f.response=Response(200,b'{"items":[{"id":"a","description":"private"}]}')
+        with self.assertRaises(Denied):self.read()
+    def test_too_many_events(self):
+        self.f.response=Response(200,json.dumps({"items":[{}]*21}).encode())
+        with self.assertRaises(Denied):self.read()
+    def test_retry_after_transport_failure(self):
+        self.f.response=Response(500,b'{}')
+        with self.assertRaises(Denied):self.read()
+        self.f.response=Response(200,b'{"items":[]}')
+        with self.assertRaises(Denied):self.read()
+        self.assertEqual(len(self.f.calls),1)
+if __name__=="__main__":unittest.main()
