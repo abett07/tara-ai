@@ -773,8 +773,8 @@ mod restock_alert;
 #[allow(dead_code)]
 mod product_comparison;
 
-#[allow(dead_code)]
-mod browser_custody_ledger;
+pub mod browser_custody_ledger;
+pub mod browser_worker;
 
 #[allow(dead_code)]
 mod publisher_manifest_verify;
