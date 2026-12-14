@@ -3793,6 +3793,58 @@ mod intelligence_native_tests {
         );
     }
     #[test]
+    fn agent_stop_touch_targets_at_least_44() {
+        for width in [390.0, 1440.0] {
+            let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "tara-g1-stop44-{}-{}",
+                width as i64,
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let db = dir.join("fixture.sqlite");
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            // Geometry fixture only. Never use this fabricated review as authorization.
+            state.agent_stop.review = Some(
+                serde_json::from_value(serde_json::json!({
+                    "owner": state.active_bot_id(), "chat": state.current().id,
+                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "targets": [], "stream": null, "pause_revision": 0
+                }))
+                .unwrap(),
+            );
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            state.activity_tab = 1;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 5500.0), Env::new(false, 1.0));
+            r.invalidate();
+            r.frame(0.0);
+            for key in [
+                "agent-stop-review",
+                "agent-stop-confirm",
+                "agent-stop-discard",
+            ] {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .map(|e| e.rect)
+                    .next()
+                    .unwrap_or_else(|| panic!("missing {key} at {width}"));
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} height at {width}: {:?}",
+                    rect
+                );
+            }
+            click(&mut r, "agent-stop-discard");
+            assert!(r.state.agent_stop.review.is_none());
+            drop(r);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    #[test]
     fn close_delete_touch_targets_at_least_44() {
         fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
             r.elements()
