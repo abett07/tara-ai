@@ -173,6 +173,14 @@ impl ProviderConfig {
             Err(_) => return Err("Invalid STILLROOM_API_BASE_URL.".into()),
         };
         verify_key_destination(&endpoint, bound_url.as_deref(), &self.model)?;
+        if endpoint.port() == Some(18094) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            crate::i1_trust_root::production_strata_gate(now)
+                .map_err(|e| format!("I1 trust-root gate denied Strata run: {e}"))?;
+        }
         let key = std::env::var("STILLROOM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
