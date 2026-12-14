@@ -117,15 +117,54 @@ pub fn public_key_fingerprint(public_key: &[u8; 32]) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Type gate: private fields, minted only by authorize_key after seal,
+/// revocation, publisher and window checks. Cannot be forged outside
+/// this module; seal binds it to the exact verified document digest.
 pub struct AuthorizedKey {
-    pub key_id: String,
-    pub publisher_id: String,
-    pub public_key: [u8; 32],
-    pub epoch: u64,
-    pub not_after: i64,
+    key_id: String,
+    publisher_id: String,
+    public_key: [u8; 32],
+    epoch: u64,
+    not_after: i64,
+    document_sha256: String,
+    seal: String,
 }
 
 impl AuthorizedKey {
+    fn compute_seal(&self) -> String {
+        sha256_hex(
+            format!(
+                "tara-i1-authorized-v1|{}|{}|{}|{}|{}",
+                self.key_id,
+                self.publisher_id,
+                hex(&self.public_key),
+                self.epoch,
+                self.document_sha256
+            )
+            .as_bytes(),
+        )
+    }
+    pub fn seal_valid(&self) -> bool {
+        !self.seal.is_empty() && self.seal == self.compute_seal()
+    }
+    pub fn key_id(&self) -> &str {
+        &self.key_id
+    }
+    pub fn publisher_id(&self) -> &str {
+        &self.publisher_id
+    }
+    pub fn public_key(&self) -> [u8; 32] {
+        self.public_key
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn not_after(&self) -> i64 {
+        self.not_after
+    }
+    pub fn document_sha256(&self) -> &str {
+        &self.document_sha256
+    }
     /// Bridge into the existing manifest verifier's pin type. Only an
     /// authorized (non-revoked, in-window) key can become a pin.
     pub fn to_key_pin(&self) -> crate::publisher_manifest_verify::KeyPin {
@@ -407,13 +446,17 @@ fn authorize_by_key_id(
         return Err("key-not-active");
     }
     let public_key = decode_hex_32(&pin.public_key_hex).ok_or("pin-fields")?;
-    Ok(AuthorizedKey {
+    let mut auth = AuthorizedKey {
         key_id: pin.key_id.clone(),
         publisher_id: pin.publisher_id.clone(),
         public_key,
         epoch: root.epoch,
         not_after: pin.not_after,
-    })
+        document_sha256: root.document_sha256.clone(),
+        seal: String::new(),
+    };
+    auth.seal = auth.compute_seal();
+    Ok(auth)
 }
 
 /// Authorize one pinned key for one publisher at one instant.
@@ -424,10 +467,118 @@ pub fn authorize_key(
     now_unix: i64,
 ) -> Result<AuthorizedKey, &'static str> {
     let auth = authorize_by_key_id(root, key_id, now_unix)?;
-    if auth.publisher_id != publisher_id {
+    if auth.publisher_id() != publisher_id {
         return Err("publisher-mismatch");
     }
     Ok(auth)
+}
+
+/// Signed rotation: successor must be signed by a currently authorized
+/// (non-revoked, in-window) key from the previous root over the exact
+/// successor bytes. Unsigned successor is denied in production path.
+pub fn verify_rotation_signed(
+    prev: &VerifiedTrustRoot,
+    next_bytes: &[u8],
+    signer_key_id: &str,
+    signature_hex: &str,
+    now_unix: i64,
+) -> Result<VerifiedTrustRoot, &'static str> {
+    let auth = authorize_by_key_id(prev, signer_key_id, now_unix)?;
+    if !auth.seal_valid() {
+        return Err("authorized-seal");
+    }
+    let signature = decode_hex_64(signature_hex).ok_or("rotation-signature")?;
+    let payload = format!(
+        "tara-i1-rotation-v1|{}|{}",
+        prev.epoch,
+        sha256_hex(next_bytes)
+    );
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &auth.public_key()[..])
+        .verify(payload.as_bytes(), &signature)
+        .map_err(|_| "rotation-signature")?;
+    verify_rotation(prev, next_bytes, now_unix)
+}
+
+pub fn rotation_signing_payload(prev_epoch: u64, next_bytes: &[u8]) -> Vec<u8> {
+    format!(
+        "tara-i1-rotation-v1|{}|{}",
+        prev_epoch,
+        sha256_hex(next_bytes)
+    )
+    .into_bytes()
+}
+
+/// Production loader: anchor digest is REQUIRED (no optional anchor in
+/// production), files must be owner-only, symlinks rejected.
+pub fn load_production_trust_root(
+    document_path: &Path,
+    anchor: &TrustRootAnchor,
+    now_unix: i64,
+) -> Result<VerifiedTrustRoot, &'static str> {
+    let digest = anchor
+        .document_sha256
+        .as_deref()
+        .ok_or("anchor-digest-required")?;
+    if !valid_digest(digest) || anchor.min_epoch == 0 || !valid_id(&anchor.root_id) {
+        return Err("anchor-fields");
+    }
+    let meta = std::fs::symlink_metadata(document_path).map_err(|_| "trust-root-io")?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("trust-root-symlink");
+    }
+    use std::os::unix::fs::PermissionsExt;
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err("trust-root-permissions");
+    }
+    let bytes = std::fs::read(document_path).map_err(|_| "trust-root-io")?;
+    if sha256_hex(&bytes) != digest {
+        return Err("anchor-digest-mismatch");
+    }
+    parse_trust_root(&bytes, anchor, now_unix)
+}
+
+/// Production Strata gate: when TARA_I1_TRUST_ROOT + anchor env are set,
+/// inference must present an authorized key; malformed config fails
+/// closed. Returns Ok(true) when gate enforced and passed, Ok(false)
+/// when not configured (caller logs provenance credit 0).
+pub fn production_strata_gate(now_unix: i64) -> Result<bool, &'static str> {
+    let doc = std::env::var("TARA_I1_TRUST_ROOT")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let root_id = std::env::var("TARA_I1_ROOT_ID")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let digest = std::env::var("TARA_I1_ANCHOR_SHA256")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let key_id = std::env::var("TARA_I1_KEY_ID")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let publisher = std::env::var("TARA_I1_PUBLISHER_ID")
+        .ok()
+        .filter(|v| !v.is_empty());
+    match (doc, root_id, digest, key_id, publisher) {
+        (None, None, None, None, None) => Ok(false),
+        (Some(doc), Some(root_id), Some(digest), Some(key_id), Some(publisher)) => {
+            let min_epoch: u64 = std::env::var("TARA_I1_MIN_EPOCH")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v > 0)
+                .ok_or("anchor-fields")?;
+            let anchor = TrustRootAnchor {
+                root_id,
+                min_epoch,
+                document_sha256: Some(digest),
+            };
+            let root = load_production_trust_root(Path::new(&doc), &anchor, now_unix)?;
+            let auth = authorize_key(&root, &key_id, &publisher, now_unix)?;
+            if !auth.seal_valid() {
+                return Err("authorized-seal");
+            }
+            Ok(true)
+        }
+        _ => Err("i1-gate-partial-config"),
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -730,7 +881,7 @@ impl FileNonceLedger {
         // been in-window when the run finished.
         let auth = authorize_by_key_id(root, &receipt.key_id, receipt.finished_at)?;
         let signature = decode_hex_64(&receipt.signature_hex).ok_or("receipt-signature")?;
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &auth.public_key[..])
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &auth.public_key()[..])
             .verify(&receipt_payload(receipt), &signature)
             .map_err(|_| "receipt-signature")?;
         self.consume(&receipt.nonce_hex, &receipt.challenge_id, now_unix)
@@ -884,8 +1035,9 @@ mod tests {
         );
         assert_eq!(root.pin_fingerprint("nope"), None);
         let auth = authorize_key(&root, "key-1", "pub-1", 10_000).unwrap();
-        assert_eq!(auth.public_key, k.public);
-        assert_eq!(auth.epoch, 3);
+        assert_eq!(auth.public_key(), k.public);
+        assert_eq!(auth.epoch(), 3);
+        assert!(auth.seal_valid());
     }
 
     #[test]
@@ -1396,5 +1548,53 @@ mod tests {
             },
         );
         assert!(decision.is_accept(), "{decision:?}");
+    }
+
+    #[test]
+    fn signed_rotation_and_production_loader_fail_closed() {
+        let k = key();
+        let k2 = key();
+        let d1 = doc(1, vec![pin("key-1", &k, 9_000, 20_000)], vec![]);
+        let root = parse_trust_root(&bytes(&d1), &anchor(1), 10_000).unwrap();
+        let d2 = doc(
+            2,
+            vec![
+                pin("key-1", &k, 9_000, 20_000),
+                pin("key-2", &k2, 10_000, 30_000),
+            ],
+            vec![],
+        );
+        let raw2 = bytes(&d2);
+        // unsigned / wrong signer denied
+        assert_eq!(
+            verify_rotation_signed(&root, &raw2, "key-1", &hex(&[0u8; 64]), 10_000).err(),
+            Some("rotation-signature")
+        );
+        let pair = Ed25519KeyPair::from_pkcs8(&k.pkcs8).unwrap();
+        let sig = hex(pair.sign(&rotation_signing_payload(1, &raw2)).as_ref());
+        let next = verify_rotation_signed(&root, &raw2, "key-1", &sig, 10_000).unwrap();
+        assert_eq!(next.epoch(), 2);
+        // production loader requires digest + owner-only file
+        let path = tmp_ledger("rootdoc");
+        std::fs::write(&path, &raw2).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            load_production_trust_root(&path, &anchor(1), 10_000).err(),
+            Some("anchor-digest-required")
+        );
+        let mut a = anchor(2);
+        a.document_sha256 = Some(sha256_hex(&raw2));
+        assert_eq!(
+            load_production_trust_root(&path, &a, 10_000)
+                .unwrap()
+                .epoch(),
+            2
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            load_production_trust_root(&path, &a, 10_000).err(),
+            Some("trust-root-permissions")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }
