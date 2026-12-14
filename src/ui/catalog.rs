@@ -34,8 +34,8 @@ fn header(name: &str, k: &Kit) -> El {
                 .on_press(State::close_dialog)
                 .build(k)
                 .key("catalog-back")
-                .size(40.0, 40.0)
-                .radius(20.0)
+                .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                .radius(22.0)
                 .fill(k.c.layer_01),
         )
         .child(heading(name, k).grow(1.0))
@@ -95,8 +95,8 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
             .build(k)
             .key("catalog-divisions")
             .w_full()
-            .h(40.0)
-            .radius(18.0)
+            .h(crate::theme::TOUCH_TARGET)
+            .radius(22.0)
             .fill(k.c.layer_01),
         )
         .child(
@@ -171,7 +171,7 @@ pub fn divisions(k: &Kit) -> El {
             .key("division-all")
             .w_full()
             .justify_start()
-            .h(42.0),
+            .h(crate::theme::TOUCH_TARGET),
     );
     for (id, label) in &catalog().divisions {
         let value = id.clone();
@@ -183,7 +183,7 @@ pub fn divisions(k: &Kit) -> El {
                 .key(format!("division-{id}"))
                 .w_full()
                 .justify_start()
-                .h(42.0)
+                .h(crate::theme::TOUCH_TARGET)
                 .radius(14.0)
                 .fill(k.c.layer_01),
         );
@@ -210,4 +210,45 @@ pub fn review(index: usize, k: &Kit) -> El {
         .child(col().gap(10.0).children(t.instructions.split("\n\n").filter(|p|!p.trim().is_empty())
             .map(|p|detail(p,k))));
     frame("template-review", content, k)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{Dialog, State};
+
+    fn height_of(r: &rune::Runtime<State>, label: &str) -> f64 {
+        r.accessibility_tree()
+            .nodes
+            .iter()
+            .map(|(_, n)| n)
+            .filter(|n| n.label() == Some(label))
+            .filter_map(|n| n.bounds())
+            .map(|b| b.y1 - b.y0)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn catalog_touch_targets_at_least_44() {
+        for (dialog, labels) in [
+            (Dialog::Marketplace, vec!["Back", "All divisions"]),
+            (Dialog::MarketplaceDivisions, vec!["Back", "All divisions"]),
+        ] {
+            let mut state = State::default();
+            state.dialog = dialog;
+            let mut r = Box::new(rune::Runtime::new(
+                state,
+                crate::view::view,
+                (1440.0, 1050.0),
+                rune::Env::new(false, 1.0),
+            ));
+            r.frame(0.0);
+            for label in labels {
+                assert!(
+                    height_of(&r, label) >= 44.0,
+                    "{label} height {}",
+                    height_of(&r, label)
+                );
+            }
+        }
+    }
 }

@@ -7,6 +7,38 @@ use crate::{
 use rune::{El, ScrollSpec, TextStyle, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
 
+pub(crate) fn timeline_toggle(current: Option<i64>, run_id: i64) -> Option<i64> {
+    if current == Some(run_id) {
+        None
+    } else {
+        Some(run_id)
+    }
+}
+
+/// Safe drilldown metadata only: never payload, result, error, or context content.
+pub(crate) fn timeline_detail_lines(run: &crate::runs::Run) -> Vec<String> {
+    let mut lines = vec![
+        format!("Target: {}", run.operation.target()),
+        if run.operation.external() {
+            "External handoff".to_owned()
+        } else {
+            "Local operation".to_owned()
+        },
+        if run.result.is_some() {
+            "Result recorded".to_owned()
+        } else {
+            "No result recorded".to_owned()
+        },
+    ];
+    if run.error.is_some() {
+        lines.push("Error recorded".to_owned());
+    }
+    if run.context.is_some() {
+        lines.push("Reasoning context recorded (content hidden)".to_owned());
+    }
+    lines
+}
+
 pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let handheld = layout.handheld;
     let close = icon_action(kit.glyph.close, "Close details")
@@ -151,27 +183,54 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .take(24)
             {
                 count += 1;
-                entries = entries.child(
-                    col()
-                        .w_full()
-                        .padding(crate::theme::SPACE_MD)
-                        .gap(crate::theme::SPACE_XS)
-                        .radius(crate::theme::RADIUS_MD)
-                        .fill(kit.c.layer_01)
-                        .child(
-                            text(format!("{} #{}", run.operation.label(), run.id))
-                                .font(kit.ty.ui_medium)
-                                .color(kit.c.text_base)
-                                .wrap_anywhere(),
-                        )
-                        .child(
-                            text(format!("{} · chat #{}", run.status.label(), run.chat))
+                let run_id = run.id;
+                let expanded = state.activity_expanded_run == Some(run_id);
+                let mut card = col()
+                    .w_full()
+                    .padding(crate::theme::SPACE_MD)
+                    .gap(crate::theme::SPACE_XS)
+                    .radius(crate::theme::RADIUS_MD)
+                    .fill(kit.c.layer_01)
+                    .child(
+                        text(format!("{} #{}", run.operation.label(), run.id))
+                            .font(kit.ty.ui_medium)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        text(format!("{} · chat #{}", run.status.label(), run.chat))
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        Button::new(if expanded {
+                            "Hide run details"
+                        } else {
+                            "Show run details"
+                        })
+                        .variant(ButtonVariant::Outline)
+                        .pressed(expanded)
+                        .press_on_return(true)
+                        .on_press(move |s: &mut State| {
+                            s.activity_expanded_run =
+                                timeline_toggle(s.activity_expanded_run, run_id);
+                        })
+                        .build(kit)
+                        .key(format!("timeline-run-{run_id}-toggle"))
+                        .h(44.0),
+                    );
+                if expanded {
+                    for line in timeline_detail_lines(run) {
+                        card = card.child(
+                            text(line)
                                 .font(kit.ty.small)
                                 .color(kit.c.text_muted)
                                 .wrap_anywhere(),
-                        )
-                        .key(format!("timeline-run-{}", run.id)),
-                );
+                        );
+                    }
+                }
+                entries = entries.child(card.key(format!("timeline-run-{run_id}")));
             }
             if count == 0 {
                 entries = entries.child(
@@ -1934,5 +1993,42 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         panel.w_full().grow(1.0)
     } else {
         panel.w(layout.activity_width)
+    }
+}
+
+#[cfg(test)]
+mod timeline_drilldown_tests {
+    use super::{timeline_detail_lines, timeline_toggle};
+    use crate::runs::{Operation, Run, Status};
+
+    fn run() -> Run {
+        Run {
+            id: 7,
+            bot: 1,
+            chat: 3,
+            operation: Operation::Delegate,
+            payload: "SECRET-PAYLOAD".into(),
+            status: Status::Completed,
+            result: Some("SECRET-RESULT".into()),
+            context: None,
+            error: Some("SECRET-ERROR".into()),
+            lease_until: None,
+        }
+    }
+
+    #[test]
+    fn toggle_expands_one_run_and_collapses_it() {
+        assert_eq!(timeline_toggle(None, 7), Some(7));
+        assert_eq!(timeline_toggle(Some(7), 7), None);
+        assert_eq!(timeline_toggle(Some(7), 9), Some(9));
+    }
+
+    #[test]
+    fn detail_lines_are_safe_metadata_only() {
+        let joined = timeline_detail_lines(&run()).join("\n");
+        assert!(joined.contains("separately reviewed recipient proposal"));
+        assert!(joined.contains("Result recorded"));
+        assert!(joined.contains("Error recorded"));
+        assert!(!joined.contains("SECRET"));
     }
 }

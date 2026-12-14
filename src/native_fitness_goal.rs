@@ -163,6 +163,47 @@ fn save(tx: &Transaction<'_>, r: &Review) -> rusqlite::Result<()> {
     .map_err(|_| invalid())?;
     Ok(())
 }
+
+fn stored_plan(c: &Connection, g: &Record) -> Result<(i64, String, Plan)> {
+    let (revision, raw): (i64, String) = c
+        .query_row(
+            "SELECT revision,body FROM local_fitness_goal_plans WHERE goal_id=?",
+            [g.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "Saved fitness plan unavailable.")?;
+    if revision <= 0 || raw.len() > 128 * 1024 {
+        return Err("Invalid saved plan.".into());
+    }
+    let plan: Plan = serde_json::from_str(&raw).map_err(|_| "Invalid saved plan.")?;
+    plan.progress()?;
+    Ok((revision, raw, plan))
+}
+/// Same private goal only: foreign goal, Space-bound, future-revision or
+/// foreign-observation-scope plans are never recovered, detached or deleted here.
+fn plan_scope_ok(old: &Plan, g: &Record) -> Result<()> {
+    if old.scope.goal_id != g.id
+        || old.scope.space_id.is_some()
+        || old.scope.goal_revision > g.revision
+        || old.observations.iter().any(|o| o.scope != old.scope)
+    {
+        return Err("Foreign, future or Space-bound plan cannot be changed here.".into());
+    }
+    Ok(())
+}
+fn original_revision_ok(c: &Connection, bot: i64, chat: i64, g: &Record, old: &Plan) -> Result<()> {
+    let history = personal::history(c, bot, chat, g).map_err(|_| "Goal history unavailable.")?;
+    if !history.iter().any(|v| {
+        v.record.revision == old.scope.goal_revision
+            && v.record.kind == Kind::Goal
+            && !v.record.archived
+            && !v.record.done
+    }) {
+        return Err("Original active goal revision unavailable.".into());
+    }
+    Ok(())
+}
+
 /// An exact user-local recovery review. No data can be added or removed;
 /// only a still-current goal and identical source bytes may be rebound.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,33 +218,9 @@ struct Recovery {
 }
 fn recovery_preview(c: &Connection, bot: i64, chat: i64, g: &Record) -> Result<Recovery> {
     current(c, bot, chat, g)?;
-    let (revision, old_raw): (i64, String) = c
-        .query_row(
-            "SELECT revision,body FROM local_fitness_goal_plans WHERE goal_id=?",
-            [g.id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(|_| "Saved fitness plan unavailable.")?;
-    if revision <= 0 || old_raw.len() > 128 * 1024 {
-        return Err("Invalid saved plan.".into());
-    }
-    let old: Plan = serde_json::from_str(&old_raw).map_err(|_| "Invalid saved plan.")?;
-    old.progress()?;
-    if old.scope.goal_id != g.id
-        || old.scope.space_id.is_some()
-        || old.scope.goal_revision > g.revision
-    {
-        return Err("Foreign, future or Space-bound plan cannot be recovered here.".into());
-    }
-    let history = personal::history(c, bot, chat, g).map_err(|_| "Goal history unavailable.")?;
-    if !history.iter().any(|v| {
-        v.record.revision == old.scope.goal_revision
-            && v.record.kind == Kind::Goal
-            && !v.record.archived
-            && !v.record.done
-    }) {
-        return Err("Original active goal revision unavailable.".into());
-    }
+    let (revision, old_raw, old) = stored_plan(c, g)?;
+    plan_scope_ok(&old, g)?;
+    original_revision_ok(c, bot, chat, g, &old)?;
     let mut candidate = old.clone();
     candidate.scope = scope(g);
     let sources = structured_store::list(c, bot).map_err(|_| "Source inventory unavailable.")?;
@@ -243,6 +260,129 @@ fn recover(tx: &Transaction<'_>, r: &Recovery) -> rusqlite::Result<()> {
     if tx.execute("UPDATE local_fitness_goal_plans SET revision=?,body=? WHERE goal_id=? AND revision=? AND body=?",rusqlite::params![next,raw,r.goal.id,r.revision,r.old_raw])?!=1 {return Err(invalid());}
     Ok(())
 }
+
+/// Reviewed changed/missing-source detachment. Only observations whose exact
+/// owned source no longer verifies lose their binding, after an explicit
+/// review listing each detached observation with its old source provenance
+/// (document, block, revision, digest). Supplied session/observation values
+/// are retained verbatim; no value is inferred, no completion or grant
+/// changes, and no Space link is created. Verified sources stay bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Detach {
+    bot: i64,
+    chat: i64,
+    goal: Record,
+    revision: i64,
+    old_raw: String,
+    old: Plan,
+    candidate: Plan,
+    detached: Vec<(String, fitness::Source)>,
+}
+fn detach_candidate(
+    old: &Plan,
+    current_scope: Scope,
+    mut verify: impl FnMut(&mut Observation) -> bool,
+) -> Result<(Plan, Vec<(String, fitness::Source)>)> {
+    let mut candidate = old.clone();
+    candidate.scope = current_scope;
+    let mut detached = Vec::new();
+    for o in &mut candidate.observations {
+        o.scope = candidate.scope.clone();
+        if o.source.is_some() && !verify(o) {
+            detached.push((o.id.clone(), o.source.take().unwrap()));
+        }
+    }
+    if detached.is_empty() {
+        return Err("No changed or missing source to detach; use exact binding recovery.".into());
+    }
+    candidate.export_json()?;
+    Ok((candidate, detached))
+}
+fn detach_preview(c: &Connection, bot: i64, chat: i64, g: &Record) -> Result<Detach> {
+    current(c, bot, chat, g)?;
+    let (revision, old_raw, old) = stored_plan(c, g)?;
+    plan_scope_ok(&old, g)?;
+    original_revision_ok(c, bot, chat, g, &old)?;
+    let sources = structured_store::list(c, bot).map_err(|_| "Source inventory unavailable.")?;
+    let (candidate, detached) = detach_candidate(&old, scope(g), |o| {
+        let Some(src) = &o.source else {
+            return true;
+        };
+        let (document_id, original_revision) = (src.document_id, src.revision);
+        let Some(row_revision) = sources
+            .iter()
+            .find(|r| r.id == document_id && r.bot == bot && r.revision >= original_revision)
+            .map(|r| r.revision)
+        else {
+            return false;
+        };
+        o.source.as_mut().unwrap().revision = row_revision;
+        let ok = verify_source(c, bot, o).is_ok();
+        if !ok {
+            // Provenance shown in review is the exact original binding.
+            o.source.as_mut().unwrap().revision = original_revision;
+        }
+        ok
+    })?;
+    Ok(Detach {
+        bot,
+        chat,
+        goal: g.clone(),
+        revision,
+        old_raw,
+        old,
+        candidate,
+        detached,
+    })
+}
+fn detach(tx: &Transaction<'_>, r: &Detach) -> rusqlite::Result<()> {
+    if detach_preview(tx, r.bot, r.chat, &r.goal).map_err(|_| invalid())? != *r {
+        return Err(invalid());
+    }
+    let next = r.revision.checked_add(1).ok_or_else(invalid)?;
+    let raw = r.candidate.export_json().map_err(|_| invalid())?;
+    if tx.execute("UPDATE local_fitness_goal_plans SET revision=?,body=? WHERE goal_id=? AND revision=? AND body=?",rusqlite::params![next,raw,r.goal.id,r.revision,r.old_raw])?!=1 {return Err(invalid());}
+    Ok(())
+}
+/// Reviewed plan-only deletion: exact stored revision/body fence, goal record
+/// untouched. Works for current and blocked (stale/changed-source) plans of
+/// the same private goal; foreign, future or Space-bound plans are rejected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlanDelete {
+    bot: i64,
+    chat: i64,
+    goal: Record,
+    revision: i64,
+    old_raw: String,
+    old: Plan,
+}
+fn delete_preview(c: &Connection, bot: i64, chat: i64, g: &Record) -> Result<PlanDelete> {
+    current(c, bot, chat, g)?;
+    let (revision, old_raw, old) = stored_plan(c, g)?;
+    plan_scope_ok(&old, g)?;
+    Ok(PlanDelete {
+        bot,
+        chat,
+        goal: g.clone(),
+        revision,
+        old_raw,
+        old,
+    })
+}
+fn delete_plan(tx: &Transaction<'_>, r: &PlanDelete) -> rusqlite::Result<()> {
+    if delete_preview(tx, r.bot, r.chat, &r.goal).map_err(|_| invalid())? != *r {
+        return Err(invalid());
+    }
+    if tx.execute(
+        "DELETE FROM local_fitness_goal_plans WHERE goal_id=? AND revision=? AND body=?",
+        rusqlite::params![r.goal.id, r.revision, r.old_raw],
+    )? != 1
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Panel {
     pub rows: Vec<Saved>,
@@ -254,6 +394,8 @@ pub struct Panel {
     scope: Option<(i64, i64)>,
     review: Option<(Review, String, Instant)>,
     recovery: Option<Box<(Recovery, String, Instant)>>,
+    detach: Option<Box<(Detach, String, Instant)>>,
+    delete: Option<Box<(PlanDelete, String, Instant)>>,
 }
 impl Panel {
     pub fn clear(&mut self) {
@@ -262,6 +404,8 @@ impl Panel {
         self.scope = None;
         self.review = None;
         self.recovery = None;
+        self.detach = None;
+        self.delete = None;
         self.input.replace_text("");
     }
 }
@@ -342,6 +486,120 @@ impl State {
             .unwrap()
             .intelligence_write(|tx| recover(tx, &r));
         self.fitness_goal.notice=Some(if result.is_ok(){"Reviewed goal/source bindings updated. Observations, goal completion and grants unchanged."}else{"Recovery rejected; exact source or goal changed. Review again."}.into());
+        self.refresh_fitness_goal();
+    }
+
+    pub fn review_fitness_detach(&mut self, g: &Record) {
+        self.fitness_goal.clear();
+        let Some((bot, chat)) = self.fitness_scope() else {
+            return;
+        };
+        if !self.personal.contains(g) {
+            return;
+        }
+        let Some(db) = &self.store else {
+            return;
+        };
+        match detach_preview(db.connection(), bot, chat, g).and_then(|r| {
+            Ok((
+                r,
+                crate::native_session_auth::nonce().map_err(|_| "Review nonce unavailable.")?,
+                Instant::now() + Duration::from_secs(300),
+            ))
+        }) {
+            Ok(v) => {
+                self.fitness_goal.detach = Some(Box::new(v));
+                self.fitness_goal.notice = None;
+            }
+            Err(e) => self.fitness_goal.notice = Some(e),
+        }
+    }
+    pub fn confirm_fitness_detach(&mut self, token: &str) {
+        if self
+            .fitness_goal
+            .detach
+            .as_ref()
+            .is_none_or(|r| r.1 != token)
+        {
+            return;
+        }
+        let (r, _, until) = *self.fitness_goal.detach.take().unwrap();
+        if Instant::now() >= until
+            || self.fitness_scope() != Some((r.bot, r.chat))
+            || !self.personal.contains(&r.goal)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| detach(tx, &r));
+        self.fitness_goal.notice=Some(if result.is_ok(){"Changed/missing source bindings detached as reviewed. Supplied values, goal completion and grants unchanged."}else{"Detachment rejected; exact plan, source or goal changed. Review again."}.into());
+        self.refresh_fitness_goal();
+    }
+    pub fn review_fitness_delete(&mut self, g: &Record) {
+        self.fitness_goal.clear();
+        let Some((bot, chat)) = self.fitness_scope() else {
+            return;
+        };
+        if !self.personal.contains(g) {
+            return;
+        }
+        let Some(db) = &self.store else {
+            return;
+        };
+        match delete_preview(db.connection(), bot, chat, g).and_then(|r| {
+            Ok((
+                r,
+                crate::native_session_auth::nonce().map_err(|_| "Review nonce unavailable.")?,
+                Instant::now() + Duration::from_secs(300),
+            ))
+        }) {
+            Ok(v) => {
+                self.fitness_goal.delete = Some(Box::new(v));
+                self.fitness_goal.notice = None;
+            }
+            Err(e) => self.fitness_goal.notice = Some(e),
+        }
+    }
+    pub fn confirm_fitness_delete(&mut self, token: &str) {
+        if self
+            .fitness_goal
+            .delete
+            .as_ref()
+            .is_none_or(|r| r.1 != token)
+        {
+            return;
+        }
+        let (r, _, until) = *self.fitness_goal.delete.take().unwrap();
+        if Instant::now() >= until
+            || self.fitness_scope() != Some((r.bot, r.chat))
+            || !self.personal.contains(&r.goal)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .intelligence_write(|tx| delete_plan(tx, &r));
+        self.fitness_goal.notice = Some(
+            if result.is_ok() {
+                "Fitness plan deleted as reviewed. Goal record, completion and grants unchanged."
+            } else {
+                "Deletion rejected; exact plan or goal changed. Review again."
+            }
+            .into(),
+        );
         self.refresh_fitness_goal();
     }
     pub fn begin_fitness_goal(&mut self, g: &Record) {
@@ -445,6 +703,60 @@ impl State {
         self.refresh_fitness_goal();
     }
 }
+
+fn detach_review_el(
+    s: &State,
+    k: &rune_kit::Kit,
+    g: &Record,
+    bot: i64,
+    chat: i64,
+) -> Option<rune::El> {
+    use rune_kit::{Button, ButtonVariant};
+    let (r, t, _) = s.fitness_goal.detach.as_deref()?;
+    if r.goal != *g || (r.bot, r.chat) != (bot, chat) {
+        return None;
+    }
+    let token = t.clone();
+    let listing = r
+        .detached
+        .iter()
+        .map(|(id, src)| {
+            format!(
+                "{id}: document {} block {} revision {} digest {}",
+                src.document_id, src.block_id, src.revision, src.digest
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(
+        rune::col()
+            .gap(6.)
+            .child(rune::text(format!("Detach changed/missing source bindings only: {listing}. Supplied sessions and actual values stay verbatim; verified sources stay bound. No completion, grant or Space change.")).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
+            .child(Button::new("Confirm reviewed source detachment").variant(ButtonVariant::Submit).on_press(move |s: &mut State| s.confirm_fitness_detach(&token)).build(k).key("fitness-detach-confirm"))
+            .child(Button::new("Discard detachment").on_press(|s: &mut State| s.fitness_goal.clear()).build(k)),
+    )
+}
+fn delete_review_el(
+    s: &State,
+    k: &rune_kit::Kit,
+    g: &Record,
+    bot: i64,
+    chat: i64,
+) -> Option<rune::El> {
+    use rune_kit::{Button, ButtonVariant};
+    let (r, t, _) = s.fitness_goal.delete.as_deref()?;
+    if r.goal != *g || (r.bot, r.chat) != (bot, chat) {
+        return None;
+    }
+    let token = t.clone();
+    Some(
+        rune::col()
+            .gap(6.)
+            .child(rune::text(format!("Delete fitness plan r{} ({} sessions, {} observations) only. Goal record, completion and grants unchanged.", r.revision, r.old.sessions.len(), r.old.observations.len())).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
+            .child(Button::new("Confirm reviewed plan deletion").variant(ButtonVariant::Submit).on_press(move |s: &mut State| s.confirm_fitness_delete(&token)).build(k).key("fitness-delete-confirm"))
+            .child(Button::new("Discard deletion").on_press(|s: &mut State| s.fitness_goal.clear()).build(k)),
+    )
+}
 pub fn card(s: &State, k: &rune_kit::Kit, g: &Record) -> rune::El {
     use rune_kit::{Button, ButtonVariant, TextInput};
     let mut c = rune::col()
@@ -481,6 +793,28 @@ pub fn card(s: &State, k: &rune_kit::Kit, g: &Record) -> rune::El {
                     .child(Button::new("Confirm exact binding recovery").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_fitness_recovery(&token)).build(k).key("fitness-recover-confirm"))
                     .child(Button::new("Discard recovery").on_press(|s:&mut State|s.fitness_goal.clear()).build(k));
             }
+        }
+        let snap = g.clone();
+        c = c.child(
+            Button::new("Review changed-source detachment")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.review_fitness_detach(&snap))
+                .build(k)
+                .key(format!("fitness-detach-{}", g.id)),
+        );
+        let snap = g.clone();
+        c = c.child(
+            Button::new("Review fitness plan deletion")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.review_fitness_delete(&snap))
+                .build(k)
+                .key(format!("fitness-delete-{}", g.id)),
+        );
+        if let Some(el) = detach_review_el(s, k, g, bot, chat) {
+            c = c.child(el);
+        }
+        if let Some(el) = delete_review_el(s, k, g, bot, chat) {
+            c = c.child(el);
         }
         return c;
     }
@@ -522,6 +856,23 @@ pub fn card(s: &State, k: &rune_kit::Kit, g: &Record) -> rune::El {
             );
         }
     }
+    if s.fitness_goal
+        .rows
+        .iter()
+        .any(|r| r.goal == *g && r.bot == bot && r.chat == chat)
+    {
+        let snap = g.clone();
+        c = c.child(
+            Button::new("Review fitness plan deletion")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut State| s.review_fitness_delete(&snap))
+                .build(k)
+                .key(format!("fitness-delete-{}", g.id)),
+        );
+    }
+    if let Some(el) = delete_review_el(s, k, g, bot, chat) {
+        c = c.child(el);
+    }
     if s.fitness_goal.scope == Some((bot, chat)) && s.fitness_goal.selected.as_ref() == Some(g) {
         c=c.child(rune::text("Supply explicit metric, dates, target, sessions and actual observations. Missing, unknown and zero remain distinct. No medical advice, sensor access, or inferred completion.").font(k.ty.small).color(k.c.text_base).wrap_anywhere())
  .child(TextInput::new(&s.fitness_goal.input).label("Fitness plan JSON").width(None).height(180.).on_edit(|s:&mut State|&mut s.fitness_goal.input).build(k).key("fitness-input"))
@@ -546,4 +897,122 @@ pub fn card(s: &State, k: &rune_kit::Kit, g: &Record) -> rune::El {
         }
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn source(document_id: i64) -> fitness::Source {
+        fitness::Source {
+            document_id,
+            revision: 3,
+            block_id: 9,
+            digest: "a".repeat(64),
+        }
+    }
+    fn plan() -> Plan {
+        let scope = Scope {
+            goal_id: 7,
+            goal_revision: 1,
+            space_id: None,
+        };
+        Plan {
+            scope: scope.clone(),
+            metric: "run".into(),
+            target: fitness::Amount {
+                value: 120,
+                unit: fitness::Unit::Seconds,
+            },
+            start: "2026-12-01".into(),
+            end: "2026-12-31".into(),
+            sessions: vec![
+                fitness::Session {
+                    id: "s1".into(),
+                    date: "2026-12-02".into(),
+                    activity: "run".into(),
+                    planned: None,
+                },
+                fitness::Session {
+                    id: "s2".into(),
+                    date: "2026-12-03".into(),
+                    activity: "run".into(),
+                    planned: None,
+                },
+            ],
+            observations: vec![
+                Observation {
+                    scope: scope.clone(),
+                    id: "o1".into(),
+                    session_id: "s1".into(),
+                    date: "2026-12-02".into(),
+                    actual: Some(fitness::Amount {
+                        value: 0,
+                        unit: fitness::Unit::Seconds,
+                    }),
+                    source: Some(source(11)),
+                },
+                Observation {
+                    scope,
+                    id: "o2".into(),
+                    session_id: "s2".into(),
+                    date: "2026-12-03".into(),
+                    actual: None,
+                    source: Some(source(12)),
+                },
+            ],
+        }
+    }
+    fn current_scope() -> Scope {
+        Scope {
+            goal_id: 7,
+            goal_revision: 2,
+            space_id: None,
+        }
+    }
+    #[test]
+    fn detach_only_unverified_preserving_values_and_provenance() {
+        let old = plan();
+        let (candidate, detached) =
+            detach_candidate(&old, current_scope(), |o| o.id == "o2").unwrap();
+        assert_eq!(detached, vec![("o1".to_string(), source(11))]);
+        assert_eq!(candidate.scope, current_scope());
+        assert_eq!(candidate.sessions, old.sessions);
+        assert_eq!(candidate.observations[0].actual, old.observations[0].actual);
+        assert_eq!(candidate.observations[0].source, None);
+        assert_eq!(candidate.observations[1].source, Some(source(12)));
+        assert!(
+            candidate
+                .observations
+                .iter()
+                .all(|o| o.scope == current_scope())
+        );
+    }
+    #[test]
+    fn detach_rejects_when_every_source_verifies() {
+        assert!(detach_candidate(&plan(), current_scope(), |_| true).is_err());
+    }
+    #[test]
+    fn scope_guard_rejects_foreign_space_future_and_foreign_observation() {
+        let goal = |revision: i64| Record {
+            id: 7,
+            kind: Kind::Goal,
+            category: String::new(),
+            body: String::new(),
+            done: false,
+            archived: false,
+            revision,
+            shared: Vec::new(),
+        };
+        assert!(plan_scope_ok(&plan(), &goal(2)).is_ok());
+        let mut foreign = plan();
+        foreign.scope.goal_id = 8;
+        assert!(plan_scope_ok(&foreign, &goal(2)).is_err());
+        let mut spaced = plan();
+        spaced.scope.space_id = Some(3);
+        assert!(plan_scope_ok(&spaced, &goal(2)).is_err());
+        assert!(plan_scope_ok(&plan(), &goal(0)).is_err());
+        let mut foreign_obs = plan();
+        foreign_obs.observations[0].scope.goal_id = 8;
+        assert!(plan_scope_ok(&foreign_obs, &goal(2)).is_err());
+    }
 }

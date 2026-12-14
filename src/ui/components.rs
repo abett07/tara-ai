@@ -135,7 +135,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                 .placeholder("Message")
                 .plain()
                 .text_style(BODY)
-                .height(40.0)
+                .height(44.0)
                 .width(None)
                 .on_edit(move |state: &mut State| state.draft_for(active))
                 .on_change(|state: &mut State, _| state.mark_dirty())

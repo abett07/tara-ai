@@ -15,3 +15,5 @@ pub mod catalog;
 pub mod library;
 
 pub mod intelligence;
+
+pub mod history_grouping;

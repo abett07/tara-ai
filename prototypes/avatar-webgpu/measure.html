@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><title>MEASURE-RUNNING</title>
+<style>body{background:#0d0f14;margin:0;display:grid;place-items:center;min-height:100vh}canvas{width:256px;height:256px;background:#14171f}#result{color:#fff;font-size:10px;max-width:600px;word-break:break-all}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/webgpu":"./vendor/three/build/three.webgpu.js","three/tsl":"./vendor/three/build/three.tsl.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+</head><body><main><canvas id="avatar" width="256" height="256"></canvas><p id="result">running</p></main>
+<script type="module">
+import { startThreeAvatar, glbUrlForCharacter, POSES } from './avatar-threejs.js';
+const q = new URLSearchParams(location.search);
+const character = q.get('character') || 'cloud';
+const shotPose = q.get('pose');
+const frames = [];
+let statusText = '';
+let adapterInfo = null;
+try {
+  if (navigator.gpu) {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (adapter) adapterInfo = { info: adapter.info ? {...adapter.info} : null, features: [...adapter.features].slice(0,20) };
+  }
+} catch (e) { adapterInfo = { error: String(e) }; }
+const t0 = performance.now();
+const avatar = await startThreeAvatar(document.getElementById('avatar'), {
+  glbUrl: glbUrlForCharacter(character),
+  pose: shotPose || 'idle',
+  onStatus: (t) => { statusText = t; },
+  onFrame: (f) => { frames.push(f); },
+});
+const initMs = performance.now() - t0;
+window.__avatar = avatar;
+if (shotPose) {
+  await new Promise(r => setTimeout(r, 1800));
+  document.getElementById('result').textContent = JSON.stringify({mode:'shot',character,pose:shotPose,path:avatar.path,initMs,frames:frames.length,statusText,adapterInfo});
+  document.title = 'MEASURE-DONE';
+} else {
+  const target = 140;
+  let poseIdx = 0;
+  const deadline = Date.now() + 60000;
+  while (frames.length < target && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 500));
+    const want = Math.min(POSES.length - 1, Math.floor(frames.length / 35));
+    if (want !== poseIdx) { poseIdx = want; avatar.setPose(POSES[poseIdx]); }
+  }
+  const render = frames.map(f => f.renderMs).sort((a,b)=>a-b);
+  const intervals = frames.map(f => f.intervalMs).filter(v => v != null).sort((a,b)=>a-b);
+  const stat = (a) => a.length ? {n:a.length, avg:+(a.reduce((x,y)=>x+y,0)/a.length).toFixed(3), p50:+a[Math.floor(a.length*0.5)].toFixed(3), p95:+a[Math.min(a.length-1,Math.floor(a.length*0.95))].toFixed(3), max:+a[a.length-1].toFixed(3)} : null;
+  const perPose = {};
+  for (const p of POSES) perPose[p] = frames.filter(f=>f.pose===p).length;
+  document.getElementById('result').textContent = JSON.stringify({mode:'measure',character,path:avatar.path,clips:avatar.clips,morphMeshes:avatar.morphMeshes,initMs:+initMs.toFixed(1),renderMs:stat(render),intervalMs:stat(intervals),perPose,statusText,adapterInfo,focused:document.hasFocus(),hidden:document.hidden});
+  document.title = 'MEASURE-DONE';
+}
+</script></body></html>
