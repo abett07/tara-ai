@@ -10,7 +10,7 @@ As of 2026-12-14 (CST), the integrated source checkpoint is `5031e09` on `integr
 
 | Item | Verified status |
 |---|---|
-| Rust library regression | **1395 passed**, 0 failed, 7 ignored; exact prior test identities retained, unique names, locked offline full regression. |
+| Rust library regression | **1399 passed**, 0 failed, 7 ignored; exact prior test identities retained, unique names, locked offline full regression. |
 | Locked offline Cargo / Node / native build | fmt/check and full regression PASS. Four exact source pins qualified with fresh package-clean lib+bin provenance and Node39/39 each; final archive SHA-256 19e2e1d71aa11ad6827564acfdc8391ec86903b890795e9a6e1beeb660c2c66e. Independent runtime acceptance pending. |
 | M1 / I1 | Actual old-pin Strata wire fully framed terminal, DONE and EOF at 0.651s while app stalled after first delta. New terminal-before-runtime-shutdown and 100ms active drain, HTTP1.0 regression PASS. Historical exact 0bfa707 native Retry persisted 19 with two claims, closed receipt and cold reopen PASS; current-pin retest pending. |
 | M2 | Reliable custody acknowledgments, 44px stacked controls, release focus and active drain implemented. Historical exact 0bfa707 native synthetic verdicts: {'1440': {'PASS': 7}, '390': {'PASS': 7}}; current-pin retest pending. No real external account, reviewed semantic input or egress acceptance. |
@@ -247,3 +247,8 @@ The bundled [Agency Agents](https://github.com/msitarzewski/agency-agents) templ
 ## INTEGRATE-7-0301 — owner-directed engineering integration
 
 Seven ordered sibling deltas: menu adcbc1d, computer 71c7447, focus 1b1157c, approval 50cfa5c, custody 6a50736, catalog 6168c22, template6 983f0f6. Exact combined source commit: `c3c0ba6c834a7ea3b9789991130106efd42b3e09`. Full locked offline Rust regression 1395 passed, 0 failed, 7 ignored (1388 baseline identities retained and seven added); fmt/check PASS; Node39/39; fresh library and executable provenance PASS. Archive SHA256 `6e7e525dadcbb65c66faa2ba20244d1a9cf90578dad0a5ae3ca183c55363ea67`. Evidence retained locally in `evidence/owner-integrate7-0301/`. Independent Dot native retest and Muse1 read-only second review of all ten P0 lanes are pending; G2 seal unsigned. Strict P0 0/10, release HOLD, production unchanged. Engineering integration is not deployment or runtime acceptance.
+
+
+## MONITOR-0325 — four-candidate engineering stack
+
+Ordered exact deltas: builder cb937f9, builder review 3ea4f00, library header c46f6d7, library footer ca0979f. Combined source `a42143239a316d5c78c51f177d485b3a8712c937`. Rust1399/0/7 (1395 prior test identities plus four), fmt/check PASS, Node39/39, fresh library and executable provenance PASS. Archive SHA256 `b70a404251856059793b1c29079f68164c72d2e60092ef4120045385d0f0fd8e`. Builder legacy test viewport changed from 900 to 1200 pixels; independent 900px reachability remains pending. Independent native and strict ten-lane P0 verdicts pending, G2 unsigned, credit0, release HOLD; production unchanged. Evidence: `evidence/owner-monitor0336/`.
