@@ -17,3 +17,5 @@ Response framing requires UTF-8, exact integer HTTP 200, valid Unicode scalar te
 Fixture response context must not move backward relative to admission. Timed event strings use a bounded RFC3339 subset (T separator, minute-resolution offsets and up to six fractional digits). Non-Response objects fail closed. This is not trusted clock or network enforcement.
 
 Optional disposable SQLite ledger: consumes an approved review before the fake send, rejects replay across reopened adapters and concurrent connections, and retains consumption on a failed response. The default remains process-local. This does not protect against deletion, database rollback, forged registrations, or an external effect/revocation race; no production authority or trusted witness is implemented.
+
+Fixture ledger creation uses owner-only mode0600; existing nonregular, symlink, hardlink and unsafe-mode files are rejected. Open-existing mode refuses automatic recreation during consumption. This metadata precheck is not race-resistant path resolution, external custody or rollback protection.

@@ -4,6 +4,9 @@ from datetime import date, datetime, timezone
 import json
 import re
 import sqlite3
+import os
+import stat
+from pathlib import Path
 from contextlib import closing
 from threading import Lock
 
@@ -55,18 +58,37 @@ class Adapter:
         self.ledger_path=ledger_path
         if ledger_path is not None:
             try:
-                with closing(sqlite3.connect(ledger_path, timeout=2)) as db:
+                self.ledger_path=Path(ledger_path).absolute()
+                try:
+                    fd=os.open(self.ledger_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                except FileExistsError:
+                    pass
+                else:
+                    os.close(fd)
+                self.ledger_identity=self._ledger_identity()
+                with closing(self._connect()) as db:
                     db.execute("CREATE TABLE IF NOT EXISTS consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")
                     db.commit()
             except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
                 raise Denied("fixture ledger unavailable") from ex
+    def _ledger_identity(self):
+        s=self.ledger_path.lstat()
+        if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or stat.S_IMODE(s.st_mode)!=0o600:
+            raise Denied("unsafe fixture ledger metadata")
+        return s.st_dev,s.st_ino
+    def _connect(self):
+        if self._ledger_identity()!=self.ledger_identity:
+            raise Denied("fixture ledger identity changed")
+        # mode=rw refuses implicit recreation. This is a fixture precheck,
+        # not race-resistant path resolution or rollback protection.
+        return sqlite3.connect(self.ledger_path.as_uri()+"?mode=rw",uri=True,timeout=2)
     def _consume(self,key):
         if self.ledger_path is None:
             if key in self.used:raise Denied("replayed review")
             self.used.add(key)
             return
         try:
-            with closing(sqlite3.connect(self.ledger_path,timeout=2)) as db:
+            with closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT INTO consumed VALUES (?,?,?)",tuple(str(v) for v in key))
                 db.commit()

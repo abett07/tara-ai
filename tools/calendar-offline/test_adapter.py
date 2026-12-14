@@ -124,6 +124,43 @@ class Cases(unittest.TestCase):
             with self.assertRaises(Denied):
                 Adapter(self.f,[self.r],ledger_path=path).read(self.r,lambda:self.c)
             self.assertEqual(self.f.calls,[])
+    def test_removed_fixture_ledger_denied_before_send(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"fixture.sqlite3"
+            a=Adapter(self.f,[self.r],ledger_path=path)
+            path.unlink()
+            with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
+            self.assertEqual(self.f.calls,[])
+            self.assertFalse(path.exists())
+    def test_symlink_fixture_ledger_denied(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p)
+            alias=Path(d)/"alias.sqlite3";alias.symlink_to(p)
+            with self.assertRaises(Denied):Adapter(self.f,[self.r],ledger_path=alias)
+            self.assertEqual(self.f.calls,[])
+    def test_hardlink_fixture_ledger_denied(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p)
+            alias=Path(d)/"alias.sqlite3";alias.hardlink_to(p)
+            with self.assertRaises(Denied):Adapter(self.f,[self.r],ledger_path=alias)
+            self.assertEqual(self.f.calls,[])
+    def test_unsafe_existing_ledger_mode_denied(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p)
+            p.chmod(0o644)
+            with self.assertRaises(Denied):Adapter(self.f,[self.r],ledger_path=p)
+            self.assertEqual(self.f.calls,[])
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
