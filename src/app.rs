@@ -1543,7 +1543,11 @@ impl State {
             return true;
         }
         if event.key == Key::Escape && self.dialog != Dialog::None {
+            let profile = matches!(self.dialog, Dialog::AvatarMenu | Dialog::EditProfile);
             self.close_dialog();
+            if profile {
+                tx.focus_when_shown("edit-avatar", true);
+            }
             return true;
         }
         if event.key == Key::Escape && self.section == Some(Section::Search) {

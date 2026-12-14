@@ -132,7 +132,10 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         )
                         .child(
                             crate::widgets::icon_action(kit.glyph.close, "Close")
-                                .on_press(State::close_dialog)
+                                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                                    s.close_dialog();
+                                    tx.focus_when_shown("edit-avatar", true);
+                                })
                                 .build(kit)
                                 .key("profile-name-close")
                                 .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
@@ -710,6 +713,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Change avatar")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(|s: &mut State, tx: &mut rune::Tx| {
                     s.open_avatar_studio();
                     tx.focus_when_shown("avatar-tab-0", true);
@@ -721,6 +725,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Edit name")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::edit_profile)
                 .build(kit)
                 .key("avatar-name")
@@ -729,6 +734,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Change voice")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
                 .build(kit)
                 .key("avatar-voice")
@@ -785,6 +791,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Reset avatar")
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(State::reset_avatar)
                 .build(kit)
                 .key("avatar-reset")
@@ -801,13 +808,21 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
         .child(
             Button::new("Close")
                 .variant(ButtonVariant::Ghost)
-                .on_press(State::close_dialog)
+                .press_on_return(true)
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    s.close_dialog();
+                    tx.focus_when_shown("edit-avatar", true);
+                })
                 .build(kit)
                 .key("dialog-cancel")
                 .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .key("avatar-menu-dialog")
+        .modal_tx(true, |s: &mut State, tx: &mut rune::Tx| {
+            s.close_dialog();
+            tx.focus_when_shown("edit-avatar", true);
+        })
 }
 
 pub fn app_menu(state: &State, kit: &Kit) -> El {
