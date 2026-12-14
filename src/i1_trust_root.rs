@@ -557,12 +557,34 @@ pub fn production_strata_gate(now_unix: i64) -> Result<bool, &'static str> {
     let publisher = std::env::var("TARA_I1_PUBLISHER_ID")
         .ok()
         .filter(|v| !v.is_empty());
-    match (doc, root_id, digest, key_id, publisher) {
-        (None, None, None, None, None) => Ok(false),
-        (Some(doc), Some(root_id), Some(digest), Some(key_id), Some(publisher)) => {
-            let min_epoch: u64 = std::env::var("TARA_I1_MIN_EPOCH")
+    let min_epoch_raw = std::env::var("TARA_I1_MIN_EPOCH")
+        .ok()
+        .filter(|v| !v.is_empty());
+    strata_gate_from_env(
+        [doc, root_id, digest, key_id, publisher, min_epoch_raw],
+        now_unix,
+    )
+}
+
+/// Pure core of the production gate: all six TARA_I1_* values are
+/// all-or-nothing. Any proper subset (including MIN_EPOCH alone) fails
+/// closed as partial config; none set is unconfigured credit0. Split
+/// from env reading so the matrix is unit-testable without env races.
+fn strata_gate_from_env(env: [Option<String>; 6], now_unix: i64) -> Result<bool, &'static str> {
+    let [doc, root_id, digest, key_id, publisher, min_epoch_raw] = env;
+    match (doc, root_id, digest, key_id, publisher, min_epoch_raw) {
+        (None, None, None, None, None, None) => Ok(false),
+        (
+            Some(doc),
+            Some(root_id),
+            Some(digest),
+            Some(key_id),
+            Some(publisher),
+            Some(min_epoch_raw),
+        ) => {
+            let min_epoch: u64 = min_epoch_raw
+                .parse()
                 .ok()
-                .and_then(|v| v.parse().ok())
                 .filter(|v| *v > 0)
                 .ok_or("anchor-fields")?;
             let anchor = TrustRootAnchor {
@@ -1596,5 +1618,47 @@ mod tests {
             Some("trust-root-permissions")
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn gate_env_matrix_all_or_nothing() {
+        let none: [Option<String>; 6] = Default::default();
+        assert_eq!(strata_gate_from_env(none, 10_000), Ok(false));
+        // Every single value alone (incl. MIN_EPOCH, index 5) is partial.
+        for i in 0..6 {
+            let mut env: [Option<String>; 6] = Default::default();
+            env[i] = Some("1".into());
+            assert_eq!(
+                strata_gate_from_env(env, 10_000),
+                Err("i1-gate-partial-config"),
+                "single env index {i}"
+            );
+        }
+        // Five of six (missing MIN_EPOCH) is still partial, not unconfigured.
+        let five = [
+            Some("doc".into()),
+            Some("root".into()),
+            Some("a".repeat(64)),
+            Some("key-1".into()),
+            Some("pub-1".into()),
+            None,
+        ];
+        assert_eq!(
+            strata_gate_from_env(five, 10_000),
+            Err("i1-gate-partial-config")
+        );
+        // All six with a non-numeric epoch fails closed on anchor fields.
+        let bad_epoch = [
+            Some("doc".into()),
+            Some("root".into()),
+            Some("a".repeat(64)),
+            Some("key-1".into()),
+            Some("pub-1".into()),
+            Some("zero".into()),
+        ];
+        assert_eq!(
+            strata_gate_from_env(bad_epoch, 10_000),
+            Err("anchor-fields")
+        );
     }
 }
