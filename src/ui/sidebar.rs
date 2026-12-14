@@ -125,6 +125,22 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
     }
+    if visible.is_empty() {
+        history = history.child(
+            text(if query.is_empty() {
+                "No conversations yet"
+            } else {
+                "No conversations match your search"
+            })
+            .key("history-empty")
+            .role("status")
+            .font(rune::TextStyle::new(13.0, 400.0))
+            .color(kit.c.text_muted)
+            .px(10.0)
+            .py(12.0)
+            .wrap(),
+        );
+    }
     let heading = |label: &str| {
         text(label)
             .font(rune::TextStyle::new(14.0, 400.0))
@@ -358,30 +374,42 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .child(
                     Button::new("Rename conversation")
                         .variant(ButtonVariant::Ghost)
+                        .press_on_return(true)
                         .on_press(|s: &mut State| {
                             s.history_menu = false;
                             s.start_rename();
                         })
                         .build(kit)
-                        .key("rename-chat"),
+                        .key("rename-chat")
+                        .w_full()
+                        .h(crate::theme::TOUCH_TARGET)
+                        .justify_start(),
                 )
                 .child(
                     Button::new("Archive conversation")
                         .variant(ButtonVariant::Ghost)
+                        .press_on_return(true)
                         .disabled(state.busy())
                         .on_press(State::archive_current)
                         .build(kit)
-                        .key("archive-chat"),
+                        .key("archive-chat")
+                        .w_full()
+                        .h(crate::theme::TOUCH_TARGET)
+                        .justify_start(),
                 )
                 .child(
                     Button::new("Delete conversation")
                         .variant(ButtonVariant::Ghost)
+                        .press_on_return(true)
                         .on_press(|s: &mut State| {
                             s.history_menu = false;
                             s.request_delete();
                         })
                         .build(kit)
-                        .key("delete-chat"),
+                        .key("delete-chat")
+                        .w_full()
+                        .h(crate::theme::TOUCH_TARGET)
+                        .justify_start(),
                 ),
         )
     } else {

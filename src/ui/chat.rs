@@ -195,7 +195,8 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .press_on_return(true)
                 .on_press(State::retry)
                 .build(kit)
-                .key("retry-reply"),
+                .key("retry-reply")
+                .h(crate::theme::TOUCH_TARGET),
         );
     }
 
@@ -215,10 +216,14 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     format!("Return to {}", source.title)
                 })
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .disabled(source.archived)
                 .on_press(move |s: &mut State| s.open_thread_parent(owner, child, parent))
                 .build(kit)
-                .key("thread-parent"),
+                .key("thread-parent")
+                .w_full()
+                .h(crate::theme::TOUCH_TARGET)
+                .justify_start(),
             );
         }
     }
@@ -233,9 +238,13 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         links = links.child(
             Button::new(format!("Side chat · {}", c.title))
                 .variant(ButtonVariant::Ghost)
+                .press_on_return(true)
                 .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
                 .build(kit)
-                .key(format!("thread-child-{id}")),
+                .key(format!("thread-child-{id}"))
+                .w_full()
+                .h(crate::theme::TOUCH_TARGET)
+                .justify_start(),
         );
     }
     col()
