@@ -99,7 +99,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             });
                         })
                         .build(k)
-                        .key("library-import"),
+                        .key("library-import")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(detail(&format!("{} · Local files only", s.profile.name), k))
@@ -118,6 +119,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
             })
             .build(k)
             .key("library-split-toggle")
+            .h(crate::theme::TOUCH_TARGET)
         } else {
             col()
         })
@@ -153,6 +155,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                         } else {
                             "library-files"
                         })
+                        .h(crate::theme::TOUCH_TARGET)
                         .grow(1.)
                         .radius(18.)
                 })),
@@ -165,7 +168,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.library_query)
                 .build(k)
-                .key("library-search"),
+                .key("library-search")
+                .h(crate::theme::TOUCH_TARGET),
         );
     if let Some(error) = &s.library_error {
         body = body.child(text(error).role("alert").color(k.c.danger.fg).wrap());
