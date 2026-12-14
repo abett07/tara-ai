@@ -1608,6 +1608,44 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
         body = body.child(crate::native_custom_safety::card(s, k));
         body = body.child(crate::native_independent_review::card(s, k));
+        body = body.child(detail("Composio · reviewed remote connector catalog", k));
+        match crate::composio_adapter::fixture_catalog() {
+            Ok(catalog) => {
+                for toolkit in crate::composio_adapter::Toolkit::all() {
+                    let tools = catalog.for_toolkit(toolkit).collect::<Vec<_>>();
+                    let reads = tools
+                        .iter()
+                        .filter(|t| t.access() == crate::composio_adapter::Access::Read)
+                        .count();
+                    body = body.child(detail(
+                        &format!(
+                            "{} · {} fixture tool(s) · {} read / {} write · discovery only",
+                            toolkit.label(),
+                            tools.len(),
+                            reads,
+                            tools.len() - reads
+                        ),
+                        k,
+                    ));
+                }
+                body = body.child(detail(
+                    &format!(
+                        "Fixture catalog digest {}…{} · {} tools. No network call, credential, grant or tool result.",
+                        &catalog.digest()[..8],
+                        &catalog.digest()[catalog.digest().len() - 8..],
+                        catalog.tools().len()
+                    ),
+                    k,
+                ));
+            }
+            Err(_) => {
+                body = body.child(detail("Fixture catalog unavailable; no Composio claim.", k));
+            }
+        }
+        body = body.child(detail(
+            "Live Composio requires an owner-approved session MCP URL and credentials kept outside source control. Hosted meta-tools, hidden parallel execution and model-originated grants are denied. Each selected tool schema and argument set needs exact review; writes need a separate write approval and revocation stays explicit. No live authentication, subscription or paid fallback is enabled.",
+            k,
+        ));
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
             let chat = s.current().id;
             body = body
