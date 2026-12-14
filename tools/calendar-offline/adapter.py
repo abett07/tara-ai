@@ -44,7 +44,7 @@ class Response:
     body: bytes
     redirected: bool = False
 class Adapter:
-    def __init__(self, transport, approved_reviews, *, ledger_path=None):
+    def __init__(self, transport, approved_reviews, *, ledger_path=None, ledger_create=True):
         self.transport=transport
         self.approved_reviews={}
         for review in approved_reviews:
@@ -59,16 +59,27 @@ class Adapter:
         if ledger_path is not None:
             try:
                 self.ledger_path=Path(ledger_path).absolute()
-                try:
-                    fd=os.open(self.ledger_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-                except FileExistsError:
-                    pass
-                else:
-                    os.close(fd)
+                if type(ledger_create) is not bool:
+                    raise Denied("invalid fixture ledger mode")
+                created=False
+                if ledger_create:
+                    try:
+                        fd=os.open(self.ledger_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                    except FileExistsError:
+                        pass
+                    else:
+                        os.close(fd)
+                        created=True
                 self.ledger_identity=self._ledger_identity()
                 with closing(self._connect()) as db:
-                    db.execute("CREATE TABLE IF NOT EXISTS consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")
-                    db.commit()
+                    if created:
+                        db.execute("CREATE TABLE consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")
+                        db.commit()
+                    # Existing fixtures must already have the expected table.
+                    schema=db.execute("PRAGMA table_info(consumed)").fetchall()
+                    if [(x[1],x[2],x[3],x[5]) for x in schema]!=[
+                        ("owner","TEXT",1,1),("grant_id","TEXT",1,2),("review_id","TEXT",1,3)]:
+                        raise Denied("missing or incompatible fixture ledger schema")
             except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
                 raise Denied("fixture ledger unavailable") from ex
     def _ledger_identity(self):

@@ -178,6 +178,37 @@ class Cases(unittest.TestCase):
         context=self.c
         with self.assertRaises(Denied):self.a.read(self.r,lambda:ContextAlias())
         self.assertEqual(self.f.calls,[])
+    def test_explicit_reopen_missing_ledger_denied(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            a=Adapter(self.f,[self.r],ledger_path=p)
+            a.read(self.r,lambda:self.c)
+            p.unlink()
+            with self.assertRaises(Denied):
+                Adapter(self.f,[self.r],ledger_path=p,ledger_create=False)
+            self.assertFalse(p.exists())
+            self.assertEqual(len(self.f.calls),1)
+    def test_explicit_reopen_missing_schema_denied(self):
+        import tempfile,sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p)
+            with sqlite3.connect(p) as db:db.execute("DROP TABLE consumed")
+            with self.assertRaises(Denied):
+                Adapter(self.f,[self.r],ledger_path=p,ledger_create=False)
+            self.assertEqual(self.f.calls,[])
+    def test_explicit_reopen_retains_consumption(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p).read(self.r,lambda:self.c)
+            a=Adapter(self.f,[self.r],ledger_path=p,ledger_create=False)
+            with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
+            self.assertEqual(len(self.f.calls),1)
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))

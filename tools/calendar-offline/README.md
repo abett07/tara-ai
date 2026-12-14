@@ -21,3 +21,5 @@ Optional disposable SQLite ledger: consumes an approved review before the fake s
 Fixture ledger creation uses owner-only mode0600; existing nonregular, symlink, hardlink and unsafe-mode files are rejected. Open-existing mode refuses automatic recreation during consumption. This metadata precheck is not race-resistant path resolution, external custody or rollback protection.
 
 A failed policy-context read or unrecognized context object is denied before dispatch or response publication. Failure after fake dispatch retains the consumed review. This is fixture behavior, not an actual policy authority.
+
+Explicit restart mode ledger_create=False requires an existing ledger and exact expected consumed-table schema. No implicit recreation on reopen. Initialization mode is fixture-only and still cannot prove continuity against deletion or rollback of the entire store.
