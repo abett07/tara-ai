@@ -3631,6 +3631,150 @@ mod intelligence_native_tests {
         }
     }
     #[test]
+    fn bot_details_touch_targets_at_least_44() {
+        use rune::accesskit::Toggled;
+        fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| if width { b.x1 - b.x0 } else { b.y1 - b.y0 })
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        fn toggled_of(r: &Runtime<State>, label: &str) -> Option<Toggled> {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.toggled())
+                .next()
+        }
+        let mut s = State::default();
+        s.bot_details();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for label in ["Bot settings", "Edit", "Open chat", "Activity", "Library"] {
+            assert!(
+                extent_of(&r, label, false) >= 44.0,
+                "{label} height {}",
+                extent_of(&r, label, false)
+            );
+        }
+        assert!(
+            extent_of(&r, "Bot settings", true) >= 44.0,
+            "Bot settings width {}",
+            extent_of(&r, "Bot settings", true)
+        );
+        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::True));
+        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::False));
+        click(&mut r, "bot-tab-1");
+        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::True));
+        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
+    }
+    #[test]
+    #[test]
+    fn input_touch_targets_at_least_44() {
+        // TextInput a11y bounds report the text line (22px), not the
+        // control box. Prove 44px height by tapping 21px below center:
+        // inside a 44px box (half 22), outside the old 40px box (half 20),
+        // then typing must land in the field.
+        fn tap_below_center(r: &mut Runtime<State>, key: &str) {
+            let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            r.pointer_move(x, y + 21.0);
+            r.pointer_down(x, y + 21.0);
+            r.pointer_up(x, y + 21.0);
+            for _ in 0..3 {
+                r.frame(0.1);
+            }
+        }
+        fn type_now(r: &mut Runtime<State>, value: &str) {
+            r.key(KeyEvent {
+                key: Key::Text(value.into()),
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+        }
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        tap_below_center(&mut r, "message-input");
+        type_now(&mut r, "hi");
+        assert_eq!(r.state.current().draft.text, "hi");
+        r.state.open_section(crate::workspace::Section::Search);
+        r.invalidate();
+        r.frame(0.0);
+        tap_below_center(&mut r, "global-search-input");
+        type_now(&mut r, "ab");
+        assert_eq!(r.state.search.text, "ab");
+    }
+    #[test]
+    #[test]
+    fn sidebar_touch_targets_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let mut r = super::boxed_test_runtime(
+            State::default(),
+            view,
+            (1440.0, 1050.0),
+            Env::new(false, 1.0),
+        );
+        r.frame(0.0);
+        for label in ["Main chat", "Garden club"] {
+            assert!(
+                height_of(&r, label) >= 44.0,
+                "{label} height {}",
+                height_of(&r, label)
+            );
+        }
+    }
+    #[test]
+    #[test]
+    fn message_action_menu_touch_targets_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let mut runtime = super::boxed_test_runtime(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "message-3-more");
+        for label in [
+            "Reply",
+            "Copy",
+            "React",
+            "Save to Collections",
+            "Create task",
+        ] {
+            assert!(
+                height_of(&runtime, label) >= 44.0,
+                "{label} height {}",
+                height_of(&runtime, label)
+            );
+        }
+    }
+    #[test]
+    #[test]
     fn soul_reference_markdown_toolbar_at_least_44() {
         fn height_of(r: &Runtime<State>, label: &str) -> f64 {
             r.accessibility_tree()
@@ -3770,145 +3914,5 @@ mod p0_computer_keyboard_tests {
             key(&mut r, Key::Text(" ".into()));
             assert!(r.state.dialog == Dialog::BotComputer);
         }
-    #[test]
-    fn bot_details_touch_targets_at_least_44() {
-        use rune::accesskit::Toggled;
-        fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.bounds())
-                .map(|b| if width { b.x1 - b.x0 } else { b.y1 - b.y0 })
-                .fold(f64::NEG_INFINITY, f64::max)
-        }
-        fn toggled_of(r: &Runtime<State>, label: &str) -> Option<Toggled> {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.toggled())
-                .next()
-        }
-        let mut s = State::default();
-        s.bot_details();
-        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
-        r.frame(0.0);
-        for label in ["Bot settings", "Edit", "Open chat", "Activity", "Library"] {
-            assert!(
-                extent_of(&r, label, false) >= 44.0,
-                "{label} height {}",
-                extent_of(&r, label, false)
-            );
-        }
-        assert!(
-            extent_of(&r, "Bot settings", true) >= 44.0,
-            "Bot settings width {}",
-            extent_of(&r, "Bot settings", true)
-        );
-        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::True));
-        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::False));
-        click(&mut r, "bot-tab-1");
-        assert_eq!(toggled_of(&r, "Library"), Some(Toggled::True));
-        assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
-    }
-    #[test]
-    fn input_touch_targets_at_least_44() {
-        // TextInput a11y bounds report the text line (22px), not the
-        // control box. Prove 44px height by tapping 21px below center:
-        // inside a 44px box (half 22), outside the old 40px box (half 20),
-        // then typing must land in the field.
-        fn tap_below_center(r: &mut Runtime<State>, key: &str) {
-            let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
-            r.pointer_move(x, y + 21.0);
-            r.pointer_down(x, y + 21.0);
-            r.pointer_up(x, y + 21.0);
-            for _ in 0..3 {
-                r.frame(0.1);
-            }
-        }
-        fn type_now(r: &mut Runtime<State>, value: &str) {
-            r.key(KeyEvent {
-                key: Key::Text(value.into()),
-                mods: Mods::default(),
-            });
-            r.frame(0.1);
-        }
-        let mut r =
-            super::boxed_test_runtime(State::default(), view, (390.0, 900.0), Env::new(false, 1.0));
-        r.frame(0.0);
-        tap_below_center(&mut r, "message-input");
-        type_now(&mut r, "hi");
-        assert_eq!(r.state.current().draft.text, "hi");
-        r.state.open_section(crate::workspace::Section::Search);
-        r.invalidate();
-        r.frame(0.0);
-        tap_below_center(&mut r, "global-search-input");
-        type_now(&mut r, "ab");
-        assert_eq!(r.state.search.text, "ab");
-    }
-    #[test]
-    fn sidebar_touch_targets_at_least_44() {
-        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.bounds())
-                .map(|b| b.y1 - b.y0)
-                .fold(f64::NEG_INFINITY, f64::max)
-        }
-        let mut r = super::boxed_test_runtime(
-            State::default(),
-            view,
-            (1440.0, 1050.0),
-            Env::new(false, 1.0),
-        );
-        r.frame(0.0);
-        for label in ["Main chat", "Garden club"] {
-            assert!(
-                height_of(&r, label) >= 44.0,
-                "{label} height {}",
-                height_of(&r, label)
-            );
-        }
-    }
-    #[test]
-    fn message_action_menu_touch_targets_at_least_44() {
-        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
-            r.accessibility_tree()
-                .nodes
-                .iter()
-                .map(|(_, n)| n)
-                .filter(|n| n.label() == Some(label))
-                .filter_map(|n| n.bounds())
-                .map(|b| b.y1 - b.y0)
-                .fold(f64::NEG_INFINITY, f64::max)
-        }
-        let mut runtime = super::boxed_test_runtime(
-            State::default(),
-            view,
-            (1440.0, 900.0),
-            Env::new(false, 1.0),
-        );
-        runtime.frame(0.0);
-        click(&mut runtime, "message-3-more");
-        for label in [
-            "Reply",
-            "Copy",
-            "React",
-            "Save to Collections",
-            "Create task",
-        ] {
-            assert!(
-                height_of(&runtime, label) >= 44.0,
-                "{label} height {}",
-                height_of(&runtime, label)
-            );
-        }
-    }
     }
 }
