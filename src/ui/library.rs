@@ -1550,7 +1550,8 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.connector_query)
                 .build(k)
-                .key("connector-search"),
+                .key("connector-search")
+                .h(crate::theme::TOUCH_TARGET),
         )
         .child(
             row()
@@ -1576,6 +1577,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     })
                     .grow(1.)
                     .radius(18.)
+                    .h(crate::theme::TOUCH_TARGET)
                 })),
         );
     if s.live_allowed() {
