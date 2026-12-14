@@ -4287,6 +4287,75 @@ mod intelligence_native_tests {
             assert!(r.find(&remove_key).is_none());
         }
     }
+    #[test]
+    fn template6_touch_targets_at_least_44() {
+        use crate::app::Dialog;
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            let db = std::env::temp_dir().join(format!(
+                "tara-template6-44-{}.sqlite",
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            state.open_bots();
+            state.open_agent_builder();
+            state.agent_builder.name.replace_text("Research assistant");
+            state
+                .agent_builder
+                .objective
+                .replace_text("Compare supplied records.");
+            state
+                .agent_builder
+                .instructions
+                .replace_text("Keep sources. Ask before acting.");
+            state.preview_agent_builder();
+            state.save_agent_template_revision();
+            let old = state.agent_builder.library[0].clone();
+            state
+                .agent_builder
+                .instructions
+                .replace_text("New instructions.");
+            state.preview_agent_builder();
+            state.save_agent_template_revision();
+            assert_eq!(state.agent_builder.library.len(), 2);
+            assert!(state.agent_builder.library_base.is_some());
+            let (instance, chat) = (state.agent_builder.instance, state.current().id);
+            state.review_agent_template_restore(instance, chat, &old);
+            assert!(state.agent_builder.restoration_review.is_some());
+            assert!(state.dialog == Dialog::AgentBuilder);
+            let keys = [
+                "agent-template-detach".to_owned(),
+                format!("agent-template-restore-{}-{}", old.id, old.revision),
+                format!("template-share-select-{}-{}", old.id, old.revision),
+                format!("agent-template-load-{}-{}", old.id, old.revision),
+                "agent-template-restore-confirm".to_owned(),
+                "template-outgoing-inspect".to_owned(),
+            ];
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+            r.frame(0.0);
+            for key in &keys {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
+                    .rect;
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} size at {width}x{height}: {rect:?}"
+                );
+                assert!(
+                    rect[0] >= 0.0
+                        && rect[1] >= 0.0
+                        && rect[0] + rect[2] <= width
+                        && rect[1] + rect[3] <= height,
+                    "{key} clipped at {width}x{height}: {rect:?}"
+                );
+            }
+            drop(r);
+            let _ = std::fs::remove_file(db);
+        }
+    }
 }
 
 #[cfg(test)]
