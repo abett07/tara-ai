@@ -81,7 +81,8 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
                     &mut s.catalog_query
                 })
                 .build(k)
-                .key("catalog-search"),
+                .key("catalog-search")
+                .h(crate::theme::TOUCH_TARGET),
         )
         .child(
             Button::new(
@@ -249,6 +250,52 @@ mod tests {
                     height_of(&r, label)
                 );
             }
+        }
+    }
+    #[test]
+    fn catalog_search_and_card_touch_targets_at_least_44() {
+        for (width, height) in [(390.0, 900.0), (1440.0, 900.0)] {
+            let mut state = State::default();
+            state.dialog = Dialog::Marketplace;
+            let mut r = Box::new(rune::Runtime::new(
+                state,
+                crate::view::view,
+                (width, height),
+                rune::Env::new(false, 1.0),
+            ));
+            r.frame(0.0);
+            let search = r
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("catalog-search") && !e.exiting)
+                .unwrap_or_else(|| panic!("missing catalog-search at {width}x{height}"))
+                .rect;
+            assert!(
+                search[2] >= 44.0 && search[3] >= 44.0,
+                "catalog-search size at {width}x{height}: {search:?}"
+            );
+            assert!(
+                search[0] >= 0.0
+                    && search[1] >= 0.0
+                    && search[0] + search[2] <= width
+                    && search[1] + search[3] <= height,
+                "catalog-search clipped at {width}x{height}: {search:?}"
+            );
+            let card = r
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("catalog-agent-"))
+                        && !e.exiting
+                })
+                .unwrap_or_else(|| panic!("missing catalog card at {width}x{height}"))
+                .rect;
+            assert!(
+                card[2] >= 44.0 && card[3] >= 44.0,
+                "catalog card size at {width}x{height}: {card:?}"
+            );
         }
     }
 }
