@@ -3,7 +3,13 @@
 //! re-hashed copy executes. Non-loopback egress is allowlist-only:
 //! exact https origins from settings, reached through a local
 //! deny-by-default CONNECT proxy (direct-IP/unlisted denied, resolved
-//! IPs must be public), with QUIC/WebRTC UDP bypass fenced off.
+//! IPs must be public), with QUIC/WebRTC UDP bypass fenced off. Live
+//! bubblewrap runs additionally get a private network namespace
+//! (--unshare-net): the only route out is an in-netns bridge to the
+//! proxy's unix socket inside the 0700 profile dir, so a compromised
+//! renderer cannot dial direct IPs or host loopback services and no
+//! same-uid process can reach the proxy over TCP. The loopback
+//! fixture keeps the shared netns (documented; it is local-only).
 
 use crate::browser_custody_ledger::{
     ClaimRequest, CustodyClaim, CustodyLedger, ReviewedWorkerPermit,
@@ -22,8 +28,10 @@ pub enum SandboxMode {
     /// writable, die-with-parent. Chromium's inner sandbox is off
     /// in this mode (SUID/userns sandbox cannot nest under bwrap +
     /// AppArmor userns restrictions); the namespace/filesystem
-    /// boundary is the enforcing layer. Network namespace is
-    /// shared so the loopback fixture stays reachable; DNS is
+    /// boundary is the enforcing layer. Live (non-loopback) runs
+    /// unshare the network namespace and reach the egress proxy
+    /// only through the unix-socket bridge; the loopback fixture
+    /// keeps the shared netns so it stays reachable. DNS is
     /// fenced by host-resolver-rules to the claimed host.
     Bubblewrap { bwrap: PathBuf },
 }
@@ -246,7 +254,11 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
 pub struct EgressProxy {
     port: u16,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sock_path: Option<PathBuf>,
 }
+
+/// Fixed in-netns bridge port (private netns, so no host collision).
+pub const PROXY_BRIDGE_PORT: u16 = 18080;
 
 impl EgressProxy {
     pub fn port(&self) -> u16 {
@@ -257,6 +269,50 @@ impl EgressProxy {
 impl Drop for EgressProxy {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(path) = &self.sock_path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Stream the proxy handler serves: host TCP (Chromium-sandbox mode,
+/// no netns available) or the profile-dir unix socket (live
+/// bubblewrap netns mode; unreachable from other local processes).
+trait ProxyStream: std::io::Read + std::io::Write + Send {
+    fn clone_stream(&self) -> std::io::Result<Box<dyn ProxyStream>>;
+    fn set_blocking(&self);
+    fn set_read_timeout_opt(&self, timeout: Option<Duration>);
+    fn shutdown_write(&self);
+}
+
+impl ProxyStream for std::net::TcpStream {
+    fn clone_stream(&self) -> std::io::Result<Box<dyn ProxyStream>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_blocking(&self) {
+        let _ = self.set_nonblocking(false);
+    }
+    fn set_read_timeout_opt(&self, timeout: Option<Duration>) {
+        let _ = self.set_read_timeout(timeout);
+    }
+    fn shutdown_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+#[cfg(unix)]
+impl ProxyStream for std::os::unix::net::UnixStream {
+    fn clone_stream(&self) -> std::io::Result<Box<dyn ProxyStream>> {
+        Ok(Box::new(self.try_clone()?))
+    }
+    fn set_blocking(&self) {
+        let _ = self.set_nonblocking(false);
+    }
+    fn set_read_timeout_opt(&self, timeout: Option<Duration>) {
+        let _ = self.set_read_timeout(timeout);
+    }
+    fn shutdown_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
     }
 }
 
@@ -272,7 +328,7 @@ pub fn start_egress_proxy(host: String, port: u16) -> Result<EgressProxy, String
             match listener.accept() {
                 Ok((stream, _)) => {
                     let host = host.clone();
-                    std::thread::spawn(move || handle_proxy_client(stream, &host, port));
+                    std::thread::spawn(move || handle_proxy_client(Box::new(stream), &host, port));
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(25));
@@ -284,17 +340,66 @@ pub fn start_egress_proxy(host: String, port: u16) -> Result<EgressProxy, String
     Ok(EgressProxy {
         port: bound_port,
         stop,
+        sock_path: None,
     })
 }
 
-fn handle_proxy_client(mut client: std::net::TcpStream, host: &str, port: u16) {
+/// Unix-socket variant for live bubblewrap runs: the socket lives in
+/// the 0700 per-generation profile dir (bind-mounted into the netns),
+/// mode 0600, and is removed on drop. No TCP listener exists, so the
+/// proxy is unreachable from other local processes.
+#[cfg(unix)]
+pub fn start_egress_proxy_unix(
+    sock_path: &std::path::Path,
+    host: String,
+    port: u16,
+) -> Result<EgressProxy, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let listener = std::os::unix::net::UnixListener::bind(sock_path)
+        .map_err(|e| format!("egress proxy unix bind failed: {e}"))?;
+    std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    std::thread::spawn(move || {
+        while !stop_thread.load(std::sync::atomic::Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let host = host.clone();
+                    std::thread::spawn(move || handle_proxy_client(Box::new(stream), &host, port));
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    Ok(EgressProxy {
+        port: 0,
+        stop,
+        sock_path: Some(sock_path.to_path_buf()),
+    })
+}
+
+#[cfg(not(unix))]
+pub fn start_egress_proxy_unix(
+    _sock_path: &std::path::Path,
+    _host: String,
+    _port: u16,
+) -> Result<EgressProxy, String> {
+    Err("egress proxy unix socket requires unix".into())
+}
+
+fn handle_proxy_client(mut client: Box<dyn ProxyStream>, host: &str, port: u16) {
     use std::io::{Read as _, Write as _};
-    let deny = |client: &mut std::net::TcpStream| {
+    let deny = |client: &mut Box<dyn ProxyStream>| {
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         let _ = client.flush();
     };
-    let _ = client.set_nonblocking(false);
-    let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
+    client.set_blocking();
+    client.set_read_timeout_opt(Some(Duration::from_secs(10)));
     let mut header = Vec::new();
     let mut byte = [0u8; 1];
     while header.len() < 8192 && !header.ends_with(b"\r\n\r\n") {
@@ -332,9 +437,9 @@ fn handle_proxy_client(mut client: std::net::TcpStream, host: &str, port: u16) {
         return;
     }
     let _ = client.flush();
-    let _ = client.set_read_timeout(None);
+    client.set_read_timeout_opt(None);
     if let (Ok(mut client_read), Ok(mut upstream_write)) =
-        (client.try_clone(), upstream.try_clone())
+        (client.clone_stream(), upstream.try_clone())
     {
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut client_read, &mut upstream_write);
@@ -342,7 +447,7 @@ fn handle_proxy_client(mut client: std::net::TcpStream, host: &str, port: u16) {
         });
     }
     let _ = std::io::copy(&mut upstream, &mut client);
-    let _ = client.shutdown(std::net::Shutdown::Write);
+    client.shutdown_write();
 }
 
 /// Chromium argv. Network fence: DNS resolves only the claimed host
@@ -397,6 +502,74 @@ pub fn chromium_args_proxied(
     args
 }
 
+/// In-netns bridge, written 0700 into the profile dir by the worker
+/// and exec'd by bwrap as the namespace init command: listens on
+/// 127.0.0.1:PROXY_BRIDGE_PORT inside the private netns, forwards
+/// each connection to the proxy unix socket, spawns the staged
+/// Chromium, and exits with its code. Bind failure exits before
+/// Chromium starts (fail closed). Stdout is inherited, so
+/// --dump-dom still lands in worker-stdout.log.
+pub const PROXY_BRIDGE_PY: &str = r#"#!/usr/bin/env python3
+# T.A.R.A. M2 in-netns egress bridge: 127.0.0.1:<port> -> unix proxy.
+import socket
+import subprocess
+import sys
+import threading
+
+
+def pipe(src, dst):
+    try:
+        while True:
+            data = src.recv(65536)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def handle(client, sock_path):
+    try:
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        upstream.connect(sock_path)
+    except OSError:
+        client.close()
+        return
+    threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+    pipe(upstream, client)
+    client.close()
+    upstream.close()
+
+
+def main():
+    sock_path, port = sys.argv[1], int(sys.argv[2])
+    if sys.argv[3] != "--" or len(sys.argv) < 5:
+        return 2
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", port))
+    server.listen(16)
+
+    def accept_loop():
+        while True:
+            client, _ = server.accept()
+            threading.Thread(
+                target=handle, args=(client, sock_path), daemon=True
+            ).start()
+
+    threading.Thread(target=accept_loop, daemon=True).start()
+    return subprocess.Popen(sys.argv[4:]).wait()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+"#;
+
 /// Bubblewrap argv (excluding the bwrap binary itself): namespaces,
 /// read-only system + Chromium-resource binds, writable profile
 /// only, cleared env. Existing system dirs only, so the same argv
@@ -406,6 +579,41 @@ pub fn bwrap_args(
     chromium_dir: &std::path::Path,
     staged: &std::path::Path,
     inner_args: &[String],
+) -> Vec<String> {
+    let mut args = bwrap_base_args(profile_dir, chromium_dir, false);
+    args.push(staged.display().to_string());
+    args.extend(inner_args.iter().cloned());
+    args
+}
+
+/// Live bubblewrap argv: private netns (--unshare-net) whose only
+/// egress is the bridge to the proxy unix socket. The bridge (not
+/// Chromium) is the exec'd command; it spawns the staged Chromium
+/// after `--`. Direct-IP and host-loopback dialing are impossible
+/// in the netns: no route exists except bridge -> unix -> proxy.
+pub fn bwrap_args_isolated_net(
+    profile_dir: &std::path::Path,
+    chromium_dir: &std::path::Path,
+    proxy_sock: &std::path::Path,
+    bridge_script: &std::path::Path,
+    staged: &std::path::Path,
+    inner_args: &[String],
+) -> Vec<String> {
+    let mut args = bwrap_base_args(profile_dir, chromium_dir, true);
+    args.push("/usr/bin/python3".into());
+    args.push(bridge_script.display().to_string());
+    args.push(proxy_sock.display().to_string());
+    args.push(PROXY_BRIDGE_PORT.to_string());
+    args.push("--".into());
+    args.push(staged.display().to_string());
+    args.extend(inner_args.iter().cloned());
+    args
+}
+
+fn bwrap_base_args(
+    profile_dir: &std::path::Path,
+    chromium_dir: &std::path::Path,
+    unshare_net: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
         "--unshare-user",
@@ -422,6 +630,9 @@ pub fn bwrap_args(
     .iter()
     .map(|s| s.to_string())
     .collect();
+    if unshare_net {
+        args.push("--unshare-net".into());
+    }
     for dir in ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc"] {
         if std::path::Path::new(dir).exists() {
             args.push("--ro-bind".into());
@@ -449,8 +660,6 @@ pub fn bwrap_args(
     args.push("--setenv".into());
     args.push("PATH".into());
     args.push("/usr/bin:/bin".into());
-    args.push(staged.display().to_string());
-    args.extend(inner_args.iter().cloned());
     args
 }
 
@@ -497,18 +706,27 @@ pub fn spawn_worker(
         );
     }
     // Egress proxy starts before claim/spawn; failure fails closed.
-    let proxy = if loopback {
+    // Live bubblewrap defers to the unix-socket proxy inside the
+    // per-generation profile dir (created after the claim); its
+    // in-netns bridge port is fixed. Chromium-sandbox mode has no
+    // netns, so it keeps the host TCP proxy (documented residual).
+    let origin_port = reqwest::Url::parse(req.origin)
+        .ok()
+        .and_then(|u| u.port_or_known_default())
+        .unwrap_or(443);
+    let live_bwrap = !loopback && matches!(cfg.sandbox, SandboxMode::Bubblewrap { .. });
+    let proxy = if loopback || live_bwrap {
         None
     } else {
-        let port = reqwest::Url::parse(req.origin)
-            .ok()
-            .and_then(|u| u.port_or_known_default())
-            .unwrap_or(443);
-        Some(start_egress_proxy(host.clone(), port)?)
+        Some(start_egress_proxy(host.clone(), origin_port)?)
     };
-    let proxy_url = proxy
-        .as_ref()
-        .map(|p| format!("http://127.0.0.1:{}", p.port()));
+    let proxy_url = if live_bwrap {
+        Some(format!("http://127.0.0.1:{PROXY_BRIDGE_PORT}"))
+    } else {
+        proxy
+            .as_ref()
+            .map(|p| format!("http://127.0.0.1:{}", p.port()))
+    };
     // Fail closed: exact coordinator-pinned digest AND a valid
     // ed25519 manifest signature are both required; the staged-copy
     // verification below re-checks both over the bytes executed.
@@ -554,7 +772,7 @@ pub fn spawn_worker(
         let _ = ledger.revoke(&claim);
         return Err("denied: worker profile directory already exists".into());
     }
-    let spawn_result = (|| -> Result<std::process::Child, String> {
+    let spawn_result = (|| -> Result<(std::process::Child, Option<EgressProxy>), String> {
         std::fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
@@ -583,6 +801,7 @@ pub fn spawn_worker(
             &host,
             proxy_url.as_deref(),
         );
+        let mut unix_proxy: Option<EgressProxy> = None;
         let (program, program_args): (PathBuf, Vec<String>) = match &cfg.sandbox {
             SandboxMode::Chromium => (staged.clone(), inner),
             SandboxMode::Bubblewrap { bwrap } => {
@@ -591,10 +810,37 @@ pub fn spawn_worker(
                     .parent()
                     .map(|p| p.to_path_buf())
                     .unwrap_or_else(|| PathBuf::from("/usr/bin"));
-                (
-                    bwrap.clone(),
-                    bwrap_args(&profile_dir, &chromium_dir, &staged, &inner),
-                )
+                if live_bwrap {
+                    // Unix proxy + bridge inside the 0700 profile:
+                    // no TCP listener, private netns, bridge-only
+                    // egress. Any failure here fails closed.
+                    let sock = profile_dir.join("proxy.sock");
+                    unix_proxy = Some(start_egress_proxy_unix(&sock, host.clone(), origin_port)?);
+                    let bridge = profile_dir.join("proxy-bridge.py");
+                    std::fs::write(&bridge, PROXY_BRIDGE_PY).map_err(|e| e.to_string())?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o700))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    (
+                        bwrap.clone(),
+                        bwrap_args_isolated_net(
+                            &profile_dir,
+                            &chromium_dir,
+                            &sock,
+                            &bridge,
+                            &staged,
+                            &inner,
+                        ),
+                    )
+                } else {
+                    (
+                        bwrap.clone(),
+                        bwrap_args(&profile_dir, &chromium_dir, &staged, &inner),
+                    )
+                }
             }
         };
         let mut command = std::process::Command::new("/usr/bin/prlimit");
@@ -613,13 +859,14 @@ pub fn spawn_worker(
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        command
+        let child = command
             .spawn()
-            .map_err(|e| format!("worker spawn failed: {e}"))
+            .map_err(|e| format!("worker spawn failed: {e}"))?;
+        Ok((child, unix_proxy))
     })();
     match spawn_result {
-        Ok(child) => Ok(RunningWorker {
-            _proxy: proxy,
+        Ok((child, unix_proxy)) => Ok(RunningWorker {
+            _proxy: unix_proxy.or(proxy),
             claim,
             permit,
             child,
@@ -1112,6 +1359,117 @@ mod tests {
             "second ingest of same generation rejected"
         );
         worker.cleanup_profile().unwrap();
+    }
+
+    #[test]
+    fn browser_worker_live_bwrap_netns_bridge_args() {
+        let profile = std::path::Path::new("/tmp/profile-gen1");
+        let inner = chromium_args_proxied(
+            &SandboxMode::Bubblewrap {
+                bwrap: PathBuf::from("/usr/bin/bwrap"),
+            },
+            profile,
+            "https://example.com/",
+            "example.com",
+            Some("http://127.0.0.1:18080"),
+        );
+        let outer = bwrap_args_isolated_net(
+            profile,
+            std::path::Path::new("/usr/bin"),
+            std::path::Path::new("/tmp/profile-gen1/proxy.sock"),
+            std::path::Path::new("/tmp/profile-gen1/proxy-bridge.py"),
+            std::path::Path::new("/tmp/profile-gen1/worker-bin"),
+            &inner,
+        );
+        assert!(
+            outer.iter().any(|a| a == "--unshare-net"),
+            "live bwrap must unshare net: {outer:?}"
+        );
+        let sep = outer.iter().position(|a| a == "--").unwrap();
+        assert_eq!(outer[sep - 4], "/usr/bin/python3");
+        assert_eq!(outer[sep - 3], "/tmp/profile-gen1/proxy-bridge.py");
+        assert_eq!(outer[sep - 2], "/tmp/profile-gen1/proxy.sock");
+        assert_eq!(outer[sep - 1], PROXY_BRIDGE_PORT.to_string());
+        assert_eq!(outer[sep + 1], "/tmp/profile-gen1/worker-bin");
+        assert!(
+            inner
+                .iter()
+                .any(|a| a == "--proxy-server=http://127.0.0.1:18080"),
+            "{inner:?}"
+        );
+        // Loopback fixture argv is unchanged: shared net, no bridge.
+        let fixture = bwrap_args(
+            profile,
+            std::path::Path::new("/usr/bin"),
+            std::path::Path::new("/tmp/profile-gen1/worker-bin"),
+            &inner,
+        );
+        assert!(!fixture.iter().any(|a| a == "--unshare-net"));
+        assert!(!fixture.iter().any(|a| a.contains("proxy-bridge")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browser_worker_unix_proxy_bridge_fence_denies_direct_ip() {
+        use std::io::{Read as _, Write as _};
+        let root = temp_root("unix-bridge");
+        let sock = root.join("proxy.sock");
+        let proxy = start_egress_proxy_unix(&sock, "example.com".into(), 443).unwrap();
+        assert_eq!(proxy.port(), 0, "no TCP listener in netns mode");
+        // Direct unix CONNECT to a direct IP is denied, never dialed.
+        let mut direct = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        direct
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            direct,
+            "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = String::new();
+        direct.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403"), "{resp}");
+        drop(direct);
+        // Through the real bridge script: TCP in -> unix -> proxy 403.
+        let bridge = root.join("proxy-bridge.py");
+        std::fs::write(&bridge, PROXY_BRIDGE_PY).unwrap();
+        let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let bridge_port = free.local_addr().unwrap().port();
+        drop(free);
+        let mut child = std::process::Command::new("/usr/bin/python3")
+            .arg(&bridge)
+            .arg(&sock)
+            .arg(bridge_port.to_string())
+            .arg("--")
+            .arg("/usr/bin/python3")
+            .arg("-c")
+            .arg("import time; time.sleep(10)")
+            .spawn()
+            .unwrap();
+        let mut via_bridge = None;
+        for _ in 0..50 {
+            if let Ok(stream) = std::net::TcpStream::connect(("127.0.0.1", bridge_port)) {
+                via_bridge = Some(stream);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut via_bridge = via_bridge.expect("bridge listens");
+        via_bridge
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            via_bridge,
+            "CONNECT 93.184.216.34:443 HTTP/1.1\r\nHost: 93.184.216.34:443\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = String::new();
+        via_bridge.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403"), "bridge direct-IP -> {resp}");
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(proxy);
+        assert!(!sock.exists(), "proxy socket removed on drop");
     }
 }
 
