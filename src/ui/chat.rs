@@ -222,20 +222,49 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
     }
-    for c in state
+    let children: Vec<_> = state
         .conversations
         .iter()
-        .filter(|c| c.parent_chat == Some(child) && c.bot_id == owner && !c.archived)
+        .filter(|c| c.parent_chat == Some(child) && c.bot_id == owner)
+        .collect();
+    let archived_children = children.iter().filter(|c| c.archived).count();
+    let visible_children: Vec<_> = children
+        .iter()
+        .filter(|c| !c.archived)
         .rev()
         .take(5)
-    {
+        .collect();
+    for c in &visible_children {
         let id = c.id;
         links = links.child(
-            Button::new(format!("Side chat · {}", c.title))
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
-                .build(kit)
-                .key(format!("thread-child-{id}")),
+            Button::new(
+                if c.title.starts_with("Side chat") || c.title.contains("(side chat") {
+                    c.title.clone()
+                } else {
+                    format!("Side chat \u{b7} {}", c.title)
+                },
+            )
+            .variant(ButtonVariant::Ghost)
+            .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
+            .build(kit)
+            .key(format!("thread-child-{id}")),
+        );
+    }
+    // The five-link cap and archived children were silent; say what is hidden.
+    if children.len() > visible_children.len() {
+        links = links.child(
+            text(format!(
+                "Showing {} of {} side chats \u{b7} {} archived \u{2014} search history for the rest",
+                visible_children.len(),
+                children.len(),
+                archived_children
+            ))
+            .key("thread-children-summary")
+            .role("status")
+            .font(kit.ty.small)
+            .color(kit.c.text_muted)
+            .px(12.0)
+            .wrap(),
         );
     }
     col()
@@ -246,23 +275,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         .min_h(0.0)
         .h_full()
         .fill(kit.c.page)
-        .child(links)
-        .child(content)
-        .child(
-            col()
-                .key("chat-feedback")
-                .w_full()
-                .items_center()
-                .child(feedback),
-        )
-        .child(
-            col().w_full().items_center().child(
-                chat_column(layout)
-                    .pt(8.0)
-                    .pb(if layout.handheld { 11.0 } else { 14.0 })
-                    .child(composer(state, kit, &scroll_key)),
-            ),
-        )
+        // Gradient first so thread links paint above it, not faded under it.
         .child(
             el().h(85.0)
                 .pin(Some(0.0), Some(0.0), Some(0.0), None)
@@ -280,6 +293,23 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ],
                 )
                 .a11y_hidden(),
+        )
+        .child(links)
+        .child(content)
+        .child(
+            col()
+                .key("chat-feedback")
+                .w_full()
+                .items_center()
+                .child(feedback),
+        )
+        .child(
+            col().w_full().items_center().child(
+                chat_column(layout)
+                    .pt(8.0)
+                    .pb(if layout.handheld { 11.0 } else { 14.0 })
+                    .child(composer(state, kit, &scroll_key)),
+            ),
         )
         .child(floating)
         .child(if layout.handheld || !state.show_activity {

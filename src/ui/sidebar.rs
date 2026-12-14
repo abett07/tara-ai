@@ -125,6 +125,22 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
     }
+    if visible.is_empty() {
+        let query = state.search.text.trim();
+        history = history.child(
+            text(if query.is_empty() {
+                "No conversations yet.".to_owned()
+            } else {
+                format!("No conversations match \u{201c}{query}\u{201d}.")
+            })
+            .key("history-empty")
+            .role("status")
+            .font(rune::TextStyle::new(13.0, 400.0))
+            .color(kit.c.text_muted)
+            .px(10.0)
+            .wrap(),
+        );
+    }
     let heading = |label: &str| {
         text(label)
             .font(rune::TextStyle::new(14.0, 400.0))
@@ -298,12 +314,24 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     };
     let owner = state.active_bot_id();
     let parent = state.current().id;
+    // This list holds every chat, not only side chats; label it honestly
+    // and surface the side-chat count instead of implying a grouped list.
+    let side_count = state
+        .conversations
+        .iter()
+        .filter(|c| c.bot_id == owner && !c.archived && c.parent_chat.is_some())
+        .count();
+    let chats_heading = if side_count == 0 {
+        "Chats".to_owned()
+    } else {
+        format!("Chats \u{b7} {side_count} side")
+    };
     let panel = panel
         .child(
             row()
                 .w_full()
                 .center_y()
-                .child(heading("Side chats").grow(1.0))
+                .child(heading(&chats_heading).grow(1.0))
                 .child(
                     Button::new("Link")
                         .help("Start linked side chat")

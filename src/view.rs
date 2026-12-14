@@ -2478,6 +2478,38 @@ mod tests {
         assert_eq!(r.state.current().id, parent);
         click(&mut r, &format!("thread-child-{child}"));
         assert_eq!(r.state.current().id, child);
+        assert!(r.find("thread-children-summary").is_none());
+        // Six more siblings, one archived: parent shows five links plus an
+        // explicit overflow/archived summary instead of silently hiding rest.
+        let owner = r.state.active_bot_id();
+        for _ in 0..6 {
+            r.state
+                .open_thread_parent(owner, r.state.current().id, parent);
+            assert_eq!(r.state.current().id, parent);
+            r.state.start_side_chat(owner, parent);
+            assert_eq!(r.state.current().parent_chat, Some(parent));
+        }
+        let archived = r.state.current().id;
+        r.state
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == archived)
+            .unwrap()
+            .archived = true;
+        r.state.open_owned_chat(owner, parent);
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.find("thread-children-summary").is_some());
+        assert!(r.find(&format!("thread-child-{archived}")).is_none());
+        // Search with no match explains itself instead of a blank list.
+        r.state.search.replace_text("zzz-no-match-zzz");
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.find("history-empty").is_some());
+        r.state.search.replace_text("");
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.find("history-empty").is_none());
     }
     #[test]
     fn chat_routes_keyboard_and_button_submissions_to_the_selected_conversation() {

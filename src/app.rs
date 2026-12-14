@@ -8518,9 +8518,33 @@ impl State {
         {
             return;
         }
+        // Distinguishable titles: every child used to be plain "Side chat",
+        // so sidebar/search/thread links could not tell siblings apart.
+        let parent_title = self.current().title.trim().to_owned();
+        let siblings = self
+            .conversations
+            .iter()
+            .filter(|c| c.parent_chat == Some(parent) && c.bot_id == owner)
+            .count();
         self.new_conversation();
         self.conversations[self.active].parent_chat = Some(parent);
-        self.conversations[self.active].title = "Side chat".into();
+        // Topic first: a "Side chat \u{b7} <topic>" prefix truncates to the
+        // same sidebar label for every sibling at history width.
+        self.conversations[self.active].title =
+            if parent_title.is_empty() || parent_title == UNTITLED {
+                if siblings == 0 {
+                    "Side chat".to_owned()
+                } else {
+                    format!("Side chat ({})", siblings + 1)
+                }
+            } else {
+                let short: String = parent_title.chars().take(60).collect();
+                if siblings == 0 {
+                    format!("{short} (side chat)")
+                } else {
+                    format!("{short} (side chat {})", siblings + 1)
+                }
+            };
         self.history_menu = false;
         self.mark_dirty();
     }
@@ -11560,6 +11584,30 @@ mod provider_context_tests {
         assert_eq!(s.current().parent_chat, None);
         drop(s);
         std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn side_chat_titles_name_the_parent_and_number_siblings() {
+        let mut s = State::default();
+        let owner = s.active_bot_id();
+        let parent = s.current().id;
+        s.conversations[s.active].title = "Trip plan".into();
+        s.start_side_chat(owner, parent);
+        let first = s.current().id;
+        assert_eq!(s.current().title, "Trip plan (side chat)");
+        s.open_thread_parent(owner, first, parent);
+        s.start_side_chat(owner, parent);
+        assert_eq!(s.current().title, "Trip plan (side chat 2)");
+        // Untitled parents keep the plain label, still numbered.
+        let mut s = State::default();
+        let owner = s.active_bot_id();
+        let parent = s.current().id;
+        s.conversations[s.active].title = UNTITLED.into();
+        s.start_side_chat(owner, parent);
+        let first = s.current().id;
+        assert_eq!(s.current().title, "Side chat");
+        s.open_thread_parent(owner, first, parent);
+        s.start_side_chat(owner, parent);
+        assert_eq!(s.current().title, "Side chat (2)");
     }
     #[test]
     fn provider_context_is_owned_by_selected_bot_and_chat() {
