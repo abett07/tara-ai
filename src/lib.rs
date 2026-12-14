@@ -782,3 +782,5 @@ pub mod browser_worker;
 
 #[allow(dead_code)]
 mod publisher_manifest_verify;
+
+pub mod i1_trust_root;
