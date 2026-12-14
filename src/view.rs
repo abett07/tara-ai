@@ -3669,6 +3669,7 @@ mod intelligence_native_tests {
         assert!(md.contains("## Role"), "{md}");
         assert!(!md.contains("USER_CONFIGURED_SOUL"), "{md}");
     }
+    #[test]
     fn bot_details_touch_targets_at_least_44() {
         use rune::accesskit::Toggled;
         fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
