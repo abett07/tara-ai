@@ -4,9 +4,9 @@
 Geometry (Agent2 scope): smooth high-resolution bodies, a kidney-indented
 Bean (not an egg), a lobed Cloud built from overlapping puffs, inset eyes
 with a raised glint, and three nested cheek layers (cheek / cheek_mid /
-cheek_core) so materials can gradient the blush. Palette, material factors
-and animation clips are intentionally unchanged here; they belong to the
-materials/animation lanes.
+cheek_core) so materials can gradient the blush. Animation clips are the Agent4 eased contract (idle/talking/happy/
+thinking, 280ms crossfade); palette/material factors belong to the
+materials lane.
 """
 import json, math, struct
 from pathlib import Path
@@ -24,6 +24,69 @@ RADII={
 def smoothstep(a,b,x):
     t=min(1.,max(0.,(x-a)/(b-a)))
     return t*t*(3-2*t)
+# Animation contract (Agent4, 2026-12-14): clip names idle/talking/happy/
+# thinking, morph order blink/mouthOpen/smile on every face mesh. Clips are
+# authored as eased analytic curves and sampled densely (30-70ms) into
+# LINEAR keys, so the native CPU sampler and Three.js both reproduce the
+# easing without CUBICSPLINE tangent support. Every clip loops seamlessly
+# (first frame == last frame). Crossfade between poses is 280ms and the
+# reduced-motion freeze frame is FROZEN_TIME[pose]; both are mirrored in
+# src/avatar3d.rs and prototypes/avatar-webgpu/avatar-animations.js.
+TAU=2*math.pi
+CLIP_DURATION={"idle":3.6,"talking":0.9,"happy":1.2,"thinking":2.8}
+CLIP_STEP={"idle":0.06,"talking":0.03,"happy":0.04,"thinking":0.07}
+FROZEN_TIME={"idle":0.9,"talking":0.09,"happy":0.3,"thinking":1.26}
+CROSSFADE_MS=280
+def _clamp01(x): return min(1.,max(0.,x))
+def _smooth(a,b,x):
+    t=_clamp01((x-a)/(b-a)); return t*t*(3-2*t)
+def _bump(u,center,width):
+    # Raised-cosine pulse, wrap-aware so pulses on the loop seam stay smooth.
+    d=abs(u-center); d=min(d,1-d)/(width/2)
+    return 0. if d>=1 else .5+.5*math.cos(math.pi*d)
+def _plateau(u,a,b,c,d): return _smooth(a,b,u)*(1-_smooth(c,d,u))
+def _quat(yaw,pitch,roll):
+    # q = qy(yaw) * qx(pitch) * qz(roll), glTF [x,y,z,w] order.
+    cy,sy=math.cos(yaw/2),math.sin(yaw/2)
+    cx,sx=math.cos(pitch/2),math.sin(pitch/2)
+    cz,sz=math.cos(roll/2),math.sin(roll/2)
+    return [cy*sx*cz+sy*cx*sz, sy*cx*cz-cy*sx*sz,
+            cy*cx*sz-sy*sx*cz, cy*cx*cz+sy*sx*sz]
+def clip_frame(name,u):
+    """One eased frame at loop phase u in [0,1]: morph weights
+    [blink,mouthOpen,smile], root translation/rotation/scale, gaze offset."""
+    s=math.sin
+    if name=="idle":  # 3.6s breath: bob + sway + one ~200ms blink
+        blink=_bump(u,.74,.055)
+        weights=[blink,.02,.14+.05*s(TAU*u+.4)]
+        trans=[.020*s(TAU*u+.9),.030*s(TAU*u),0.]
+        rot=_quat(.10*s(TAU*u+.5),.018*s(2*TAU*u),.028*s(TAU*u+1.2))
+        sy=1+.016*s(TAU*u-.6); scale=[1-.009*s(TAU*u-.6),sy,1-.009*s(TAU*u-.6)]
+        gaze=[.018*s(TAU*u+.5),.008*s(2*TAU*u),0.]
+    elif name=="talking":  # 0.9s, four uneven syllable mouth pulses
+        mouth=min(.95,.14+.78*_bump(u,.10,.16)+.48*_bump(u,.32,.14)
+                  +.68*_bump(u,.54,.16)+.38*_bump(u,.76,.14))
+        weights=[.9*_bump(u,.90,.07),mouth,.30+.06*s(2*TAU*u)]
+        trans=[.008*s(TAU*u),.014*s(2*TAU*u),0.]
+        rot=_quat(.055*s(TAU*u),.040*s(2*TAU*u),.020*s(2*TAU*u+1.))
+        sy=1+.010*s(2*TAU*u); scale=[2-sy,sy,2-sy]
+        gaze=[.012*s(TAU*u),0.,0.]
+    elif name=="happy":  # 1.2s, two hops: squash on landing, stretch at apex
+        land=min(1.,_bump(u,0,.18)+_bump(u,.5,.18))
+        apex=_bump(u,.25,.22)+_bump(u,.75,.22)
+        weights=[.38*apex,.22+.18*apex,.88]
+        trans=[.015*s(TAU*u),.17*s(TAU*u)**2,0.]
+        rot=_quat(.10*s(TAU*u+.7),.02*land-.03*apex,.085*s(TAU*u))
+        scale=[1+.10*land-.05*apex,1-.15*land+.09*apex,1+.10*land-.05*apex]
+        gaze=[0.,.015*apex,0.]
+    else:  # thinking 2.8s: eased tilt + gaze up-side, hold, slow blink, return
+        env=_plateau(u,.10,.30,.78,.96)
+        weights=[_bump(u,.58,.09),.06*env,.04*(1-env)]
+        trans=[.025*env,.012*s(TAU*u)-.015*env,0.]
+        rot=_quat(.30*env,-.11*env,.17*env)
+        sy=1+.008*s(TAU*u); scale=[2-sy,sy,2-sy]
+        gaze=[.050*env,.032*env,0.]
+    return weights,trans,rot,scale,gaze
 def body(shape,x,y,z):
     a=math.atan2(y,x); r=math.hypot(x,y)
     rx,ry,rz=RADII[shape]
@@ -99,7 +162,7 @@ def make(shape,index):
             rows=data if components>1 else [[x] for x in data]
             obj["min"]=[min(r[k] for r in rows) for k in range(components)];obj["max"]=[max(r[k] for r in rows) for k in range(components)]
         access.append(obj);return ai
-    face_nodes=[]
+    face_nodes=[]; eye_nodes=[]
     def add(name,transform,material,color,face=None,n=12,m=20):
         pos,norm,indices=sphere(transform,n,m)
         p=accessor(pos,3,limits=True);q=accessor(norm,3);ix=accessor(indices,1,"H")
@@ -121,6 +184,7 @@ def make(shape,index):
                 targets.append({"POSITION":accessor(delta,3,limits=True)})
             prim["targets"]=targets;mesh["weights"]=[0,0,0];mesh["extras"]={"targetNames":["blink","mouthOpen","smile"]}
             face_nodes.append(len(nodes))
+            if role=="eye": eye_nodes.append(len(nodes))
         nodes[0]["children"].append(len(nodes));nodes.append(node);meshes.append(mesh)
     color=PALETTES[(index+1)%len(PALETTES)]
     add("body",lambda x,y,z:body(shape,x,y,z),"body",color,n=40,m=60)
@@ -153,18 +217,32 @@ def make(shape,index):
     for name,translation in [("eye_socket",[0,.10,.67]),("neck_socket",[0,-.55,0]),("top_socket",[0,.82,0])]:
         nodes[0]["children"].append(len(nodes));nodes.append({"name":name,"translation":translation})
     animations=[]
-    for name,duration,weights,yaws in [
-        ("idle",4.,[[0,0,0],[0,0,.1],[1,0,.1],[0,0,.1],[0,0,0]],[-.12,.12,.08,-.04,-.12]),
-        ("talking",1.,[[0,.1,.2],[0,.9,.1],[0,.25,.2],[0,.7,.2],[0,.1,.2]],[-.08,.08,-.04,.04,-.08]),
-        ("happy",2.,[[0,.15,.3],[.35,.2,1],[0,.2,1],[.35,.2,1],[0,.15,.3]],[-.1,.1,0,-.1,-.1]),
-        ("thinking",3.,[[0,0,0],[0,.03,0],[.85,0,0],[0,0,0],[0,0,0]],[-.18,.18,.18,.08,-.18])
-    ]:
-        times=accessor([0,duration*.38,duration*.43,duration*.49,duration],1,limits=True)
-        w=accessor([v for row in weights for v in row],1)
-        rotations=accessor([[0,math.sin(a/2),0,math.cos(a/2)] for a in yaws],4)
-        samplers=[{"input":times,"output":w,"interpolation":"LINEAR"},{"input":times,"output":rotations,"interpolation":"LINEAR"}]
-        channels=[{"sampler":0,"target":{"node":node,"path":"weights"}} for node in face_nodes]+[{"sampler":1,"target":{"node":0,"path":"rotation"}}]
-        animations.append({"name":name,"samplers":samplers,"channels":channels})
+    for name in ("idle","talking","happy","thinking"):
+        duration=CLIP_DURATION[name]; step=CLIP_STEP[name]
+        count=round(duration/step)
+        times=[round(i*step,6) for i in range(count+1)]
+        frames=[clip_frame(name,i/count) for i in range(count+1)]
+        t_acc=accessor(times,1,limits=True)
+        samplers=[]; channels=[]
+        # weights (face morphs), root rotation/translation/scale, eye gaze.
+        outputs=[
+            ([v for f in frames for v in f[0]],1,
+             [(node,"weights") for node in face_nodes]),
+            ([f[2] for f in frames],4,[(0,"rotation")]),
+            ([f[1] for f in frames],3,[(0,"translation")]),
+            ([f[3] for f in frames],3,[(0,"scale")]),
+            ([f[4] for f in frames],3,[(node,"translation") for node in eye_nodes]),
+        ]
+        for data,components,targets in outputs:
+            samplers.append({"input":t_acc,"output":accessor(data,components),
+                             "interpolation":"LINEAR"})
+            channels.extend({"sampler":len(samplers)-1,
+                             "target":{"node":node,"path":path}}
+                            for node,path in targets)
+        animations.append({"name":name,"samplers":samplers,"channels":channels,
+                           "extras":{"durationSeconds":duration,
+                                     "frozenTimeSeconds":FROZEN_TIME[name],
+                                     "crossfadeMs":CROSSFADE_MS}})
     doc={"asset":{"version":"2.0","generator":"T.A.R.A original procedural avatar pack"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":nodes,"meshes":meshes,"materials":materials,"animations":animations,"accessors":access,"bufferViews":views,"buffers":[{"byteLength":len(bin)}]}
     js=json.dumps(doc,separators=(",",":")).encode()
     js+=b" "*((-len(js))%4);bin.extend(b"\0"*((-len(bin))%4))
