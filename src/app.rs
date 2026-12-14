@@ -9490,6 +9490,33 @@ impl State {
         self.activity_tab = 1;
         self.refresh_runs();
     }
+    pub fn propose_composio_calendar_read(&mut self) {
+        if !self.live_allowed()
+            || self.current().archived
+            || self.section != Some(Section::Connectors)
+        {
+            return;
+        }
+        self.checkpoint();
+        if !self.backend_snapshot_ready() {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let chat = self.current().id;
+        let result = self
+            .store
+            .as_mut()
+            .unwrap()
+            .propose_composio_calendar_read(bot, chat);
+        self.run_error = result
+            .err()
+            .map(|_| "Composio Calendar read unavailable; scope or policy changed.".into());
+        self.show_chat();
+        self.show_activity = true;
+        self.mobile_pane = MobilePane::Activity;
+        self.activity_tab = 1;
+        self.refresh_runs();
+    }
     pub fn prepare_tool(&mut self, command: &str) {
         self.dialog = Dialog::None;
         self.show_chat();

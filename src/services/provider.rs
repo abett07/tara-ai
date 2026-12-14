@@ -102,6 +102,14 @@ impl ProviderConfig {
         }
         // These reserved gateway identities cannot bypass their specific
         // admission policy through the generic provider configuration.
+        if url.host_str() == Some("api.groq.com")
+            && (url.scheme() != "https"
+                || url.port().is_some()
+                || !matches!(url.path(), "/openai/v1" | "/openai/v1/")
+                || self.model.trim() != "openai/gpt-oss-20b")
+        {
+            return Err("Groq Free route requires exact model openai/gpt-oss-20b at https://api.groq.com/openai/v1; no fallback.".into());
+        }
         if url.port() == Some(20128) || self.model.trim().eq_ignore_ascii_case("auto:free") {
             return Err("OmniRoute Free Auto is unavailable until exact free-catalog and privacy review are verified.".into());
         }
@@ -133,6 +141,10 @@ impl ProviderConfig {
                 "content": message.body,
             })
         }));
+        if self.base_url.trim().trim_end_matches('/') == "https://api.groq.com/openai/v1" {
+            return json!({ "model": self.model.trim(), "messages": messages, "stream": false,
+                "reasoning_effort": "low", "max_completion_tokens": 128, "temperature": 0 });
+        }
         json!({ "model": self.model.trim(), "messages": messages, "stream": true })
     }
 
@@ -164,7 +176,10 @@ impl ProviderConfig {
         let key = std::env::var("STILLROOM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
-            .ok_or("Set STILLROOM_API_KEY and relaunch to use a live provider.")?;
+            .or_else(|| {
+                (endpoint.host_str() == Some("api.groq.com")).then(groq_key_file).flatten()
+            })
+            .ok_or("Set STILLROOM_API_KEY (or mode-0600 ~/.config/tara/groq.env for Groq) and relaunch to use a live provider.")?;
         let body = self.request_body(history, instructions);
         Ok(Completion::Streaming(spawn(
             endpoint,
@@ -176,6 +191,62 @@ impl ProviderConfig {
     }
 }
 
+/// Groq key custody: mode-0600 file only (TARA_GROQ_ENV_FILE override),
+/// single GROQ_API_KEY entry; never logged or returned in a receipt.
+fn groq_key_file() -> Option<String> {
+    let path = std::env::var_os("TARA_GROQ_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default()
+                .join(".config/tara/groq.env")
+        });
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 8192 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut found = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, value) = line.split_once('=')?;
+        if name.trim() != "GROQ_API_KEY" || found.is_some() {
+            return None;
+        }
+        found = Some(value.trim().to_owned());
+    }
+    found.filter(|k| {
+        k.len() >= 8 && k.len() <= 512 && !k.chars().any(|c| c.is_whitespace() || c.is_control())
+    })
+}
+fn write_i2_receipt(packet: &Value, content: &str, status: u16) {
+    let Some(path) = std::env::var_os("TARA_I2_RECEIPT_FILE") else {
+        return;
+    };
+    let receipt = json!({
+        "provider": "groq", "route": "in_app_shared_queue_reason",
+        "http_status": status,
+        "model": packet["model"], "request_id": packet["id"],
+        "usage": packet["usage"],
+        "content_digest": crate::library::digest(content.as_bytes()),
+        "content_len": content.len(),
+        "executed_at_unix": crate::runs::unix_now(),
+        "cost_microunits": 0, "billing_plan": "free",
+        "fallback": "none", "auto_retry": false
+    });
+    let _ = std::fs::write(path, receipt.to_string());
+}
 // Credentials are bound to the entire canonical endpoint (scheme, host,
 // port and path), not merely to a mutable Settings value.
 fn verify_key_destination(
@@ -352,6 +423,7 @@ async fn stream_response(
         .send()
         .await
         .map_err(network_error)?;
+    let http_status = response.status().as_u16();
     if !response.status().is_success() {
         dispatch.store(2, Ordering::Release);
         return Err(format!(
@@ -440,6 +512,9 @@ async fn stream_response(
         let part = choice["message"]["content"]
             .as_str()
             .ok_or("The provider returned no assistant message.")?;
+        if packet["model"].as_str() == Some("openai/gpt-oss-20b") {
+            write_i2_receipt(&packet, part, http_status);
+        }
         emit(part.to_owned());
         return Ok(());
     }
@@ -875,6 +950,40 @@ mod tests {
         ));
         drop(stream);
         worker.join().unwrap();
+    }
+    #[test]
+    fn groq_free_route_requires_exact_model_and_body() {
+        let ok = ProviderConfig {
+            live: true,
+            model: "openai/gpt-oss-20b".into(),
+            base_url: "https://api.groq.com/openai/v1".into(),
+            chatgpt_client: None,
+        };
+        assert_eq!(
+            ok.endpoint().unwrap().as_str(),
+            "https://api.groq.com/openai/v1/chat/completions"
+        );
+        let body = ok.request_body(&[Message::new(Role::User, "hi")], "");
+        assert_eq!(body["model"], "openai/gpt-oss-20b");
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(body["max_completion_tokens"], 128);
+        for model in [
+            "auto:free",
+            "llama-3.3-70b-versatile",
+            "openai/gpt-oss-120b",
+        ] {
+            let bad = ProviderConfig {
+                model: model.into(),
+                ..ok.clone()
+            };
+            assert!(bad.endpoint().is_err(), "{model}");
+        }
+        let bad = ProviderConfig {
+            base_url: "https://api.groq.com/openai/v2".into(),
+            ..ok.clone()
+        };
+        assert!(bad.endpoint().is_err());
     }
     #[test]
     fn key_binding_blocks_destination_changes_before_transport() {

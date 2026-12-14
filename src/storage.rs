@@ -1663,6 +1663,26 @@ impl Store {
             crate::composio_adapter::REST_ENDPOINT,
         )
     }
+    pub fn propose_composio_calendar_read(
+        &mut self,
+        bot: i64,
+        chat: i64,
+    ) -> rusqlite::Result<crate::runs::Run> {
+        if !self.2 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let c = crate::composio_adapter::fixture_catalog()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        crate::composio_adapter::propose(
+            &mut self.0,
+            bot,
+            chat,
+            &c,
+            crate::composio_adapter::REST_CALENDAR_TOOL,
+            &serde_json::json!({"calendar_id": "primary", "max_results": 1}),
+            crate::composio_adapter::REST_ENDPOINT,
+        )
+    }
     pub fn decide_run(
         &mut self,
         bot: i64,

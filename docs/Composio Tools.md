@@ -70,3 +70,19 @@ Review/cherry-pick this repair commit into an isolated coordinator branch. Base 
 - Before executing, the client re-checks `GET /connected_accounts/{id}` for the exact id with status `ACTIVE` (and slack toolkit when reported); otherwise it refuses without an execute request. Success requires HTTP 200, `successful:true`, no error and present `data`; the stored receipt is a redacted digest/count/log-id only.
 - `delete_connected_account` issues `DELETE /connected_accounts/{id}?revoke_on_delete=true`; the same read afterwards fails closed at the ACTIVE check (mocked-fixture verified, including no second execute POST).
 - Remaining live steps, in order: create a slack auth config (record its id), user completes OAuth consent when safe/not driving (never approve scopes for him), verify the connected account is ACTIVE, provision the project key into the laptop mode-0600 config through an approved secret path (never chat/logs), run one exact read through the shared queue on the qualified pin, then revoke/delete and re-run the same read to record the fail-closed receipt. Credit stays 0 until that ACTIVE + live read + revoke receipt exists.
+
+## M3/I2 in-app resume (integration/m3i2-inapp-resume, credit 0)
+- Exact live read admitted through shared queue: `GOOGLECALENDAR_EVENTS_LIST`
+  `{calendar_id:"primary",max_results:1}` (Connectors button
+  `composio-calendar-read`), ACTIVE + googlecalendar toolkit re-checked
+  before execute, receipt carries http_status/executed_at_unix/item_count/
+  output_digest/log_id. Slack exact read retained. Write tools denied.
+- I2: Groq route in provider requires exact `openai/gpt-oss-20b` at
+  `https://api.groq.com/openai/v1`, non-stream body reasoning_effort=low
+  max_completion_tokens=128 temperature=0, key from mode-0600
+  `~/.config/tara/groq.env` (`GROQ_API_KEY=`, TARA_GROQ_ENV_FILE override)
+  or STILLROOM_API_KEY bound to that base. 429 remains terminal (existing
+  spawn error, no retry/fallback). Optional TARA_I2_RECEIPT_FILE receives
+  redacted provider receipt (model/request_id/usage/content digest).
+- Harness: `scripts/m3i2-inapp-harness.py --binary <bin> --out <dir>`.
+  Live PASS still requires provisioned mode-0600 keys on laptop + dual QA.
