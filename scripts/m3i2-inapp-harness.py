@@ -25,8 +25,10 @@ def sql(q, p=(), write=False):
         return r
 
 def inspect(sock, *params):
+    env = dict(os.environ); env["PATH"] = str(Path.home() / ".cargo/bin") + ":" + env.get("PATH", "")
+    env.setdefault("DISPLAY", ":0"); env.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
     r = subprocess.run(["rune", "inspect", *params, "--socket", str(sock)],
-                       capture_output=True, text=True, timeout=20)
+                       capture_output=True, text=True, timeout=20, env=env)
     if r.returncode != 0:
         raise RuntimeError(f"inspect {params} rc={r.returncode} {r.stderr[-400:]}")
     return json.loads(r.stdout) if r.stdout.strip() else None
@@ -64,7 +66,11 @@ def click(sock, widget, secs=30):
 
 @contextlib.contextmanager
 def app(label, extra_env=None):
-    env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR"}}
+    env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"}}
+    env.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+    env.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    env.setdefault("DISPLAY", ":0")
+    env["PATH"] = str(Path.home() / ".cargo/bin") + ":" + env.get("PATH", "")
     env.update(STILLROOM_DB_PATH=str(db), STILLROOM_CREDENTIAL_DIR=str(out / "credentials"))
     if extra_env: env.update(extra_env)
     with tempfile.TemporaryDirectory(prefix="tara-m3i2-") as run, (out / f"{label}.log").open("w") as log:
