@@ -23,3 +23,5 @@ Fixture ledger creation uses owner-only mode0600; existing nonregular, symlink, 
 A failed policy-context read or unrecognized context object is denied before dispatch or response publication. Failure after fake dispatch retains the consumed review. This is fixture behavior, not an actual policy authority.
 
 Explicit restart mode ledger_create=False requires an existing ledger and exact expected consumed-table schema. No implicit recreation on reopen. Initialization mode is fixture-only and still cannot prove continuity against deletion or rollback of the entire store.
+
+The disposable ledger requires the exact known schema and no extra schema objects. Validation repeats inside the consumption write transaction; a trigger that deletes consumed rows is rejected before fake dispatch. This does not establish protection against whole-store rollback, host tampering or trusted authority.

@@ -209,6 +209,36 @@ class Cases(unittest.TestCase):
             a=Adapter(self.f,[self.r],ledger_path=p,ledger_create=False)
             with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
             self.assertEqual(len(self.f.calls),1)
+    def test_ledger_delete_trigger_rejected_at_reopen(self):
+        import tempfile,sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            Adapter(self.f,[self.r],ledger_path=p)
+            with sqlite3.connect(p) as db:
+                db.execute("CREATE TRIGGER erase AFTER INSERT ON consumed BEGIN DELETE FROM consumed; END")
+            with self.assertRaises(Denied):
+                Adapter(self.f,[self.r],ledger_path=p,ledger_create=False)
+            self.assertEqual(self.f.calls,[])
+    def test_ledger_trigger_added_after_open_rejected(self):
+        import tempfile,sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            a=Adapter(self.f,[self.r],ledger_path=p)
+            with sqlite3.connect(p) as db:
+                db.execute("CREATE TRIGGER erase AFTER INSERT ON consumed BEGIN DELETE FROM consumed; END")
+            with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
+            self.assertEqual(self.f.calls,[])
+    def test_ledger_schema_dropped_after_open_rejected(self):
+        import tempfile,sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.sqlite3"
+            a=Adapter(self.f,[self.r],ledger_path=p)
+            with sqlite3.connect(p) as db:db.execute("DROP TABLE consumed")
+            with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
+            self.assertEqual(self.f.calls,[])
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))

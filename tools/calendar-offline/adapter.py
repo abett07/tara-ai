@@ -75,13 +75,19 @@ class Adapter:
                     if created:
                         db.execute("CREATE TABLE consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")
                         db.commit()
-                    # Existing fixtures must already have the expected table.
-                    schema=db.execute("PRAGMA table_info(consumed)").fetchall()
-                    if [(x[1],x[2],x[3],x[5]) for x in schema]!=[
-                        ("owner","TEXT",1,1),("grant_id","TEXT",1,2),("review_id","TEXT",1,3)]:
-                        raise Denied("missing or incompatible fixture ledger schema")
+                    self._validate_schema(db)
             except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
                 raise Denied("fixture ledger unavailable") from ex
+    @staticmethod
+    def _validate_schema(db):
+        schema=db.execute("PRAGMA table_info(consumed)").fetchall()
+        expected=[("owner","TEXT",1,1),("grant_id","TEXT",1,2),("review_id","TEXT",1,3)]
+        objects=db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+        expected_objects=[
+            ("index","sqlite_autoindex_consumed_1","consumed",None),
+            ("table","consumed","consumed","CREATE TABLE consumed (owner TEXT NOT NULL, grant_id TEXT NOT NULL, review_id TEXT NOT NULL, PRIMARY KEY(owner,grant_id,review_id))")]
+        if [(x[1],x[2],x[3],x[5]) for x in schema]!=expected or objects!=expected_objects:
+            raise Denied("missing or incompatible fixture ledger schema")
     def _ledger_identity(self):
         s=self.ledger_path.lstat()
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or stat.S_IMODE(s.st_mode)!=0o600:
@@ -101,6 +107,7 @@ class Adapter:
         try:
             with closing(self._connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
+                self._validate_schema(db)
                 db.execute("INSERT INTO consumed VALUES (?,?,?)",tuple(str(v) for v in key))
                 db.commit()
         except (sqlite3.Error,OSError,ValueError,TypeError) as ex:
