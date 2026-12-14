@@ -157,7 +157,8 @@ pub fn feed(state: &State, k: &Kit) -> El {
                             .on_press(State::edit_feed_prompt)
                             .build(k)
                             .key("feed-edit")
-                            .radius(20.0),
+                            .radius(20.0)
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Generate")
@@ -165,7 +166,8 @@ pub fn feed(state: &State, k: &Kit) -> El {
                             .on_press(State::generate_feed_preview)
                             .build(k)
                             .key("feed-generate")
-                            .radius(20.0),
+                            .radius(20.0)
+                            .h(crate::theme::TOUCH_TARGET),
                     ),
             ),
     );
