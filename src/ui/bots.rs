@@ -929,7 +929,8 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     Button::new("Save as a separate template instead")
                         .on_press(State::detach_agent_template_revision)
                         .build(k)
-                        .key("agent-template-detach"),
+                        .key("agent-template-detach")
+                        .h(crate::theme::TOUCH_TARGET),
                 );
         }
         let instance = s.agent_builder.instance;
@@ -954,7 +955,8 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .key(format!(
                         "agent-template-restore-{}-{}",
                         version.id, version.revision
-                    )),
+                    ))
+                    .h(crate::theme::TOUCH_TARGET),
                 );
             }
             if let Some(r) = s
@@ -1007,7 +1009,8 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                 .key(format!(
                     "template-share-select-{}-{}",
                     version.id, version.revision
-                )),
+                ))
+                .h(crate::theme::TOUCH_TARGET),
             );
             let snap = version.clone();
             body = body.child(
@@ -1021,7 +1024,8 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                 .key(format!(
                     "agent-template-load-{}-{}",
                     version.id, version.revision
-                )),
+                ))
+                .h(crate::theme::TOUCH_TARGET),
             );
         }
     }
@@ -1052,7 +1056,8 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                                 s.confirm_agent_template_restore(instance, &nonce)
                             })
                             .build(k)
-                            .key("agent-template-restore-confirm"),
+                            .key("agent-template-restore-confirm")
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Discard restoration review")
@@ -1062,7 +1067,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
             }
         }
         let instance = s.agent_builder.instance;
-        body=body.child(title("Outgoing template provenance",k)).child(p("Retire a source-side historical copy label only. A completed local copy is not an outstanding grant; recipient-owned copies and versions cannot be recalled.",k)).child(Button::new("Inspect outgoing copy provenance").on_press(move|s:&mut State|s.inspect_outgoing_template_shares(instance)).build(k).key("template-outgoing-inspect"));
+        body=body.child(title("Outgoing template provenance",k)).child(p("Retire a source-side historical copy label only. A completed local copy is not an outstanding grant; recipient-owned copies and versions cannot be recalled.",k)).child(Button::new("Inspect outgoing copy provenance").on_press(move|s:&mut State|s.inspect_outgoing_template_shares(instance)).build(k).key("template-outgoing-inspect").h(crate::theme::TOUCH_TARGET));
         if let Some((owner, chat, rows)) =
             s.agent_builder
                 .outgoing_shares
