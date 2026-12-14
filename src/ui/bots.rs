@@ -782,23 +782,23 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                         tx.save_file(rune::file_dialog::FileDialogOptions{title:"Export new agent template".into(),file_name:Some("tara-agent-v1.json".into()),..Default::default()},move|s:&mut State,result,_|{
                             if let Ok(Some(path))=result {s.export_agent_template(&snapshot,&path);}
                         });
-                    }).build(k).key("agent-builder-export")
+                    }).build(k).key("agent-builder-export").h(crate::theme::TOUCH_TARGET)
                 })
                 .child(
                     Button::new("Create reviewed agent")
                         .variant(ButtonVariant::Submit)
                         .on_press(State::confirm_agent_builder)
                         .build(k)
-                        .key("agent-builder-confirm"),
+                        .key("agent-builder-confirm").h(crate::theme::TOUCH_TARGET),
                 )
                 .child(Button::new(if s.agent_builder.library_base.is_some(){"Save new template revision"}else{"Save to template library"})
                     .disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(State::save_agent_template_revision)
-                    .build(k).key("agent-template-save"))
+                    .build(k).key("agent-template-save").h(crate::theme::TOUCH_TARGET))
                 .child(
                     Button::new("Edit draft")
                         .on_press(State::revise_agent_builder)
                         .build(k)
-                        .key("agent-builder-revise"),
+                        .key("agent-builder-revise").h(crate::theme::TOUCH_TARGET),
                 );
         }
     } else {
@@ -822,12 +822,12 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                         );
                     })
                     .build(k)
-                    .key("agent-builder-import"),
+                    .key("agent-builder-import").h(crate::theme::TOUCH_TARGET),
             )
             .child(title("AI-assisted draft (optional)",k))
             .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).build(k).key("agent-builder-ai-objective"))
             .child(p("Only this objective and fixed template instructions are sent after separate Reason approval. No private context. Existing unsaved builder fields are discarded if a proposal is created.",k))
-            .child(Button::new("Prepare AI draft proposal").disabled(!s.live_allowed()).on_press(State::request_agent_builder_ai).build(k).key("agent-builder-ai-request"))
+            .child(Button::new("Prepare AI draft proposal").disabled(!s.live_allowed()).on_press(State::request_agent_builder_ai).build(k).key("agent-builder-ai-request").h(crate::theme::TOUCH_TARGET))
             .child(title("Name", k))
             .child(
                 TextInput::new(&s.agent_builder.name)
