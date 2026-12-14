@@ -4164,6 +4164,57 @@ mod intelligence_native_tests {
         assert!(r.find(&format!("memory-{id}-preview-text")).is_none());
         assert!(r.state.intelligence.memory_preview.is_none());
     }
+    #[test]
+    fn app_menu_touch_targets_at_least_44() {
+        for (width, height) in [(390.0, 640.0), (390.0, 1200.0), (1440.0, 900.0)] {
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, height),
+                Env::new(false, 1.0),
+            );
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            click(&mut r, "app-menu");
+            for key in [
+                "menu-bots",
+                "menu-library",
+                "menu-spaces",
+                "menu-connectors",
+                "menu-shortcuts",
+                "menu-appearance",
+                "menu-settings",
+                "menu-close",
+            ] {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .rect;
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} at {width}x{height}: {rect:?}"
+                );
+                assert!(
+                    rect[0] >= 0.0
+                        && rect[1] >= 0.0
+                        && rect[0] + rect[2] <= width
+                        && rect[1] + rect[3] <= height,
+                    "{key} clipped at {width}x{height}: {rect:?}"
+                );
+            }
+            click(&mut r, "menu-close");
+            assert!(r.state.dialog == crate::app::Dialog::None);
+            click(&mut r, "app-menu");
+            r.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            r.frame(0.0);
+            assert!(r.state.dialog == crate::app::Dialog::None);
+        }
+    }
 }
 
 #[cfg(test)]

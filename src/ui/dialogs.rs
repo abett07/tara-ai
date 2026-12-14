@@ -823,6 +823,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::open_bots)
                 .build(kit)
                 .key("menu-bots")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -831,6 +832,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::open_library)
                 .build(kit)
                 .key("menu-library")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -842,6 +844,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 })
                 .build(kit)
                 .key("menu-spaces")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -850,6 +853,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::open_connectors)
                 .build(kit)
                 .key("menu-connectors")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -858,6 +862,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::open_shortcuts)
                 .build(kit)
                 .key("menu-shortcuts")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -866,6 +871,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::cycle_theme)
                 .build(kit)
                 .key("menu-appearance")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -874,6 +880,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::open_settings)
                 .build(kit)
                 .key("menu-settings")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -882,6 +889,7 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::close_dialog)
                 .build(kit)
                 .key("menu-close")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     menu.key("app-menu-popover")
