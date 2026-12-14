@@ -277,4 +277,123 @@ mod tests {
         assert!(expand("2027-11-07 01:30", "America/Chicago;reject;reject").is_err());
         assert!(expand("2027-01-01 00:00", "Invalid/Zone;earlier;skip").is_err());
     }
+    fn rule(anchor: &str, cadence: &str, zone: &str) -> Rule {
+        Rule::parse(
+            &format!(
+                "{anchor}
+{cadence}"
+            ),
+            zone,
+        )
+        .unwrap()
+        .unwrap()
+    }
+    #[test]
+    fn daily_rule_skips_dst_gap_and_never_fabricates_local_time() {
+        let r = rule(
+            "2027-03-13 02:30",
+            "daily forever",
+            "America/Chicago;earlier;skip",
+        );
+        let first = r.next_after(0).unwrap();
+        assert_eq!(first.offset, -360);
+        assert!(first.label.contains("2027-03-13"));
+        // 2027-03-14 02:30 does not exist in Chicago (spring forward):
+        // next is 2027-03-15 02:30 CDT, exactly 47 elapsed hours later.
+        let next = r.next_after(first.due).unwrap();
+        assert!(next.label.contains("2027-03-15"), "{}", next.label);
+        assert_eq!(next.offset, -300);
+        assert_eq!(next.due - first.due, 47 * 3600);
+    }
+    #[test]
+    fn daily_rule_fold_choice_is_single_and_exact() {
+        let mut dues = Vec::new();
+        for fold in ["earlier", "later"] {
+            let r = rule(
+                "2027-11-06 01:30",
+                "daily forever",
+                &format!("America/Chicago;{fold};skip"),
+            );
+            let first = r.next_after(0).unwrap();
+            let folded = r.next_after(first.due).unwrap();
+            assert!(folded.label.contains("2027-11-07"), "{}", folded.label);
+            assert!(folded.label.contains(&format!("{fold} fold")));
+            // No second dispatch at the other fold instant.
+            let after = r.next_after(folded.due).unwrap();
+            assert!(after.label.contains("2027-11-08"), "{}", after.label);
+            dues.push(folded);
+        }
+        assert_eq!(dues[0].offset, -300);
+        assert_eq!(dues[1].offset, -360);
+        assert_eq!(dues[1].due - dues[0].due, 3600);
+    }
+    #[test]
+    fn rule_boundary_is_strict_and_clock_skew_never_regresses() {
+        let r = rule("2027-01-04 09:00", "weekly forever", "UTC;earlier;skip");
+        let first = r.next_after(0).unwrap();
+        assert_eq!(r.next_after(first.due - 1).unwrap(), first);
+        assert_eq!(r.next_after(first.due - 86_400).unwrap(), first);
+        let next = r.next_after(first.due).unwrap();
+        assert_eq!(next.due - first.due, 7 * 86_400);
+        assert_eq!(next.offset, 0);
+    }
+    #[test]
+    fn rule_long_offline_jump_lands_on_next_natural_due_only() {
+        let r = rule("2020-01-06 09:00", "weekly forever", "UTC;earlier;skip");
+        let first = r.next_after(0).unwrap();
+        // Exactly on the 52nd weekly occurrence after a long offline gap:
+        // only the next natural due is returned, no catch-up burst.
+        let on_slot = first.due + 52 * 7 * 86_400;
+        let next = r.next_after(on_slot).unwrap();
+        assert_eq!(next.due, on_slot + 7 * 86_400);
+        let daily = rule(
+            "2020-01-01 02:30",
+            "daily forever",
+            "America/Chicago;later;skip",
+        );
+        let d0 = daily.next_after(0).unwrap();
+        let jumped = daily.next_after(d0.due + 2000 * 86_400).unwrap();
+        assert!(jumped.due > d0.due + 2000 * 86_400);
+        assert!(jumped.due <= d0.due + 2002 * 86_400);
+    }
+    #[test]
+    fn rule_rejects_unsafe_or_malformed_policies() {
+        assert!(
+            Rule::parse(
+                "2027-01-01 09:00
+daily forever",
+                "UTC;reject;skip"
+            )
+            .is_err()
+        );
+        assert!(
+            Rule::parse(
+                "2027-01-01 09:00
+daily forever",
+                "UTC;earlier;reject"
+            )
+            .is_err()
+        );
+        assert!(
+            Rule::parse(
+                "2027-01-01 09:00
+hourly forever",
+                "UTC;earlier;skip"
+            )
+            .unwrap()
+            .is_none()
+        );
+        let bad_days = Rule {
+            anchor: "2027-01-01 09:00".into(),
+            zone: "UTC;earlier;skip".into(),
+            days: 2,
+        };
+        assert!(bad_days.next_after(0).is_err());
+        let bad_zone = Rule {
+            anchor: "2027-01-01 09:00".into(),
+            zone: "Invalid/Zone;earlier;skip".into(),
+            days: 1,
+        };
+        assert!(bad_zone.next_after(0).is_err());
+    }
 }
