@@ -3711,6 +3711,54 @@ mod intelligence_native_tests {
         assert_eq!(r.state.search.text, "ab");
     }
     #[test]
+    fn back_cancel_touch_targets_at_least_44() {
+        fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| if width { e.rect[2] } else { e.rect[3] })
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        r.state.open_bots();
+        r.invalidate();
+        r.frame(0.0);
+        assert!(
+            extent_of_key(&r, "bot-back", false) >= 44.0,
+            "bot-back height {}",
+            extent_of_key(&r, "bot-back", false)
+        );
+        assert!(
+            extent_of_key(&r, "bot-back", true) >= 44.0,
+            "bot-back width {}",
+            extent_of_key(&r, "bot-back", true)
+        );
+        r.state.open_settings();
+        r.invalidate();
+        r.frame(0.0);
+        assert!(
+            extent_of_key(&r, "dialog-cancel", false) >= 44.0,
+            "dialog-cancel height {}",
+            extent_of_key(&r, "dialog-cancel", false)
+        );
+        r.state.close_dialog();
+        r.state.open_section(crate::workspace::Section::Search);
+        r.invalidate();
+        r.frame(0.0);
+        assert!(
+            extent_of_key(&r, "workspace-back", false) >= 44.0,
+            "workspace-back height {}",
+            extent_of_key(&r, "workspace-back", false)
+        );
+        assert!(
+            extent_of_key(&r, "workspace-back", true) >= 44.0,
+            "workspace-back width {}",
+            extent_of_key(&r, "workspace-back", true)
+        );
+    }
+    #[test]
     #[test]
     fn sidebar_touch_targets_at_least_44() {
         fn height_of(r: &Runtime<State>, label: &str) -> f64 {

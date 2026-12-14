@@ -12,6 +12,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
             .on_press(State::close_dialog)
             .build(kit)
             .key("dialog-cancel")
+            .h(crate::theme::TOUCH_TARGET)
     };
     match state.dialog {
         Dialog::None => return body,
@@ -803,6 +804,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .on_press(State::close_dialog)
                 .build(kit)
                 .key("dialog-cancel")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .key("avatar-menu-dialog")
@@ -928,7 +930,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .on_press(State::close_dialog)
                         .build(k)
                         .key("dialog-cancel")
-                        .size(40.0, 40.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(

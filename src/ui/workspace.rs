@@ -224,7 +224,7 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .on_press(State::show_chat)
                         .build(kit)
                         .key("workspace-back")
-                        .size(40.0, 40.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(

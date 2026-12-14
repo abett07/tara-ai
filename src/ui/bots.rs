@@ -45,8 +45,8 @@ fn header(name: &str, k: &Kit) -> El {
                 })
                 .build(k)
                 .key("bot-back")
-                .size(40.0, 40.0)
-                .radius(20.0)
+                .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                .radius(22.0)
                 .fill(k.c.layer_01),
         )
         .child(h(name, k).grow(1.0))
