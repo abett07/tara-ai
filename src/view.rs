@@ -2696,6 +2696,40 @@ mod tests {
         assert_eq!(runtime.state.current().messages.len(), 4);
     }
     #[test]
+    fn message_action_menu_touch_targets_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let mut runtime = super::boxed_test_runtime(
+            State::default(),
+            view,
+            (1440.0, 900.0),
+            Env::new(false, 1.0),
+        );
+        runtime.frame(0.0);
+        click(&mut runtime, "message-3-more");
+        for label in [
+            "Reply",
+            "Copy",
+            "React",
+            "Save to Collections",
+            "Create task",
+        ] {
+            assert!(
+                height_of(&runtime, label) >= 44.0,
+                "{label} height {}",
+                height_of(&runtime, label)
+            );
+        }
+    }
+    #[test]
     fn reference_pages_profile_and_goal_flows_are_reachable() {
         use crate::workspace::Section;
         let mut runtime = super::boxed_test_runtime(

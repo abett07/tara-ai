@@ -621,7 +621,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .build(kit)
                         .key("message-reply")
                         .w_full()
-                        .h(38.0)
+                        .h(crate::theme::TOUCH_TARGET)
                         .justify_start(),
                 )
                 .child(
@@ -633,7 +633,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .build(kit)
                         .key("message-copy")
                         .w_full()
-                        .h(38.0)
+                        .h(crate::theme::TOUCH_TARGET)
                         .justify_start(),
                 )
                 .child(
@@ -649,7 +649,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .build(kit)
                     .key("message-react")
                     .w_full()
-                    .h(38.0)
+                    .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
                 )
                 .child(crate::widgets::horizontal_rule(kit))
@@ -661,7 +661,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .build(kit)
                         .key("message-collect")
                         .w_full()
-                        .h(38.0)
+                        .h(crate::theme::TOUCH_TARGET)
                         .justify_start(),
                 )
                 .child(
@@ -672,7 +672,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .build(kit)
                         .key("message-task")
                         .w_full()
-                        .h(38.0)
+                        .h(crate::theme::TOUCH_TARGET)
                         .justify_start(),
                 );
             layer.push(
