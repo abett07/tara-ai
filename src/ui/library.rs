@@ -405,7 +405,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
             .disabled(!s.live_allowed() || s.current().archived)
             .on_press(State::inspect_library_removal_history)
             .build(k)
-            .key("library-removal-history"),
+            .key("library-removal-history")
+            .h(crate::theme::TOUCH_TARGET),
     );
     if let Some((bot, chat, rows)) = &s.library_removal_history {
         if *bot == s.active_bot_id() && *chat == s.current().id && !s.current().archived {
@@ -2178,7 +2179,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             body=body.child(col().w_full().gap(7.).padding(12.).radius(14.).fill(k.c.layer_01)
                 .child(text("GitHub public repositories").font(k.ty.ui_medium))
                 .child(detail("Exact GET public repository metadata via existing reviewed HTTPS retrieval. No ref selection, account login, private access or write permission.",k))
-                .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo"))
+                .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo").h(crate::theme::TOUCH_TARGET))
                 .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||s.github_repo.text.trim().split_once('/').and_then(|(owner,repo)|crate::github_public::connector::repository_review(owner,repo,None,crate::github_public::connector::Action::RepositoryMetadata).ok()).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
         }
         if query.is_empty() || "google drive sheets synthetic fixture".contains(&query) {
@@ -2238,7 +2239,8 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                                 s.open_provider_settings();
                             })
                             .build(k)
-                            .key("connector-provider"),
+                            .key("connector-provider")
+                            .h(crate::theme::TOUCH_TARGET),
                     ),
             );
         }
