@@ -56,6 +56,7 @@ export async function startThreeAvatar(canvas, {
   glbUrl = DEFAULT_GLB_URL,
   pose = 'idle',
   onStatus = () => {},
+  onFrame = null,
 } = {}) {
   let currentPose = POSES.includes(pose) ? pose : 'idle';
   const setPoseState = (p) => { currentPose = p; };
@@ -156,7 +157,9 @@ export async function startThreeAvatar(canvas, {
     lastFrameMs = nowMs;
     lastTickMs = nowMs;
     if (decision.kind === 'animate') mixer.update(dt);
+    const renderStart = performance.now();
     renderer.render(scene, camera);
+    if (onFrame) onFrame({ renderMs: performance.now() - renderStart, intervalMs: elapsed, pose: currentPose, path });
   };
   raf = requestAnimationFrame(frame);
   onStatus(
