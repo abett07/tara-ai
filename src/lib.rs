@@ -774,6 +774,7 @@ mod restock_alert;
 mod product_comparison;
 
 pub mod browser_custody_ledger;
+pub mod browser_dispatch;
 pub mod browser_worker;
 
 #[allow(dead_code)]

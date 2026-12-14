@@ -74,11 +74,16 @@ fn valid_worker_url(origin: &str, url: &str) -> bool {
     {
         return false;
     }
-    match parsed.scheme() {
-        "https" => true,
-        "http" => matches!(host, "127.0.0.1" | "localhost" | "::1"),
-        _ => false,
+    let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
+    if loopback {
+        // Local fixture only: http/https on the claimed loopback host.
+        return matches!(parsed.scheme(), "http" | "https");
     }
+    // Non-loopback: exact origin fence, scheme and port included, so a
+    // claim for https://example.com cannot reach :8443 or downgrade.
+    origin_url.scheme() == "https"
+        && parsed.scheme() == "https"
+        && origin_url.port_or_known_default() == parsed.port_or_known_default()
 }
 
 pub fn spawn_worker(
@@ -108,7 +113,15 @@ pub fn spawn_worker(
         expected_manifest_sha256: &cfg.expected_manifest_sha256,
     })?;
     ledger.authorize_dispatch(&claim)?;
-    let profile_dir = cfg.profile_root.join(req.profile);
+    // Fresh per-generation profile: a stale or planted directory from
+    // an earlier incarnation is never reused or trusted.
+    let profile_dir = cfg
+        .profile_root
+        .join(format!("{}-gen{}", req.profile, claim.generation));
+    if profile_dir.symlink_metadata().is_ok() {
+        let _ = ledger.revoke(&claim);
+        return Err("denied: worker profile directory already exists".into());
+    }
     let spawn_result = (|| -> Result<std::process::Child, String> {
         std::fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
         #[cfg(unix)]
@@ -353,6 +366,34 @@ mod tests {
         assert!(ledger.authorize_dispatch(&old_claim).is_err());
         assert!(ledger.ingest_result(&old_claim).is_err());
         worker.kill_and_cleanup().unwrap();
+    }
+
+    #[test]
+    fn browser_worker_url_fence_rejects_port_and_scheme_escape() {
+        assert!(valid_worker_url(
+            "https://example.com",
+            "https://example.com/page"
+        ));
+        assert!(!valid_worker_url(
+            "https://example.com",
+            "https://example.com:8443/page"
+        ));
+        assert!(!valid_worker_url(
+            "https://example.com",
+            "http://example.com/page"
+        ));
+        assert!(!valid_worker_url(
+            "http://example.com",
+            "https://example.com/page"
+        ));
+        assert!(valid_worker_url(
+            "https://127.0.0.1",
+            "http://127.0.0.1:18134/fixture"
+        ));
+        assert!(!valid_worker_url(
+            "https://127.0.0.1",
+            "http://127.0.0.1.evil.example/fixture"
+        ));
     }
 
     #[test]

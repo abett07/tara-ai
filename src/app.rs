@@ -260,6 +260,7 @@ pub struct State {
     pub profile_fixture: crate::profile_fixture::Panel,
     pub computer_preview: Option<(i64, i64, rune::Pixels)>,
     pub computer_live: Option<crate::desktop_live::Viewer>,
+    pub browser_dispatch_rx: Option<std::sync::mpsc::Receiver<String>>,
     pub bot_suggestions: bool,
     pub return_to_bot: bool,
     pub profile_draft: TextEdit,
@@ -719,6 +720,7 @@ impl Default for State {
             profile_fixture: Default::default(),
             computer_preview: None,
             computer_live: None,
+            browser_dispatch_rx: None,
             bot_suggestions: true,
             return_to_bot: false,
             profile_draft: TextEdit::default(),
@@ -1886,6 +1888,19 @@ impl State {
         }
     }
     fn poll_computer_live(&mut self, tx: &mut Tx) -> bool {
+        if let Some(rx) = &self.browser_dispatch_rx {
+            match rx.try_recv() {
+                Ok(msg) => {
+                    self.computer_notice = Some(msg);
+                    self.browser_dispatch_rx = None;
+                    return true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.browser_dispatch_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         let bot = self.active_bot_id();
         if self.computer_live.as_ref().is_some_and(|v| {
             v.bot != bot || self.dialog != Dialog::BotComputer || !self.live_allowed()
@@ -1909,6 +1924,30 @@ impl State {
             return changed;
         }
         false
+    }
+    /// M2 UI dispatch: user action spawns the custody-gated browser
+    /// worker on a background thread (local fixture only, fail closed
+    /// when coordinator config is absent); result lands in
+    /// computer_notice via poll_computer_live.
+    pub fn dispatch_browser_fixture(&mut self) {
+        if self.dialog != Dialog::BotComputer
+            || !self.live_allowed()
+            || self.dispatch_is_paused()
+            || self.browser_dispatch_rx.is_some()
+        {
+            return;
+        }
+        let bot = self.active_bot_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.browser_dispatch_rx = Some(rx);
+        self.computer_notice = Some("Browser worker dispatch started (local fixture).".into());
+        std::thread::spawn(move || {
+            let msg = match crate::browser_dispatch::dispatch_from_env(bot) {
+                Ok(status) => status.ui_message,
+                Err(e) => format!("Browser worker dispatch blocked: {e}"),
+            };
+            let _ = tx.send(msg);
+        });
     }
     pub fn open_fixture_desktop(&mut self) {
         if self.dialog != Dialog::BotComputer || !self.live_allowed() {

@@ -742,6 +742,7 @@ pub fn computer(s: &State, k: &Kit, width: f32) -> El {
         .child(preview)
         .child(Button::new("Prepare native fixture capture").variant(ButtonVariant::Outline).disabled(!s.live_allowed()).on_press(|s:&mut State|s.prepare_tool("/browser preview")).build(k).key("computer-preview").h(crate::theme::TOUCH_TARGET))
         .child(title("Status",k)).child(p("The isolated shared noVNC/Playwright fixture desktop opens in your system browser. It is not an embedded screen, private agent desktop or grant of tool control.",k))
+        .child(Button::new("Dispatch browser worker (local fixture)").disabled(!s.live_allowed() || s.browser_dispatch_rx.is_some()).variant(ButtonVariant::Outline).on_press(State::dispatch_browser_fixture).build(k).key("computer-browser-dispatch").h(crate::theme::TOUCH_TARGET))
         .child(Button::new("Open local fixture desktop").disabled(!s.live_allowed()).variant(ButtonVariant::Outline).on_press(State::open_fixture_desktop).build(k).key("computer-open-fixture").h(crate::theme::TOUCH_TARGET))
         .child(p(s.computer_notice.as_deref().unwrap_or("Enter the noVNC password in the browser. No provider credential is shared."),k))
         .child(col().padding(14.).radius(18.).fill(k.c.layer_01).gap(8.).child(title("Prepare a reviewed action",k))
