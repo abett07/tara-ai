@@ -117,7 +117,9 @@ class Completion(CatalogCase):
         self.assertEqual((code, len(calls)), (0, 1))
         self.assertEqual(calls[0]["url"], H.GROQ_CHAT_URL)
         self.assertEqual(calls[0]["body"]["model"], "mock-free-model-a")
-        self.assertEqual(calls[0]["body"]["max_tokens"], 16)
+        self.assertEqual(calls[0]["body"]["max_completion_tokens"], 128)
+        self.assertEqual(calls[0]["body"]["reasoning_effort"], "low")
+        self.assertNotIn("max_tokens", calls[0]["body"])
         self.assertFalse(calls[0]["body"]["stream"])
         self.assertEqual(evidence["response"]["usage"]["total_tokens"], 16)
         self.assertEqual(evidence["response"]["model_returned"],

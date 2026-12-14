@@ -44,7 +44,8 @@ MARKER = "I2-RECEIPT-0825"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_CHAT_URL = GROQ_BASE_URL + "/chat/completions"
 PROMPT = "Reply with exactly: TARA-I2-OK"
-MAX_TOKENS = 16
+MAX_COMPLETION_TOKENS = 128
+REASONING_EFFORT = "low"
 NOT_RETURNED = "NOT_RETURNED_BY_API"
 RATE_HEADERS = (
     "retry-after",
@@ -217,7 +218,8 @@ def run(args, env=None, transport=None, now=None):
         },
         "request": {
             "attempts_planned": 1, "retries": 0, "fallback": "none",
-            "max_tokens": MAX_TOKENS, "temperature": 0, "stream": False,
+            "max_completion_tokens": MAX_COMPLETION_TOKENS,
+            "reasoning_effort": REASONING_EFFORT, "temperature": 0, "stream": False,
             "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
             "key_present": True, "key_logged": False,
         },
@@ -244,7 +246,8 @@ def run(args, env=None, transport=None, now=None):
         "url": GROQ_CHAT_URL,
         "headers": {"Authorization": f"Bearer {key}",
                     "Content-Type": "application/json"},
-        "body": {"model": args.model, "max_tokens": MAX_TOKENS,
+        "body": {"model": args.model, "max_completion_tokens": MAX_COMPLETION_TOKENS,
+                 "reasoning_effort": REASONING_EFFORT,
                  "temperature": 0, "stream": False,
                  "messages": [{"role": "user", "content": PROMPT}]},
     }
