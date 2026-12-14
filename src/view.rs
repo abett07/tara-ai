@@ -4453,6 +4453,42 @@ mod intelligence_native_tests {
             }
         }
     }
+    #[test]
+    fn custody_prepare_touch_targets_at_least_44() {
+        use crate::app::Dialog;
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            let mut state = State::default();
+            state.open_computer();
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+            r.frame(0.0);
+            assert!(r.state.dialog == Dialog::BotComputer);
+            for key in [
+                "browser-takeover-prepare",
+                "browser-resume-prepare",
+                "computer-preview",
+                "computer-open-fixture",
+            ] {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
+                    .rect;
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} size at {width}x{height}: {rect:?}"
+                );
+                assert!(
+                    rect[0] >= 0.0
+                        && rect[1] >= 0.0
+                        && rect[0] + rect[2] <= width
+                        && rect[1] + rect[3] <= height,
+                    "{key} clipped at {width}x{height}: {rect:?}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
