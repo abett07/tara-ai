@@ -357,6 +357,69 @@ mod tests {
         assert!(jumped.due <= d0.due + 2002 * 86_400);
     }
     #[test]
+    fn weekly_interval_elapsed_hours_shrink_and_stretch_across_dst() {
+        // Spring: 2027-03-07 09:00 CST -> 2027-03-14 09:00 CDT = 167h.
+        let spring = rule(
+            "2027-03-07 09:00",
+            "weekly forever",
+            "America/Chicago;earlier;skip",
+        );
+        let a = spring.next_after(0).unwrap();
+        let b = spring.next_after(a.due).unwrap();
+        assert_eq!((a.offset, b.offset), (-360, -300));
+        assert_eq!(b.due - a.due, 167 * 3600);
+        // Fall: 2027-10-31 09:00 CDT -> 2027-11-07 09:00 CST = 169h.
+        let fall = rule(
+            "2027-10-31 09:00",
+            "weekly forever",
+            "America/Chicago;earlier;skip",
+        );
+        let a = fall.next_after(0).unwrap();
+        let b = fall.next_after(a.due).unwrap();
+        assert_eq!((a.offset, b.offset), (-300, -360));
+        assert_eq!(b.due - a.due, 169 * 3600);
+    }
+    #[test]
+    fn iterated_daily_next_after_is_monotonic_across_both_dst_transitions() {
+        let r = rule(
+            "2027-01-01 02:30",
+            "daily forever",
+            "America/Chicago;earlier;skip",
+        );
+        let mut prev = r.next_after(0).unwrap();
+        let mut gaps = std::collections::BTreeSet::new();
+        for _ in 0..400 {
+            let next = r.next_after(prev.due).unwrap();
+            assert!(next.due > prev.due, "non-monotonic at {}", next.label);
+            gaps.insert((next.due - prev.due) / 3600);
+            prev = next;
+        }
+        // 23h never occurs at 02:30 (gap day is skipped whole): the matrix
+        // is exactly normal 24h, fold-stretched 25h, gap-skip 47h.
+        assert_eq!(gaps, std::collections::BTreeSet::from([24, 25, 47]));
+    }
+    #[test]
+    fn weekly_anchor_inside_dst_gap_skips_to_next_week_not_fabricated() {
+        // Anchor itself is nonexistent (2027-03-14 02:30 Chicago).
+        let r = rule(
+            "2027-03-14 02:30",
+            "weekly forever",
+            "America/Chicago;earlier;skip",
+        );
+        let first = r.next_after(0).unwrap();
+        assert!(first.label.contains("2027-03-21"), "{}", first.label);
+        assert_eq!(first.offset, -300);
+    }
+    #[test]
+    fn next_after_before_anchor_returns_anchor_never_a_past_occurrence() {
+        let r = rule("2027-06-01 09:00", "daily forever", "UTC;earlier;skip");
+        let first = r.next_after(0).unwrap();
+        assert_eq!(r.next_after(first.due - 10 * 365 * 86_400).unwrap(), first);
+        assert_eq!(r.next_after(-1).unwrap(), first);
+        // Extreme hostile clock values fail closed, never panic.
+        assert!(r.next_after(i64::MAX).is_err());
+    }
+    #[test]
     fn rule_rejects_unsafe_or_malformed_policies() {
         assert!(
             Rule::parse(
