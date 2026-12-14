@@ -3845,6 +3845,91 @@ mod intelligence_native_tests {
         }
     }
     #[test]
+    fn profile_escape_and_stop_discard_restore_focus() {
+        fn focused(r: &Runtime<State>, k: &str) -> bool {
+            r.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
+        }
+        for width in [390.0, 1440.0] {
+            let mut state = State::default();
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            click(&mut r, "edit-avatar");
+            assert!(
+                r.state.dialog == crate::app::Dialog::AvatarMenu,
+                "profile menu at {width}"
+            );
+            r.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.dialog == crate::app::Dialog::None,
+                "profile Escape close at {width}"
+            );
+            assert!(
+                focused(&r, "edit-avatar"),
+                "profile Escape restore at {width}"
+            );
+            click(&mut r, "edit-avatar");
+            click(&mut r, "avatar-name");
+            assert!(
+                r.state.dialog == crate::app::Dialog::EditProfile,
+                "edit profile at {width}"
+            );
+            r.key(KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.dialog == crate::app::Dialog::None,
+                "edit Escape close at {width}"
+            );
+            assert!(focused(&r, "edit-avatar"), "edit Escape restore at {width}");
+        }
+        for width in [390.0, 1440.0] {
+            let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "tara-stop-discard-focus-{}-{}",
+                width as i64,
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let db = dir.join("fixture.sqlite");
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            state.agent_stop.review = Some(
+                serde_json::from_value(serde_json::json!({
+                    "owner": state.active_bot_id(), "chat": state.current().id,
+                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "targets": [], "stream": null, "pause_revision": 0
+                }))
+                .unwrap(),
+            );
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            state.activity_tab = 1;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 5500.0), Env::new(false, 1.0));
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            click(&mut r, "agent-stop-discard");
+            assert!(r.state.agent_stop.review.is_none(), "discard at {width}");
+            assert!(
+                focused(&r, "agent-stop-review"),
+                "discard click restore at {width}"
+            );
+            drop(r);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    #[test]
     fn close_delete_touch_targets_at_least_44() {
         fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
             r.elements()

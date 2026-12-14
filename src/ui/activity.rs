@@ -70,9 +70,10 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .child(widgets::framed_profile_avatar(state, avatar_size, kit))
                 .child(
                     icon_action(&widgets::PENCIL, "Edit avatar")
-                        .on_press(|s: &mut State| {
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| {
                             s.settings_error = None;
                             s.dialog = crate::app::Dialog::AvatarMenu;
+                            tx.focus_when_shown("avatar-change", true);
                         })
                         .build(kit)
                         .key("edit-avatar")

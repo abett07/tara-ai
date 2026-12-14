@@ -278,7 +278,7 @@ pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
             .join("\n");
         out=out.child(text(format!("Agent #{} · exact current stream: {}\n{}\nReview expires at UTC {}. Unknown outcomes are never replayed.",r.owner,r.stream.is_some(),detail,r.expires)).font(k.ty.small).color(k.c.text_base).wrap_anywhere())
    .child(Button::new("Confirm exact agent stop").variant(ButtonVariant::Submit).press_on_return(true).on_press(move|s:&mut crate::app::State|s.confirm_agent_stop(&nonce)).build(k).key("agent-stop-confirm").h(crate::theme::TOUCH_TARGET))
-   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State|s.agent_stop.review=None).build(k).key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
+   .child(Button::new("Discard stop review").press_on_return(true).on_press(|s:&mut crate::app::State,tx:&mut rune::Tx|{s.agent_stop.review=None;tx.focus_when_shown("agent-stop-review",true);}).build(k).key("agent-stop-discard").h(crate::theme::TOUCH_TARGET));
     }
     if s.agent_stop.owner == Some(s.active_bot_id()) {
         if let Some(n) = &s.agent_stop.notice {
