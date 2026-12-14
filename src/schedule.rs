@@ -307,6 +307,20 @@ pub struct Inspection {
     pub occurrences: Vec<OccurrenceEvidence>,
     pub next: String,
 }
+/// All committed occurrence links and the latest legacy pointer must be
+/// reconciled by the schedule owner before a new recurring proposal.
+fn unresolved_occurrence(c: &Connection, schedule: i64, owner: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_runs r WHERE r.id IN (
+            SELECT run_id FROM scheduled_occurrences WHERE schedule_id=?1
+            UNION SELECT run_id FROM scheduled_proposals WHERE id=?1
+        ) AND r.status='unknown' AND NOT EXISTS(
+            SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id AND x.owner=?2
+        ))",
+        params![schedule, owner],
+        |r| r.get(0),
+    )
+}
 pub fn inspect(
     c: &Connection,
     bot: i64,
@@ -422,13 +436,7 @@ pub fn inspect(
                                 .next_after(due as i64 - 1)
                                 .is_ok_and(|o| o.due as u64 == due)
                     });
-                let unresolved = if recurring
-                    && latest.is_some_and(|r| r.status == runs::Status::OutcomeUnknown)
-                {
-                    !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=? AND owner=?)",params![current.run.unwrap(),bot],|r|r.get::<_,bool>(0))?
-                } else {
-                    false
-                };
+                let unresolved = recurring && unresolved_occurrence(c, current.id, bot)?;
                 let outstanding = recurring
                     && latest.is_some_and(|r| {
                         matches!(
@@ -1409,9 +1417,13 @@ pub fn pause(
     if cron.is_some() && zoned.is_some() {
         return Err(invalid());
     }
-    if !pause && (zoned.is_some() || cron.is_some() || tx.query_row("SELECT interval_secs IS NOT NULL AND run_id IS NOT NULL FROM scheduled_proposals WHERE id=? AND bot_id=?",params![id,bot],|r|r.get::<_,bool>(0))?) {
-        let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id AND x.owner=s.bot_id))",[id],|r|r.get(0))?;
-        if unresolved {
+    if !pause {
+        let interval: bool = tx.query_row(
+            "SELECT interval_secs IS NOT NULL FROM scheduled_proposals WHERE id=? AND bot_id=?",
+            params![id, bot],
+            |r| r.get(0),
+        )?;
+        if (zoned.is_some() || cron.is_some() || interval) && unresolved_occurrence(tx, id, bot)? {
             return Err(invalid());
         }
     }
@@ -1582,22 +1594,13 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
             tx.commit()?;
             return Ok(true);
         }
-        if next.is_some() {
-            if let Some(run) = s.run {
-                let unknown: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id AND x.owner=?2))",
-                    params![run,s.bot],
-                    |r| r.get(0),
-                )?;
-                if unknown {
-                    tx.execute(
-                        "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
-                        [s.id],
-                    )?;
-                    tx.commit()?;
-                    return Ok(true);
-                }
-            }
+        if next.is_some() && unresolved_occurrence(&tx, s.id, s.bot)? {
+            tx.execute(
+                "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                [s.id],
+            )?;
+            tx.commit()?;
+            return Ok(true);
         }
         let outstanding: bool = if let Some(run) = s.run {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status IN ('awaiting','approved','running'))",[run],|r|r.get(0))?
@@ -3211,6 +3214,46 @@ mod tests {
         let tx = c.transaction().unwrap();
         assert!(prepare_lifecycle(&tx, 0, chat, &paused, LifecycleAction::Resume, 5000).is_err());
         assert!(pause(&tx, 0, paused.id, false, 5000).is_err());
+        tx.rollback().unwrap();
+        remove_fixture(path, c);
+    }
+    #[test]
+    fn historical_unknown_occurrence_fences_newer_interval_run() {
+        let (path, mut c, chat) = lifecycle_fixture(true);
+        assert!(tick(&mut c, 1060).unwrap());
+        let first = selected(&c).run.unwrap();
+        // Fixture reproduces an older database with multiple links: a known
+        // failure permitted a fresh proposal, then historical evidence became
+        // unresolved. Do not let the newer pointer hide that older unknown.
+        c.execute("UPDATE agent_runs SET status='failed' WHERE id=?", [first])
+            .unwrap();
+        assert!(tick(&mut c, 1120).unwrap());
+        let newer = selected(&c);
+        assert_ne!(newer.run, Some(first));
+        c.execute("UPDATE agent_runs SET status='unknown' WHERE id=?", [first])
+            .unwrap();
+        assert!(
+            inspect(&c, 0, chat, &newer, 1121)
+                .unwrap()
+                .next
+                .contains("interval recurrence held")
+        );
+        assert!(tick(&mut c, 1180).unwrap());
+        let paused = selected(&c);
+        assert_eq!(paused.status, "paused");
+        assert_eq!(paused.run, newer.run);
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
+                [paused.id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        let tx = c.transaction().unwrap();
+        assert!(pause(&tx, 0, paused.id, false, 5000).is_err());
+        assert!(prepare_lifecycle(&tx, 0, chat, &paused, LifecycleAction::Resume, 5000).is_err());
         tx.rollback().unwrap();
         remove_fixture(path, c);
     }
