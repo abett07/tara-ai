@@ -112,7 +112,8 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
                         .disabled(page == 0)
                         .on_press(move |s: &mut State| s.catalog_page = page.saturating_sub(1))
                         .build(k)
-                        .key("catalog-previous"),
+                        .key("catalog-previous")
+                        .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(detail(&format!("{} / {}", page + 1, pages), k))
                 .child(
@@ -121,7 +122,8 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
                         .disabled(page + 1 >= pages)
                         .on_press(move |s: &mut State| s.catalog_page = page + 1)
                         .build(k)
-                        .key("catalog-next"),
+                        .key("catalog-next")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         );
     if results.is_empty() {
