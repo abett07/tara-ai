@@ -3092,7 +3092,7 @@ mod tests {
         let mut r = super::boxed_test_runtime(
             State::default(),
             view,
-            (1440.0, 900.0),
+            (1440.0, 1200.0),
             Env::new(false, 1.0),
         );
         r.frame(0.0);
@@ -4285,6 +4285,78 @@ mod intelligence_native_tests {
             click(&mut r, &remove_key);
             assert!(!r.state.workspace_items.iter().any(|i| i.id == id));
             assert!(r.find(&remove_key).is_none());
+        }
+    }
+    #[test]
+    fn builder_actions_touch_targets_at_least_44() {
+        use crate::app::Dialog;
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            for review in [false, true] {
+                let db = std::env::temp_dir().join(format!(
+                    "tara-builder-actions-44-{}-{review}.sqlite",
+                    crate::native_session_auth::nonce().unwrap()
+                ));
+                let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+                state.open_bots();
+                state.open_agent_builder();
+                if review {
+                    state.agent_builder.name.replace_text("Research assistant");
+                    state
+                        .agent_builder
+                        .objective
+                        .replace_text("Compare supplied records.");
+                    state
+                        .agent_builder
+                        .instructions
+                        .replace_text("Keep sources. Ask before acting.");
+                    state.preview_agent_builder();
+                    assert!(state.agent_builder.review.is_some());
+                }
+                assert!(
+                    state.dialog
+                        == if review {
+                            Dialog::AgentBuilderReview
+                        } else {
+                            Dialog::AgentBuilder
+                        }
+                );
+                let keys: &[&str] = if review {
+                    &[
+                        "agent-builder-export",
+                        "agent-builder-confirm",
+                        "agent-template-save",
+                        "agent-builder-revise",
+                    ]
+                } else {
+                    &["agent-builder-import", "agent-builder-ai-request"]
+                };
+                let mut r =
+                    super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+                r.frame(0.0);
+                for key in keys {
+                    let rect = r
+                        .elements()
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(*key) && !e.exiting)
+                        .unwrap_or_else(|| {
+                            panic!("missing {key} at {width}x{height} review={review}")
+                        })
+                        .rect;
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{key} size at {width}x{height} review={review}: {rect:?}"
+                    );
+                    assert!(
+                        rect[0] >= 0.0
+                            && rect[1] >= 0.0
+                            && rect[0] + rect[2] <= width
+                            && rect[1] + rect[3] <= height,
+                        "{key} clipped at {width}x{height} review={review}: {rect:?}"
+                    );
+                }
+                drop(r);
+                let _ = std::fs::remove_file(db);
+            }
         }
     }
 }
