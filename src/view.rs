@@ -3631,6 +3631,28 @@ mod intelligence_native_tests {
         }
     }
     #[test]
+    fn feed_discuss_touch_targets_at_least_44() {
+        fn height_of(r: &Runtime<State>, label: &str) -> f64 {
+            r.accessibility_tree()
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .filter(|n| n.label() == Some(label))
+                .filter_map(|n| n.bounds())
+                .map(|b| b.y1 - b.y0)
+                .fold(f64::NEG_INFINITY, f64::max)
+        }
+        let mut s = State::default();
+        s.open_section(crate::workspace::Section::Feed);
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 900.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        assert!(
+            height_of(&r, "Discuss") >= 44.0,
+            "feed discuss {}",
+            height_of(&r, "Discuss")
+        );
+    }
+    #[test]
     fn bot_details_touch_targets_at_least_44() {
         use rune::accesskit::Toggled;
         fn extent_of(r: &Runtime<State>, label: &str, width: bool) -> f64 {
