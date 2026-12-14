@@ -3676,6 +3676,28 @@ mod intelligence_native_tests {
     }
     #[test]
     #[test]
+    fn settings_secondary_touch_targets_at_least_44() {
+        fn height_of_key(r: &Runtime<State>, key: &str) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect[3])
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        let mut s = State::default();
+        s.open_settings();
+        let mut r = super::boxed_test_runtime(s, view, (390.0, 1600.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for key in ["settings-profile", "provider-settings"] {
+            assert!(
+                height_of_key(&r, key) >= 44.0,
+                "{key} height {}",
+                height_of_key(&r, key)
+            );
+        }
+    }
+    #[test]
+    #[test]
     fn input_touch_targets_at_least_44() {
         // TextInput a11y bounds report the text line (22px), not the
         // control box. Prove 44px height by tapping 21px below center:
