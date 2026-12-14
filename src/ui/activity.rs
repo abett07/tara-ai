@@ -1491,7 +1491,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.decide_run(&snapshot, decision))
                         .build(kit)
-                        .key(format!("run-{}-{}", run.id, label.to_lowercase())),
+                        .key(format!("run-{}-{}", run.id, label.to_lowercase()))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             entries = entries.child(card);

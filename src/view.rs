@@ -4287,6 +4287,55 @@ mod intelligence_native_tests {
             assert!(r.find(&remove_key).is_none());
         }
     }
+    #[test]
+    fn approval_decision_touch_targets_at_least_44() {
+        use crate::runs::{Operation, Run, Status};
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            let mut state = State::default();
+            let (bot, chat) = (state.active_bot_id(), state.current().id);
+            // Geometry fixture only: synthetic runs, never dispatched or decided.
+            for (id, status) in [(9101, Status::AwaitingApproval), (9102, Status::Approved)] {
+                state.runs.push(Run {
+                    id,
+                    bot,
+                    chat,
+                    operation: Operation::Reason,
+                    payload: "synthetic geometry fixture".into(),
+                    status,
+                    result: None,
+                    context: None,
+                    error: None,
+                    lease_until: None,
+                });
+            }
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            state.activity_tab = 1;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+            r.invalidate();
+            r.frame(0.0);
+            for key in ["run-9101-approve", "run-9101-deny", "run-9102-revoke"] {
+                let rect = r
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                    .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
+                    .rect;
+                assert!(
+                    rect[2] >= 44.0 && rect[3] >= 44.0,
+                    "{key} at {width}x{height}: {rect:?}"
+                );
+                assert!(
+                    rect[0] >= 0.0
+                        && rect[1] >= 0.0
+                        && rect[0] + rect[2] <= width
+                        && rect[1] + rect[3] <= height,
+                    "{key} clipped at {width}x{height}: {rect:?}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
