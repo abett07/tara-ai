@@ -830,4 +830,132 @@ mod native_receipt_tests {
         assert!(ledger.authorize_dispatch(&revoked).is_err());
         let _ = running.cleanup_profile();
     }
+
+    /// Real separate-process cold restart, env-gated like the native
+    /// receipt above. Phase "spawn" (TARA_COLD_PHASE=spawn,
+    /// TARA_COLD_STATE=<path>): cold-restore, spawn the fixture
+    /// worker, durably record the exact custody tuple, then abort
+    /// this process without wait_ingest/revoke/cleanup -- a crashed
+    /// incarnation leaving a live-looking reserved row. Phase
+    /// "verify" in a brand-new process: reopen the ledger,
+    /// cold-restore quarantine must deny authorize+ingest for the
+    /// recorded tuple, then a fresh fixture dispatch completes.
+    #[test]
+    fn browser_dispatch_native_cold_restart_separate_process() {
+        let Ok(settings_path) = std::env::var("TARA_NATIVE_SETTINGS") else {
+            return;
+        };
+        let Ok(phase) = std::env::var("TARA_COLD_PHASE") else {
+            return;
+        };
+        let state_path = std::env::var("TARA_COLD_STATE").unwrap();
+        let settings = load_browser_settings(std::path::Path::new(&settings_path)).unwrap();
+        if phase == "spawn" {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let uniq = format!("{}-{stamp}", std::process::id());
+            let session = format!("native-cold-{uniq}");
+            let profile = format!("native-cold-{uniq}");
+            let mut ledger = CustodyLedger::open(&settings.config.ledger_path).unwrap();
+            crate::browser_worker::cold_restore_pause(&mut ledger).unwrap();
+            let mut worker_cfg = settings.config.worker.clone();
+            worker_cfg.allowed_origins = settings.allowed_origins.clone();
+            let running = crate::browser_worker::spawn_worker(
+                &mut ledger,
+                &worker_cfg,
+                &crate::browser_worker::WorkerRequest {
+                    owner: "owner-native",
+                    agent: "agent-native",
+                    session: &session,
+                    profile: &profile,
+                    origin: &settings.fixture_origin,
+                    url: &settings.fixture_url,
+                },
+            )
+            .unwrap();
+            let claim = running.claim().clone();
+            let record = format!(
+                "{}|{}|{}|{}|{}|{}|{}\n",
+                claim.ledger_id,
+                claim.owner,
+                claim.agent,
+                claim.session,
+                claim.generation,
+                claim.revision,
+                profile
+            );
+            std::fs::write(&state_path, &record).unwrap();
+            println!(
+                "COLD_SPAWN pid={} generation={} revision={} session={} aborting_without_ingest=true",
+                std::process::id(),
+                claim.generation,
+                claim.revision,
+                claim.session
+            );
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            // Crashed incarnation: no wait_ingest, no revoke, no
+            // profile cleanup, ledger connection never closed cleanly.
+            std::process::abort();
+        }
+        assert_eq!(phase, "verify");
+        let record = std::fs::read_to_string(&state_path).unwrap();
+        let f: Vec<&str> = record.trim().split('|').collect();
+        assert_eq!(f.len(), 7);
+        let stale = crate::browser_custody_ledger::CustodyClaim {
+            ledger_id: f[0].parse().unwrap(),
+            owner: f[1].into(),
+            agent: f[2].into(),
+            session: f[3].into(),
+            generation: f[4].parse().unwrap(),
+            revision: f[5].parse().unwrap(),
+        };
+        let profile = f[6].to_string();
+        let mut ledger = CustodyLedger::open(&settings.config.ledger_path).unwrap();
+        let quarantined = crate::browser_worker::cold_restore_pause(&mut ledger).unwrap();
+        let authorize_denied = ledger.authorize_dispatch(&stale).is_err();
+        let ingest_denied = ledger.ingest_result(&stale).is_err();
+        println!(
+            "COLD_VERIFY pid={} generation={} quarantined_rows={} authorize_denied={} ingest_denied={}",
+            std::process::id(),
+            stale.generation,
+            quarantined,
+            authorize_denied,
+            ingest_denied
+        );
+        assert!(quarantined >= 1, "cold restore quarantined the crashed row");
+        assert!(authorize_denied, "crashed generation cannot dispatch");
+        assert!(ingest_denied, "crashed generation cannot ingest");
+        drop(ledger);
+        let stale_profile = settings
+            .config
+            .worker
+            .profile_root
+            .join(format!("{}-gen{}", profile, stale.generation));
+        let _ = std::fs::remove_dir_all(&stale_profile);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let uniq = format!("{}-{stamp}", std::process::id());
+        let action = BrowserDispatchAction {
+            owner: "owner-native".into(),
+            agent: "agent-native".into(),
+            session: format!("native-cold-fresh-{uniq}"),
+            profile: format!("native-cold-fresh-{uniq}"),
+            origin: settings.fixture_origin.clone(),
+            url: settings.fixture_url.clone(),
+            marker: settings.fixture_marker.clone(),
+        };
+        let status = dispatch_browser_action(&settings.config, &action).unwrap();
+        println!(
+            "COLD_FRESH_DISPATCH state={} generation={} exit={:?} marker_found={}",
+            status.state, status.generation, status.exit_code, status.marker_found
+        );
+        assert_eq!(status.state, "completed");
+        assert!(status.marker_found);
+        assert_eq!(status.exit_code, Some(0));
+    }
 }
