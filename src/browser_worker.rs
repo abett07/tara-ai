@@ -1,8 +1,9 @@
 //! M2 browser worker wiring: CustodyLedger-gated isolated Chromium.
-//! Signer gap: manifest is a coordinator-pinned SHA-256 digest of the
-//! browser binary, verified before claim; no signature verification of
-//! the manifest exists yet, so a wrong/empty pin fails closed and no
-//! provenance credit is claimed.
+//! Manifest is digest-pinned AND ed25519-signed; only the staged,
+//! re-hashed copy executes. Non-loopback egress is allowlist-only:
+//! exact https origins from settings, reached through a local
+//! deny-by-default CONNECT proxy (direct-IP/unlisted denied, resolved
+//! IPs must be public), with QUIC/WebRTC UDP bypass fenced off.
 
 use crate::browser_custody_ledger::{ClaimRequest, CustodyClaim, CustodyLedger};
 use crate::browser_manifest::verify_and_stage;
@@ -25,6 +26,7 @@ pub enum SandboxMode {
     Bubblewrap { bwrap: PathBuf },
 }
 
+#[derive(Clone)]
 pub struct WorkerConfig {
     pub chromium: PathBuf,
     pub profile_root: PathBuf,
@@ -32,6 +34,9 @@ pub struct WorkerConfig {
     pub manifest_public_key_hex: String,
     pub manifest_signature_hex: String,
     pub sandbox: SandboxMode,
+    /// Exact https origins (normalized) allowed for non-loopback
+    /// dispatch. Empty = loopback fixture only, fail closed.
+    pub allowed_origins: Vec<String>,
     pub max_dom_bytes: usize,
     pub timeout: Duration,
 }
@@ -55,6 +60,8 @@ pub struct WorkerOutcome {
 }
 
 pub struct RunningWorker {
+    // Held for its Drop: stops the egress proxy accept loop.
+    _proxy: Option<EgressProxy>,
     claim: CustodyClaim,
     child: std::process::Child,
     profile_dir: PathBuf,
@@ -115,14 +122,225 @@ fn host_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Normalize an allowlist entry to an exact https origin, or None.
+/// Rejects wildcards, IP literals, localhost/internal names, paths,
+/// queries, credentials: an entry can never widen beyond one origin.
+pub fn normalize_allowed_origin(text: &str) -> Option<String> {
+    let url = reqwest::Url::parse(text).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    if host.parse::<std::net::IpAddr>().is_ok()
+        || !host.contains('.')
+        || host.ends_with('.')
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        || matches!(
+            host.rsplit('.').next().unwrap_or(""),
+            "local" | "internal" | "lan" | "home" | "corp" | "localhost"
+        )
+    {
+        return None;
+    }
+    match url.port() {
+        Some(port) if port != 443 => Some(format!("https://{host}:{port}")),
+        _ => Some(format!("https://{host}")),
+    }
+}
+
+/// True only when origin+url sit exactly on an allowlisted origin.
+pub fn origin_allowlisted(allowed: &[String], origin: &str, url: &str) -> bool {
+    let Some(normalized) = normalize_allowed_origin(origin) else {
+        return false;
+    };
+    if !allowed.iter().any(|entry| entry == &normalized) {
+        return false;
+    }
+    let (Ok(origin_url), Ok(parsed)) = (reqwest::Url::parse(origin), reqwest::Url::parse(url))
+    else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str() == origin_url.host_str()
+        && parsed.port_or_known_default() == origin_url.port_or_known_default()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
+/// CONNECT authority decision: exact allowlisted host:port only.
+/// Direct-IP, subdomain, unlisted, and wrong-port all denied.
+pub fn proxy_connect_allowed(authority: &str, allowed_host: &str, allowed_port: u16) -> bool {
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    host == allowed_host && port.parse::<u16>().ok() == Some(allowed_port)
+}
+
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.is_documentation()
+                || v4.octets()[0] == 0
+                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])))
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_multicast()
+                || v6.is_unspecified()
+                || (seg[0] & 0xfe00) == 0xfc00
+                || (seg[0] & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// Local deny-by-default egress proxy: the only network path for a
+/// non-loopback worker. CONNECT to the exact allowlisted host:port
+/// is dialed by the parent after a public-IP check (DNS-rebinding
+/// fence); everything else, including direct-IP subresources and
+/// plain-HTTP proxy form, gets 403 and is never dialed.
+pub struct EgressProxy {
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl EgressProxy {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for EgressProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub fn start_egress_proxy(host: String, port: u16) -> Result<EgressProxy, String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("egress proxy bind failed: {e}"))?;
+    let bound_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    std::thread::spawn(move || {
+        while !stop_thread.load(std::sync::atomic::Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let host = host.clone();
+                    std::thread::spawn(move || handle_proxy_client(stream, &host, port));
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    Ok(EgressProxy {
+        port: bound_port,
+        stop,
+    })
+}
+
+fn handle_proxy_client(mut client: std::net::TcpStream, host: &str, port: u16) {
+    use std::io::{Read as _, Write as _};
+    let deny = |client: &mut std::net::TcpStream| {
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        let _ = client.flush();
+    };
+    let _ = client.set_nonblocking(false);
+    let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut header = Vec::new();
+    let mut byte = [0u8; 1];
+    while header.len() < 8192 && !header.ends_with(b"\r\n\r\n") {
+        match client.read(&mut byte) {
+            Ok(1) => header.push(byte[0]),
+            _ => return,
+        }
+    }
+    let text = String::from_utf8_lossy(&header);
+    let mut parts = text.lines().next().unwrap_or("").split_whitespace();
+    let (Some(method), Some(authority)) = (parts.next(), parts.next()) else {
+        return deny(&mut client);
+    };
+    if method != "CONNECT" || !proxy_connect_allowed(authority, host, port) {
+        return deny(&mut client);
+    }
+    // Resolve in the parent and dial only a public IP: an allowlisted
+    // name rebinding to loopback/private space is denied, not dialed.
+    use std::net::ToSocketAddrs as _;
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return deny(&mut client);
+    };
+    let addrs: Vec<_> = addrs.collect();
+    let Some(addr) = addrs.into_iter().find(|a| public_ip(a.ip())) else {
+        return deny(&mut client);
+    };
+    let Ok(mut upstream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10))
+    else {
+        return deny(&mut client);
+    };
+    if client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .is_err()
+    {
+        return;
+    }
+    let _ = client.flush();
+    let _ = client.set_read_timeout(None);
+    if let (Ok(mut client_read), Ok(mut upstream_write)) =
+        (client.try_clone(), upstream.try_clone())
+    {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut client_read, &mut upstream_write);
+            let _ = upstream_write.shutdown(std::net::Shutdown::Write);
+        });
+    }
+    let _ = std::io::copy(&mut upstream, &mut client);
+    let _ = client.shutdown(std::net::Shutdown::Write);
+}
+
 /// Chromium argv. Network fence: DNS resolves only the claimed host
-/// (MAP * ~NOTFOUND,EXCLUDE <host>); direct-IP subresources remain a
-/// documented residual until a proxy/netns fence lands.
+/// (MAP * ~NOTFOUND,EXCLUDE <host>); non-loopback runs also route
+/// through the deny-by-default egress proxy with QUIC and
+/// non-proxied WebRTC UDP disabled, so direct-IP subresources are
+/// denied at the proxy instead of dialed.
 pub fn chromium_args(
     sandbox: &SandboxMode,
     profile_dir: &std::path::Path,
     url: &str,
     host: &str,
+) -> Vec<String> {
+    chromium_args_proxied(sandbox, profile_dir, url, host, None)
+}
+
+pub fn chromium_args_proxied(
+    sandbox: &SandboxMode,
+    profile_dir: &std::path::Path,
+    url: &str,
+    host: &str,
+    proxy: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec![
         "--headless=new".to_string(),
@@ -132,9 +350,22 @@ pub fn chromium_args(
         "--disable-dev-shm-usage".to_string(),
         "--disable-extensions".to_string(),
         "--mute-audio".to_string(),
-        format!("--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE {host}"),
+        // With a proxy, the proxy host itself must be excluded or
+        // Chromium's resolver fence blocks the proxy connection.
+        if proxy.is_some() {
+            format!("--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE {host},EXCLUDE 127.0.0.1")
+        } else {
+            format!("--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE {host}")
+        },
+        "--disable-quic".to_string(),
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string(),
         format!("--user-data-dir={}", profile_dir.display()),
     ];
+    if let Some(proxy) = proxy {
+        args.push(format!("--proxy-server={proxy}"));
+        // Remove Chromium's implicit loopback proxy bypass.
+        args.push("--proxy-bypass-list=<-loopback>".to_string());
+    }
     if matches!(sandbox, SandboxMode::Bubblewrap { .. }) {
         args.push("--no-sandbox".to_string());
     }
@@ -224,6 +455,33 @@ pub fn spawn_worker(
     if !valid_worker_url(req.origin, req.url) {
         return Err("denied: worker url does not match claimed origin".into());
     }
+    if cfg
+        .allowed_origins
+        .iter()
+        .any(|entry| normalize_allowed_origin(entry).as_deref() != Some(entry.as_str()))
+    {
+        return Err("denied: malformed origin allowlist entry (fail closed)".into());
+    }
+    let host = host_of(req.url);
+    let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    if !loopback && !origin_allowlisted(&cfg.allowed_origins, req.origin, req.url) {
+        return Err(
+            "denied: origin not in allowlist (local-fixture only until allowlisted)".into(),
+        );
+    }
+    // Egress proxy starts before claim/spawn; failure fails closed.
+    let proxy = if loopback {
+        None
+    } else {
+        let port = reqwest::Url::parse(req.origin)
+            .ok()
+            .and_then(|u| u.port_or_known_default())
+            .unwrap_or(443);
+        Some(start_egress_proxy(host.clone(), port)?)
+    };
+    let proxy_url = proxy
+        .as_ref()
+        .map(|p| format!("http://127.0.0.1:{}", p.port()));
     // Fail closed: exact coordinator-pinned digest AND a valid
     // ed25519 manifest signature are both required; the staged-copy
     // verification below re-checks both over the bytes executed.
@@ -277,7 +535,13 @@ pub fn spawn_worker(
             &cfg.manifest_signature_hex,
             &profile_dir,
         )?;
-        let inner = chromium_args(&cfg.sandbox, &profile_dir, req.url, &host_of(req.url));
+        let inner = chromium_args_proxied(
+            &cfg.sandbox,
+            &profile_dir,
+            req.url,
+            &host,
+            proxy_url.as_deref(),
+        );
         let (program, program_args): (PathBuf, Vec<String>) = match &cfg.sandbox {
             SandboxMode::Chromium => (staged.clone(), inner),
             SandboxMode::Bubblewrap { bwrap } => {
@@ -314,6 +578,7 @@ pub fn spawn_worker(
     })();
     match spawn_result {
         Ok(child) => Ok(RunningWorker {
+            _proxy: proxy,
             claim,
             child,
             profile_dir,
@@ -482,6 +747,7 @@ mod tests {
             manifest_public_key_hex: key.public_key_hex,
             manifest_signature_hex: sig,
             sandbox,
+            allowed_origins: vec!["https://example.com".into()],
             max_dom_bytes: 4 * 1024 * 1024,
             chromium,
             profile_root: root.join("profiles"),
@@ -681,6 +947,86 @@ mod tests {
         assert!(
             !outer.iter().any(|a| a == "--unshare-net"),
             "loopback fixture needs shared net"
+        );
+    }
+
+    #[test]
+    fn browser_worker_proxy_fence_denies_direct_ip_and_unlisted() {
+        // Decision table: only exact allowlisted host:port CONNECT passes.
+        assert!(proxy_connect_allowed("example.com:443", "example.com", 443));
+        assert!(
+            !proxy_connect_allowed("93.184.216.34:443", "example.com", 443),
+            "direct-IP denied"
+        );
+        assert!(!proxy_connect_allowed("127.0.0.1:443", "example.com", 443));
+        assert!(!proxy_connect_allowed(
+            "evil.example:443",
+            "example.com",
+            443
+        ));
+        assert!(!proxy_connect_allowed(
+            "sub.example.com:443",
+            "example.com",
+            443
+        ));
+        assert!(!proxy_connect_allowed(
+            "example.com:8443",
+            "example.com",
+            443
+        ));
+        assert!(!proxy_connect_allowed("example.com", "example.com", 443));
+        // Live socket: proxy answers 403 to direct-IP CONNECT, never dials it.
+        let proxy = start_egress_proxy("example.com".into(), 443).unwrap();
+        use std::io::{Read as _, Write as _};
+        for authority in ["127.0.0.1:443", "93.184.216.34:443", "evil.example:443"] {
+            let mut sock = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(
+                sock,
+                "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n"
+            )
+            .unwrap();
+            let mut resp = String::new();
+            sock.read_to_string(&mut resp).unwrap();
+            assert!(resp.contains("403"), "{authority} -> {resp}");
+        }
+        // Plain-HTTP proxy form is denied too (https CONNECT only).
+        let mut sock = std::net::TcpStream::connect(("127.0.0.1", proxy.port())).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            sock,
+            "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = String::new();
+        sock.read_to_string(&mut resp).unwrap();
+        assert!(resp.contains("403"), "{resp}");
+        drop(proxy);
+        // Chromium argv carries the proxy + UDP bypass fences.
+        let profile = std::path::Path::new("/tmp/profile-gen1");
+        let args = chromium_args_proxied(
+            &SandboxMode::Bubblewrap {
+                bwrap: PathBuf::from("/usr/bin/bwrap"),
+            },
+            profile,
+            "https://example.com/",
+            "example.com",
+            Some("http://127.0.0.1:18080"),
+        );
+        assert!(
+            args.iter()
+                .any(|a| a == "--proxy-server=http://127.0.0.1:18080"),
+            "{args:?}"
+        );
+        assert!(args.iter().any(|a| a == "--disable-quic"), "{args:?}");
+        assert!(
+            args.iter().any(|a| a.contains("disable_non_proxied_udp")),
+            "{args:?}"
+        );
+        assert!(
+            args.iter()
+                .any(|a| a.contains("EXCLUDE example.com,EXCLUDE 127.0.0.1")),
+            "proxy host excluded from resolver fence: {args:?}"
         );
     }
 

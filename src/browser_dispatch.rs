@@ -1,8 +1,8 @@
 //! M2 UI/backend dispatch caller: user action -> custody claim ->
 //! isolated worker spawn -> ingest gate -> UI status.
-//! Local-fixture only: non-loopback dispatch fails closed until an
-//! owner-reviewed origin allowlist exists. No
-//! credential is read or passed to the worker.
+//! Non-loopback dispatch is exact-https-origin allowlist only
+//! (settings `allowed_origins`), egress through the worker's
+//! deny-by-default proxy. No credential is read or passed.
 
 use crate::browser_custody_ledger::CustodyLedger;
 use crate::browser_worker::{WorkerConfig, WorkerRequest, run_worker};
@@ -12,6 +12,9 @@ use std::time::Duration;
 pub struct BrowserDispatchConfig {
     pub ledger_path: PathBuf,
     pub worker: WorkerConfig,
+    /// Exact https origins allowed for live dispatch; empty keeps
+    /// dispatch loopback-fixture only.
+    pub allowed_origins: Vec<String>,
 }
 
 pub struct BrowserDispatchAction {
@@ -47,10 +50,16 @@ pub fn dispatch_browser_action(
     if action.marker.is_empty() || action.marker.len() > 128 {
         return Err("denied: invalid result marker".into());
     }
-    // Fail closed for live sites: origin allowlist is still owed.
-    if !loopback_host(&action.origin) || !loopback_host(&action.url) {
+    let live = !loopback_host(&action.origin) || !loopback_host(&action.url);
+    if live
+        && !crate::browser_worker::origin_allowlisted(
+            &cfg.allowed_origins,
+            &action.origin,
+            &action.url,
+        )
+    {
         return Err(
-            "denied: browser dispatch is local-fixture only until origin allowlist lands".into(),
+            "denied: origin not in allowlist (local-fixture only until allowlisted)".into(),
         );
     }
     if let Some(parent) = cfg.ledger_path.parent() {
@@ -62,9 +71,11 @@ pub fn dispatch_browser_action(
         }
     }
     let mut ledger = CustodyLedger::open(&cfg.ledger_path)?;
+    let mut worker = cfg.worker.clone();
+    worker.allowed_origins = cfg.allowed_origins.clone();
     let outcome = run_worker(
         &mut ledger,
-        &cfg.worker,
+        &worker,
         &WorkerRequest {
             owner: &action.owner,
             agent: &action.agent,
@@ -86,8 +97,15 @@ pub fn dispatch_browser_action(
         marker_found: outcome.marker_found,
         exit_code: outcome.exit_code,
         ui_message: format!(
-            "Browser worker {state}: generation {}, exit {:?}, marker_found={}. Local fixture only; no live site or credential used.",
-            outcome.generation, outcome.exit_code, outcome.marker_found
+            "Browser worker {state}: generation {}, exit {:?}, marker_found={}. {}; no credential used.",
+            outcome.generation,
+            outcome.exit_code,
+            outcome.marker_found,
+            if live {
+                "Allowlisted live origin via deny-by-default egress proxy"
+            } else {
+                "Local fixture only"
+            }
         ),
     })
 }
@@ -99,6 +117,7 @@ pub fn dispatch_browser_action(
 /// ed25519 signer material live here; no credential is stored.
 pub struct BrowserSettings {
     pub config: BrowserDispatchConfig,
+    pub allowed_origins: Vec<String>,
     pub fixture_origin: String,
     pub fixture_url: String,
     pub fixture_marker: String,
@@ -118,6 +137,7 @@ struct RawBrowserSettings {
     fixture_url: String,
     fixture_marker: String,
     timeout_secs: Option<u64>,
+    allowed_origins: Option<Vec<String>>,
 }
 
 fn valid_hex(text: &str, len: usize) -> bool {
@@ -178,6 +198,19 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
         }
         _ => return Err("denied: unknown browser-worker sandbox mode".into()),
     };
+    let raw_origins = raw.allowed_origins.unwrap_or_default();
+    if raw_origins.len() > 32 {
+        return Err("denied: browser-worker origin allowlist too large".into());
+    }
+    let mut allowed_origins: Vec<String> = Vec::new();
+    for entry in &raw_origins {
+        let Some(normalized) = crate::browser_worker::normalize_allowed_origin(entry) else {
+            return Err("denied: browser-worker allowlist entry not an exact https origin".into());
+        };
+        if !allowed_origins.contains(&normalized) {
+            allowed_origins.push(normalized);
+        }
+    }
     let timeout_secs = raw.timeout_secs.unwrap_or(20);
     if !(1..=120).contains(&timeout_secs) {
         return Err("denied: browser-worker timeout out of bounds".into());
@@ -192,10 +225,13 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
                 manifest_public_key_hex: raw.manifest_public_key_hex,
                 manifest_signature_hex: raw.manifest_signature_hex,
                 sandbox,
+                allowed_origins: allowed_origins.clone(),
                 max_dom_bytes: 4 * 1024 * 1024,
                 timeout: Duration::from_secs(timeout_secs),
             },
+            allowed_origins: allowed_origins.clone(),
         },
+        allowed_origins,
         fixture_origin: raw.fixture_origin,
         fixture_url: raw.fixture_url,
         fixture_marker: raw.fixture_marker,
@@ -254,11 +290,13 @@ mod tests {
                 manifest_public_key_hex: key.public_key_hex,
                 manifest_signature_hex: sig,
                 sandbox: crate::browser_worker::SandboxMode::Chromium,
+                allowed_origins: Vec::new(),
                 max_dom_bytes: 4 * 1024 * 1024,
                 chromium,
                 profile_root: root.join("profiles"),
                 timeout: Duration::from_secs(10),
             },
+            allowed_origins: Vec::new(),
         };
         let action = BrowserDispatchAction {
             owner: "owner-1".into(),
@@ -295,6 +333,35 @@ mod tests {
     }
 
     #[test]
+    fn browser_dispatch_allowlisted_live_origin_spawns_and_unlisted_denied() {
+        let (_root, mut cfg, mut action) = setup("allow", "echo '<html>M2-DISPATCH-MARKER</html>'");
+        cfg.allowed_origins = vec!["https://example.com".into()];
+        action.origin = "https://example.com".into();
+        action.url = "https://example.com/".into();
+        let status = dispatch_browser_action(&cfg, &action).unwrap();
+        assert!(status.marker_found);
+        assert!(
+            status.ui_message.contains("Allowlisted"),
+            "{}",
+            status.ui_message
+        );
+        // Same config, unlisted origin: denied before spawn.
+        let (root2, mut cfg2, mut action2) = setup("unlisted", "echo M2-DISPATCH-MARKER");
+        cfg2.allowed_origins = vec!["https://example.com".into()];
+        action2.origin = "https://evil.example".into();
+        action2.url = "https://evil.example/".into();
+        let err = dispatch_browser_action(&cfg2, &action2).unwrap_err();
+        assert!(err.contains("allowlist"), "{err}");
+        assert!(!root2.join("profiles").exists(), "worker never spawned");
+        // Allowlist entry must not widen to subdomains or other ports.
+        let (_r3, mut cfg3, mut action3) = setup("subdom", "echo M2-DISPATCH-MARKER");
+        cfg3.allowed_origins = vec!["https://example.com".into()];
+        action3.origin = "https://sub.example.com".into();
+        action3.url = "https://sub.example.com/".into();
+        assert!(dispatch_browser_action(&cfg3, &action3).is_err());
+    }
+
+    #[test]
     fn browser_dispatch_pin_mismatch_fails_closed() {
         let (_root, mut cfg, action) = setup("pin", "echo M2-DISPATCH-MARKER");
         cfg.worker.expected_manifest_sha256 = "0".repeat(64);
@@ -309,7 +376,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("browser-worker.json");
         let json = format!(
-            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/usr/bin/chromium-browser\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20}}",
+            "{{\"ledger_path\":\"{}/ledger.db\",\"chromium\":\"/usr/bin/chromium-browser\",\"profile_root\":\"{}/profiles\",\"manifest_sha256\":\"{}\",\"manifest_public_key_hex\":\"{}\",\"manifest_signature_hex\":\"{}\",\"sandbox\":\"bubblewrap\",\"bwrap_path\":\"/usr/bin/bwrap\",\"fixture_origin\":\"https://127.0.0.1\",\"fixture_url\":\"http://127.0.0.1:18134/fixture\",\"fixture_marker\":\"M\",\"timeout_secs\":20,\"allowed_origins\":[\"https://example.com\"]}}",
             root.display(),
             root.display(),
             "a".repeat(64),
@@ -320,6 +387,11 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let settings = load_browser_settings(&path).unwrap();
         assert_eq!(settings.fixture_marker, "M");
+        assert_eq!(
+            settings.allowed_origins,
+            vec!["https://example.com".to_string()]
+        );
+        assert_eq!(settings.config.allowed_origins, settings.allowed_origins);
         assert!(matches!(
             settings.config.worker.sandbox,
             crate::browser_worker::SandboxMode::Bubblewrap { .. }
@@ -328,9 +400,56 @@ mod tests {
         std::fs::write(&path, "{\"ledger_path\":\"x\"}").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(load_browser_settings(&path).is_err());
+        // Wildcard / http / IP-literal / path allowlist entries rejected.
+        for bad in [
+            "https://*.example.com",
+            "http://example.com",
+            "https://93.184.216.34",
+            "https://example.com/path",
+            "https://localhost",
+        ] {
+            let bad_json = json.replace("https://example.com", bad);
+            std::fs::write(&path, &bad_json).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(
+                load_browser_settings(&path).is_err(),
+                "bad origin {bad} accepted"
+            );
+        }
         // World-writable settings rejected.
         std::fs::write(&path, &json).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
         assert!(load_browser_settings(&path).is_err());
+    }
+    #[test]
+    fn browser_dispatch_real_live_site_allowlisted() {
+        let Ok(settings_path) = std::env::var("TARA_LIVE_SETTINGS") else {
+            return;
+        };
+        let settings = load_browser_settings(std::path::Path::new(&settings_path)).unwrap();
+        assert!(
+            !settings.allowed_origins.is_empty(),
+            "live run needs allowlist"
+        );
+        let action = BrowserDispatchAction {
+            owner: "owner-live".into(),
+            agent: "agent-live".into(),
+            session: format!("live-{}", std::process::id()),
+            profile: "profile-live".into(),
+            origin: settings.fixture_origin.clone(),
+            url: settings.fixture_url.clone(),
+            marker: settings.fixture_marker.clone(),
+        };
+        let status = dispatch_browser_action(&settings.config, &action).unwrap();
+        println!(
+            "LIVE_SITE state={} generation={} exit={:?} marker_found={} msg={}",
+            status.state,
+            status.generation,
+            status.exit_code,
+            status.marker_found,
+            status.ui_message
+        );
+        assert!(status.marker_found, "live marker missing: {status:?}");
+        assert_eq!(status.exit_code, Some(0));
     }
 }
