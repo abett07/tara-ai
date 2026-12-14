@@ -955,6 +955,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .on_press(State::open_profile)
                                 .build(k)
                                 .key("settings-profile")
+                                .h(crate::theme::TOUCH_TARGET)
                                 .radius(20.0),
                         ),
                 ),
@@ -1110,6 +1111,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .on_press(State::open_provider_settings)
                                 .build(k)
                                 .key("provider-settings")
+                                .h(crate::theme::TOUCH_TARGET)
                                 .radius(20.0),
                         ),
                 ),
