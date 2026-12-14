@@ -123,7 +123,7 @@ class Adapter:
                          r.review_id,r.issued,r.expires,c.owner,c.chat,c.grant,
                          c.revision,c.pause_revision,c.now))
                     and a.isoformat()==r.start and b.isoformat()==r.end
-                    and 0<(b-a).days<=14 and r.owner>=0 and r.chat>0
+                    and a>=date(1970,1,1) and 0<(b-a).days<=14 and r.owner>=0 and r.chat>0
                     and r.grant>0 and r.revision>0 and r.review_id>0
                     and r.pause_revision>=0 and r.approved is True
                     and 0<=r.issued<=c.now<r.expires<=r.issued+300
@@ -168,7 +168,7 @@ def project(r,raw):
             d[k]=v
         return d
     def safe(v,n):
-        return isinstance(v,str) and 0<len(v)<=n and not any(ord(x)<32 or 127<=ord(x)<=159 or 0xd800<=ord(x)<=0xdfff for x in v)
+        return isinstance(v,str) and not any(ord(x)<32 or 127<=ord(x)<=159 or 0xd800<=ord(x)<=0xdfff for x in v) and 0<len(v.encode("utf-8"))<=n
     def moment(v):
         if not isinstance(v,dict) or set(v)-{"date","dateTime","timeZone"}:
             raise Denied("event time schema")
@@ -199,8 +199,9 @@ def project(r,raw):
                 raise Denied("event projection")
             if not safe(x.get("id"),256) or x["id"] in seen:raise Denied("event id")
             seen.add(x["id"])
-            for k,n in (("summary",1024),("status",32)):
+            for k,n in (("summary",512),("status",32)):
                 if k in x and not safe(x[k],n):raise Denied("event field")
+            if "status" in x and x["status"] not in ("confirmed","tentative"):raise Denied("unsupported event status")
             a,b=moment(x["start"]),moment(x["end"])
             if ("date" in x["start"])!=("date" in x["end"]):raise Denied("mixed event time kinds")
             if not lo<=a<b<=hi:raise Denied("event outside reviewed window")

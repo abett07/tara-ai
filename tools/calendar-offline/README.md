@@ -25,3 +25,5 @@ A failed policy-context read or unrecognized context object is denied before dis
 Explicit restart mode ledger_create=False requires an existing ledger and exact expected consumed-table schema. No implicit recreation on reopen. Initialization mode is fixture-only and still cannot prove continuity against deletion or rollback of the entire store.
 
 The disposable ledger requires the exact known schema and no extra schema objects. Validation repeats inside the consumption write transaction; a trigger that deletes consumed rows is rejected before fake dispatch. This does not establish protection against whole-store rollback, host tampering or trusted authority.
+
+Selected native Plan parity constraints: reject pre-1970 reviewed windows, count UTF-8 bytes (summary <=512), and accept only confirmed/tentative status when supplied. Other fixture constraints may intentionally be stricter; this is not complete native equivalence.

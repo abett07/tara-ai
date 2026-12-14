@@ -239,6 +239,20 @@ class Cases(unittest.TestCase):
             with sqlite3.connect(p) as db:db.execute("DROP TABLE consumed")
             with self.assertRaises(Denied):a.read(self.r,lambda:self.c)
             self.assertEqual(self.f.calls,[])
+    def test_pre_epoch_review_denied(self):
+        r=replace(self.r,start="1969-12-30",end="1969-12-31")
+        a=Adapter(self.f,[r])
+        with self.assertRaises(Denied):a.read(r,lambda:self.c)
+        self.assertEqual(self.f.calls,[])
+    def test_cancelled_status_denied(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","status":"cancelled","start":{"date":"2026-12-14"},"end":{"date":"2026-12-15"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+    def test_summary_byte_bound(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","summary":"é"*257,"start":{"date":"2026-12-14"},"end":{"date":"2026-12-15"}}]}).encode())
+        with self.assertRaises(Denied):self.read()
+    def test_confirmed_status_and_boundary_summary(self):
+        self.f.response=Response(200,json.dumps({"items":[{"id":"a","status":"confirmed","summary":"é"*256,"start":{"date":"2026-12-14"},"end":{"date":"2026-12-15"}}]}).encode())
+        self.assertEqual(len(self.read()),1)
     def test_no_approval(self):self.reject(replace(self.r,approved=False))
     def test_gmail_scope(self):self.reject(c=replace(self.c,scopes=("https://www.googleapis.com/auth/gmail.metadata",)))
     def test_extra_scope(self):self.reject(c=replace(self.c,scopes=(SCOPE,"https://www.googleapis.com/auth/calendar")))
