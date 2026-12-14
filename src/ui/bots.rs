@@ -431,7 +431,7 @@ pub fn details(s: &State, k: &Kit) -> El {
     let chat = s.current().id;
     let mut orbit=col().w_full().gap(8.).padding(14.).radius(12.).fill(k.c.layer_01)
         .child(title("Orbit · selected agent actions",k))
-        .child(p("Prepare a message, clarification, local note or one-time scheduled note for this conversation. Nothing runs until the exact chat draft is submitted and any required approval is granted.",k));
+        .child(p("Prepare a message, clarification, local note, one-time scheduled note, or an open-website request for an exact https origin pinned in the browser egress allowlist (unpinned origins are denied). Nothing runs until the exact chat draft is submitted and any required approval is granted.",k));
     if s.orbit_action.scope == Some((owner, chat)) {
         orbit = orbit.child(
             TextInput::new(&s.orbit_action.text)
@@ -461,6 +461,11 @@ pub fn details(s: &State, k: &Kit) -> El {
                 "orbit-schedule",
                 "Prepare note in 60 seconds",
                 crate::agent_orbit::Action::ScheduledNote,
+            ),
+            (
+                "orbit-open-website",
+                "Prepare open website (pinned origin)",
+                crate::agent_orbit::Action::OpenWebsite,
             ),
         ] {
             orbit = orbit.child(
