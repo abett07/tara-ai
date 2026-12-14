@@ -135,7 +135,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                                 .on_press(State::close_dialog)
                                 .build(kit)
                                 .key("profile-name-close")
-                                .size(30.0, 30.0),
+                                .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                         ),
                 )
                 .child(

@@ -3793,6 +3793,62 @@ mod intelligence_native_tests {
         );
     }
     #[test]
+    fn close_delete_touch_targets_at_least_44() {
+        fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| if width { e.rect[2] } else { e.rect[3] })
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        for width in [390.0, 1440.0] {
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, 900.0),
+                Env::new(false, 1.0),
+            );
+            r.state.show_activity = true;
+            r.state.mobile_pane = crate::app::MobilePane::Activity;
+            r.state.edit_profile();
+            r.invalidate();
+            r.frame(0.0);
+            for is_width in [true, false] {
+                assert!(
+                    extent_of_key(&r, "profile-name-close", is_width) >= 44.0,
+                    "profile-name-close {} at {width}: {}",
+                    if is_width { "width" } else { "height" },
+                    extent_of_key(&r, "profile-name-close", is_width)
+                );
+            }
+            click(&mut r, "profile-name-close");
+            assert!(r.find("profile-name-close").is_none());
+            let mut r = super::boxed_test_runtime(
+                State::default(),
+                view,
+                (width, 900.0),
+                Env::new(false, 1.0),
+            );
+            r.frame(0.0);
+            click(&mut r, "goals");
+            click(&mut r, "open-local-tasks");
+            type_text(&mut r, "workspace-input", "Water basil");
+            click(&mut r, "workspace-add");
+            assert_eq!(r.state.workspace_items.len(), 1);
+            for is_width in [true, false] {
+                assert!(
+                    extent_of_key(&r, "workspace-delete-1", is_width) >= 44.0,
+                    "workspace-delete-1 {} at {width}: {}",
+                    if is_width { "width" } else { "height" },
+                    extent_of_key(&r, "workspace-delete-1", is_width)
+                );
+            }
+            click(&mut r, "workspace-delete-1");
+            assert!(r.state.workspace_items.is_empty());
+            assert!(r.find("workspace-delete-1").is_none());
+        }
+    }
+    #[test]
     fn close_toggle_touch_targets_at_least_44() {
         fn height_of_key(r: &Runtime<State>, key: &str) -> f32 {
             r.elements()

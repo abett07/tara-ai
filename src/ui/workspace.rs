@@ -183,7 +183,7 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .on_press(move |s: &mut State| s.remove_workspace_item(id))
                         .build(kit)
                         .key(format!("workspace-delete-{id}"))
-                        .size(30.0, 30.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 );
             content = content.child(line);
         }
