@@ -3675,7 +3675,6 @@ mod intelligence_native_tests {
         assert_eq!(toggled_of(&r, "Activity"), Some(Toggled::False));
     }
     #[test]
-    #[test]
     fn input_touch_targets_at_least_44() {
         // TextInput a11y bounds report the text line (22px), not the
         // control box. Prove 44px height by tapping 21px below center:
@@ -3711,7 +3710,6 @@ mod intelligence_native_tests {
         assert_eq!(r.state.search.text, "ab");
     }
     #[test]
-    #[test]
     fn sidebar_touch_targets_at_least_44() {
         fn height_of(r: &Runtime<State>, label: &str) -> f64 {
             r.accessibility_tree()
@@ -3738,7 +3736,6 @@ mod intelligence_native_tests {
             );
         }
     }
-    #[test]
     #[test]
     fn message_action_menu_touch_targets_at_least_44() {
         fn height_of(r: &Runtime<State>, label: &str) -> f64 {
@@ -3773,7 +3770,6 @@ mod intelligence_native_tests {
             );
         }
     }
-    #[test]
     #[test]
     fn soul_reference_markdown_toolbar_at_least_44() {
         fn height_of(r: &Runtime<State>, label: &str) -> f64 {
