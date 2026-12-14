@@ -4630,6 +4630,42 @@ mod intelligence_native_tests {
             }
         }
     }
+    #[test]
+    fn builder_review_touch_target_at_least_44() {
+        use crate::app::Dialog;
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            let db = std::env::temp_dir().join(format!(
+                "tara-builder-review-44-{width}-{}.sqlite",
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            state.open_bots();
+            state.open_agent_builder();
+            assert!(state.dialog == Dialog::AgentBuilder);
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+            r.frame(0.0);
+            let rect = r
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("agent-builder-review") && !e.exiting)
+                .unwrap_or_else(|| panic!("missing agent-builder-review at {width}x{height}"))
+                .rect;
+            assert!(
+                rect[2] >= 44.0 && rect[3] >= 44.0,
+                "agent-builder-review size at {width}x{height}: {rect:?}"
+            );
+            assert!(
+                rect[0] >= 0.0
+                    && rect[1] >= 0.0
+                    && rect[0] + rect[2] <= width
+                    && rect[1] + rect[3] <= height,
+                "agent-builder-review clipped at {width}x{height}: {rect:?}"
+            );
+            drop(r);
+            let _ = std::fs::remove_file(db);
+        }
+    }
 }
 
 #[cfg(test)]
