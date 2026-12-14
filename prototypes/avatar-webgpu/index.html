@@ -41,12 +41,19 @@
   const status = document.getElementById('status');
   const params = new URLSearchParams(location.search);
   const glbUrl = params.get('glb') || glbUrlForCharacter(params.get('character') || 'cloud');
+  // QA stills: ?pose=happy&still=0.3 freezes that clip frame;
+  // ?pose=thinking&reduced=1 shows the reduced-motion frozen frame.
+  const stillParam = params.get('still');
   const avatar = await startThreeAvatar(document.getElementById('avatar'), {
     glbUrl,
+    pose: params.get('pose') || 'idle',
+    stillAt: stillParam === null ? null : Number(stillParam),
+    reducedMotion: params.has('reduced') ? params.get('reduced') !== '0' : null,
     onStatus: (text) => { status.textContent = text; },
   });
   window.__avatar = avatar;
   for (const btn of document.querySelectorAll('[data-pose]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.pose === avatar.pose));
     btn.addEventListener('click', () => {
       for (const b of document.querySelectorAll('[data-pose]')) {
         b.setAttribute('aria-pressed', String(b === btn));

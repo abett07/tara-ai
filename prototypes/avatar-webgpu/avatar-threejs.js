@@ -12,8 +12,11 @@ import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { decide, frameDue } from './frame-budget.js';
+import {
+  POSES, CROSSFADE_MS, CROSSFADE_SECONDS, FROZEN_TIMES,
+} from './avatar-animations.js';
 
-export const POSES = ['idle', 'talking', 'happy', 'thinking'];
+export { POSES };
 export const CHARACTERS = [
   'bean', 'cloud', 'cube', 'droplet', 'frog',
   'heart', 'pebble', 'star', 'triangle',
@@ -44,6 +47,11 @@ function fallback2d(canvas, getPose, onStatus, reason, setPoseState) {
   onStatus(`Three.js GLB unavailable (${reason}) — 2D fallback; native renderer remains shipping path`);
   return {
     path: 'fallback-2d',
+    clips: [],
+    clipDurations: {},
+    morphMeshes: 0,
+    get pose() { return getPose(); },
+    frozen: true,
     setPose(p) { if (POSES.includes(p)) { setPoseState(p); draw(); } },
     stop() {},
   };
@@ -57,6 +65,10 @@ export async function startThreeAvatar(canvas, {
   pose = 'idle',
   onStatus = () => {},
   onFrame = null,
+  // null = follow prefers-reduced-motion; true/false forces the freeze.
+  reducedMotion = null,
+  // Freeze the clip at this many seconds (deterministic stills/QA shots).
+  stillAt = null,
 } = {}) {
   let currentPose = POSES.includes(pose) ? pose : 'idle';
   const setPoseState = (p) => { currentPose = p; };
@@ -125,12 +137,33 @@ export async function startThreeAvatar(canvas, {
   for (const clip of gltf.animations) {
     actions.set(clip.name, mixer.clipAction(clip));
   }
+  const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const isFrozen = () => stillAt !== null
+    || (reducedMotion !== null ? reducedMotion : reducedQuery.matches);
   let activeAction = null;
+  let staticDirty = true;
   const playPose = (p) => {
     const next = actions.get(p) ?? actions.get('idle');
-    if (!next || next === activeAction) return;
-    next.reset().setLoop(THREE.LoopRepeat).fadeIn(0.15).play();
-    activeAction?.fadeOut(0.15);
+    if (!next) return;
+    if (isFrozen()) {
+      // Reduced motion: hold the representative frozen frame, no fade,
+      // no mixer advance. setPose swaps stills instantly.
+      for (const action of actions.values()) {
+        if (action !== next) action.stop();
+      }
+      next.reset().setLoop(THREE.LoopRepeat);
+      next.time = stillAt !== null ? stillAt : (FROZEN_TIMES[p] ?? 0);
+      next.paused = true;
+      next.setEffectiveWeight(1).play();
+      activeAction = next;
+      staticDirty = true;
+      return;
+    }
+    if (next === activeAction && !next.paused) return;
+    next.reset().setLoop(THREE.LoopRepeat).fadeIn(CROSSFADE_SECONDS).play();
+    if (activeAction && activeAction !== next) {
+      activeAction.fadeOut(CROSSFADE_SECONDS);
+    }
     activeAction = next;
   };
   playPose(currentPose);
@@ -139,7 +172,12 @@ export async function startThreeAvatar(canvas, {
   let stopped = false;
   let lastFrameMs = null;
   let lastTickMs = null;
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onReducedChange = () => {
+    playPose(currentPose);
+    lastFrameMs = null;
+    lastTickMs = null;
+  };
+  reducedQuery.addEventListener?.('change', onReducedChange);
   const frame = (nowMs) => {
     if (stopped) return;
     raf = requestAnimationFrame(frame);
@@ -148,7 +186,7 @@ export async function startThreeAvatar(canvas, {
         ? 'hidden'
         : document.hasFocus() ? 'visible-focused' : 'visible-unfocused',
       animating: true,
-      reducedMotion: reducedMotion.matches,
+      reducedMotion: isFrozen(),
       surfacePx: Math.min(canvas.width, canvas.height),
     });
     const elapsed = lastFrameMs === null ? null : nowMs - lastFrameMs;
@@ -156,7 +194,12 @@ export async function startThreeAvatar(canvas, {
     const dt = lastTickMs === null ? 0 : Math.min((nowMs - lastTickMs) / 1000, 0.25);
     lastFrameMs = nowMs;
     lastTickMs = nowMs;
-    if (decision.kind === 'animate') mixer.update(dt);
+    if (decision.kind === 'animate') {
+      mixer.update(dt);
+    } else if (staticDirty) {
+      mixer.update(0);
+      staticDirty = false;
+    }
     const renderStart = performance.now();
     renderer.render(scene, camera);
     if (onFrame) onFrame({ renderMs: performance.now() - renderStart, intervalMs: elapsed, pose: currentPose, path });
@@ -164,17 +207,24 @@ export async function startThreeAvatar(canvas, {
   raf = requestAnimationFrame(frame);
   onStatus(
     `${path} active; GLB ${glbUrl.split('/').pop()} clips=[${[...actions.keys()].join(',')}] ` +
-    `morphMeshes=${morphMeshes}; frame cap per A1 budget (83ms focused / 250ms unfocused)`);
+    `morphMeshes=${morphMeshes}; crossfade ${CROSSFADE_MS}ms` +
+    `${isFrozen() ? '; reduced-motion frozen frame' : ''}; ` +
+    `frame cap per A1 budget (83ms focused / 250ms unfocused)`);
 
   return {
     path,
     clips: [...actions.keys()],
+    clipDurations: Object.fromEntries(
+      gltf.animations.map((clip) => [clip.name, clip.duration])),
     morphMeshes,
+    get pose() { return currentPose; },
+    get frozen() { return isFrozen(); },
     setPose(p) {
       if (POSES.includes(p)) { currentPose = p; playPose(p); lastFrameMs = null; }
     },
     stop() {
       stopped = true;
+      reducedQuery.removeEventListener?.('change', onReducedChange);
       cancelAnimationFrame(raf);
       mixer.stopAllAction();
       renderer.dispose?.();

@@ -1,5 +1,16 @@
 //! Bounded CPU mesh renderer for our bundled, original GLB pack.
 //! Not an arbitrary GLTF loader. All geometry is compiled-in; no filesystem or network IO.
+//!
+//! Animation contract (Agent4, 2026-12-14): clips `idle` (3.6s eased
+//! bob/sway/blink), `talking` (0.9s syllable mouth pulses), `happy` (1.2s
+//! hop/squash/smile) and `thinking` (2.8s tilt/gaze), morph order
+//! blink/mouthOpen/smile. The generator (scripts/build-avatar-pack.py)
+//! samples eased analytic curves densely into LINEAR keys across weights,
+//! root rotation/translation/scale and eye-gaze translation channels; this
+//! sampler plays all of them. Pose switches crossfade over
+//! [`CROSSFADE_MS`] via [`render_transition`]; reduced motion holds
+//! [`Pose::frozen_time`] via [`render_frozen`]. The same constants live in
+//! prototypes/avatar-webgpu/avatar-animations.js for the Three.js path.
 use serde_json::Value;
 use std::sync::OnceLock;
 pub const NAMES: [&str; 9] = [
@@ -92,6 +103,33 @@ impl Pose {
             Self::Thinking => "thinking",
         }
     }
+    /// Authored loop duration of the bundled clip, in seconds.
+    pub fn duration(self) -> f32 {
+        match self {
+            Self::Idle => 3.6,
+            Self::Talking => 0.9,
+            Self::Happy => 1.2,
+            Self::Thinking => 2.8,
+        }
+    }
+    /// Reduced-motion freeze frame: a representative still per pose
+    /// (idle mid-breath, talking syllable peak, happy hop apex,
+    /// thinking full tilt/gaze).
+    pub fn frozen_time(self) -> f32 {
+        match self {
+            Self::Idle => 0.9,
+            Self::Talking => 0.09,
+            Self::Happy => 0.3,
+            Self::Thinking => 1.26,
+        }
+    }
+}
+/// Pose-to-pose crossfade window, shared with the Three.js prototype.
+pub const CROSSFADE_MS: u64 = 280;
+/// Eased (smoothstep) crossfade weight for `elapsed_ms` since the switch.
+pub fn crossfade_weight(elapsed_ms: u64) -> f32 {
+    let t = (elapsed_ms as f32 / CROSSFADE_MS as f32).clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }
 type V = [f32; 3];
 struct Part {
@@ -100,12 +138,17 @@ struct Part {
     indices: Vec<u16>,
     morph: Vec<Vec<V>>,
     body: bool,
+    /// Eye/glint part: receives the clip gaze offset.
+    eye: bool,
     color: V,
 }
 struct Clip {
     times: Vec<f32>,
     weights: Vec<f32>,
     rotations: Vec<f32>,
+    translations: Vec<f32>,
+    scales: Vec<f32>,
+    gazes: Vec<f32>,
 }
 struct Model {
     parts: Vec<Part>,
@@ -183,15 +226,23 @@ fn parse(data: &[u8]) -> Model {
                 morph.is_empty()
                     || morph.len() == 3 && morph.iter().all(|m| m.len() == vertices.len())
             );
+            let mesh_name = mesh["name"].as_str().unwrap_or("");
             Part {
                 vertices,
                 normals,
                 indices,
                 morph,
                 body: material["name"] == "body",
+                eye: mesh_name.starts_with("eye_") || mesh_name.starts_with("glint_"),
                 color,
             }
         })
+        .collect();
+    let node_names: Vec<&str> = json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["name"].as_str().unwrap_or(""))
         .collect();
     let clips = Pose::ALL
         .iter()
@@ -202,17 +253,54 @@ fn parse(data: &[u8]) -> Model {
                 .iter()
                 .find(|a| a["name"] == pose.name())
                 .unwrap();
-            let samplers = &a["samplers"];
-            let times = floats(number(&samplers[0]["input"]));
-            let weights = floats(number(&samplers[0]["output"]));
-            let rotations = floats(number(&samplers[1]["output"]));
+            let samplers = a["samplers"].as_array().unwrap();
+            // Resolve channels by target node/path instead of assuming
+            // sampler order: weights, root TRS, and eye gaze translation.
+            let mut times = Vec::new();
+            let mut weights = Vec::new();
+            let mut rotations = Vec::new();
+            let mut translations = Vec::new();
+            let mut scales = Vec::new();
+            let mut gazes = Vec::new();
+            for channel in a["channels"].as_array().unwrap() {
+                let sampler = &samplers[number(&channel["sampler"])];
+                let node = node_names[number(&channel["target"]["node"])];
+                let path = channel["target"]["path"].as_str().unwrap_or("");
+                if times.is_empty() {
+                    times = floats(number(&sampler["input"]));
+                }
+                let output = floats(number(&sampler["output"]));
+                match (node, path) {
+                    (_, "weights") if weights.is_empty() => weights = output,
+                    ("root", "rotation") => rotations = output,
+                    ("root", "translation") => translations = output,
+                    ("root", "scale") => scales = output,
+                    (eye, "translation") if eye.starts_with("eye_") && gazes.is_empty() => {
+                        gazes = output
+                    }
+                    _ => {}
+                }
+            }
             assert!(times.len() >= 2 && times.windows(2).all(|w| w[0] < w[1]));
+            assert!(
+                (times.last().unwrap() - pose.duration()).abs() < 0.001,
+                "{} clip duration {} != contract {}",
+                pose.name(),
+                times.last().unwrap(),
+                pose.duration()
+            );
             assert_eq!(weights.len(), times.len() * 3);
             assert_eq!(rotations.len(), times.len() * 4);
+            assert_eq!(translations.len(), times.len() * 3);
+            assert_eq!(scales.len(), times.len() * 3);
+            assert_eq!(gazes.len(), times.len() * 3);
             Clip {
                 times,
                 weights,
                 rotations,
+                translations,
+                scales,
+                gazes,
             }
         })
         .collect();
@@ -222,7 +310,17 @@ fn models() -> &'static [Model] {
     static M: OnceLock<Vec<Model>> = OnceLock::new();
     M.get_or_init(|| ASSETS.iter().map(|a| parse(a)).collect())
 }
-fn sample(clip: &Clip, time: f32) -> (V, f32) {
+/// One sampled animation frame: morph weights plus root transform and
+/// eye-gaze offset, all interpolated from the clip's eased keys.
+#[derive(Clone, Copy)]
+struct Sample {
+    weights: V,
+    rotation: [f32; 4],
+    translation: V,
+    scale: V,
+    gaze: V,
+}
+fn sample(clip: &Clip, time: f32) -> Sample {
     let t = time.rem_euclid(*clip.times.last().unwrap());
     let i = clip
         .times
@@ -231,13 +329,81 @@ fn sample(clip: &Clip, time: f32) -> (V, f32) {
         .min(clip.times.len() - 2);
     let f = (t - clip.times[i]) / (clip.times[i + 1] - clip.times[i]);
     let mix = |a: f32, b: f32| a + (b - a) * f;
-    let w = std::array::from_fn(|j| mix(clip.weights[i * 3 + j], clip.weights[(i + 1) * 3 + j]));
-    let y = mix(clip.rotations[i * 4 + 1], clip.rotations[(i + 1) * 4 + 1]);
-    let z = mix(clip.rotations[i * 4 + 3], clip.rotations[(i + 1) * 4 + 3]);
-    (w, 2. * y.atan2(z))
+    let vec3 = |data: &[f32]| -> V {
+        std::array::from_fn(|j| mix(data[i * 3 + j], data[(i + 1) * 3 + j]))
+    };
+    // Dense keys make nlerp indistinguishable from slerp here.
+    let mut rotation: [f32; 4] =
+        std::array::from_fn(|j| mix(clip.rotations[i * 4 + j], clip.rotations[(i + 1) * 4 + j]));
+    let length = rotation.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if length > 0. {
+        rotation.iter_mut().for_each(|v| *v /= length);
+    }
+    Sample {
+        weights: vec3(&clip.weights),
+        rotation,
+        translation: vec3(&clip.translations),
+        scale: vec3(&clip.scales),
+        gaze: vec3(&clip.gazes),
+    }
 }
-fn rotate(v: V, s: f32, c: f32) -> V {
-    [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]]
+fn blend(a: Sample, b: Sample, weight: f32) -> Sample {
+    if weight <= 0. {
+        return a;
+    }
+    if weight >= 1. {
+        return b;
+    }
+    let mix = |x: f32, y: f32| x + (y - x) * weight;
+    let vec3 = |x: V, y: V| -> V { std::array::from_fn(|j| mix(x[j], y[j])) };
+    // Shortest-path nlerp for the crossfade rotation.
+    let sign = if a
+        .rotation
+        .iter()
+        .zip(b.rotation)
+        .map(|(x, y)| x * y)
+        .sum::<f32>()
+        < 0.
+    {
+        -1.
+    } else {
+        1.
+    };
+    let mut rotation: [f32; 4] = std::array::from_fn(|j| mix(a.rotation[j], sign * b.rotation[j]));
+    let length = rotation.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if length > 0. {
+        rotation.iter_mut().for_each(|v| *v /= length);
+    }
+    Sample {
+        weights: vec3(a.weights, b.weights),
+        rotation,
+        translation: vec3(a.translation, b.translation),
+        scale: vec3(a.scale, b.scale),
+        gaze: vec3(a.gaze, b.gaze),
+    }
+}
+fn rotate_quat(v: V, q: [f32; 4]) -> V {
+    // v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v)
+    let u = [q[0], q[1], q[2]];
+    let cross = |a: V, b: V| -> V {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let inner = cross(u, v);
+    let inner = [
+        inner[0] + q[3] * v[0],
+        inner[1] + q[3] * v[1],
+        inner[2] + q[3] * v[2],
+    ];
+    let outer = cross(u, inner);
+    [
+        v[0] + 2. * outer[0],
+        v[1] + 2. * outer[1],
+        v[2] + 2. * outer[2],
+    ]
 }
 fn dot(a: V, b: V) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -253,15 +419,40 @@ fn edge(a: Screen, b: Screen, x: f32, y: f32) -> f32 {
     (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
 }
 pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8> {
+    let model = &models()[selection.shape.min(NAMES.len() - 1)];
+    render_sample(selection, sample(&model.clips[pose as usize], time), size)
+}
+/// Crossfade render for a pose switch `elapsed_ms` ago: blends the two
+/// clips' sampled frames with the eased [`CROSSFADE_MS`] weight. At or
+/// past the window this is exactly `render(selection, to, to_time, size)`.
+pub fn render_transition(
+    selection: Selection,
+    from: Pose,
+    to: Pose,
+    from_time: f32,
+    to_time: f32,
+    elapsed_ms: u64,
+    size: u32,
+) -> Vec<u8> {
+    let model = &models()[selection.shape.min(NAMES.len() - 1)];
+    let frame = blend(
+        sample(&model.clips[from as usize], from_time),
+        sample(&model.clips[to as usize], to_time),
+        crossfade_weight(elapsed_ms),
+    );
+    render_sample(selection, frame, size)
+}
+/// Reduced-motion still: the pose's representative frozen frame.
+pub fn render_frozen(selection: Selection, pose: Pose, size: u32) -> Vec<u8> {
+    render(selection, pose, pose.frozen_time(), size)
+}
+fn render_sample(selection: Selection, frame: Sample, size: u32) -> Vec<u8> {
     let size = size.clamp(32, 256) as usize;
     let mut rgba = vec![0; size * size * 4];
     let mut depth = vec![f32::NEG_INFINITY; size * size];
     let model = &models()[selection.shape.min(NAMES.len() - 1)];
-    let (weights, yaw) = sample(&model.clips[pose as usize], time);
-    let (sin, cos) = yaw.sin_cos();
     let scale = size as f32 * 0.42;
     let center = size as f32 * 0.5;
-    let bob = (time * std::f32::consts::TAU / 4.).sin() * 0.025;
     let color = crate::profile::COLORS[selection.color.min(crate::profile::COLORS.len() - 1)]
         .map(|v| v as f32 / 255.);
     for part in &model.parts {
@@ -274,11 +465,31 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                 let mut v = *p;
                 for (j, delta) in part.morph.iter().enumerate() {
                     for (axis, value) in v.iter_mut().enumerate() {
-                        *value += delta[i][axis] * weights[j];
+                        *value += delta[i][axis] * frame.weights[j];
                     }
                 }
-                let v = rotate(v, sin, cos);
-                let normal = rotate(part.normals[i], sin, cos);
+                if part.eye {
+                    for axis in 0..3 {
+                        v[axis] += frame.gaze[axis];
+                    }
+                }
+                for axis in 0..3 {
+                    v[axis] *= frame.scale[axis];
+                }
+                let rotated = rotate_quat(v, frame.rotation);
+                let v = [
+                    rotated[0] + frame.translation[0],
+                    rotated[1] + frame.translation[1],
+                    rotated[2] + frame.translation[2],
+                ];
+                let scaled_normal = [
+                    part.normals[i][0] * frame.scale[0],
+                    part.normals[i][1] * frame.scale[1],
+                    part.normals[i][2] * frame.scale[2],
+                ];
+                let normal = rotate_quat(scaled_normal, frame.rotation);
+                let normal_length = dot(normal, normal).sqrt().max(0.0001);
+                let normal = normal.map(|value| value / normal_length);
                 let diffuse = dot(normal, [-0.42, 0.63, 0.65]).max(0.);
                 let rim = (1. - normal[2].abs()).powi(2) * 0.10;
                 let spec =
@@ -290,7 +501,7 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                     .map(|c| ((c * (0.46 + 0.64 * diffuse + rim) + spec) * 255.).clamp(0., 255.));
                 Screen {
                     x: center + v[0] * scale,
-                    y: center - (v[1] + bob) * scale,
+                    y: center - v[1] * scale,
                     z: v[2],
                     rgb,
                 }
@@ -339,7 +550,7 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
     rgba
 }
 pub fn still(selection: Selection) -> Vec<u8> {
-    render(selection, Pose::Idle, 0., crate::profile::SIZE)
+    render_frozen(selection, Pose::Idle, crate::profile::SIZE)
 }
 pub fn thumbnails() -> &'static [rune::Pixels] {
     static THUMBS: OnceLock<Vec<rune::Pixels>> = OnceLock::new();
@@ -355,7 +566,7 @@ pub fn thumbnails() -> &'static [rune::Pixels] {
                         color: (shape + 1) % crate::profile::COLORS.len(),
                     },
                     Pose::Idle,
-                    0.,
+                    Pose::Idle.frozen_time(),
                     size,
                 );
                 rune::Pixels::from_rgba(size, size, bytes)
@@ -428,5 +639,76 @@ mod tests {
         let heart = Selection::from_id("char_heart_01", 2).unwrap();
         assert_eq!(heart.shape, 8);
         assert_eq!(heart.id(), "char_heart_01");
+    }
+    #[test]
+    fn eased_clip_contract_timings_and_motion() {
+        // Every bundled character carries the same clip contract.
+        for model in models() {
+            for pose in Pose::ALL {
+                let clip = &model.clips[pose as usize];
+                assert!((clip.times.last().unwrap() - pose.duration()).abs() < 0.001);
+                assert!(clip.times.len() >= 31, "{} keys", pose.name());
+                // Seamless loop: last key equals first key.
+                for j in 0..3 {
+                    assert!(
+                        (clip.weights[j] - clip.weights[clip.weights.len() - 3 + j]).abs() < 1e-6
+                    );
+                }
+            }
+        }
+        let model = &models()[1]; // Cloud
+        let at = |pose: Pose, time: f32| sample(&model.clips[pose as usize], time);
+        // Idle: bob peaks near 0.9s, blink closes near 2.66s, mouth shut.
+        assert!(at(Pose::Idle, 0.9).translation[1] > 0.025);
+        assert!(at(Pose::Idle, 2.66).weights[0] > 0.7);
+        assert!(at(Pose::Idle, 0.9).weights[0] < 0.05);
+        assert!(at(Pose::Idle, 0.9).weights[1] < 0.05);
+        // Talking: syllable mouth peaks with dips between, inside 0.9s.
+        assert!(at(Pose::Talking, 0.09).weights[1] > 0.8);
+        assert!(at(Pose::Talking, 0.20).weights[1] < 0.25);
+        assert!(at(Pose::Talking, 0.49).weights[1] > 0.65);
+        // Happy: squash on landing (t=0), hop + stretch + smile at apex.
+        assert!(at(Pose::Happy, 0.).scale[1] < 0.9);
+        let apex = at(Pose::Happy, Pose::Happy.frozen_time());
+        assert!(apex.translation[1] > 0.15 && apex.scale[1] > 1.05);
+        assert!(apex.weights[2] > 0.8);
+        // Thinking: tilt (roll/yaw quaternion) plus up-side gaze held.
+        let think = at(Pose::Thinking, Pose::Thinking.frozen_time());
+        assert!(think.gaze[0] > 0.04 && think.gaze[1] > 0.025);
+        assert!(think.rotation[1].abs() > 0.1 && think.rotation[2].abs() > 0.05);
+        assert!(at(Pose::Thinking, 0.).gaze[0].abs() < 0.001);
+    }
+    #[test]
+    fn crossfade_280ms_and_reduced_motion_freeze() {
+        assert_eq!(CROSSFADE_MS, 280);
+        assert_eq!(crossfade_weight(0), 0.);
+        assert_eq!(crossfade_weight(140), 0.5);
+        assert_eq!(crossfade_weight(280), 1.);
+        assert_eq!(crossfade_weight(10_000), 1.);
+        let s = Selection { shape: 1, color: 2 };
+        let from = render(s, Pose::Idle, 0.9, 128);
+        let to = render(s, Pose::Happy, 0.3, 128);
+        assert_eq!(
+            render_transition(s, Pose::Idle, Pose::Happy, 0.9, 0.3, 0, 128),
+            from
+        );
+        assert_eq!(
+            render_transition(s, Pose::Idle, Pose::Happy, 0.9, 0.3, 280, 128),
+            to
+        );
+        let mid = render_transition(s, Pose::Idle, Pose::Happy, 0.9, 0.3, 140, 128);
+        assert_ne!(mid, from);
+        assert_ne!(mid, to);
+        // Frozen stills are deterministic and pose-distinct.
+        let stills: Vec<Vec<u8>> = Pose::ALL
+            .iter()
+            .map(|pose| render_frozen(s, *pose, 128))
+            .collect();
+        for (i, a) in stills.iter().enumerate() {
+            assert_eq!(*a, render_frozen(s, Pose::ALL[i], 128));
+            for b in &stills[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
     }
 }
