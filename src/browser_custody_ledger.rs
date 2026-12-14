@@ -12,7 +12,12 @@
 //! generation (a stale prior claim is denied) and an untampered chain.
 //! Cold restore quarantines every live-looking row to `unknown`
 //! (pause-no-resume) even when one chain is tampered; approval is never
-//! reconstructed, a fresh reviewed regrant is required. The chain has
+//! reconstructed, a fresh reviewed regrant is required. A cold
+//! restore that fails before commit leaves a durable startup fence
+//! closed (dispatch/claim/regrant denied) until a retry commits;
+//! profile binding is owner+agent, and regrant/revoke require the
+//! event-chain head to match current state/revision/generation, so
+//! truncated history cannot authorize a transition. The chain has
 //! no external anchor here, so a writer with raw DB access could forge
 //! it; external anchoring and fresh-review authority remain external.
 
@@ -146,6 +151,45 @@ fn verify_chain_conn(conn: &Connection, ledger_id: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// Chain head must match authoritative row state/revision/generation;
+/// internal digest continuity alone would accept truncated history.
+fn verify_head_conn(
+    conn: &Connection,
+    ledger_id: i64,
+    state: &str,
+    revision: i64,
+    generation: i64,
+) -> Result<(), String> {
+    let (kind, ev_revision, ev_generation): (String, i64, i64) = conn
+        .query_row(
+            "SELECT kind,authorization_revision,generation FROM custody_events WHERE ledger_id=?1 ORDER BY seq DESC LIMIT 1",
+            params![ledger_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "denied: custody event chain empty".to_string())?;
+    let kind_ok = match state {
+        "active" => matches!(kind.as_str(), "claim" | "regrant"),
+        "claimed" => kind == "claim",
+        "revoked" => kind == "revoke",
+        "unknown" => kind == "unknown",
+        _ => false,
+    };
+    if !kind_ok || ev_revision != revision || ev_generation != generation {
+        return Err("denied: custody chain head does not match current state".into());
+    }
+    Ok(())
+}
+
+fn fence_closed_conn(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT v FROM custody_meta WHERE k='startup_fence'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .map(|v| v != "open")
+    .unwrap_or(true)
+}
+
 impl CustodyLedger {
     pub fn open_in_memory() -> Result<Self, String> {
         Self::init(Connection::open_in_memory().map_err(|e| e.to_string())?)
@@ -173,7 +217,10 @@ impl CustodyLedger {
                seq INTEGER NOT NULL, kind TEXT NOT NULL,
                authorization_revision INTEGER NOT NULL,
                generation INTEGER NOT NULL, digest TEXT NOT NULL,
-               UNIQUE(ledger_id, seq));",
+               UNIQUE(ledger_id, seq));
+             CREATE TABLE IF NOT EXISTS custody_meta(
+               k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             INSERT OR IGNORE INTO custody_meta(k,v) VALUES('startup_fence','open');",
         )
         .map_err(|e| e.to_string())?;
         Ok(Self { conn })
@@ -199,17 +246,20 @@ impl CustodyLedger {
             return Err("denied: worker manifest missing or mismatch".into());
         }
         let tx = self.tx()?;
-        let profile_owner: Option<String> = tx
+        if fence_closed_conn(&tx) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
+        let profile_owner: Option<(String, String)> = tx
             .query_row(
-                "SELECT agent_id FROM custody_ledger WHERE profile_id=?1 LIMIT 1",
+                "SELECT owner_id,agent_id FROM custody_ledger WHERE profile_id=?1 LIMIT 1",
                 params![req.profile],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        if let Some(other) = profile_owner {
-            if other != req.agent {
-                return Err("denied: profile bound to another agent".into());
+        if let Some((other_owner, other_agent)) = profile_owner {
+            if other_owner != req.owner || other_agent != req.agent {
+                return Err("denied: profile bound to another owner/agent".into());
             }
         }
         tx.execute(
@@ -231,6 +281,9 @@ impl CustodyLedger {
     }
 
     fn authorize(&self, claim: &CustodyClaim) -> Result<(), String> {
+        if fence_closed_conn(&self.conn) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
         let (owner, agent, session, state, revision, generation) =
             row_conn(&self.conn, claim.ledger_id)?;
         if state != "active"
@@ -243,20 +296,7 @@ impl CustodyLedger {
             return Err("denied: custody tuple, state, revision, or generation mismatch".into());
         }
         verify_chain_conn(&self.conn, claim.ledger_id)?;
-        let (kind, ev_revision, ev_generation): (String, i64, i64) = self
-            .conn
-            .query_row(
-                "SELECT kind,authorization_revision,generation FROM custody_events WHERE ledger_id=?1 ORDER BY seq DESC LIMIT 1",
-                params![claim.ledger_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .map_err(|_| "denied: custody event chain empty".to_string())?;
-        if !matches!(kind.as_str(), "claim" | "regrant")
-            || ev_revision != claim.revision
-            || ev_generation != claim.generation
-        {
-            return Err("denied: custody chain head does not match claim".into());
-        }
+        verify_head_conn(&self.conn, claim.ledger_id, &state, revision, generation)?;
         Ok(())
     }
 
@@ -281,6 +321,7 @@ impl CustodyLedger {
             return Err("denied: custody tuple, state, revision, or generation mismatch".into());
         }
         verify_chain_conn(&tx, claim.ledger_id)?;
+        verify_head_conn(&tx, claim.ledger_id, &state, revision, generation)?;
         let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
         let changed = tx
             .execute(
@@ -309,6 +350,9 @@ impl CustodyLedger {
             return Err("denied: worker manifest missing or mismatch".into());
         }
         let tx = self.tx()?;
+        if fence_closed_conn(&tx) {
+            return Err("denied: startup fence closed pending cold restore".into());
+        }
         let (owner, agent, session, state, revision, generation) = row_conn(&tx, claim.ledger_id)?;
         if !matches!(state.as_str(), "revoked" | "unknown")
             || owner != claim.owner
@@ -322,6 +366,7 @@ impl CustodyLedger {
             );
         }
         verify_chain_conn(&tx, claim.ledger_id)?;
+        verify_head_conn(&tx, claim.ledger_id, &state, revision, generation)?;
         let next = CustodyClaim {
             generation: generation
                 .checked_add(1)
@@ -358,6 +403,14 @@ impl CustodyLedger {
     /// transaction, including rows after a tampered chain; tampering is
     /// reported only after all rows are quarantined.
     pub fn cold_restore(&mut self) -> Result<usize, String> {
+        // Durable fence first (separate autocommit): a failure or crash
+        // before the quarantine commit leaves dispatch closed.
+        self.conn
+            .execute(
+                "INSERT INTO custody_meta(k,v) VALUES('startup_fence','closed') ON CONFLICT(k) DO UPDATE SET v='closed'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         let tx = self.tx()?;
         let ids: Vec<i64> = {
             let mut stmt = tx
@@ -370,9 +423,10 @@ impl CustodyLedger {
         };
         let mut any_tampered = false;
         for id in &ids {
-            let tampered = verify_chain_conn(&tx, *id).is_err();
+            let (_, _, _, state, revision, generation) = row_conn(&tx, *id)?;
+            let tampered = verify_chain_conn(&tx, *id).is_err()
+                || verify_head_conn(&tx, *id, &state, revision, generation).is_err();
             any_tampered |= tampered;
-            let (_, _, _, _, revision, generation) = row_conn(&tx, *id)?;
             let next_revision = revision.checked_add(1).ok_or("denied: revision overflow")?;
             let changed = tx
                 .execute(
@@ -389,6 +443,14 @@ impl CustodyLedger {
         }
         let moved = ids.len();
         tx.commit().map_err(|e| e.to_string())?;
+        // Quarantine committed (even if tampering is reported below):
+        // old tuples are unknown, so the fence may reopen for regrant.
+        self.conn
+            .execute(
+                "UPDATE custody_meta SET v='open' WHERE k='startup_fence'",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         if any_tampered {
             return Err("denied: custody event chain tampered; failed closed to unknown".into());
         }
@@ -670,5 +732,72 @@ mod tests {
         assert!(l.verify_chain(revoked.ledger_id).is_ok());
         drop(l);
         let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn profile_bound_to_owner_and_agent_not_agent_label_alone() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c = l.claim(&req("a", "s1", "p1")).unwrap();
+        l.revoke(&c).unwrap();
+        let mut other_owner = req("a", "s2", "p1");
+        other_owner.owner = "owner-b";
+        assert!(
+            l.claim(&other_owner).is_err(),
+            "same agent label, different owner must not reuse profile"
+        );
+    }
+
+    #[test]
+    fn truncated_history_head_mismatch_denies_regrant() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c = l.claim(&req("a", "s1", "p1")).unwrap();
+        let revoked = l.revoke(&c).unwrap();
+        l.conn
+            .execute(
+                "DELETE FROM custody_events WHERE ledger_id=?1 AND seq=2",
+                params![c.ledger_id],
+            )
+            .unwrap();
+        assert!(
+            l.verify_chain(c.ledger_id).is_ok(),
+            "internal continuity alone passes truncation"
+        );
+        assert!(
+            l.regrant(&revoked, MANIFEST, MANIFEST).is_err(),
+            "head claim/rev1 must not authorize regrant from revoked/rev2"
+        );
+    }
+
+    #[test]
+    fn failed_cold_restore_keeps_startup_fence_closed_until_retry_succeeds() {
+        let mut l = CustodyLedger::open_in_memory().unwrap();
+        let c1 = l.claim(&req("a", "s1", "p1")).unwrap();
+        let _c2 = l.claim(&req("a", "s2", "p2")).unwrap();
+        l.conn.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON custody_events BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        assert!(l.cold_restore().is_err());
+        l.conn.execute_batch("DROP TRIGGER fail_event;").unwrap();
+        assert!(
+            l.authorize_dispatch(&c1).is_err(),
+            "rolled-back cold restore must not leave dispatch open"
+        );
+        assert!(
+            l.claim(&req("a", "s3", "p3")).is_err(),
+            "new claim while fence closed"
+        );
+        assert_eq!(l.cold_restore().unwrap(), 2);
+        assert!(
+            l.authorize_dispatch(&c1).is_err(),
+            "unknown pause-no-resume"
+        );
+        let next = l
+            .regrant(
+                &CustodyClaim {
+                    revision: 2,
+                    ..c1.clone()
+                },
+                MANIFEST,
+                MANIFEST,
+            )
+            .unwrap();
+        assert!(l.authorize_dispatch(&next).is_ok());
     }
 }
