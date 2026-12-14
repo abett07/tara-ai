@@ -7,8 +7,11 @@
 //! `VerifiedManifest` has private fields and an integrity seal, so an
 //! `Accept` cannot be forged outside this module; duplicate key pins
 //! fail closed and validity arithmetic is checked. Receipt audit binds
-//! the exact package/version, model digest, bounds, validity window,
-//! and the caller-expected run/input/output digests.
+//! the exact package/version, model digest, validity window, the
+//! caller-expected run/input/output digests, and the reviewed per-run
+//! limits (not only manifest caps). Quarantine release authorization
+//! is per attempt against an immutable expected identity and current
+//! validity; a past release is history, never current authority.
 //! No paid/provider call, download, install, or inference is performed;
 //! a downloaded artifact stays quarantined until verification accepts.
 
@@ -176,35 +179,73 @@ pub struct ExpectedReceipt {
     pub bounded_run_id: String,
     pub input_sha256: String,
     pub output_sha256: String,
+    /// Reviewed per-run limits for this exact run; receipt counters
+    /// above these deny even when within manifest caps. One-use nonce
+    /// consumption in a durable ledger remains external.
+    pub reviewed_max_input_bytes: u64,
+    pub reviewed_max_output_tokens: u64,
+    pub reviewed_max_runtime_ms: u64,
+}
+
+/// Immutable reviewed identity a quarantined artifact must match
+/// exactly; same artifact digest under another manifest/model/version
+/// does not release it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedIdentity {
+    pub manifest_sha256: String,
+    pub package_id: String,
+    pub package_version: String,
+    pub artifact_sha256: String,
+    pub model_id: String,
+    pub model_sha256: String,
 }
 
 /// Downloaded artifact: quarantined until a matching Accept releases it.
 /// A denied verification leaves it quarantined; there is no partial
 /// install path in this module.
 pub struct QuarantinedArtifact {
-    pub artifact_sha256: String,
+    expected: ExpectedIdentity,
     released: bool,
 }
 
 impl QuarantinedArtifact {
-    pub fn new(artifact_sha256: String) -> Self {
+    pub fn new(expected: ExpectedIdentity) -> Self {
         Self {
-            artifact_sha256,
+            expected,
             released: false,
         }
     }
 
+    pub fn artifact_sha256(&self) -> &str {
+        &self.expected.artifact_sha256
+    }
+
+    /// Historical: some past attempt released. Never current authority.
     pub fn is_released(&self) -> bool {
         self.released
     }
 
-    pub fn attempt_release(&mut self, decision: &Decision) -> bool {
-        if let Decision::Accept(verified) = decision {
-            if verified.seal_valid() && verified.artifact_sha256 == self.artifact_sha256 {
-                self.released = true;
-            }
+    /// Per-attempt authorization: exact expected identity, valid seal,
+    /// and `now_unix` inside the verified validity window. A later
+    /// Deny/expired/mismatched attempt returns false even after a
+    /// prior successful release.
+    pub fn attempt_release(&mut self, decision: &Decision, now_unix: i64) -> bool {
+        let Decision::Accept(verified) = decision else {
+            return false;
+        };
+        let ok = verified.seal_valid()
+            && verified.manifest_sha256 == self.expected.manifest_sha256
+            && verified.package_id == self.expected.package_id
+            && verified.package_version == self.expected.package_version
+            && verified.artifact_sha256 == self.expected.artifact_sha256
+            && verified.model_id == self.expected.model_id
+            && verified.model_sha256 == self.expected.model_sha256
+            && now_unix >= verified.issued_at
+            && now_unix < verified.expires_at;
+        if ok {
+            self.released = true;
         }
-        self.released
+        ok
     }
 }
 
@@ -369,6 +410,18 @@ pub fn audit_receipt(
     {
         return Err("receipt-fields");
     }
+    if expected.reviewed_max_input_bytes == 0
+        || expected.reviewed_max_input_bytes > verified.max_input_bytes
+        || expected.reviewed_max_output_tokens == 0
+        || expected.reviewed_max_output_tokens > verified.max_output_tokens
+        || expected.reviewed_max_runtime_ms == 0
+        || expected.reviewed_max_runtime_ms > verified.max_runtime_ms
+        || receipt.input_bytes > expected.reviewed_max_input_bytes
+        || receipt.output_tokens > expected.reviewed_max_output_tokens
+        || receipt.runtime_ms > expected.reviewed_max_runtime_ms
+    {
+        return Err("receipt-reviewed-bounds");
+    }
     Ok(())
 }
 
@@ -429,6 +482,28 @@ mod tests {
         }
     }
 
+    fn expected_identity(f: &Fixture) -> ExpectedIdentity {
+        ExpectedIdentity {
+            manifest_sha256: sha256_hex(&f.json),
+            package_id: f.manifest.package_id.clone(),
+            package_version: f.manifest.package_version.clone(),
+            artifact_sha256: f.artifact_sha256.clone(),
+            model_id: f.manifest.model_id.clone(),
+            model_sha256: f.model_sha256.clone(),
+        }
+    }
+
+    fn expected_receipt() -> ExpectedReceipt {
+        ExpectedReceipt {
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+            reviewed_max_input_bytes: 1024,
+            reviewed_max_output_tokens: 128,
+            reviewed_max_runtime_ms: 1_000,
+        }
+    }
+
     fn request<'a>(f: &'a Fixture) -> VerifyRequest<'a> {
         VerifyRequest {
             manifest_json: &f.json,
@@ -448,9 +523,9 @@ mod tests {
         let f = fixture();
         let decision = verify_manifest(&f.root, &request(&f));
         assert!(decision.is_accept(), "{decision:?}");
-        let mut q = QuarantinedArtifact::new(f.artifact_sha256.clone());
+        let mut q = QuarantinedArtifact::new(expected_identity(&f));
         assert!(!q.is_released());
-        assert!(q.attempt_release(&decision));
+        assert!(q.attempt_release(&decision, 1_500));
         assert!(q.is_released());
     }
 
@@ -459,8 +534,8 @@ mod tests {
         let f = fixture();
         let decision = verify_manifest(&TrustRoot::default(), &request(&f));
         assert_eq!(decision, Decision::Deny("unknown-key"));
-        let mut q = QuarantinedArtifact::new(f.artifact_sha256.clone());
-        assert!(!q.attempt_release(&decision));
+        let mut q = QuarantinedArtifact::new(expected_identity(&f));
+        assert!(!q.attempt_release(&decision, 1_500));
         assert!(!q.is_released());
     }
 
@@ -619,11 +694,7 @@ mod tests {
             started_at: 1_500,
             finished_at: 1_501,
         };
-        let expected = ExpectedReceipt {
-            bounded_run_id: "run-1".into(),
-            input_sha256: sha256_hex(b"in"),
-            output_sha256: sha256_hex(b"out"),
-        };
+        let expected = expected_receipt();
         assert_eq!(audit_receipt(&verified, &receipt, &expected), Ok(()));
         for swapped in [
             ProvenanceReceipt {
@@ -710,8 +781,8 @@ mod tests {
             max_runtime_ms: 30_000,
             seal: String::new(),
         };
-        let mut q = QuarantinedArtifact::new(f.artifact_sha256.clone());
-        assert!(!q.attempt_release(&Decision::Accept(forged.clone())));
+        let mut q = QuarantinedArtifact::new(expected_identity(&f));
+        assert!(!q.attempt_release(&Decision::Accept(forged.clone()), 1_500));
         assert!(!q.is_released());
         let receipt = ProvenanceReceipt {
             manifest_sha256: forged.manifest_sha256().into(),
@@ -729,11 +800,7 @@ mod tests {
             started_at: 1_500,
             finished_at: 1_501,
         };
-        let expected = ExpectedReceipt {
-            bounded_run_id: "run-1".into(),
-            input_sha256: sha256_hex(b"in"),
-            output_sha256: sha256_hex(b"out"),
-        };
+        let expected = expected_receipt();
         assert_eq!(
             audit_receipt(&forged, &receipt, &expected),
             Err("verified-manifest-seal")
@@ -818,5 +885,59 @@ mod tests {
                 Err("receipt-fields")
             );
         }
+    }
+    #[test]
+    fn release_authorization_is_per_attempt_not_sticky() {
+        let f = fixture();
+        let decision = verify_manifest(&f.root, &request(&f));
+        let mut q = QuarantinedArtifact::new(expected_identity(&f));
+        assert!(q.attempt_release(&decision, 1_500));
+        assert!(
+            !q.attempt_release(&Decision::Deny("revoked-key"), 1_500),
+            "later deny must not return sticky release"
+        );
+        assert!(q.is_released(), "historical release retained");
+        assert!(
+            !q.attempt_release(&decision, 2_000),
+            "expired at attempt time"
+        );
+        assert!(q.attempt_release(&decision, 1_999));
+        // Same artifact digest, different reviewed model/version: no release.
+        let mut other = expected_identity(&f);
+        other.model_id = "other-model".into();
+        other.package_version = "9.9.9".into();
+        let mut q2 = QuarantinedArtifact::new(other);
+        assert!(!q2.attempt_release(&decision, 1_500));
+        assert!(!q2.is_released());
+    }
+
+    #[test]
+    fn receipt_counters_bound_by_reviewed_run_limits_not_manifest_caps() {
+        let f = fixture();
+        let Decision::Accept(verified) = verify_manifest(&f.root, &request(&f)) else {
+            panic!("fixture must accept");
+        };
+        // Reviewed run was 1024/128/1000 (request fixture); substituted receipt at manifest caps must deny.
+        let receipt = ProvenanceReceipt {
+            manifest_sha256: verified.manifest_sha256().into(),
+            package_id: verified.package_id().into(),
+            package_version: verified.package_version().into(),
+            artifact_sha256: verified.artifact_sha256().into(),
+            model_id: verified.model_id().into(),
+            model_sha256: verified.model_sha256().into(),
+            bounded_run_id: "run-1".into(),
+            input_sha256: sha256_hex(b"in"),
+            output_sha256: sha256_hex(b"out"),
+            input_bytes: 8192,
+            output_tokens: 512,
+            runtime_ms: 30_000,
+            started_at: 1_500,
+            finished_at: 1_501,
+        };
+        let expected = expected_receipt();
+        assert_eq!(
+            audit_receipt(&verified, &receipt, &expected),
+            Err("receipt-reviewed-bounds")
+        );
     }
 }
