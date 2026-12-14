@@ -397,8 +397,8 @@ pub fn details(s: &State, k: &Kit) -> El {
                     .fill(k.c.layer_01)
                     .child(title("Notifications", k).grow(1.0))
                     .child(
-                        el().size(54.0, 30.0)
-                            .radius(15.0)
+                        el().size(54.0, crate::theme::TOUCH_TARGET)
+                            .radius(22.0)
                             .fill(if notified {
                                 k.c.bg_accent
                             } else {
@@ -416,7 +416,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                                 el().size(22.0, 22.0)
                                     .radius(11.0)
                                     .fill(rune::Color::WHITE)
-                                    .absolute(if notified { 28.0 } else { 4.0 }, 4.0),
+                                    .absolute(if notified { 28.0 } else { 4.0 }, 11.0),
                             ),
                     ),
             )

@@ -77,6 +77,7 @@ pub fn starters(kit: &Kit, layout: &ShellLayout) -> El {
                                     })
                                     .build(kit)
                                     .key(format!("starter-{index}"))
+                                    .h(crate::theme::TOUCH_TARGET)
                             }),
                     ),
                 ),

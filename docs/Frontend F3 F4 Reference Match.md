@@ -30,3 +30,7 @@ Bot secondary touch targets (muse2-bot-secondary-44, base c663a2b): parity-audit
 Settings secondary touch targets (muse2-settings-secondary-44, base c663a2b): parity-audit ranked settings-profile Edit and provider-settings Configure default 24px heights raised to the 44px TOUCH_TARGET; native keyed-bounds test settings_secondary_touch_targets_at_least_44 (fail-first settings-profile height 24). Dot remeasure/screenshots pending; Partial retained, counts unchanged, release HOLD.
 
 Call/invite touch targets (muse2-call-invite-44, base c663a2b): parity-audit ranked call-control/invite-control compact 38x38 and wide h38 raised to the 44px TOUCH_TARGET; native keyed-bounds test call_invite_touch_targets_at_least_44 at 1440 and 390 widths (fail-first height 38). Dot remeasure/screenshots pending; Partial retained, counts unchanged, release HOLD.
+
+Close/toggle touch targets (muse2-close-toggle-44, base c663a2b): parity ranked shortcuts-close 30x30 -> 44x44 and bot-notifications toggle 54x30 -> 54x44 with knob recentered; native test close_toggle_touch_targets_at_least_44 (fail-first height 30). Dot remeasure pending; Partial retained, counts unchanged, release HOLD.
+
+Starter touch targets (muse2-starter-44, base c663a2b): parity ranked starter-0..2 h36 -> 44 TOUCH_TARGET; native test starter_touch_targets_at_least_44 (fail-first height 36). Dot remeasure pending; Partial retained, counts unchanged, release HOLD.
