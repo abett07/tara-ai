@@ -1,6 +1,6 @@
 # Composio direct-tool safety repair
 
-Status: **Partial — synthetic catalog and tested local MCP backend only.** Owner requested the M3 safety repair after the M1/M2/M4/G1/G2 checkpoint. This branch starts at `4f5e641`; it does not alter a contributor checkout, the selected workspace, services, credentials or network policy. Requirements SR-217 and SR-234–241 remain partial/open; counts and release HOLD are unchanged.
+Status: **Partial — synthetic catalog, tested local MCP backend, and mocked-fixture Composio REST read wiring (M3-WIRE-0825); no live account/credit.** Owner requested the M3 safety repair after the M1/M2/M4/G1/G2 checkpoint. This branch starts at `4f5e641`; it does not alter a contributor checkout, the selected workspace, services, credentials or network policy. Requirements SR-217 and SR-234–241 remain partial/open; counts and release HOLD are unchanged.
 
 ## Evidence and source attribution
 
@@ -62,3 +62,11 @@ Native inspection opened only new empty disposable SQLite workspaces, navigated 
 ## Integration instructions
 
 Review/cherry-pick this repair commit into an isolated coordinator branch. Base is the cumulative `4f5e641` repair checkpoint; application ancestor is `018dede`. The M3 source is confined to `src/composio_adapter.rs`, its module registration in `src/lib.rs`, and the fixture section of `src/ui/library.rs`; docs/Progress/Napkin accompany it. No shared run, worker, schema, transport or security-policy source was modified. Resolve later library/module/docs overlaps explicitly; preserve all newer code and both documentation entries. Re-run focused M3/shared-runtime tests and locked offline all-target compilation on the final combined tree. No push, merge, deployment or service action is authorized by this handoff.
+
+## M3-WIRE-0825 REST read wiring (mocked fixtures only)
+
+- `src/composio_rest.rs`: fixed production base `https://backend.composio.dev/api/v3.1`, `x-api-key` header only, no proxy/redirect/retry, bounded JSON. Key + connected-account/user/auth-config ids come only from a local config file (default `~/.config/tara/composio.env`, override path via `TARA_COMPOSIO_ENV_FILE`) that must be mode 0600; the key is never logged, put in a payload, or returned in a receipt. No key was provisioned to the laptop for this slice.
+- Exactly one read is admitted: `SLACK_LIST_CHANNELS` with `{}` and the exact reviewed definition, proposed/approved/claimed through the existing shared run queue (`storage::propose_composio_rest_read`); the hosted `connect.composio.dev/mcp` route and every write/non-empty-argument variant remain rejected. The native card remains synthetic/discovery-only.
+- Before executing, the client re-checks `GET /connected_accounts/{id}` for the exact id with status `ACTIVE` (and slack toolkit when reported); otherwise it refuses without an execute request. Success requires HTTP 200, `successful:true`, no error and present `data`; the stored receipt is a redacted digest/count/log-id only.
+- `delete_connected_account` issues `DELETE /connected_accounts/{id}?revoke_on_delete=true`; the same read afterwards fails closed at the ACTIVE check (mocked-fixture verified, including no second execute POST).
+- Remaining live steps, in order: create a slack auth config (record its id), user completes OAuth consent when safe/not driving (never approve scopes for him), verify the connected account is ACTIVE, provision the project key into the laptop mode-0600 config through an approved secret path (never chat/logs), run one exact read through the shared queue on the qualified pin, then revoke/delete and re-run the same read to record the fail-closed receipt. Credit stays 0 until that ACTIVE + live read + revoke receipt exists.

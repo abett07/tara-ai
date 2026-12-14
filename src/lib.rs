@@ -14,6 +14,8 @@ mod catalog;
 #[allow(dead_code)]
 mod composio_adapter;
 #[allow(dead_code)]
+mod composio_rest;
+#[allow(dead_code)]
 mod connector_backend;
 #[allow(dead_code)]
 mod local_ats;
