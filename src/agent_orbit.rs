@@ -369,7 +369,12 @@ mod tests {
         let r = s.runs[0].clone();
         assert_eq!(
             (r.bot, r.chat, r.operation, r.status),
-            (owner, chat, Operation::OpenWebsite, Status::AwaitingApproval)
+            (
+                owner,
+                chat,
+                Operation::OpenWebsite,
+                Status::AwaitingApproval
+            )
         );
         assert_eq!(r.payload, "https://example.com/");
         let store = s.store.as_mut().unwrap();
