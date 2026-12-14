@@ -11,6 +11,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let handheld = layout.handheld;
     let query = state.search.text.trim().to_lowercase();
     let mut history = col().w_full();
+    let mut visible = Vec::new();
     for (index, chat) in state.conversations.iter().enumerate().rev() {
         if chat.bot_id != state.active_bot_id() || chat.archived {
             continue;
@@ -26,74 +27,103 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         if state.is_demo() && (chat.title == "Main chat" || chat.title == "Garden club") {
             continue;
         }
-        let owner = chat.bot_id;
-        let chat_id = chat.id;
-        history = history.child(
-            row()
-                .key(format!("history-row-{chat_id}"))
-                .w_full()
-                .radius(crate::theme::RADIUS_MD)
-                .fill(if index == state.active {
-                    kit.c.layer_01
-                } else {
-                    kit.c.page
-                })
-                .a11y_selected(index == state.active)
-                .h(crate::theme::TOUCH_TARGET)
-                .center_y()
-                .gap(2.0)
-                .child(
-                    Button::new(&chat.title)
-                        .label_with({
-                            let title = if chat.parent_chat.is_some() {
-                                format!("↳ {}", chat.title)
-                            } else {
-                                chat.title.clone()
-                            };
-                            move |_, ink| {
-                                text(&title)
-                                    .font(rune::TextStyle::new(13.0, 400.0))
-                                    .color(ink)
-                                    .truncate()
-                            }
-                        })
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
-                        .build(kit)
-                        .key(format!("conversation-{index}"))
-                        .h(crate::theme::TOUCH_TARGET)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .justify_start(),
-                )
-                .child(
-                    text(if !state.is_demo() {
-                        ""
-                    } else if index == state.active {
-                        "12h"
-                    } else {
-                        "Nov 28"
-                    })
+        visible.push(index);
+    }
+    let stamps: Vec<_> = visible
+        .iter()
+        .map(|&i| state.conversations[i].updated_at_ms)
+        .collect();
+    let groups = crate::ui::history_grouping::grouped_indices(
+        &stamps,
+        jiff::Timestamp::now().as_millisecond(),
+        0,
+    );
+    for (group, positions) in groups {
+        if !state.is_demo() {
+            let label = if group == crate::ui::history_grouping::HistoryGroup::Undated {
+                group.label().to_owned()
+            } else {
+                format!("{} (UTC)", group.label())
+            };
+            history = history.child(
+                text(&label)
                     .font(rune::TextStyle::new(11.0, 400.0))
-                    .color(kit.c.text_muted),
-                )
-                .child(
-                    icon_action(&widgets::MORE, "Conversation menu")
-                        .on_press(move |s: &mut State| {
-                            s.open_owned_chat(owner, chat_id);
-                            if s.current().id != chat_id || s.active_bot_id() != owner {
-                                return;
-                            }
-                            if handheld {
-                                s.mobile_pane = MobilePane::History;
-                            }
-                            s.history_menu = !s.history_menu;
+                    .color(kit.c.text_muted)
+                    .px(10.0),
+            );
+        }
+        for position in positions {
+            let index = visible[position];
+            let chat = &state.conversations[index];
+            let owner = chat.bot_id;
+            let chat_id = chat.id;
+            history = history.child(
+                row()
+                    .key(format!("history-row-{chat_id}"))
+                    .w_full()
+                    .radius(crate::theme::RADIUS_MD)
+                    .fill(if index == state.active {
+                        kit.c.layer_01
+                    } else {
+                        kit.c.page
+                    })
+                    .a11y_selected(index == state.active)
+                    .h(crate::theme::TOUCH_TARGET)
+                    .center_y()
+                    .gap(2.0)
+                    .child(
+                        Button::new(&chat.title)
+                            .label_with({
+                                let title = if chat.parent_chat.is_some() {
+                                    format!("↳ {}", chat.title)
+                                } else {
+                                    chat.title.clone()
+                                };
+                                move |_, ink| {
+                                    text(&title)
+                                        .font(rune::TextStyle::new(13.0, 400.0))
+                                        .color(ink)
+                                        .truncate()
+                                }
+                            })
+                            .variant(ButtonVariant::Ghost)
+                            .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
+                            .build(kit)
+                            .key(format!("conversation-{index}"))
+                            .h(crate::theme::TOUCH_TARGET)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .justify_start(),
+                    )
+                    .child(
+                        text(if !state.is_demo() {
+                            ""
+                        } else if index == state.active {
+                            "12h"
+                        } else {
+                            "Nov 28"
                         })
-                        .build(kit)
-                        .key(format!("conversation-menu-{index}"))
-                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
-                ),
-        );
+                        .font(rune::TextStyle::new(11.0, 400.0))
+                        .color(kit.c.text_muted),
+                    )
+                    .child(
+                        icon_action(&widgets::MORE, "Conversation menu")
+                            .on_press(move |s: &mut State| {
+                                s.open_owned_chat(owner, chat_id);
+                                if s.current().id != chat_id || s.active_bot_id() != owner {
+                                    return;
+                                }
+                                if handheld {
+                                    s.mobile_pane = MobilePane::History;
+                                }
+                                s.history_menu = !s.history_menu;
+                            })
+                            .build(kit)
+                            .key(format!("conversation-menu-{index}"))
+                            .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
+                    ),
+            );
+        }
     }
     let heading = |label: &str| {
         text(label)

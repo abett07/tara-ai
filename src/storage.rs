@@ -166,6 +166,11 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
+        let history_timestamp_ready: bool = self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name='updated_at_ms')",
+            [],
+            |r| r.get(0),
+        )?;
         let visibility_ready: bool = self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='hidden')",
             [],
@@ -243,6 +248,7 @@ impl Store {
             && batch_stop_ready
             && visibility_ready
             && threads_ready
+            && history_timestamp_ready
             && components
             && backend_ready
             && calendar_ready
@@ -426,6 +432,15 @@ impl Store {
         )?;
         if !threads_ready {
             tx.execute_batch("ALTER TABLE chats ADD COLUMN parent_chat INTEGER;")?;
+        }
+        let history_timestamp_ready: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chats') WHERE name='updated_at_ms')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !history_timestamp_ready {
+            // Never backfill legacy rows with migration time.
+            tx.execute_batch("ALTER TABLE chats ADD COLUMN updated_at_ms INTEGER CHECK(updated_at_ms IS NULL OR (typeof(updated_at_ms)='integer' AND updated_at_ms>=0));")?;
         }
         tx.commit()?;
         Ok(())
@@ -1845,7 +1860,7 @@ impl Store {
         self.1 = Some(revision);
         let mut query = self
             .0
-            .prepare("SELECT id, title, draft, named, reply_to, bot_id, EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id), parent_chat FROM chats ORDER BY id")?;
+            .prepare("SELECT id, title, draft, named, reply_to, bot_id, EXISTS(SELECT 1 FROM archived_conversations a WHERE a.chat_id=chats.id), parent_chat, updated_at_ms FROM chats ORDER BY id")?;
         let mut messages = self.0.prepare(
             "SELECT role, body, reacted, reply_to FROM messages WHERE chat_id=? ORDER BY position",
         )?;
@@ -1859,11 +1874,13 @@ impl Store {
                 row.get::<_, i64>(5)?,
                 row.get::<_, bool>(6)?,
                 row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<i64>>(8)?,
             ))
         })?;
         let mut chats = Vec::new();
         for row in rows {
-            let (id, title, draft, named, reply_to, bot_id, archived, parent_chat) = row?;
+            let (id, title, draft, named, reply_to, bot_id, archived, parent_chat, updated_at_ms) =
+                row?;
             let history = messages
                 .query_map([id], |row| {
                     let role = if row.get::<_, String>(0)? == "user" {
@@ -1884,6 +1901,7 @@ impl Store {
             chat.bot_id = bot_id;
             chat.archived = archived;
             chat.parent_chat = parent_chat;
+            chat.updated_at_ms = updated_at_ms.filter(|ms| *ms >= 0);
             chat.reply_to = reply_to
                 .and_then(|v| usize::try_from(v).ok())
                 .filter(|i| *i < chat.messages.len());
@@ -2028,7 +2046,7 @@ impl Store {
         tx.execute("DELETE FROM chats", [])?;
         {
             let mut chat = tx.prepare(
-                "INSERT INTO chats(id,title,draft,named,reply_to,bot_id,parent_chat) VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO chats(id,title,draft,named,reply_to,bot_id,parent_chat,updated_at_ms) VALUES (?,?,?,?,?,?,?,?)",
             )?;
             let mut message = tx.prepare(
                 "INSERT INTO messages(chat_id,position,role,body,reacted,reply_to) VALUES (?,?,?,?,?,?)",
@@ -2047,7 +2065,8 @@ impl Store {
                     item.named,
                     item.reply_to.map(|v| v as i64),
                     item.bot_id,
-                    item.parent_chat
+                    item.parent_chat,
+                    item.updated_at_ms
                 ])?;
                 for (position, entry) in item.messages.iter().enumerate() {
                     let role = match entry.role {

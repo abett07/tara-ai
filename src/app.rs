@@ -92,6 +92,8 @@ pub struct Conversation {
     pub bot_id: i64,
     pub archived: bool,
     pub parent_chat: Option<i64>,
+    /// Last observed message activity; legacy or empty chats have no inferred date.
+    pub updated_at_ms: Option<i64>,
 }
 
 impl Conversation {
@@ -106,6 +108,14 @@ impl Conversation {
             bot_id: 0,
             archived: false,
             parent_chat: None,
+            updated_at_ms: None,
+        }
+    }
+
+    fn record_message_activity(&mut self) {
+        let now = jiff::Timestamp::now().as_millisecond();
+        if now >= 0 {
+            self.updated_at_ms = Some(now);
         }
     }
 }
@@ -10818,6 +10828,7 @@ impl State {
         let mut message = Message::new(Role::User, prompt);
         message.reply_to = conversation.reply_to.take();
         conversation.messages.push(message);
+        conversation.record_message_activity();
         self.mark_dirty();
         self.retry_inner(false);
         true
@@ -11042,6 +11053,7 @@ impl State {
         match provider.start(&scoped_history, &context.instructions, self.wake.clone()) {
             Ok(Completion::Immediate(message)) => {
                 self.conversations[self.active].messages.push(message);
+                self.conversations[self.active].record_message_activity();
                 self.mark_dirty();
             }
             Ok(Completion::Streaming(stream)) => {
@@ -11153,6 +11165,7 @@ impl State {
             {
                 chat.messages
                     .push(Message::new(Role::Assistant, pending.text));
+                chat.record_message_activity();
                 self.mark_dirty();
             }
         } else if result.is_ok() {
@@ -11321,6 +11334,39 @@ mod provider_context_tests {
         );
         drop(s);
         drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn history_timestamp_migrates_legacy_null_and_persists_observed_message_activity() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-history-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert!(s.send("Legacy message fixture"));
+        s.checkpoint();
+        drop(s);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("ALTER TABLE chats DROP COLUMN updated_at_ms;")
+            .unwrap();
+        drop(db);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().updated_at_ms, None);
+        assert_eq!(s.current().messages[0].body, "Legacy message fixture");
+        s.mark_dirty();
+        s.checkpoint();
+        assert!(s.send("Observed new activity"));
+        let stamp = s.current().updated_at_ms.expect("new message timestamp");
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().updated_at_ms, Some(stamp));
+        s.mark_dirty();
+        s.checkpoint();
+        drop(s);
+        let s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.current().updated_at_ms, Some(stamp));
+        drop(s);
         std::fs::remove_file(path).unwrap();
     }
     #[test]

@@ -1,10 +1,8 @@
 //! Pure Today/Yesterday grouping for chat history.
 //!
-//! Schema verdict (2026-12-13, integration 48bc169): `chats` and
-//! `messages` have no timestamp column and `Conversation` has no
-//! timestamp field, so every live conversation is currently `Undated`.
-//! This module classifies supplied timestamps only; wiring real headers
-//! needs an additive `chats.updated_at_ms` column (separate slice).
+//! Observed message timestamps are persisted in chats.updated_at_ms.
+//! Legacy or empty conversations stay Undated. Explicit UTC grouping avoids
+//! silently guessing a host timezone when timezone discovery is unavailable.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HistoryGroup {
@@ -37,7 +35,7 @@ fn local_day(ms: i64, tz_offset_ms: i64) -> Option<i64> {
 /// Classify one supplied timestamp. Fail-closed: missing, negative, or
 /// future-day timestamps are `Undated`, never guessed into a group.
 pub fn group_for(updated_at_ms: Option<i64>, now_ms: i64, tz_offset_ms: i64) -> HistoryGroup {
-    let Some(ts) = updated_at_ms.filter(|ts| *ts >= 0) else {
+    let Some(ts) = updated_at_ms.filter(|ts| *ts >= 0 && *ts <= now_ms) else {
         return HistoryGroup::Undated;
     };
     let (Some(day), Some(today)) = (local_day(ts, tz_offset_ms), local_day(now_ms, tz_offset_ms))
