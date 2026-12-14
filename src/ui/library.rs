@@ -713,7 +713,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
         }
     }
     body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · PDF/DOCX up to 8 MiB, original and extracted text retained locally · image previews up to 384 pixels. No automatic provider upload.",k))
-        .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces")).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections")));
+        .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces").h(crate::theme::TOUCH_TARGET)).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections").h(crate::theme::TOUCH_TARGET)));
     frame("library-page", body, k)
 }
 fn job_panel(s: &State, k: &Kit) -> El {
