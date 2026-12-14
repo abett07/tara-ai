@@ -562,6 +562,11 @@ pub fn edit(
         || !matches!(current.status.as_str(), "pending" | "paused")
         || current.due <= now
         || !runs::owner_exists(tx, bot, current.chat)?
+        || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
+            [current.chat],
+            |r| r.get::<_, bool>(0),
+        )?
     {
         return Err(invalid());
     }
@@ -2221,7 +2226,7 @@ mod tests {
     fn edit_fixture() -> Connection {
         let mut c = Connection::open_in_memory().unwrap();
         c.pragma_update(None, "foreign_keys", "ON").unwrap();
-        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO chats VALUES(10,0),(11,1); CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,status TEXT,payload TEXT);").unwrap();
+        c.execute_batch("CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(1); CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER); INSERT INTO chats VALUES(10,0),(11,1); CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,status TEXT,payload TEXT); CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);").unwrap();
         let tx = c.transaction().unwrap();
         migrate(&tx).unwrap();
         create(&tx, 0, 10, "60 note: original", 100, true).unwrap();
@@ -2380,6 +2385,21 @@ mod tests {
         tx.execute("DELETE FROM chats WHERE id=10", []).unwrap();
         assert!(edit(&tx, 0, &expected, "120 note: orphan", 101, false).is_err());
         assert_eq!(list(&tx).unwrap().valid, vec![expected]);
+    }
+
+    #[test]
+    fn edit_rejects_archived_originating_chat() {
+        let mut c = edit_fixture();
+        let tx = c.transaction().unwrap();
+        let expected = list(&tx).unwrap().valid.remove(0);
+        tx.execute("INSERT INTO archived_conversations(chat_id) VALUES(10)", [])
+            .unwrap();
+        assert!(edit(&tx, 0, &expected, "120 note: archived", 101, false).is_err());
+        assert_eq!(list(&tx).unwrap().valid, vec![expected.clone()]);
+        tx.execute("DELETE FROM archived_conversations", [])
+            .unwrap();
+        edit(&tx, 0, &expected, "120 note: unarchived", 101, false).unwrap();
+        assert_eq!(list(&tx).unwrap().valid[0].payload, "unarchived");
     }
 
     #[test]
