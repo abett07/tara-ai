@@ -1871,8 +1871,8 @@ fn shortcut_panel(k: &Kit, width: f32) -> El {
                         .on_press(State::close_dialog)
                         .build(k)
                         .key("shortcuts-close")
-                        .size(30.0, 30.0)
-                        .radius(15.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                        .radius(22.0),
                 ),
         )
         .child(
