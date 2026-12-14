@@ -1895,8 +1895,7 @@ impl State {
             match rx.try_recv() {
                 Ok(msg) => {
                     self.computer_notice = Some(msg);
-                    self.signer_status =
-                        Some(crate::browser_dispatch::signer_status_message());
+                    self.signer_status = Some(crate::browser_dispatch::signer_status_message());
                     self.browser_dispatch_rx = None;
                     return true;
                 }
