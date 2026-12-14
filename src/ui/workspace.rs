@@ -109,14 +109,16 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .build(kit)
                         .key("workspace-input")
                         .grow(1.0)
-                        .min_w(0.0),
+                        .min_w(0.0)
+                        .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     Button::new("Add")
                         .disabled(state.workspace_input.text.trim().is_empty())
                         .on_press(State::add_workspace_item)
                         .build(kit)
-                        .key("workspace-add"),
+                        .key("workspace-add")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         );
         let scope = Scope::new(state.active_bot_id(), &state.workspace_items);
