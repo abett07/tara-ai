@@ -342,6 +342,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .on_press(|s: &mut State| s.show_history = true)
                 .build(kit)
                 .key("floating-chats")
+                .h(crate::theme::TOUCH_TARGET)
                 .radius(20.0)
                 .fill(kit.c.layer_01)
                 .absolute(12.0, 12.0)
