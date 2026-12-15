@@ -11543,15 +11543,19 @@ mod provider_context_tests {
             0,
             "hide stops wakeups immediately, before the next poll"
         );
-        // Age the start instant by the simulated hidden span too.
-        s.avatar_live_started -= Duration::from_secs(60);
-        s.avatar_paused_since = Some(Instant::now() - Duration::from_secs(60));
+        // Re-anchor at the hide instant: the simulated 60s hidden span
+        // must not include real time spent rendering/asserting the
+        // pre-hide frame, which under load advances the animation phase
+        // and flakes the resumed-frame comparison below.
+        let hide_instant = Instant::now();
+        s.avatar_live_started = hide_instant - Duration::from_secs(62);
+        s.avatar_paused_since = Some(hide_instant - Duration::from_secs(60));
         assert!(!s.poll_avatar());
         s.set_window_visible(true);
         assert!(s.poll_avatar(), "restore renders immediately");
         let resumed_age = Instant::now().duration_since(s.avatar_live_started);
         assert!(
-            resumed_age < Duration::from_secs(10),
+            (Duration::from_secs(2)..Duration::from_secs(10)).contains(&resumed_age),
             "hidden span excluded from animation clock: {resumed_age:?}"
         );
         let resumed = s.avatar_live.as_ref().unwrap().rgba();
