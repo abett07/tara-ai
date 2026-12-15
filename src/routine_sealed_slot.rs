@@ -268,6 +268,107 @@ pub fn resolve_unknown_outcome(
     })
 }
 
+// ---- Live CAS store (G2 dispatcher wiring) ----
+// The dispatcher seals each occurrence exactly once: the primary key is the
+// slot identity, so a second seal for the same slot loses the INSERT race
+// before any dispatch. An unknown outcome is closed only by a conditional
+// UPDATE bound to the exact seal hash; replay, stale-hash, and double
+// resolution all affect zero rows and fail closed. Resolved and known
+// outcomes read back as Consumed, so the dispatch fence never re-arms them.
+
+pub fn init_sealed_slot_store(conn: &rusqlite::Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS routine_sealed_slots (         owner_agent INTEGER NOT NULL, routine_id INTEGER NOT NULL,          deployment_revision INTEGER NOT NULL, sequence INTEGER NOT NULL,          occurrence_at INTEGER NOT NULL, outcome TEXT NOT NULL,          seal BLOB NOT NULL, seal_sha256 TEXT NOT NULL,          recorded_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'sealed',          resolution TEXT, evidence_id INTEGER, resolved_at INTEGER,          PRIMARY KEY (owner_agent, routine_id, deployment_revision, sequence))",
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Seal one slot via INSERT CAS. Returns the seal SHA-256 a reviewer pins.
+/// A duplicate slot identity is an error, never an overwrite.
+pub fn seal_slot_cas(
+    conn: &rusqlite::Connection,
+    seal: &SlotSeal<'_>,
+    recorded_at: i64,
+) -> Result<String, String> {
+    if recorded_at < seal.occurrence_at {
+        return Err("sealed slot recorded before occurrence".into());
+    }
+    let bytes = seal_slot_bytes(seal).map_err(str::to_string)?;
+    let sha = crate::library::digest(&bytes);
+    conn.execute(
+        "INSERT INTO routine_sealed_slots          (owner_agent, routine_id, deployment_revision, sequence, occurrence_at,           outcome, seal, seal_sha256, recorded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        rusqlite::params![
+            seal.owner_agent, seal.routine_id, seal.deployment_revision, seal.sequence,
+            seal.occurrence_at, seal.outcome.key(), bytes, sha, recorded_at
+        ],
+    )
+    .map_err(|_| "sealed slot already exists: CAS lost".to_string())?;
+    Ok(sha)
+}
+
+/// Current fence state for a sealed slot, or None if never sealed.
+pub fn sealed_dispatch_state(
+    conn: &rusqlite::Connection,
+    owner_agent: i64,
+    routine_id: i64,
+    deployment_revision: i64,
+    sequence: i64,
+) -> Result<Option<AttemptState>, String> {
+    let row = conn.query_row(
+        "SELECT outcome, state FROM routine_sealed_slots          WHERE owner_agent=?1 AND routine_id=?2 AND deployment_revision=?3 AND sequence=?4",
+        rusqlite::params![owner_agent, routine_id, deployment_revision, sequence],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    );
+    match row {
+        Ok((outcome, state)) => Ok(Some(if outcome == "outcome_unknown" && state == "sealed" {
+            AttemptState::OutcomeUnknown
+        } else {
+            AttemptState::Consumed
+        })),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Resolve an unknown outcome via conditional UPDATE bound to the exact
+/// seal hash. Exactly one caller wins; every replay affects zero rows.
+pub fn resolve_unknown_cas(
+    conn: &rusqlite::Connection,
+    owner_agent: i64,
+    routine_id: i64,
+    deployment_revision: i64,
+    sequence: i64,
+    expected_seal_sha256: &str,
+    resolution: ManualResolution,
+    resolved_at: i64,
+) -> Result<ResolvedUnknown, String> {
+    if !valid_digest(expected_seal_sha256) || resolution.evidence_id() <= 0 {
+        return Err("unknown outcome requires manual resolution with evidence".into());
+    }
+    let kind = match resolution {
+        ManualResolution::ConfirmedCompleted { .. } => "confirmed_completed",
+        ManualResolution::ConfirmedNotRun { .. } => "confirmed_not_run",
+        ManualResolution::Abandoned { .. } => "abandoned",
+    };
+    let rows = conn
+        .execute(
+            "UPDATE routine_sealed_slots SET state='resolved', resolution=?5,              evidence_id=?6, resolved_at=?7              WHERE owner_agent=?1 AND routine_id=?2 AND deployment_revision=?3              AND sequence=?4 AND outcome='outcome_unknown' AND state='sealed'              AND seal_sha256=?8 AND recorded_at<=?7",
+            rusqlite::params![
+                owner_agent, routine_id, deployment_revision, sequence, kind,
+                resolution.evidence_id(), resolved_at, expected_seal_sha256
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    if rows != 1 {
+        return Err("unknown outcome CAS lost or seal mismatch".into());
+    }
+    Ok(ResolvedUnknown {
+        resolution,
+        resolved_at,
+        retry_permitted: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,5 +612,110 @@ mod tests {
         ] {
             assert!(parse_sealed_slot(mutated.as_bytes()).is_err(), "{mutated}");
         }
+    }
+
+    #[test]
+    fn cas_seal_insert_wins_once_and_resolve_cas_closes_unknown() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        init_sealed_slot_store(&conn).unwrap();
+        let unknown = SlotSeal {
+            outcome: SealedOutcome::OutcomeUnknown,
+            ..SEAL
+        };
+        let sha = seal_slot_cas(&conn, &unknown, 3700).unwrap();
+        assert_eq!(sha.len(), 64);
+        // Second seal for same slot identity loses the CAS, even known_success.
+        let other = SlotSeal {
+            outcome: SealedOutcome::KnownSuccess,
+            ..SEAL
+        };
+        assert!(seal_slot_cas(&conn, &other, 3701).is_err());
+        assert_eq!(
+            sealed_dispatch_state(&conn, 0, 1, 2, 3).unwrap(),
+            Some(AttemptState::OutcomeUnknown)
+        );
+        // Wrong seal hash cannot resolve.
+        assert!(
+            resolve_unknown_cas(
+                &conn,
+                0,
+                1,
+                2,
+                3,
+                &"c".repeat(64),
+                ManualResolution::ConfirmedCompleted { evidence_id: 9 },
+                3800
+            )
+            .is_err()
+        );
+        // Backdated resolution rejected, state unchanged.
+        assert!(
+            resolve_unknown_cas(
+                &conn,
+                0,
+                1,
+                2,
+                3,
+                &sha,
+                ManualResolution::ConfirmedCompleted { evidence_id: 9 },
+                3699
+            )
+            .is_err()
+        );
+        let resolved = resolve_unknown_cas(
+            &conn,
+            0,
+            1,
+            2,
+            3,
+            &sha,
+            ManualResolution::ConfirmedCompleted { evidence_id: 9 },
+            3800,
+        )
+        .unwrap();
+        assert!(!resolved.retry_permitted());
+        assert_eq!(
+            sealed_dispatch_state(&conn, 0, 1, 2, 3).unwrap(),
+            Some(AttemptState::Consumed)
+        );
+        // Replay / double-resolve loses.
+        assert!(
+            resolve_unknown_cas(
+                &conn,
+                0,
+                1,
+                2,
+                3,
+                &sha,
+                ManualResolution::Abandoned { evidence_id: 10 },
+                3900
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cas_known_outcome_is_consumed_and_not_resolvable() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        init_sealed_slot_store(&conn).unwrap();
+        let sha = seal_slot_cas(&conn, &SEAL, 3700).unwrap();
+        assert_eq!(
+            sealed_dispatch_state(&conn, 0, 1, 2, 3).unwrap(),
+            Some(AttemptState::Consumed)
+        );
+        assert!(
+            resolve_unknown_cas(
+                &conn,
+                0,
+                1,
+                2,
+                3,
+                &sha,
+                ManualResolution::Abandoned { evidence_id: 1 },
+                3800
+            )
+            .is_err()
+        );
+        assert_eq!(sealed_dispatch_state(&conn, 0, 1, 2, 99).unwrap(), None);
     }
 }
