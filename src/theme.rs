@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use rune::{Color, TextStyle, color::hex};
-use rune_kit::{Kit, PaletteFocus, PaletteSeed};
+use rune_kit::{ControlSize, DialogMetrics, IconButtonMetrics, Kit, PaletteFocus, PaletteSeed};
 
 pub const WORDMARK: TextStyle = TextStyle::new(15.0, 650.0).lh(20.0);
 // Premium calm type scale (swarm2-1800 front-design spec):
@@ -312,6 +312,16 @@ fn build(background: &str, foreground: &str, accent: &str) -> Kit {
         kit.c.icon_base = ink("#202124");
         kit.c.icon_muted = ink("#5f6368");
     }
+    // Touch parity: KitDialog header close defaults to a compact 20px box.
+    // Point it at ExtraLarge and size that icon-button slot to the 44px
+    // touch target so every dialog close is tappable (zero sub-44 controls).
+    let mut icon_buttons = IconButtonMetrics::kit(&kit);
+    icon_buttons.extra_large.size = TOUCH_TARGET;
+    kit.metrics.icon_button = Some(icon_buttons);
+    kit.metrics.dialog = Some(DialogMetrics {
+        close_button_size: Some(ControlSize::ExtraLarge),
+        ..DialogMetrics::kit(&kit)
+    });
     kit.c.bg_icon_button_contrast = ink("#0866d9");
     kit.c.submit_fg = Color::WHITE;
     kit.c.submit_icon = Color::WHITE;

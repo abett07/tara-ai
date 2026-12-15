@@ -159,7 +159,8 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_profile_name)
                             .build(kit)
-                            .key("profile-name-save").h(crate::theme::TOUCH_TARGET)
+                            .key("profile-name-save")
+                            .h(crate::theme::TOUCH_TARGET)
                             .radius(20.0),
                     ),
                 );
@@ -177,34 +178,113 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         }
         Dialog::VoicePreview => {
             let (status, detail_text) = match state.mic_capture_state {
-                1 => ("Microphone unavailable", "No audio provider is connected, so no capture started and nothing was recorded. Connect an audio provider to enable voice input."),
-                2 => ("Permission not requested", "T.A.R.A. has not asked for microphone permission. When a provider is connected, permission is requested only after you tap Check microphone, and recording never starts silently."),
-                _ => ("Microphone idle", "Voice input is not recording. Checking the microphone does not start capture."),
+                1 => (
+                    "Microphone unavailable",
+                    "No audio provider is connected, so no capture started and nothing was recorded. Connect an audio provider to enable voice input.",
+                ),
+                2 => (
+                    "Permission not requested",
+                    "T.A.R.A. has not asked for microphone permission. When a provider is connected, permission is requested only after you tap Check microphone, and recording never starts silently.",
+                ),
+                _ => (
+                    "Microphone idle",
+                    "Voice input is not recording. Checking the microphone does not start capture.",
+                ),
             };
             KitDialog::new("mic-capture", "Voice input")
                 .open(true)
                 .fit()
                 .width(dialog_width)
                 .on_close(State::close_dialog)
-                .child(col().w_full().gap(10.0).key("mic-capture-states")
-                    .child(text(status).role("status").key("mic-status").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
-                    .child(text(detail_text).font(kit.ty.body).color(kit.c.text_muted).wrap())
-                    .child(col().w_full().gap(8.0)
-                        .child(Button::new("Check microphone").variant(ButtonVariant::Outline).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 1).build(kit).key("mic-check").h(crate::theme::TOUCH_TARGET).grow(1.0))
-                        .child(Button::new("Permission info").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 2).build(kit).key("mic-permission-info").h(crate::theme::TOUCH_TARGET).grow(1.0))
-                        .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 0).build(kit).key("mic-reset").h(crate::theme::TOUCH_TARGET))))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(10.0)
+                        .key("mic-capture-states")
+                        .child(
+                            text(status)
+                                .role("status")
+                                .key("mic-status")
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base)
+                                .wrap(),
+                        )
+                        .child(
+                            text(detail_text)
+                                .font(kit.ty.body)
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        )
+                        .child(
+                            col()
+                                .w_full()
+                                .gap(8.0)
+                                .child(
+                                    Button::new("Check microphone")
+                                        .variant(ButtonVariant::Outline)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 1)
+                                        .build(kit)
+                                        .key("mic-check")
+                                        .h(crate::theme::TOUCH_TARGET)
+                                        .grow(1.0),
+                                )
+                                .child(
+                                    Button::new("Permission info")
+                                        .variant(ButtonVariant::Ghost)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 2)
+                                        .build(kit)
+                                        .key("mic-permission-info")
+                                        .h(crate::theme::TOUCH_TARGET)
+                                        .grow(1.0),
+                                )
+                                .child(
+                                    Button::new("Reset")
+                                        .variant(ButtonVariant::Ghost)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 0)
+                                        .build(kit)
+                                        .key("mic-reset")
+                                        .h(crate::theme::TOUCH_TARGET),
+                                )
+                                .child(
+                                    Button::new("Open Connectors")
+                                        .variant(ButtonVariant::Submit)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| {
+                                            s.dialog = Dialog::None;
+                                            s.open_section(crate::workspace::Section::Connectors);
+                                        })
+                                        .build(kit)
+                                        .key("mic-open-connectors")
+                                        .h(crate::theme::TOUCH_TARGET),
+                                ),
+                        ),
+                )
                 .footer(row().justify_end().child(cancel()))
                 .build(kit, &mut layer);
         }
-        Dialog::EmailPreview | Dialog::InvitePreview | Dialog::WalletPreview => {
+        Dialog::WalletPreview => {
+            KitDialog::new("wallet-preview", "Wallet & purchases")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(col().w_full().gap(10.0).key("wallet-flow")
+                    .child(text("No payment method is connected and no card details are collected here. Purchases stay unavailable until a wallet provider is connected; nothing can be charged from this app today.").font(kit.ty.body).color(kit.c.text_muted).wrap())
+                    .child(text("Payment method · None connected").role("status").key("wallet-method-none").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
+                    .child(text("Purchases · Off until a provider is connected").role("status").key("wallet-purchases-off").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
+                    .child(text("Card details · Never collected in this app").role("status").key("wallet-no-card").font(kit.ty.ui_medium).color(kit.c.text_base).wrap()))
+                .footer(row().gap(8.0).justify_end().child(cancel())
+                    .child(Button::new("Open Connectors").variant(ButtonVariant::Submit).press_on_return(true).on_press(|s: &mut State| { s.dialog = Dialog::None; s.open_section(crate::workspace::Section::Connectors); }).build(kit).key("wallet-open-connectors").h(crate::theme::TOUCH_TARGET)))
+                .build(kit, &mut layer);
+        }
+        Dialog::EmailPreview | Dialog::InvitePreview => {
             let (title, message) = match state.dialog {
                 Dialog::InvitePreview => (
                     "Invite",
                     "Invitations require a connected account service. Nothing has been sent.",
-                ),
-                Dialog::WalletPreview => (
-                    "Wallet & purchases",
-                    "No payment method is connected and no card details are collected here. Purchases stay unavailable until a wallet provider is connected; nothing can be charged from this app today.",
                 ),
                 _ => (
                     "Create an email",
@@ -222,25 +302,21 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .color(kit.c.text_muted)
                         .wrap(),
                 )
-                .footer(
-                    row()
-                        .gap(8.0)
-                        .justify_end()
-                        .child(cancel())
-                        .child(if state.dialog == Dialog::EmailPreview {
-                            Button::new("Open Connectors")
-                                .variant(ButtonVariant::Submit)
-                                .on_press(|s: &mut State| {
-                                    s.dialog = Dialog::None;
-                                    s.open_section(crate::workspace::Section::Connectors);
-                                })
-                                .build(kit)
-                                .key("email-open-connectors")
-                                .h(crate::theme::TOUCH_TARGET)
-                        } else {
-                            col()
-                        }),
-                )
+                .footer(row().gap(8.0).justify_end().child(cancel()).child(
+                    if state.dialog == Dialog::EmailPreview {
+                        Button::new("Open Connectors")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(|s: &mut State| {
+                                s.dialog = Dialog::None;
+                                s.open_section(crate::workspace::Section::Connectors);
+                            })
+                            .build(kit)
+                            .key("email-open-connectors")
+                            .h(crate::theme::TOUCH_TARGET)
+                    } else {
+                        col()
+                    },
+                ))
                 .build(kit, &mut layer);
         }
         Dialog::PersonalEdit | Dialog::PlanEdit => {
@@ -764,7 +840,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                     tx.focus_when_shown("avatar-tab-0", true);
                 })
                 .build(kit)
-                .key("avatar-change").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-change")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -773,7 +850,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::edit_profile)
                 .build(kit)
-                .key("avatar-name").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-name")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -782,7 +860,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
                 .build(kit)
-                .key("avatar-voice").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-voice")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -830,7 +909,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 }
             })
             .build(kit)
-            .key("avatar-share").h(crate::theme::TOUCH_TARGET)
+            .key("avatar-share")
+            .h(crate::theme::TOUCH_TARGET)
             .justify_start(),
         )
         .child(
@@ -839,7 +919,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::reset_avatar)
                 .build(kit)
-                .key("avatar-reset").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-reset")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     if let Some(err) = &state.settings_error {

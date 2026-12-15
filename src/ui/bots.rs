@@ -650,6 +650,7 @@ fn browser_permissions(s: &State, k: &Kit) -> El {
                 ),
         )
         .child(title("Per-site toggles", k))
+        .child(text(format!("{} site decision(s) on file · Read/Write/Cookies/Sync all off until reviewed", s.website_policies.iter().filter(|p| p.bot == s.active_bot_id()).count())).role("status").key("browser-site-summary").font(k.ty.small).color(k.c.text_muted).wrap())
         .child(p("Fail-closed: turning a toggle on here grants nothing. Each site still needs an exact-origin reviewed decision before any access.", k))
         .child(perm_toggle("Read pages per site", "Exact-origin review required", "browser-toggle-read", "Read stays off: no exact-origin reviewed grant exists, so nothing was granted.", k))
         .child(perm_toggle("Write or act per site", "Reviewed action required, no standing grant", "browser-toggle-write", "Write stays off: reviewed actions are required and no standing grant exists.", k))
@@ -673,7 +674,9 @@ fn browser_permissions(s: &State, k: &Kit) -> El {
                 .child(text("No websites granted. Per-site decisions appear here after an exact-origin review.").role("status").font(k.ty.small).color(k.c.text_muted).wrap())
         })
         .child(if let Some(notice) = &s.browser_perm_notice {
-            text(notice).role("status").key("browser-perm-notice").font(k.ty.small).color(k.c.text_muted).wrap()
+            row().w_full().center_y().gap(8.).key("browser-perm-notice-row")
+                .child(text(notice).role("status").key("browser-perm-notice").font(k.ty.small).color(k.c.text_muted).wrap().grow(1.))
+                .child(Button::new("Dismiss").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.browser_perm_notice = None).build(k).key("browser-perm-dismiss").h(crate::theme::TOUCH_TARGET))
         } else {
             col()
         })

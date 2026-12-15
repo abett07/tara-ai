@@ -91,13 +91,19 @@ pub(crate) const CONNECTOR_CATEGORIES: [&str; 3] =
 /// Library media kinds with honest empty states (gap: podcasts/videos absent).
 pub(crate) fn library_media_empty_copy(kind: &str) -> &'static str {
     match kind {
-        "podcasts" => "No podcasts yet. Audio import and playback are not available yet; Media import currently accepts images only.",
-        "videos" => "No videos yet. Video import and playback are not available yet; Media import currently accepts images only.",
+        "podcasts" => {
+            "No podcasts yet. Audio import and playback are not available yet; Media import currently accepts images only."
+        }
+        "videos" => {
+            "No videos yet. Video import and playback are not available yet; Media import currently accepts images only."
+        }
         _ => "Nothing here yet.",
     }
 }
 
-pub fn clamp_split_width(w: f32) -> f32 { w.clamp(380., 760.) }
+pub fn clamp_split_width(w: f32) -> f32 {
+    w.clamp(380., 760.)
+}
 pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     let bot = s.active_bot_id();
     let media = s.library_media;
@@ -162,10 +168,69 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .center_y()
                 .gap(8.)
                 .key("library-split-resize")
-                .child(detail(&format!("Split width {}px", clamp_split_width(s.library_split_width) as i32), k).grow(1.))
-                .child(Button::new("Narrower").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width <= 380.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width - 40.)).build(k).key("library-split-narrower").h(crate::theme::TOUCH_TARGET))
-                .child(Button::new("Wider").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width >= 760.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width + 40.)).build(k).key("library-split-wider").h(crate::theme::TOUCH_TARGET))
-                .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.library_split_width = 540.).build(k).key("library-split-reset").h(crate::theme::TOUCH_TARGET))
+                .child(
+                    detail(
+                        &format!(
+                            "Split width {}px",
+                            clamp_split_width(s.library_split_width) as i32
+                        ),
+                        k,
+                    )
+                    .grow(1.),
+                )
+                .child(
+                    Button::new("Narrower")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .disabled(s.library_split_width <= 380.)
+                        .on_press(|s: &mut State| {
+                            s.library_split_width = clamp_split_width(s.library_split_width - 40.)
+                        })
+                        .build(k)
+                        .key("library-split-narrower")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Wider")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .disabled(s.library_split_width >= 760.)
+                        .on_press(|s: &mut State| {
+                            s.library_split_width = clamp_split_width(s.library_split_width + 40.)
+                        })
+                        .build(k)
+                        .key("library-split-wider")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Reset")
+                        .variant(ButtonVariant::Ghost)
+                        .press_on_return(true)
+                        .on_press(|s: &mut State| s.library_split_width = 540.)
+                        .build(k)
+                        .key("library-split-reset")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Compact")
+                        .variant(ButtonVariant::Ghost)
+                        .pressed(s.library_split_width == 420.)
+                        .press_on_return(true)
+                        .on_press(|s: &mut State| s.library_split_width = 420.)
+                        .build(k)
+                        .key("library-split-compact")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Wide")
+                        .variant(ButtonVariant::Ghost)
+                        .pressed(s.library_split_width == 700.)
+                        .press_on_return(true)
+                        .on_press(|s: &mut State| s.library_split_width = 700.)
+                        .build(k)
+                        .key("library-split-wide")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
         } else {
             col()
         })

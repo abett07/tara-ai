@@ -108,7 +108,11 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                                 .min_w(0.),
                         )
                         .child(rule())
-                        .child(ui::library::page(state, kit, true).w(state.library_split_width.clamp(380., 760.)).min_w(0.))
+                        .child(
+                            ui::library::page(state, kit, true)
+                                .w(state.library_split_width.clamp(380., 760.))
+                                .min_w(0.),
+                        )
                 } else {
                     section_page(
                         state,
@@ -306,6 +310,12 @@ mod tests {
         assert!(r.accessibility_action("library-split-reset", Action::Click, None));
         r.frame(0.);
         assert_eq!(r.state.library_split_width, 540.);
+        assert!(r.accessibility_action("library-split-compact", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.library_split_width, 420.);
+        assert!(r.accessibility_action("library-split-wide", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.library_split_width, 700.);
         drop(r);
         let mut s = State::default();
         s.dialog = crate::app::Dialog::VoicePreview;
@@ -329,8 +339,29 @@ mod tests {
         assert!(r.find("browser-site-empty").is_some());
         assert!(r.accessibility_action("browser-toggle-read", Action::Click, None));
         r.frame(0.);
-        assert!(r.state.browser_perm_notice.as_deref().unwrap_or_default().contains("nothing was granted"));
+        assert!(
+            r.state
+                .browser_perm_notice
+                .as_deref()
+                .unwrap_or_default()
+                .contains("nothing was granted")
+        );
         assert!(r.find("browser-perm-notice").is_some());
+        assert!(r.find("browser-site-summary").is_some());
+        assert!(r.accessibility_action("browser-perm-dismiss", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.browser_perm_notice.is_none());
+        drop(r);
+        let mut s = State::default();
+        s.dialog = crate::app::Dialog::WalletPreview;
+        let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("wallet-flow").is_some());
+        assert!(r.find("wallet-method-none").is_some());
+        assert!(r.find("close").is_some());
+        assert!(r.accessibility_action("wallet-open-connectors", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.section, Some(Section::Connectors));
     }
     #[test]
     fn sr138_native_pitch_create_edit_reopen_and_reviewed_export() {
@@ -3181,10 +3212,12 @@ mod tests {
         });
         runtime.frame(0.0);
         assert!(runtime.find("shortcuts-panel").is_some());
-        assert!(runtime
-            .elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("shortcuts-close") && e.rect[3] >= 44.0));
+        assert!(
+            runtime
+                .elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("shortcuts-close") && e.rect[3] >= 44.0)
+        );
         key(&mut runtime, Key::Escape);
         assert!(runtime.state.dialog == crate::app::Dialog::None);
         runtime.key(KeyEvent {
