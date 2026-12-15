@@ -5,6 +5,7 @@ mod app;
 #[allow(dead_code)]
 mod ats_backend;
 mod avatar3d;
+mod maya_woman;
 mod avatar_web;
 #[allow(dead_code)]
 mod avatar_frame_budget;
@@ -176,7 +177,7 @@ pub fn run() {
         }
     }
 
-    rune::run(AppSpec {
+    let spec = AppSpec {
         setup: Some(State::setup),
         poll: Some(State::poll),
         on_key: Some(State::on_key),
@@ -266,7 +267,8 @@ pub fn run() {
             }),
         ],
         ..AppSpec::new("T.A.R.A", theme::WINDOW_SIZE, State::start, view::view)
-    });
+    };
+    if maya_woman::enabled() { rune::run_with(spec, maya_woman::MayaRuntime::default()); } else { rune::run(spec); }
 }
 
 mod artifact_table;

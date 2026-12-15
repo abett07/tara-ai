@@ -1511,6 +1511,7 @@ impl State {
             return false;
         }
         self.avatar_last_frame = Some(now);
+        if !studio && crate::maya_woman::primary(self) { self.avatar_live = None; return true; }
         let size = if studio { 224 } else { 128 };
         let bytes = crate::avatar3d::render(
             selection,
@@ -1520,6 +1521,10 @@ impl State {
         );
         self.avatar_live = Some(rune::Pixels::from_rgba(size, size, bytes));
         true
+    }
+    pub(crate) fn maya_runtime_frame(&self) -> [f32;4] {
+        let t=if self.avatar_snapshot || self.reduced_motion.get() || !self.avatar_window_visible {0.} else {self.avatar_live_started.elapsed().as_secs_f32()};
+        [t,0.,0.,0.]
     }
     pub fn live_avatar(&self, selection: crate::avatar3d::Selection) -> Option<&rune::Pixels> {
         if self.avatar_live_selection == Some(selection) {
