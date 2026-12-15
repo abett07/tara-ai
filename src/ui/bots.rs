@@ -529,6 +529,132 @@ pub fn computer_card(k: &Kit) -> El {
                 .child(icon(&widgets::SHAPES, 25.0).color(k.c.icon_muted)),
         )
 }
+/// Honest permission row: disabled, labelled, fail-closed. Grants nothing.
+fn perm_row(label: &str, detail: &str, value: &str, k: &Kit) -> El {
+    let (name, detail, value) = (label.to_owned(), detail.to_owned(), value.to_owned());
+    let muted = k.c.text_muted;
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .disabled(true)
+        .label_with(move |style, ink| {
+            row()
+                .w_full()
+                .center_y()
+                .gap(11.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(&name).font(style).color(ink).wrap())
+                        .child(
+                            text(&detail)
+                                .font(TextStyle::new(12.5, 400.0))
+                                .color(muted)
+                                .wrap(),
+                        ),
+                )
+                .child(text(&value).font(TextStyle::new(12.5, 500.0)).color(muted))
+        })
+        .build(k)
+        .w_full()
+        .h(crate::theme::SETTINGS_ROW)
+        .justify_start()
+}
+fn browser_permissions(k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(8.)
+        .key("browser-permissions")
+        .child(title("Browser permissions", k))
+        .child(p(
+            "Default deny. Nothing below grants browser, network, or account authority.",
+            k,
+        ))
+        .child(
+            col()
+                .w_full()
+                .padding(8.)
+                .gap(2.)
+                .radius(20.)
+                .fill(k.c.layer_01)
+                .child(
+                    perm_row(
+                        "Browser extension",
+                        "Not installed. Isolated native browser only; no store install.",
+                        "Unavailable",
+                        k,
+                    )
+                    .key("browser-extension"),
+                )
+                .child(
+                    perm_row(
+                        "Read pages",
+                        "Exact-origin review required before any read.",
+                        "Ask · default deny",
+                        k,
+                    )
+                    .key("browser-perm-read"),
+                )
+                .child(
+                    perm_row(
+                        "Write or act on pages",
+                        "Reviewed action required; no standing write grant.",
+                        "Ask · default deny",
+                        k,
+                    )
+                    .key("browser-perm-write"),
+                )
+                .child(
+                    perm_row(
+                        "Background sync",
+                        "No background browser sync configured.",
+                        "Off",
+                        k,
+                    )
+                    .key("browser-background-sync"),
+                )
+                .child(
+                    perm_row(
+                        "Clear cookies",
+                        "No cookie store. Clearing would require confirmation.",
+                        "Unavailable",
+                        k,
+                    )
+                    .key("browser-clear-cookies"),
+                )
+                .child(
+                    perm_row(
+                        "Websites",
+                        "No websites granted. Per-site decisions appear here.",
+                        "None granted",
+                        k,
+                    )
+                    .key("browser-websites"),
+                ),
+        )
+        .child(title("Direct protocols", k))
+        .child(
+            col()
+                .w_full()
+                .padding(8.)
+                .gap(2.)
+                .radius(20.)
+                .fill(k.c.layer_01)
+                .child(
+                    perm_row("SSH", "Direct protocol access is fail-closed.", "Off", k)
+                        .key("browser-protocol-ssh"),
+                )
+                .child(
+                    perm_row("SMTP", "Direct protocol access is fail-closed.", "Off", k)
+                        .key("browser-protocol-smtp"),
+                )
+                .child(
+                    perm_row("TCP / UDP", "No arbitrary outbound sockets.", "Off", k)
+                        .key("browser-protocol-tcp-udp"),
+                ),
+        )
+}
 pub fn computer(s: &State, k: &Kit, width: f32) -> El {
     let preview = if let Some((bot, run, pixels)) = &s.computer_preview {
         if *bot == s.active_bot_id() {
@@ -723,6 +849,7 @@ pub fn computer(s: &State, k: &Kit, width: f32) -> El {
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
+        .child(browser_permissions(k))
         .child(live)
         .child(col().gap(5.).w_full().key("browser-agent-egress")
             .child(title("Browser agent egress",k))
