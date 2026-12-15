@@ -211,9 +211,9 @@ impl ChatSurfaces {
     pub fn new(kit: &Kit) -> Self {
         if kit.dark {
             Self {
-                incoming: ink("#1f1f1f"),
-                outgoing: ChatPalette::Blue.bubble(true),
-                composer: ink("#2a2a2a"),
+                incoming: ink("#000000"),
+                outgoing: ink("#2c2c2e"),
+                composer: ink("#1c1c1e"),
             }
         } else {
             Self {
@@ -270,7 +270,7 @@ impl Appearance {
             Self::System => system_dark,
         };
         if dark {
-            DARK.get_or_init(|| build("#141414", "#f5f5f5", "#2f7bff"))
+            DARK.get_or_init(|| build("#000000", "#f5f5f5", "#0a84ff"))
         } else {
             LIGHT.get_or_init(|| build("#fcfcfc", "#171717", "#0866d9"))
         }
@@ -291,15 +291,15 @@ fn build(background: &str, foreground: &str, accent: &str) -> Kit {
         // #2f7bff. Border is the solid equivalent of #ffffff14 over the
         // card/page pair. Accent is for large text/icons/focus (>=3:1);
         // white-on-accent is 3.89:1, so submit keeps #0866d9 below (AA).
-        kit.c.page = ink("#141414");
+        kit.c.page = ink("#000000");
         kit.c.bg_base = kit.c.page;
-        kit.c.layer_01 = ink("#1f1f1f");
-        kit.c.layer_02 = ink("#2a2a2a");
-        kit.c.border_base = ink("#2b2b2b");
+        kit.c.layer_01 = ink("#1c1c1e");
+        kit.c.layer_02 = ink("#2c2c2e");
+        kit.c.border_base = ink("#38383a");
         kit.c.text_muted = ink("#a8a8a8");
         kit.c.icon_base = ink("#f5f5f5");
         kit.c.icon_muted = ink("#a8a8a8");
-        kit.c.bg_accent = ink("#2f7bff");
+        kit.c.bg_accent = ink("#0a84ff");
     } else {
         // Light: page #fcfcfc, card #ffffff, raised #f3f4f5, text #171717.
         // Accent stays #0866d9: #2f7bff fails AA under white submit text.
@@ -329,7 +329,7 @@ mod tests {
                 "light muted on {bg}"
             );
         }
-        for bg in ["#141414", "#1f1f1f", "#2a2a2a"] {
+        for bg in ["#000000", "#1c1c1e", "#2c2c2e"] {
             assert!(
                 contrast_ratio_hex("#a8a8a8", bg) >= MIN_TEXT_CONTRAST,
                 "dark muted on {bg}"
@@ -346,8 +346,8 @@ mod tests {
             );
         }
         // Accent: large text/icons/focus only (>=3:1), never body text.
-        assert!(contrast_ratio_hex("#2f7bff", "#141414") >= 3.0);
-        assert!(contrast_ratio_hex("#2f7bff", "#1f1f1f") >= 3.0);
+        assert!(contrast_ratio_hex("#0a84ff", "#000000") >= 3.0);
+        assert!(contrast_ratio_hex("#0a84ff", "#1c1c1e") >= 3.0);
         assert!(contrast_ratio_hex("#ffffff", "#0866d9") >= MIN_TEXT_CONTRAST);
     }
     #[test]
