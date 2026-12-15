@@ -1,0 +1,31 @@
+{
+  "lane": "A1-MAYA-DEFAULT-INTEGRATOR-2001",
+  "credit_a1": 0,
+  "strict_task_pin": "1/10 M1 only pending G2 recount",
+  "strict_live_state": "2/10 M1+G2 (G2 recount 20:02 CST)",
+  "release": "HOLD",
+  "prod": "3c1153c untouched",
+  "lead": "9ccd08fb219dcb2f9fe514d8d4acf60d1ee37694",
+  "branch": "feat/avatar-maya-default-1943",
+  "head_before": "597a430607da13a55b5df0283a931fb81caf1c58",
+  "head_after_prep": "5782b6adfd3cc290def5ede93f818fb533cb46e1",
+  "tree_after_prep": "e247e2f5799c8c981ba9a0b5290b2f3a84b03a77",
+  "merge_tree_vs_lead": "be3d80689c713f038a2ec924d45eb64404d83fa8",
+  "conflict_files": [
+    "src/ui/dialogs.rs"
+  ],
+  "resolution": "take Maya side wholesale (open_human routing + lead Cancel/Done focusable + lead rustfmt)",
+  "resolved_dialogs_sha256": "e96fc143b4f03d17cfa21a6318744af8a2faff100baa1913856762ca3c0e6e04",
+  "node_human_gpu_tier": "22/22 PASS exit0",
+  "diff_check": "PASS",
+  "cargo": "NOT_RUN gate",
+  "headed": "NOT_RUN gate",
+  "merge_into_lead": "NOT_RUN queue/gate",
+  "gate_pass_x2": "0/2",
+  "wait_cst": "2026-12-14 20:01-20:30",
+  "blocker": "heavy.lock held 702475 + waiters, Brave10, cargo recurring, load rising; disk collapsed then recovered",
+  "native_maya_still": "pending, Cloud still honestly labelled, bake plan in report, no fake GLB",
+  "dialogs_resolution_patch_sha256": "8b06d44d141dc063bb244f3ba749db795895d71ebc60874fbb78ebe4f921ad2f",
+  "prep_patch_sha256": "f3ece1f6e4941b0d94739476bf96b19de6f22e75b526ad8b04c3ec4124e61589",
+  "report_sha256": "4065b8c2548cf255f5c5d9c425a9b6f58480eeb65198ab4001fff63a921bce50"
+}
