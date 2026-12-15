@@ -2008,6 +2008,9 @@ fn shortcut_panel(k: &Kit, width: f32) -> El {
             vec![
                 ("New conversation", vec![mod_key, "N"]),
                 ("Search", vec![mod_key, "F"]),
+                ("Search (quick open)", vec![mod_key, "K"]),
+                ("Settings", vec![mod_key, ","]),
+                ("Keyboard shortcuts", vec![mod_key, "/"]),
             ],
         ),
         (
@@ -2029,7 +2032,7 @@ fn shortcut_panel(k: &Kit, width: f32) -> El {
                     .w_full()
                     .center_y()
                     .gap(10.0)
-                    .min_h(36.0)
+                    .min_h(crate::theme::TOUCH_TARGET)
                     .child(
                         text(label)
                             .font(rune::TextStyle::new(14.0, 450.0))
