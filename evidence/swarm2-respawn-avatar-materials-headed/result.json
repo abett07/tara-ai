@@ -1,0 +1,133 @@
+{
+  "results": [
+    {
+      "name": "studio-cloud-webgpu",
+      "url": "http://127.0.0.1:18766/assets/avatar-web/index.html?character=cloud&pose=idle",
+      "info": {
+        "path": "three-webgpu",
+        "backend": "webgpu",
+        "character": "cloud",
+        "bodyColor": "#F4F7FB",
+        "clips": [
+          "idle",
+          "talking",
+          "happy",
+          "thinking"
+        ],
+        "morphMeshes": 5,
+        "envOk": true,
+        "envErr": "",
+        "materials": 8,
+        "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5 materials=8 env=pmrem; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+        "badge": "● WebGPU",
+        "title": "T.A.R.A. Avatar — Cloud (three-webgpu)",
+        "visibility": "visible",
+        "hasFocus": false
+      },
+      "adapter": "{\"vendor\":\"nvidia\",\"architecture\":\"lovelace\",\"device\":\"\",\"description\":\"\",\"isFallbackAdapter\":false}",
+      "pngBytes": 334049
+    },
+    {
+      "name": "studio-bean-webgpu",
+      "url": "http://127.0.0.1:18766/assets/avatar-web/index.html?character=bean&pose=happy",
+      "info": {
+        "path": "three-webgpu",
+        "backend": "webgpu",
+        "character": "bean",
+        "bodyColor": "#7FB069",
+        "clips": [
+          "idle",
+          "talking",
+          "happy",
+          "thinking"
+        ],
+        "morphMeshes": 5,
+        "envOk": true,
+        "envErr": "",
+        "materials": 8,
+        "status": "three-webgpu active; GLB bean.glb clips=[idle,talking,happy,thinking] morphMeshes=5 materials=8 env=pmrem; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+        "badge": "● WebGPU",
+        "title": "T.A.R.A. Avatar — Bean (three-webgpu)",
+        "visibility": "visible",
+        "hasFocus": false
+      },
+      "adapter": "{\"vendor\":\"nvidia\",\"architecture\":\"lovelace\",\"device\":\"\",\"description\":\"\",\"isFallbackAdapter\":false}",
+      "pngBytes": 338102
+    },
+    {
+      "name": "studio-cloud-webgl-forced",
+      "url": "http://127.0.0.1:18766/assets/avatar-web/index.html?character=cloud&pose=idle&renderer=webgl",
+      "info": {
+        "path": "three-webgl-fallback",
+        "backend": "webgl",
+        "character": "cloud",
+        "bodyColor": "#F4F7FB",
+        "clips": [
+          "idle",
+          "talking",
+          "happy",
+          "thinking"
+        ],
+        "morphMeshes": 5,
+        "envOk": true,
+        "envErr": "",
+        "materials": 8,
+        "status": "three-webgl-fallback active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5 materials=8 env=pmrem; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+        "badge": "● WebGL fallback",
+        "title": "T.A.R.A. Avatar — Cloud (three-webgl-fallback)",
+        "visibility": "visible",
+        "hasFocus": false
+      },
+      "adapter": "{\"vendor\":\"nvidia\",\"architecture\":\"lovelace\",\"device\":\"\",\"description\":\"\",\"isFallbackAdapter\":false}",
+      "pngBytes": 335405
+    },
+    {
+      "name": "threejs-proto-cloud",
+      "url": "http://127.0.0.1:18766/prototypes/avatar-webgpu/index.html?character=cloud",
+      "info": {
+        "path": "three-webgpu",
+        "backend": "webgpu",
+        "character": "cloud",
+        "bodyColor": "#F4F7FB",
+        "clips": [
+          "idle",
+          "talking",
+          "happy",
+          "thinking"
+        ],
+        "morphMeshes": 5,
+        "envOk": true,
+        "envErr": "",
+        "materials": 8,
+        "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5 materials=8 env=pmrem; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+        "title": "T.A.R.A. Avatar Three.js GLB Prototype (Lane D)",
+        "visibility": "visible",
+        "hasFocus": false
+      },
+      "adapter": "{\"vendor\":\"nvidia\",\"architecture\":\"lovelace\",\"device\":\"\",\"description\":\"\",\"isFallbackAdapter\":false}",
+      "pngBytes": 50803
+    }
+  ],
+  "consoleLines": [
+    "THREE.WebGPURenderer: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.WebGPURenderer: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.WebGPURenderer: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.WebGPURenderer: PCFSoftShadowMap has been removed. Using PCFShadowMap instead.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible.",
+    "THREE.NodeBuilder: Material \"ShaderMaterial\" is not compatible."
+  ]
+}

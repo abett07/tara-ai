@@ -79,3 +79,10 @@ test('avatar studio touch targets are 44px', () => {
   assert.ok(!/\.h\(3[0-9](?:\.0)?\)/.test(studio), 'sub-40px height remains in avatar_studio');
   assert.ok(!/\.h\(42(?:\.0)?\)/.test(studio), '42px height remains in avatar_studio');
 });
+
+test('narrow color swatches wrap at 44px, never shrink to 29px', () => {
+  assert.ok(!studio.includes('29.0'), '29px swatch remains in avatar_studio');
+  assert.match(studio, /let per_row = if width < 500\.0 \{ 4 \} else \{ 8 \};/);
+  assert.match(studio, /COLORS\.chunks\(per_row\)/);
+  assert.match(studio, /let size = 44\.0;/);
+});
