@@ -65,6 +65,19 @@ pub fn file_options(media: bool) -> rune::file_dialog::FileDialogOptions {
         ..Default::default()
     }
 }
+/// Library empty-state copy: workspace gate first, then search, then media.
+pub(crate) fn library_empty_copy(live: bool, query: &str, media: bool) -> &'static str {
+    if !live {
+        "Open a saved workspace to import files."
+    } else if !query.is_empty() {
+        "No matching files."
+    } else if media {
+        "No images yet. Import a PNG, JPEG or WebP preview."
+    } else {
+        "No files yet. Import a text document."
+    }
+}
+
 pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     let bot = s.active_bot_id();
     let media = s.library_media;
@@ -172,7 +185,25 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .h(crate::theme::TOUCH_TARGET),
         );
     if let Some(error) = &s.library_error {
-        body = body.child(text(error).role("alert").color(k.c.danger.fg).wrap());
+        body = body.child(
+            col()
+                .key("library-error")
+                .w_full()
+                .gap(8.)
+                .padding(12.)
+                .radius(14.)
+                .fill(k.c.layer_01)
+                .child(text(error).role("alert").color(k.c.danger.fg).wrap())
+                .child(
+                    Button::new("Dismiss")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .on_press(|s: &mut State| s.library_error = None)
+                        .build(k)
+                        .key("library-error-dismiss")
+                        .h(crate::theme::TOUCH_TARGET),
+                ),
+        );
     }
     let mut count = 0;
     for entry in s.library_entries.iter().filter(|e| {
@@ -426,28 +457,34 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
         }
     }
     if count == 0 {
-        body = body.child(
-            col()
-                .w_full()
-                .padding(22.)
-                .gap(8.)
-                .radius(16.)
-                .fill(k.c.layer_01)
-                .items_center()
-                .child(rune::icon(&crate::widgets::FOLDER, 32.).color(k.c.icon_muted))
-                .child(detail(
-                    if !s.live_allowed() {
-                        "Open a saved workspace to import files."
-                    } else if !query.is_empty() {
-                        "No matching files."
-                    } else if media {
-                        "No images yet. Import a PNG, JPEG or WebP preview."
-                    } else {
-                        "No files yet. Import a text document."
-                    },
-                    k,
-                )),
-        );
+        let mut card = col()
+            .key("library-empty")
+            .w_full()
+            .padding(22.)
+            .gap(8.)
+            .radius(16.)
+            .fill(k.c.layer_01)
+            .items_center()
+            .child(rune::icon(&crate::widgets::FOLDER, 32.).color(k.c.icon_muted))
+            .child(
+                text(library_empty_copy(s.live_allowed(), &query, media))
+                    .role("status")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap(),
+            );
+        if s.live_allowed() && !query.is_empty() {
+            card = card.child(
+                Button::new("Clear search")
+                    .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
+                    .on_press(|s: &mut State| s.library_query = Default::default())
+                    .build(k)
+                    .key("library-clear-search")
+                    .h(crate::theme::TOUCH_TARGET),
+            );
+        }
+        body = body.child(card);
     }
     if !media && s.live_allowed() {
         body = body
@@ -2248,6 +2285,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     ),
             );
         }
+        let mut any_connector_match = false;
         for (category, services) in [
             (
                 "Productivity",
@@ -2286,6 +2324,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             if matches.is_empty() {
                 continue;
             }
+            any_connector_match = true;
             body = body.child(detail(category, k));
             for (name, description) in matches {
                 if *name == "MCP" {
@@ -2315,7 +2354,48 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 );
             }
         }
+        if !any_connector_match {
+            body = body.child(
+                col()
+                    .key("connectors-empty")
+                    .w_full()
+                    .gap(8.)
+                    .padding(22.)
+                    .radius(16.)
+                    .fill(k.c.layer_01)
+                    .items_center()
+                    .child(
+                        text("No matching connectors.")
+                            .role("status")
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap(),
+                    )
+                    .child(
+                        Button::new("Clear search")
+                            .variant(ButtonVariant::Outline)
+                            .press_on_return(true)
+                            .on_press(|s: &mut State| s.connector_query = Default::default())
+                            .build(k)
+                            .key("connectors-clear-search")
+                            .h(crate::theme::TOUCH_TARGET),
+                    ),
+            );
+        }
         body=body.child(detail("Local MCP discovery is available for trusted servers. Other listed categories are planned adapters; no access is granted from this screen.",k));
     }
     frame("connectors-page", body, k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::library_empty_copy;
+
+    #[test]
+    fn empty_copy_priority_is_workspace_then_search_then_media() {
+        assert!(library_empty_copy(false, "x", true).contains("saved workspace"));
+        assert_eq!(library_empty_copy(true, "x", false), "No matching files.");
+        assert!(library_empty_copy(true, "", true).contains("No images yet"));
+        assert!(library_empty_copy(true, "", false).contains("No files yet"));
+    }
 }

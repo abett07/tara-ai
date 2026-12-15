@@ -39,6 +39,34 @@ pub(crate) fn timeline_detail_lines(run: &crate::runs::Run) -> Vec<String> {
     lines
 }
 
+/// Empty-state copy per Activity tab (0 timeline, 1 approvals, 3 inbox).
+pub(crate) fn activity_empty_copy(tab: u8) -> &'static str {
+    match tab {
+        1 => "No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.",
+        3 => "No active deadline records.",
+        _ => "No recorded runs for this agent.",
+    }
+}
+
+/// Calm, consistent empty/loading card: status role so assistive tech
+/// announces it, stable key for QA, never a bare muted line.
+pub(crate) fn activity_state_card(key: &'static str, copy: &str, kit: &Kit) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .padding(crate::theme::SPACE_MD)
+        .gap(crate::theme::SPACE_XS)
+        .radius(crate::theme::RADIUS_MD)
+        .fill(kit.c.layer_01)
+        .child(
+            text(copy)
+                .role("status")
+                .font(kit.ty.small)
+                .color(kit.c.text_muted)
+                .wrap_anywhere(),
+        )
+}
+
 pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let handheld = layout.handheld;
     let close = icon_action(kit.glyph.close, "Close details")
@@ -233,13 +261,19 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 }
                 entries = entries.child(card.key(format!("timeline-run-{run_id}")));
             }
+            if state.busy() {
+                entries = entries.child(activity_state_card(
+                    "activity-loading",
+                    "Working\u{2026} the latest run is still in progress; this list updates when it finishes.",
+                    kit,
+                ));
+            }
             if count == 0 {
-                entries = entries.child(
-                    text("No recorded runs for this agent.")
-                        .font(kit.ty.small)
-                        .color(kit.c.text_muted)
-                        .wrap(),
-                );
+                entries = entries.child(activity_state_card(
+                    "activity-timeline-empty",
+                    activity_empty_copy(0),
+                    kit,
+                ));
             }
             entries = entries.child(
                 Button::new("Inspect recorded approvals and results")
@@ -485,10 +519,29 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         if let Some(error) = &state.run_error {
             entries = entries.child(
-                text(error)
-                    .role("alert")
-                    .color(kit.c.danger.fg)
-                    .wrap_anywhere(),
+                col()
+                    .key("activity-run-error")
+                    .w_full()
+                    .padding(crate::theme::SPACE_MD)
+                    .gap(crate::theme::SPACE_XS)
+                    .radius(crate::theme::RADIUS_MD)
+                    .fill(kit.c.layer_01)
+                    .child(
+                        text(error)
+                            .role("alert")
+                            .font(kit.ty.small)
+                            .color(kit.c.danger.fg)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        Button::new("Dismiss")
+                            .variant(ButtonVariant::Outline)
+                            .press_on_return(true)
+                            .on_press(|s: &mut State| s.run_error = None)
+                            .build(kit)
+                            .key("activity-run-error-dismiss")
+                            .h(crate::theme::TOUCH_TARGET),
+                    ),
             );
         }
         if state.unreadable_runs > 0 {
@@ -1499,7 +1552,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(card);
         }
         if count == 0 && !state.is_demo() {
-            entries=entries.child(text("No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.").font(kit.ty.ui).color(kit.c.text_muted).wrap_anywhere());
+            entries = entries.child(activity_state_card(
+                "activity-approvals-empty",
+                activity_empty_copy(1),
+                kit,
+            ));
         }
         for (title, detail) in [
             (
@@ -1846,11 +1903,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .iter()
             .filter(|i| i.bot == state.active_bot_id() && !i.dismissed);
         if visible.clone().count() == 0 {
-            entries = entries.child(
-                text("No active deadline records.")
-                    .font(kit.ty.small)
-                    .color(kit.c.text_base),
-            );
+            entries = entries.child(activity_state_card(
+                "activity-inbox-empty",
+                activity_empty_copy(3),
+                kit,
+            ));
         }
         for item in visible.take(50) {
             let read = item.clone();
@@ -2033,5 +2090,19 @@ mod timeline_drilldown_tests {
         assert!(joined.contains("Result recorded"));
         assert!(joined.contains("Error recorded"));
         assert!(!joined.contains("SECRET"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activity_empty_copy;
+
+    #[test]
+    fn empty_copy_covers_each_tab() {
+        assert!(activity_empty_copy(0).contains("No recorded runs"));
+        assert!(activity_empty_copy(1).contains("No recorded approvals"));
+        assert!(activity_empty_copy(3).contains("No active deadline"));
+        // Unknown tabs fall back to the timeline copy, never blank.
+        assert_eq!(activity_empty_copy(9), activity_empty_copy(0));
     }
 }
