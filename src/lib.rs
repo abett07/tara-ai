@@ -224,6 +224,8 @@ pub fn run() {
             ("library", |s: &mut State| s.open_library()),
             ("library-split", |s: &mut State| { s.open_library(); s.library_split = true; }),
             ("mic", |s: &mut State| s.dialog = app::Dialog::VoicePreview),
+            ("channel", |s: &mut State| s.open_named_chat("Garden club")),
+            ("goal-create", |s: &mut State| s.begin_goal("Health")),
             ("connectors", |s: &mut State| s.open_connectors()),
             ("appearance-settings", |s: &mut State| {
                 s.open_appearance_settings()

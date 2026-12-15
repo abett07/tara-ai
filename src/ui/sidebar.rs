@@ -214,7 +214,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .color(kit.c.text_base)
                     .wrap(),
             )
-            .child(heading("WORKSPACE"));
+            .child(heading("TABS"));
         for (label, glyph, section) in [
             ("Chat", &widgets::CHAT, None),
             ("Feed", &widgets::NOTE, Some(Section::Feed)),
@@ -243,6 +243,20 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
             );
+        }
+        if state.is_demo() {
+            tabs = tabs
+                .child(heading("CHANNELS"))
+                .child(
+                    Button::new("Garden club")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.open_named_chat("Garden club"))
+                        .build(kit)
+                        .key("channel-garden")
+                        .w_full()
+                        .h(crate::theme::TOUCH_TARGET)
+                        .justify_start(),
+                );
         }
         tabs = tabs.child(heading("MORE"));
         for (label, glyph, section) in [
@@ -353,6 +367,17 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key("new-linked-side-chat")
                         .h(crate::theme::TOUCH_TARGET),
                 )
+                .child(if layout.handheld {
+                    col()
+                } else {
+                    Button::new("Hide")
+                        .help("Hide conversations panel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.show_history = false)
+                        .build(kit)
+                        .key("hide-history")
+                        .h(crate::theme::TOUCH_TARGET)
+                })
                 .child(
                     icon_action(&widgets::PLUS, "New conversation")
                         .on_press(State::new_conversation)
@@ -411,6 +436,24 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .on_press(State::archive_current)
                         .build(kit)
                         .key("archive-chat"),
+                )
+                .child(
+                    Button::new(format!(
+                        "Archived conversations ({})",
+                        state
+                            .conversations
+                            .iter()
+                            .filter(|c| c.archived && c.bot_id == state.active_bot_id())
+                            .count()
+                    ))
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| {
+                        s.history_menu = false;
+                        s.open_archived_chats();
+                    })
+                    .build(kit)
+                    .key("history-archived")
+                    .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     Button::new("Delete conversation")

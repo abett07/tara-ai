@@ -186,8 +186,13 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 .fit()
                 .width(dialog_width)
                 .on_close(State::close_dialog)
-                .child(col().w_full().gap(10.0).key("mic-capture-states")
+                .child(col().w_full().gap(10.0).px(4.0).key("mic-capture-states")
+                    .child(row().w_full().gap(6.0).key("mic-state-chips")
+                        .child(Button::new("Idle").variant(ButtonVariant::Ghost).pressed(state.mic_capture_state == 0).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 0).build(kit).key("mic-state-idle").h(crate::theme::TOUCH_TARGET).grow(1.0))
+                        .child(Button::new("Unavailable").variant(ButtonVariant::Ghost).pressed(state.mic_capture_state == 1).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 1).build(kit).key("mic-state-unavailable").h(crate::theme::TOUCH_TARGET).grow(1.0))
+                        .child(Button::new("Permission").variant(ButtonVariant::Ghost).pressed(state.mic_capture_state == 2).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 2).build(kit).key("mic-state-permission").h(crate::theme::TOUCH_TARGET).grow(1.0)))
                     .child(text(status).role("status").key("mic-status").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
+                    .child(text("Not recording").role("status").key("mic-not-recording").font(kit.ty.small).color(kit.c.text_muted).wrap())
                     .child(text(detail_text).font(kit.ty.body).color(kit.c.text_muted).wrap())
                     .child(col().w_full().gap(8.0)
                         .child(Button::new("Check microphone").variant(ButtonVariant::Outline).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 1).build(kit).key("mic-check").h(crate::theme::TOUCH_TARGET).grow(1.0))
@@ -354,7 +359,9 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
             .child(
                 text("What would you like to accomplish?")
                     .font(kit.ty.body)
-                    .color(kit.c.text_muted),
+                    .color(kit.c.text_muted)
+                    .px(4.0)
+                    .wrap(),
             )
             .child(
                 TextInput::new(&state.workspace_input)
@@ -368,6 +375,15 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .key("goal-input"),
             )
             .child(
+                text("Private by default \u{b7} nothing is shared until you approve an exact revision.")
+                    .key("goal-privacy")
+                    .px(4.0)
+                    .role("status")
+                    .font(kit.ty.small)
+                    .color(kit.c.text_muted)
+                    .wrap(),
+            )
+            .child(
                 text(state.personal_error.as_deref().unwrap_or(""))
                     .font(kit.ty.small)
                     .color(kit.c.danger.fg)
@@ -376,9 +392,12 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
             .footer(
                 row().gap(8.0).justify_end().child(cancel()).child(
                     Button::new("Create goal")
+                        .variant(ButtonVariant::Submit)
+                        .press_on_return(true)
                         .on_press(State::finish_goal)
                         .build(kit)
-                        .key("goal-save"),
+                        .key("goal-save")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
             )
             .build(kit, &mut layer);

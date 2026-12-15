@@ -12,8 +12,25 @@ use super::components::{composer, message, starters};
 
 pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     let current = state.current();
+    // F11: the demo external channel is a view-only transcript. Sending
+    // stays explicitly unavailable instead of offering a live composer.
+    let channel_view_only = state.is_demo() && current.title == "Garden club";
     let scroll_key = format!("transcript-{}", current.id);
-    let content = if current.messages.is_empty() {
+    let content = if channel_view_only && current.messages.is_empty() {
+        col()
+            .key("channel-empty")
+            .grow(1.0)
+            .min_h(0.0)
+            .justify_center()
+            .items_center()
+            .child(
+                text("No channel messages in this preview.")
+                    .role("status")
+                    .font(kit.ty.body)
+                    .color(kit.c.text_muted)
+                    .wrap(),
+            )
+    } else if current.messages.is_empty() {
         starters(kit, layout)
     } else {
         let mut history = chat_column(layout)
@@ -316,14 +333,40 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .items_center()
                 .child(feedback),
         )
-        .child(
+        .child(if channel_view_only {
+            col()
+                .key("channel-view-only")
+                .w_full()
+                .items_center()
+                .child(
+                    chat_column(layout)
+                        .pt(8.0)
+                        .pb(if layout.handheld { 11.0 } else { 14.0 })
+                        .child(
+                            row()
+                                .key("channel-composer-disabled")
+                                .role("status")
+                                .w_full()
+                                .center_y()
+                                .padding(14.0)
+                                .radius(24.0)
+                                .fill(kit.c.layer_01)
+                                .child(
+                                    text("View only \u{b7} sending is unavailable in this channel preview.")
+                                        .font(kit.ty.small)
+                                        .color(kit.c.text_muted)
+                                        .wrap(),
+                                ),
+                        ),
+                )
+        } else {
             col().w_full().items_center().child(
                 chat_column(layout)
                     .pt(8.0)
                     .pb(if layout.handheld { 11.0 } else { 14.0 })
                     .child(composer(state, kit, &scroll_key)),
-            ),
-        )
+            )
+        })
         .child(if current.messages.len() >= 4 {
             let jump_key = scroll_key.clone();
             row()
@@ -331,7 +374,10 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .justify_center()
                 .child(
                     Button::new("Jump to latest")
-                        .variant(ButtonVariant::Outline)
+                        .label_with(|style, ink| {
+                            text("\u{2193}").font(style).color(ink)
+                        })
+                        .variant(ButtonVariant::Submit)
                         .press_on_return(true)
                         .help("Scroll to the newest message")
                         .on_press(move |_state: &mut State, tx: &mut Tx| {
@@ -339,11 +385,10 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         })
                         .build(kit)
                         .key("jump-to-latest")
-                        .h(crate::theme::TOUCH_TARGET)
-                        .px(16.0)
-                        .radius(999.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                        .radius(22.0),
                 )
-                .pin(None, Some(0.0), Some(96.0), Some(0.0))
+                .pin(Some(0.0), None, Some(0.0), Some(96.0))
         } else {
             row().key("jump-to-latest-row")
         })
@@ -376,9 +421,19 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             )),
                         )
                         .child(
-                            text(&state.profile.name)
-                                .font(kit.ty.small)
-                                .color(kit.c.text_muted),
+                            text(format!(
+                                "{} \u{b7} {}",
+                                state.profile.name,
+                                if state.provider.live {
+                                    "Provider configured"
+                                } else {
+                                    "Local preview"
+                                }
+                            ))
+                            .key("chat-connection-status")
+                            .role("status")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted),
                         ),
                 )
                 .pin(Some(105.0), Some(12.0), Some(105.0), None)

@@ -453,24 +453,35 @@ pub fn ideas(state: &State, k: &Kit) -> El {
                             .justify_start(),
                     )
                     .child(
-                        icon_action(&widgets::MORE, "Save idea")
+                        Button::new("Save")
+                            .variant(ButtonVariant::Outline)
+                            .press_on_return(true)
+                            .help("Save this idea")
                             .on_press(move |s: &mut State| {
                                 s.save_workspace_item(Section::Ideas, title.into())
                             })
                             .build(k)
                             .key(format!("idea-save-{group_index}-{i}"))
-                            .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                            .h(crate::theme::TOUCH_TARGET)
                             .radius(22.0),
                     ),
             );
         }
     }
-    if state
+    let saved_ideas = state
         .workspace_items
         .iter()
-        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
-    {
-        body = body.child(sub("Saved ideas", k));
+        .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
+        .count();
+    if saved_ideas == 0 {
+        body = body.child(
+            p("No saved ideas yet \u{b7} tap Save on any idea to keep it here.", k)
+                .key("ideas-saved-empty")
+                .role("status"),
+        );
+    }
+    if saved_ideas > 0 {
+        body = body.child(sub(&format!("Saved ideas ({saved_ideas})"), k));
         for item in state
             .workspace_items
             .iter()
@@ -595,7 +606,23 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 ),
         );
     } else {
-        body = body.child(sub(&format!("Your goals ({goal_count})"), k).pt(16.0));
+        let done_count = state
+            .workspace_items
+            .iter()
+            .filter(|i| {
+                i.bot == state.active_bot_id() && i.section == Section::Goals && i.done
+            })
+            .count();
+        body = body
+            .child(sub(&format!("Your goals ({goal_count})"), k).pt(16.0))
+            .child(
+                p(
+                    &format!("{done_count} done \u{b7} {} in progress", goal_count - done_count),
+                    k,
+                )
+                .key("goals-progress")
+                .role("status"),
+            );
         for item in state
             .workspace_items
             .iter()

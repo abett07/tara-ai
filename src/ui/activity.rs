@@ -18,6 +18,18 @@ pub(crate) fn timeline_toggle(current: Option<i64>, run_id: i64) -> Option<i64> 
 /// Safe drilldown metadata only: never payload, result, error, or context content.
 pub(crate) fn timeline_detail_lines(run: &crate::runs::Run) -> Vec<String> {
     let mut lines = vec![
+        format!(
+            "Summary: {} \u{b7} {}",
+            run.operation.label(),
+            run.status.label()
+        ),
+        "Started: not recorded in this run receipt".to_owned(),
+        if run.status == crate::runs::Status::Completed {
+            "Completed: recorded as completed \u{b7} completion time not recorded".to_owned()
+        } else {
+            format!("Completed: not completed \u{b7} {}", run.status.label())
+        },
+        format!("Step receipt: run #{} \u{b7} chat #{}", run.id, run.chat),
         format!("Target: {}", run.operation.target()),
         if run.operation.external() {
             "External handoff".to_owned()
@@ -37,6 +49,36 @@ pub(crate) fn timeline_detail_lines(run: &crate::runs::Run) -> Vec<String> {
         lines.push("Reasoning context recorded (content hidden)".to_owned());
     }
     lines
+}
+
+/// Human countdown for a scheduled proposal (F31). Raw epoch seconds
+/// alone do not read as a countdown in the Activity summary.
+pub(crate) fn countdown_label(due: u64, now: u64) -> String {
+    let span = |secs: u64| {
+        if secs >= 86_400 {
+            format!("{}d {}h", secs / 86_400, (secs % 86_400) / 3_600)
+        } else if secs >= 3_600 {
+            format!("{}h {}m", secs / 3_600, (secs % 3_600) / 60)
+        } else if secs >= 60 {
+            format!("{}m {}s", secs / 60, secs % 60)
+        } else {
+            format!("{secs}s")
+        }
+    };
+    if due > now {
+        format!("in {}", span(due - now))
+    } else if due == now {
+        "due now".to_owned()
+    } else {
+        format!("overdue by {}", span(now - due))
+    }
+}
+
+pub(crate) fn recurrence_label(interval: Option<u64>) -> String {
+    match interval {
+        Some(secs) => format!("Repeats every {}", countdown_label(secs, 0).trim_start_matches("in ")),
+        None => "One-time".to_owned(),
+    }
 }
 
 /// Empty-state copy per Activity tab (0 timeline, 1 approvals, 3 inbox).
@@ -252,6 +294,34 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .h(44.0),
                     );
                 if expanded {
+                    let handoff = state
+                        .coordinator_handoffs
+                        .iter()
+                        .find(|h| h.parent == run_id || h.child == run_id);
+                    card = card.child(
+                        text(match handoff {
+                            Some(h) if h.parent == run_id => format!(
+                                "Subagent timeline: parent run #{} \u{2192} child proposal #{} \u{b7} {}",
+                                h.parent,
+                                h.child,
+                                h.status.label()
+                            ),
+                            Some(h) => format!(
+                                "Subagent timeline: child proposal #{} of parent run #{} \u{b7} {}",
+                                h.child,
+                                h.parent,
+                                h.status.label()
+                            ),
+                            None => {
+                                "Subagent timeline: no subagent handoff recorded for this run."
+                                    .to_owned()
+                            }
+                        })
+                        .key(format!("timeline-run-{run_id}-subagent"))
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted)
+                        .wrap_anywhere(),
+                    );
                     for line in timeline_detail_lines(run) {
                         card = card.child(
                             text(line)
@@ -306,13 +376,20 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .color(kit.c.text_base),
                         )
                         .child(
-                            text(schedule.timing_label(now))
-                                .font(kit.ty.small)
-                                .color(kit.c.text_base)
-                                .wrap_anywhere(),
+                            text(format!(
+                                "{} \u{b7} {} \u{b7} {}",
+                                schedule.timing_label(now),
+                                countdown_label(schedule.due, now),
+                                recurrence_label(schedule.interval)
+                            ))
+                            .key("timeline-next-schedule-countdown")
+                            .role("status")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
                         )
                         .child(
-                            Button::new("Review schedules")
+                            Button::new("See all scheduled tasks")
                                 .variant(ButtonVariant::Outline)
                                 .press_on_return(true)
                                 .on_press(|s: &mut State| s.activity_tab = 1)
@@ -371,6 +448,30 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .font(TextStyle::new(16.0, 500.0))
                 .color(kit.c.text_base),
         );
+        {
+            let count_status = |status: crate::runs::Status| {
+                state
+                    .runs
+                    .iter()
+                    .filter(|r| r.bot == state.active_bot_id() && r.status == status)
+                    .count()
+            };
+            entries = entries.child(
+                text(format!(
+                    "{} awaiting approval \u{b7} {} approved \u{b7} {} denied \u{b7} {} completed \u{b7} {} unknown",
+                    count_status(crate::runs::Status::AwaitingApproval),
+                    count_status(crate::runs::Status::Approved),
+                    count_status(crate::runs::Status::Denied),
+                    count_status(crate::runs::Status::Completed),
+                    count_status(crate::runs::Status::OutcomeUnknown),
+                ))
+                .key("approvals-summary")
+                .role("status")
+                .font(kit.ty.small)
+                .color(kit.c.text_muted)
+                .wrap_anywhere(),
+            );
+        }
         if state.live_allowed() {
             let worker_status = state.scheduler_presence.map_or_else(
                 || "No headless worker heartbeat recorded.".to_owned(),
@@ -655,7 +756,12 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap_anywhere(),
                 )
                 .child(
-                    text(schedule.timing_label(crate::runs::unix_now()))
+                    text(format!(
+                    "{} \u{b7} {} \u{b7} {}",
+                    schedule.timing_label(crate::runs::unix_now()),
+                    countdown_label(schedule.due, crate::runs::unix_now()),
+                    recurrence_label(schedule.interval)
+                ))
                         .font(kit.ty.small)
                         .color(kit.c.text_base)
                         .wrap_anywhere(),
@@ -913,9 +1019,11 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .wrap_anywhere(),
                 )
                 .child(
-                    text(run.operation.target())
+                    text(format!("Destination: {}", run.operation.target()))
+                        .key(format!("run-{}-destination", run.id))
                         .font(kit.ty.small)
-                        .color(kit.c.text_muted),
+                        .color(kit.c.text_muted)
+                        .wrap_anywhere(),
                 )
                 .child(
                     text(run.status.label())
@@ -1555,6 +1663,26 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 card=card.child(text("Required local preflight: exact registered payload shape, current owner/chat, restrictions and pause state. Does not verify external destination or substitute for approval. Valid for five minutes; run again if expired.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                     .child(Button::new("Run local security preflight").disabled(run.chat!=state.current().id||!state.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.check_tool_preflight(&snap)).build(kit).key(format!("run-{}-preflight",run.id)).h(crate::theme::TOUCH_TARGET));
             }
+            if matches!(
+                run.status,
+                crate::runs::Status::Denied
+                    | crate::runs::Status::Revoked
+                    | crate::runs::Status::Cancelled
+                    | crate::runs::Status::Failed
+                    | crate::runs::Status::OutcomeUnknown
+            ) {
+                card = card.child(
+                    text(format!(
+                        "Decision outcome: {} \u{b7} no further approval action is available for this receipt.",
+                        run.status.label()
+                    ))
+                    .key(format!("run-{}-outcome", run.id))
+                    .role("status")
+                    .font(kit.ty.small)
+                    .color(kit.c.text_muted)
+                    .wrap_anywhere(),
+                );
+            }
             let actions = match run.status {
                 crate::runs::Status::AwaitingApproval => vec![
                     ("Approve", crate::runs::Decision::Approve),
@@ -2161,6 +2289,10 @@ mod timeline_drilldown_tests {
     fn detail_lines_are_safe_metadata_only() {
         let joined = timeline_detail_lines(&run()).join("\n");
         assert!(joined.contains("separately reviewed recipient proposal"));
+        assert!(joined.contains("Summary:"));
+        assert!(joined.contains("Started: not recorded"));
+        assert!(joined.contains("Completed: recorded as completed"));
+        assert!(joined.contains("Step receipt: run #7"));
         assert!(joined.contains("Result recorded"));
         assert!(joined.contains("Error recorded"));
         assert!(!joined.contains("SECRET"));
@@ -2169,7 +2301,17 @@ mod timeline_drilldown_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::activity_empty_copy;
+    use super::{activity_empty_copy, countdown_label, recurrence_label};
+
+    #[test]
+    fn countdown_and_recurrence_read_as_human_time() {
+        assert_eq!(countdown_label(3_720, 0), "in 1h 2m");
+        assert_eq!(countdown_label(90, 0), "in 1m 30s");
+        assert_eq!(countdown_label(10, 10), "due now");
+        assert_eq!(countdown_label(0, 3_600), "overdue by 1h 0m");
+        assert_eq!(recurrence_label(Some(86_400)), "Repeats every 1d 0h");
+        assert_eq!(recurrence_label(None), "One-time");
+    }
 
     #[test]
     fn empty_copy_covers_each_tab() {
