@@ -400,14 +400,115 @@ pub fn export_bytes_new(path: &std::path::Path, body: &[u8]) -> Result<(), Strin
         .and_then(|_| file.sync_all())
         .map_err(|_| "Export failed; the newly created file may be incomplete.".into())
 }
+/// G3 execution seam: an approved OpenWebsite runs in the isolated
+/// bubblewrap browser worker (exact-origin egress allowlist,
+/// deny-by-default proxy, custody ledger, marker receipt), never the
+/// system launcher / user default browser. Settings are reloaded and
+/// the exact origin revalidated at execution, so a staging-time pin
+/// cannot survive an allowlist, review or sandbox change between
+/// stage and approve (TOCTOU). Any failure is fail-closed: no
+/// fallback launch exists on this path.
+fn dispatch_open_website(payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    let settings = crate::browser_dispatch::browser_settings_path()
+        .and_then(|path| crate::browser_dispatch::load_browser_settings(&path))?;
+    dispatch_open_website_with(payload, &settings, dispatch, |cfg, action| {
+        crate::browser_dispatch::dispatch_browser_action(cfg, action)
+    })
+}
+
+fn dispatch_open_website_with<F>(
+    payload: &str,
+    settings: &crate::browser_dispatch::BrowserSettings,
+    dispatch: &AtomicU8,
+    run_worker: F,
+) -> Result<String, String>
+where
+    F: FnOnce(
+        &crate::browser_dispatch::BrowserDispatchConfig,
+        &crate::browser_dispatch::BrowserDispatchAction,
+    ) -> Result<crate::browser_dispatch::BrowserDispatchStatus, String>,
+{
+    // Revalidate the approved payload itself: https only, no
+    // credentials, query or fragment (exact staged destination).
+    let url = website(payload)
+        .filter(|u| u.query().is_none() && u.fragment().is_none())
+        .ok_or("Invalid HTTPS destination.")?;
+    let host = url.host_str().ok_or("Invalid HTTPS destination.")?;
+    let origin = match url.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    };
+    let origin = crate::browser_worker::normalize_allowed_origin(&origin)
+        .ok_or("denied: website origin is not an exact https origin (fail closed)")?;
+    if !matches!(
+        settings.config.worker.sandbox,
+        crate::browser_worker::SandboxMode::Bubblewrap { .. }
+    ) {
+        return Err(
+            "denied: open website requires the bubblewrap browser worker (fail closed); no website was opened."
+                .into(),
+        );
+    }
+    if !crate::browser_worker::origin_allowlisted(&settings.allowed_origins, &origin, url.as_str())
+    {
+        return Err(format!(
+            "denied: origin {origin} is not in the browser egress allowlist at execution (fail closed); no website was opened."
+        ));
+    }
+    let marker = settings
+        .allowed_origin_markers
+        .get(&origin)
+        .ok_or_else(|| {
+            format!(
+                "denied: no result marker configured for {origin} (fail closed); no website was opened."
+            )
+        })?
+        .clone();
+    // Ephemeral per-run custody identity/profile; never the user
+    // browser profile and no credential is read or passed. invoke()
+    // carries no owner/bot/run id, so identity follows the existing
+    // dispatch_from_settings convention ("owner") plus a unique
+    // session; threading the real run id is a follow-up, not invented
+    // here.
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let unique = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        stamp,
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    let action = crate::browser_dispatch::BrowserDispatchAction {
+        owner: "owner".into(),
+        agent: "open-website".into(),
+        session: format!("open-website-{unique}"),
+        profile: format!("open-website-{unique}"),
+        origin: origin.clone(),
+        url: url.to_string(),
+        marker,
+    };
+    // All denials above leave dispatch at 0 (nothing dispatched).
+    // From here the worker claim/spawn is imminent and the outcome
+    // may be unknown on error, so may_have_dispatched must be true.
+    dispatch.store(1, Ordering::Release);
+    let status = run_worker(&settings.config, &action)?;
+    if !status.marker_found {
+        return Err(format!(
+            "Browser worker finished without the expected marker for {origin}; website outcome not verified. {}",
+            status.ui_message
+        ));
+    }
+    Ok(status.ui_message)
+}
+
 fn launch(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    if op == Operation::OpenWebsite {
+        return dispatch_open_website(payload, dispatch);
+    }
     let (program, arg) = match op {
-        Operation::OpenWebsite => (
-            "/usr/bin/xdg-open",
-            website(payload)
-                .ok_or("Invalid HTTPS destination.")?
-                .to_string(),
-        ),
         Operation::OpenApp => (
             "/usr/bin/gtk-launch",
             app_id(payload)
@@ -1056,7 +1157,14 @@ pub async fn invoke(
     if op == Operation::FetchWebsite {
         return fetch_public(payload, dispatch).await;
     }
-    if matches!(op, Operation::OpenWebsite | Operation::OpenApp) {
+    if op == Operation::OpenWebsite {
+        let payload = payload.to_owned();
+        let dispatch = dispatch.clone();
+        return tokio::task::spawn_blocking(move || dispatch_open_website(&payload, &dispatch))
+            .await
+            .map_err(|_| "Browser worker task failed; website outcome unknown.".to_string())?;
+    }
+    if op == Operation::OpenApp {
         return launch(op, payload, dispatch);
     }
     let (url, name, args, definition) = match op {
@@ -1084,6 +1192,182 @@ pub async fn invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn g3_settings(
+        allowed: &[&str],
+        markers: &[(&str, &str)],
+        bubblewrap: bool,
+    ) -> crate::browser_dispatch::BrowserSettings {
+        crate::browser_dispatch::BrowserSettings {
+            config: crate::browser_dispatch::BrowserDispatchConfig {
+                ledger_path: std::path::PathBuf::from("/tmp/g3-test-ledger.db"),
+                worker: crate::browser_worker::WorkerConfig {
+                    chromium: std::path::PathBuf::from("/opt/chromium/chrome"),
+                    profile_root: std::path::PathBuf::from("/tmp/g3-test-profiles"),
+                    expected_manifest_sha256: "a".repeat(64),
+                    manifest_public_key_hex: "b".repeat(64),
+                    manifest_signature_hex: "c".repeat(128),
+                    signer_epoch: 1,
+                    sandbox: if bubblewrap {
+                        crate::browser_worker::SandboxMode::Bubblewrap {
+                            bwrap: std::path::PathBuf::from("/usr/bin/bwrap"),
+                        }
+                    } else {
+                        crate::browser_worker::SandboxMode::Chromium
+                    },
+                    allowed_origins: allowed.iter().map(|s| s.to_string()).collect(),
+                    max_dom_bytes: 1024,
+                    timeout: Duration::from_secs(5),
+                },
+                allowed_origins: allowed.iter().map(|s| s.to_string()).collect(),
+            },
+            allowed_origins: allowed.iter().map(|s| s.to_string()).collect(),
+            allowed_origin_markers: markers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            fixture_origin: "https://127.0.0.1".into(),
+            fixture_url: "http://127.0.0.1:18134/fixture".into(),
+            fixture_marker: "M".into(),
+        }
+    }
+
+    fn g3_status(marker_found: bool) -> crate::browser_dispatch::BrowserDispatchStatus {
+        crate::browser_dispatch::BrowserDispatchStatus {
+            state: if marker_found {
+                "completed".into()
+            } else {
+                "completed-marker-missing".into()
+            },
+            generation: 1,
+            marker_found,
+            exit_code: Some(0),
+            ui_message: format!(
+                "Browser worker: marker_found={marker_found}, result_digest=0123456789ab; no credential used."
+            ),
+        }
+    }
+
+    #[test]
+    fn g3_pinned_origin_reroutes_to_worker_and_requires_marker() {
+        let settings = g3_settings(
+            &["https://example.com"],
+            &[("https://example.com", "Example Domain")],
+            true,
+        );
+        let dispatch = AtomicU8::new(0);
+        let seen = std::cell::RefCell::new(None);
+        let out = dispatch_open_website_with(
+            "https://example.com/",
+            &settings,
+            &dispatch,
+            |_cfg, action| {
+                *seen.borrow_mut() = Some((
+                    action.origin.clone(),
+                    action.url.clone(),
+                    action.marker.clone(),
+                    action.profile.clone(),
+                ));
+                Ok(g3_status(true))
+            },
+        )
+        .unwrap();
+        assert!(out.contains("marker_found=true"), "{out}");
+        assert_eq!(dispatch.load(Ordering::Acquire), 1);
+        let (origin, url, marker, profile) = seen.into_inner().unwrap();
+        assert_eq!(origin, "https://example.com");
+        assert_eq!(url, "https://example.com/");
+        assert_eq!(marker, "Example Domain");
+        assert!(profile.starts_with("open-website-"), "{profile}");
+    }
+
+    #[test]
+    fn g3_unpinned_origin_denied_at_execution_no_spawn() {
+        // Includes the stage->approve mutation case: origin pinned at
+        // staging, allowlist empty by execution time.
+        for allowed in [&["https://example.com"][..], &[][..]] {
+            let settings = g3_settings(allowed, &[], true);
+            let dispatch = AtomicU8::new(0);
+            let err = dispatch_open_website_with(
+                "https://example.org/",
+                &settings,
+                &dispatch,
+                |_cfg, _action| panic!("worker must not spawn for unpinned origin"),
+            )
+            .unwrap_err();
+            assert!(err.contains("allowlist"), "{err}");
+            assert_eq!(dispatch.load(Ordering::Acquire), 0);
+        }
+    }
+
+    #[test]
+    fn g3_non_bubblewrap_or_missing_marker_fails_closed_no_spawn() {
+        let no_bwrap = g3_settings(
+            &["https://example.com"],
+            &[("https://example.com", "Example Domain")],
+            false,
+        );
+        let no_marker = g3_settings(&["https://example.com"], &[], true);
+        for settings in [&no_bwrap, &no_marker] {
+            let dispatch = AtomicU8::new(0);
+            let err = dispatch_open_website_with(
+                "https://example.com/",
+                settings,
+                &dispatch,
+                |_cfg, _action| panic!("worker must not spawn when fail-closed"),
+            )
+            .unwrap_err();
+            assert!(err.contains("fail closed"), "{err}");
+            assert_eq!(dispatch.load(Ordering::Acquire), 0);
+        }
+    }
+
+    #[test]
+    fn g3_marker_missing_is_failure_not_completion() {
+        let settings = g3_settings(
+            &["https://example.com"],
+            &[("https://example.com", "Example Domain")],
+            true,
+        );
+        let dispatch = AtomicU8::new(0);
+        let err = dispatch_open_website_with(
+            "https://example.com/",
+            &settings,
+            &dispatch,
+            |_cfg, _action| Ok(g3_status(false)),
+        )
+        .unwrap_err();
+        assert!(err.contains("without the expected marker"), "{err}");
+        // Worker did dispatch: outcome-unknown semantics stay set.
+        assert_eq!(dispatch.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn g3_invalid_payloads_denied_before_worker() {
+        let settings = g3_settings(
+            &["https://example.com"],
+            &[("https://example.com", "Example Domain")],
+            true,
+        );
+        for bad in [
+            "http://example.com/",
+            "https://user:pass@example.com/",
+            "https://example.com/?q=1",
+            "https://example.com/#frag",
+            "https://sub.example.com/",
+            "https://example.com:8443/",
+        ] {
+            let dispatch = AtomicU8::new(0);
+            assert!(
+                dispatch_open_website_with(bad, &settings, &dispatch, |_cfg, _action| {
+                    panic!("worker must not spawn for {bad}")
+                })
+                .is_err(),
+                "{bad}"
+            );
+            assert_eq!(dispatch.load(Ordering::Acquire), 0, "{bad}");
+        }
+    }
     #[test]
     fn sdk_projection_never_replaces_exact_raw_review() {
         let raw =

@@ -135,6 +135,10 @@ pub fn dispatch_browser_action(
 pub struct BrowserSettings {
     pub config: BrowserDispatchConfig,
     pub allowed_origins: Vec<String>,
+    /// Expected result marker per exact allowlisted origin. A live
+    /// origin with no configured marker fails closed at execution
+    /// (G3: marker_found is required for a Completed claim).
+    pub allowed_origin_markers: std::collections::BTreeMap<String, String>,
     pub fixture_origin: String,
     pub fixture_url: String,
     pub fixture_marker: String,
@@ -157,6 +161,7 @@ struct RawBrowserSettings {
     timeout_secs: Option<u64>,
     allowed_origins: Option<Vec<String>>,
     allowed_origins_review_expires_at: Option<i64>,
+    allowed_origin_markers: Option<std::collections::BTreeMap<String, String>>,
 }
 
 fn valid_hex(text: &str, len: usize) -> bool {
@@ -271,6 +276,25 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
             return Err("denied: live allowlist requires bubblewrap sandbox".into());
         }
     }
+    // Markers bind to exact allowlisted origins only: an unlisted,
+    // unnormalized or oversized marker entry is a settings error and
+    // fails closed rather than widening what execution may open.
+    let allowed_origin_markers = raw.allowed_origin_markers.unwrap_or_default();
+    if allowed_origin_markers.len() > 32
+        || allowed_origin_markers.iter().any(|(origin, marker)| {
+            crate::browser_worker::normalize_allowed_origin(origin).as_deref()
+                != Some(origin.as_str())
+                || !allowed_origins.contains(origin)
+                || marker.is_empty()
+                || marker.len() > 128
+                || marker.chars().any(char::is_control)
+        })
+    {
+        return Err(
+            "denied: allowed_origin_markers must map exact allowlisted origins to bounded markers (fail closed)"
+                .into(),
+        );
+    }
     let timeout_secs = raw.timeout_secs.unwrap_or(20);
     if !(1..=120).contains(&timeout_secs) {
         return Err("denied: browser-worker timeout out of bounds".into());
@@ -293,6 +317,7 @@ pub fn load_browser_settings(path: &std::path::Path) -> Result<BrowserSettings, 
             allowed_origins: allowed_origins.clone(),
         },
         allowed_origins,
+        allowed_origin_markers,
         fixture_origin: raw.fixture_origin,
         fixture_url: raw.fixture_url,
         fixture_marker: raw.fixture_marker,
@@ -494,6 +519,33 @@ mod tests {
                 load_browser_settings(&path).is_err(),
                 "bad origin {bad} accepted"
             );
+        }
+        // Marker map: exact allowlisted origin accepted; unlisted
+        // origin or empty marker fails closed.
+        let with_marker = json.replace(
+            "4102444800}",
+            "4102444800,\"allowed_origin_markers\":{\"https://example.com\":\"Example Domain\"}}",
+        );
+        std::fs::write(&path, &with_marker).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let settings = load_browser_settings(&path).unwrap();
+        assert_eq!(
+            settings
+                .allowed_origin_markers
+                .get("https://example.com")
+                .map(String::as_str),
+            Some("Example Domain")
+        );
+        for bad in [
+            with_marker.replace(
+                "https://example.com\":\"Example",
+                "https://example.org\":\"Example",
+            ),
+            with_marker.replace("\"Example Domain\"", "\"\""),
+        ] {
+            std::fs::write(&path, &bad).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(load_browser_settings(&path).is_err());
         }
         // World-writable settings rejected.
         std::fs::write(&path, &json).unwrap();
