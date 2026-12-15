@@ -86,10 +86,19 @@ const FEED: [(&str, &str, &str, &str); 5] = [
         "#387b88",
     ),
 ];
-fn preview_image(i: usize, _k: &Kit) -> El {
+/// Honest media label: demo feed has no real article images, so the card
+/// names the topic instead of faking a photo with skeleton bars.
+pub(crate) fn feed_media_label(topic: &str) -> String {
+    format!("Demo preview \u{b7} {topic}")
+}
+
+fn preview_image(i: usize, topic: &str, k: &Kit) -> El {
     let colors = ["#567f73", "#4b6698", "#ae8165", "#776c9d", "#46828b"];
     let bg = rune::color::hex(colors[i % 5]).unwrap();
     col()
+        .key(format!("feed-media-{i}"))
+        .role("img")
+        .label(feed_media_label(topic))
         .w(210.0)
         .h(118.0)
         .radius(10.0)
@@ -97,10 +106,9 @@ fn preview_image(i: usize, _k: &Kit) -> El {
         .padding(14.0)
         .gap(6.0)
         .child(
-            el().w(65.0)
-                .h(8.0)
-                .radius(4.0)
-                .fill(rune::Color::WHITE.alpha(0.7)),
+            text(topic.to_uppercase())
+                .font(TextStyle::new(11.0, 600.0))
+                .color(rune::Color::WHITE.alpha(0.85)),
         )
         .child(
             el().w_full()
@@ -121,11 +129,16 @@ fn preview_image(i: usize, _k: &Kit) -> El {
                 ),
         )
         .child(
-            el().w(120.0)
-                .h(6.0)
-                .radius(3.0)
-                .fill(rune::Color::WHITE.alpha(0.6)),
+            text("Demo preview")
+                .font(k.ty.small)
+                .color(rune::Color::WHITE.alpha(0.85)),
         )
+}
+
+/// Empty-feed copy: says what is missing and the one next step, never a
+/// bare muted line and never a live-feed claim.
+pub(crate) fn feed_empty_copy() -> &'static str {
+    "No live feed items yet. Edit your feed prompt above, then Generate a preview. Sample articles appear only in demo mode."
 }
 pub fn feed(state: &State, k: &Kit) -> El {
     let mut body = col().gap(21.0).child(h("Feed", k)).child(
@@ -173,10 +186,21 @@ pub fn feed(state: &State, k: &Kit) -> El {
     );
     if !state.is_demo() {
         body = body.child(
-            text("No live feed items yet. Sample articles are available only in demo mode.")
-                .font(k.ty.body)
-                .color(k.c.text_muted)
-                .wrap(),
+            col()
+                .key("feed-empty")
+                .w_full()
+                .padding(18.0)
+                .gap(8.0)
+                .radius(16.0)
+                .fill(k.c.layer_01)
+                .child(sub("Your feed is empty", k))
+                .child(
+                    text(feed_empty_copy())
+                        .role("status")
+                        .font(k.ty.body)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
         );
     }
     for offset in 0..if state.is_demo() { FEED.len() } else { 0 } {
@@ -218,7 +242,7 @@ pub fn feed(state: &State, k: &Kit) -> El {
                         )
                         .child(p(description, k))
                         .child(text(topic).font(k.ty.small).color(accent(k)))
-                        .child(preview_image(i, k))
+                        .child(preview_image(i, topic, k))
                         .child(
                             row()
                                 .gap(12.0)
@@ -432,8 +456,22 @@ pub fn ideas(state: &State, k: &Kit) -> El {
     }
     page_frame("workspace-ideas", body, k)
 }
+/// One-line hint under each goal category so the create list scans calmly
+/// instead of seven bare dense rows.
+pub(crate) fn goal_category_hint(i: usize) -> &'static str {
+    match i {
+        0 => "Movement, sleep, food and check-ups",
+        1 => "Family, friends and time together",
+        2 => "Saving, spending and debt",
+        3 => "Work, skills and next role",
+        4 => "Hobbies and things you enjoy",
+        5 => "Focus, routines and getting things done",
+        _ => "Anything that does not fit above",
+    }
+}
+
 pub fn goals(state: &State, k: &Kit) -> El {
-    let mut body=col().gap(12.0).child(h("Goals",k)).child(p("Create goals, choose what to share with your agents, and build ordered, individually approved plans.",k)).child(sub("Create a goal",k).pt(18.0));
+    let mut body=col().gap(16.0).child(h("Goals",k)).child(p("Create goals, choose what to share with your agents, and build ordered, individually approved plans.",k)).child(sub("Create a goal",k).pt(18.0)).child(p("Pick one area to start. You can add more goals later; nothing is shared until you approve it.",k));
     if let Some(review) = crate::reviewed_file_export::generated_review(state, k) {
         body = body.child(review);
     }
@@ -471,23 +509,54 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .center_y()
                         .gap(14.0)
                         .child(icon(glyph, 21.0).color(ink))
-                        .child(text(category).font(style).color(ink).grow(1.0))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(2.0)
+                                .child(text(category).font(style).color(ink))
+                                .child(
+                                    text(goal_category_hint(i))
+                                        .font(TextStyle::new(13.0, 400.0))
+                                        .color(ink)
+                                        .wrap(),
+                                ),
+                        )
                         .child(icon(chevron, 16.0).color(ink))
                 })
                 .on_press(move |s: &mut State| s.begin_goal(category))
                 .build(k)
                 .key(format!("goal-category-{i}"))
                 .w_full()
-                .h(44.0)
+                .h(60.0)
                 .justify_start(),
         );
     }
-    if state
+    let goal_count = state
         .workspace_items
         .iter()
-        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
-    {
-        body = body.child(sub("Your goals", k).pt(16.0));
+        .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
+        .count();
+    if goal_count == 0 {
+        body = body.child(
+            col()
+                .key("goals-empty")
+                .w_full()
+                .padding(18.0)
+                .gap(8.0)
+                .radius(16.0)
+                .fill(k.c.layer_01)
+                .child(sub("No goals yet", k))
+                .child(
+                    text("Choose a category above to create your first goal. It stays private until you share an exact revision with an agent.")
+                        .role("status")
+                        .font(k.ty.body)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+        );
+    } else {
+        body = body.child(sub(&format!("Your goals ({goal_count})"), k).pt(16.0));
         for item in state
             .workspace_items
             .iter()
@@ -5097,4 +5166,29 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
         );
     }
     page_frame("workspace-artifact", body, k)
+}
+
+#[cfg(test)]
+mod gap_goals_feed_tests {
+    use super::{feed_empty_copy, feed_media_label, goal_category_hint};
+
+    #[test]
+    fn feed_media_label_names_topic_and_demo() {
+        assert_eq!(feed_media_label("Learning"), "Demo preview \u{b7} Learning");
+    }
+
+    #[test]
+    fn feed_empty_copy_gives_next_step_without_live_claim() {
+        let copy = feed_empty_copy();
+        assert!(copy.contains("Generate"));
+        assert!(copy.contains("demo mode"));
+    }
+
+    #[test]
+    fn goal_category_hints_cover_all_rows() {
+        for i in 0..7 {
+            assert!(!goal_category_hint(i).is_empty());
+        }
+        assert_eq!(goal_category_hint(99), goal_category_hint(6));
+    }
 }

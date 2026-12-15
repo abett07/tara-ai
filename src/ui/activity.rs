@@ -2051,13 +2051,37 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .wrap_anywhere(),
                     )
                     .child(
-                        Button::new("Create an email")
-                            .variant(ButtonVariant::Submit)
-                            .on_press(|s: &mut State| s.dialog = crate::app::Dialog::EmailPreview)
-                            .build(kit)
-                            .key("create-email")
-                            .h(crate::theme::TOUCH_TARGET)
-                            .radius(22.0),
+                        text("Email needs a connected mail service first. Until then, deadline reminders stay in the local inbox above and nothing is sent anywhere.")
+                            .role("status")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .child(
+                                Button::new("Open Connectors")
+                                    .variant(ButtonVariant::Submit)
+                                    .on_press(|s: &mut State| {
+                                        s.open_section(crate::workspace::Section::Connectors)
+                                    })
+                                    .build(kit)
+                                    .key("mail-open-connectors")
+                                    .h(crate::theme::TOUCH_TARGET)
+                                    .radius(22.0),
+                            )
+                            .child(
+                                Button::new("Create an email")
+                                    .on_press(|s: &mut State| {
+                                        s.dialog = crate::app::Dialog::EmailPreview
+                                    })
+                                    .build(kit)
+                                    .key("create-email")
+                                    .h(crate::theme::TOUCH_TARGET)
+                                    .radius(22.0),
+                            ),
                     ),
             );
     }
