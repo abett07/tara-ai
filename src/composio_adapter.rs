@@ -59,7 +59,7 @@ fn operation(name: &str) -> Option<(Toolkit, Access)> {
         "GMAIL_SEND_EMAIL" => (Gmail, Write),
         "SLACK_LIST_CHANNELS" => (Slack, Read),
         "SLACK_SEND_MESSAGE" => (Slack, Write),
-        "GOOGLECALENDAR_LIST_EVENTS" => (Calendar, Read),
+        "GOOGLECALENDAR_EVENTS_LIST" => (Calendar, Read),
         "GOOGLECALENDAR_CREATE_EVENT" => (Calendar, Write),
         "GOOGLEDOCS_GET_DOCUMENT" => (Docs, Read),
         "GOOGLEDOCS_CREATE_DOCUMENT" => (Docs, Write),
@@ -136,7 +136,7 @@ fn schema(schema: &Value) -> Result<(), &'static str> {
                     || k.len() > 80
                     || !v
                         .as_object()
-                        .is_some_and(|v| v.len() == 1 && v.get("type") == Some(&json!("string")))
+                        .is_some_and(|v| v.len() == 1 && matches!(v.get("type"), Some(t) if t == &json!("string") || t == &json!("integer")))
             })
         {
             return Err("unsupported property schema");
@@ -164,10 +164,13 @@ fn arguments(tool: &ToolDefinition, args: &Value) -> Result<(), &'static str> {
     bounded(args, MAX_ARGUMENTS_BYTES)?;
     let args = args.as_object().ok_or("arguments must be an object")?;
     if args.iter().any(|(k, v)| {
-        !tool.raw["inputSchema"]["properties"]
-            .as_object()
-            .is_some_and(|p| p.contains_key(k))
-            || !v.as_str().is_some_and(|v| v.len() <= 8192)
+        let props = tool.raw["inputSchema"]["properties"].as_object();
+        let kind = props.and_then(|p| p.get(k)).map(|s| s["type"].clone());
+        match kind.as_ref().and_then(|t| t.as_str()) {
+            Some("string") => !v.as_str().is_some_and(|v| v.len() <= 8192),
+            Some("integer") => !v.as_i64().is_some_and(|n| (1..=100).contains(&n)),
+            _ => true,
+        }
     }) {
         return Err("unsupported argument or type");
     }
@@ -190,6 +193,15 @@ fn definition(raw: &Value) -> Result<ToolDefinition, &'static str> {
         return Err("unsupported tool definition");
     }
     schema(&raw["inputSchema"])?;
+    if let Some(props) = raw["inputSchema"]["properties"].as_object() {
+        for (k, v) in props {
+            if v["type"] == "integer"
+                && !(name == "GOOGLECALENDAR_EVENTS_LIST" && k == "max_results")
+            {
+                return Err("integer property outside exact calendar read");
+            }
+        }
+    }
     Ok(ToolDefinition {
         name: name.into(),
         raw: raw.clone(),
@@ -272,7 +284,7 @@ pub fn fixture_tools_list() -> Value {
             {"name": "GMAIL_SEND_EMAIL", "description": "Send a reviewed message.", "inputSchema": {"type": "object", "properties": {"to": {"type": "string"}, "body": {"type": "string"}}, "required": ["to", "body"], "additionalProperties": false}},
             {"name": "SLACK_LIST_CHANNELS", "description": "List visible channels.", "inputSchema": {"type": "object", "properties": {}}},
             {"name": "SLACK_SEND_MESSAGE", "description": "Send a reviewed channel message.", "inputSchema": {"type": "object", "properties": {"channel": {"type": "string"}, "text": {"type": "string"}}}},
-            {"name": "GOOGLECALENDAR_LIST_EVENTS", "description": "List bounded event metadata.", "inputSchema": {"type": "object", "properties": {"timeMin": {"type": "string"}, "timeMax": {"type": "string"}}}},
+            {"name": "GOOGLECALENDAR_EVENTS_LIST", "description": "List bounded calendar events.", "inputSchema": {"type": "object", "properties": {"calendar_id": {"type": "string"}, "max_results": {"type": "integer"}}, "required": ["calendar_id", "max_results"], "additionalProperties": false}},
             {"name": "GOOGLECALENDAR_CREATE_EVENT", "description": "Create a reviewed event.", "inputSchema": {"type": "object", "properties": {"summary": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"}}}},
             {"name": "GOOGLEDOCS_GET_DOCUMENT", "description": "Read a bounded document.", "inputSchema": {"type": "object", "properties": {"documentId": {"type": "string"}}}},
             {"name": "GOOGLEDOCS_CREATE_DOCUMENT", "description": "Create a reviewed document.", "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}}}},
@@ -304,17 +316,21 @@ pub fn offline_endpoint(op: Operation, raw: &str) -> bool {
 /// exact fixture definition are admitted through the shared queue.
 pub const REST_ENDPOINT: &str = crate::composio_rest::REST_ENDPOINT;
 pub const REST_READ_TOOL: &str = crate::composio_rest::READ_TOOL;
+pub const REST_CALENDAR_TOOL: &str = crate::composio_rest::CALENDAR_READ_TOOL;
 pub fn rest_endpoint(op: Operation, raw: &str) -> bool {
     crate::tools::mcp_endpoint(op, raw).as_deref() == Some(REST_ENDPOINT)
 }
 pub fn rest_definition_matches(name: &str, args: &Value, definition: Option<&Value>) -> bool {
-    if name != REST_READ_TOOL || args != &json!({}) {
+    let exact = (name == REST_READ_TOOL && args == &json!({}))
+        || (name == REST_CALENDAR_TOOL
+            && args == &json!({"calendar_id": "primary", "max_results": 1}));
+    if !exact {
         return false;
     }
     let Ok(catalog) = fixture_catalog() else {
         return false;
     };
-    let Some(tool) = catalog.tool(REST_READ_TOOL) else {
+    let Some(tool) = catalog.tool(name) else {
         return false;
     };
     definition == Some(&tool.raw)
@@ -880,7 +896,7 @@ mod tests {
         for constraint in [
             json!({"type":"string","pattern":"safe"}),
             json!({"$ref":"https://example.test/schema"}),
-            json!({"type":"integer"}),
+            json!({"type":"number"}),
         ] {
             let mut v = fixture_tools_list();
             v["result"]["tools"][0]["inputSchema"]["properties"]["query"] = constraint;

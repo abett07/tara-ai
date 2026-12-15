@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 pub const REST_ENDPOINT: &str = "https://backend.composio.dev/api/v3.1";
 pub const READ_TOOL: &str = "SLACK_LIST_CHANNELS";
+pub const CALENDAR_READ_TOOL: &str = "GOOGLECALENDAR_EVENTS_LIST";
 const MAX_BODY: usize = 256 * 1024;
 const MAX_CONFIG: u64 = 8192;
 
@@ -206,6 +207,9 @@ impl Client {
     }
     /// Fail closed unless the exact configured account reports ACTIVE.
     pub async fn require_active(&self) -> Result<Value, String> {
+        self.require_active_toolkit("slack").await
+    }
+    pub async fn require_active_toolkit(&self, expected: &str) -> Result<Value, String> {
         let (status, value) = self
             .send(
                 reqwest::Method::GET,
@@ -222,23 +226,47 @@ impl Client {
         let toolkit = value["toolkit"]["slug"]
             .as_str()
             .or_else(|| value["toolkit_slug"].as_str());
-        if toolkit.is_some_and(|t| !t.eq_ignore_ascii_case("slack")) {
+        if !toolkit.is_some_and(|t| t.eq_ignore_ascii_case(expected)) {
             return Err("Composio connected account toolkit does not match the read.".into());
+        }
+        if let Some(want) = self.config.auth_config_id.as_deref() {
+            let auth = value["auth_config"]["id"]
+                .as_str()
+                .or_else(|| value["auth_config_id"].as_str());
+            if auth.is_some() && auth != Some(want) {
+                return Err("Composio auth config does not match the read.".into());
+            }
         }
         Ok(value)
     }
     /// One exact read. ACTIVE is re-checked immediately before execution, so
     /// a revoked/deleted account fails here without an execute request.
     pub async fn execute_read(&self) -> Result<String, String> {
-        self.require_active().await?;
+        self.execute_tool(READ_TOOL).await
+    }
+    pub async fn execute_tool(&self, tool: &str) -> Result<String, String> {
+        let (toolkit, arguments) = match tool {
+            READ_TOOL => ("slack", json!({})),
+            CALENDAR_READ_TOOL => (
+                "googlecalendar",
+                json!({"calendar_id": "primary", "max_results": 1}),
+            ),
+            _ => return Err("Not the exact reviewed Composio REST read.".into()),
+        };
+        let account = self.require_active_toolkit(toolkit).await?;
+        let auth_verified = self.config.auth_config_id.as_deref().is_some_and(|want| {
+            account["auth_config"]["id"].as_str() == Some(want)
+                || account["auth_config_id"].as_str() == Some(want)
+        });
+        let started = crate::runs::unix_now();
         let (status, value) = self
             .send(
                 reqwest::Method::POST,
-                &format!("/tools/execute/{READ_TOOL}"),
+                &format!("/tools/execute/{tool}"),
                 Some(json!({
                     "connected_account_id": self.config.connected_account_id,
                     "user_id": self.config.user_id,
-                    "arguments": {}
+                    "arguments": arguments.clone()
                 })),
             )
             .await?;
@@ -253,12 +281,21 @@ impl Client {
         let count = data["channels"]
             .as_array()
             .map(|a| a.len())
+            .or_else(|| data["items"].as_array().map(|a| a.len()))
+            .or_else(|| data["events"].as_array().map(|a| a.len()))
             .or_else(|| data.as_array().map(|a| a.len()));
         let log_id = value["log_id"].as_str().filter(|v| valid_id(v));
         Ok(json!({
             "provider": "composio_rest",
-            "tool": READ_TOOL,
+            "tool": tool,
+            "http_status": status,
+            "executed_at_unix": started,
             "connected_account_id": self.config.connected_account_id,
+            "auth_config_id": self.config.auth_config_id,
+            "auth_config_verified": auth_verified,
+            "toolkit": toolkit,
+            "successful": true,
+            "arguments": arguments,
             "account_status_checked": "ACTIVE",
             "output_digest": crate::library::digest(&serde_json::to_vec(data).unwrap_or_default()),
             "item_count": count,
@@ -304,10 +341,14 @@ pub async fn execute_payload(payload: &str, dispatch: &AtomicU8) -> Result<Strin
     if !payload_allowed(Operation::McpCall, payload) {
         return Err("Not the exact reviewed Composio REST read.".into());
     }
+    let name = serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|v| v["name"].as_str().map(str::to_owned))
+        .ok_or("Not the exact reviewed Composio REST read.")?;
     let config = Config::load(&Config::default_path())?;
     let client = Client::production(config)?;
     dispatch.store(1, Ordering::Release);
-    client.execute_read().await
+    client.execute_tool(&name).await
 }
 
 #[cfg(test)]
@@ -315,7 +356,11 @@ pub async fn execute_payload_with_client(payload: &str, client: &Client) -> Resu
     if !payload_allowed(Operation::McpCall, payload) {
         return Err("Not the exact reviewed Composio REST read.".into());
     }
-    client.execute_read().await
+    let name = serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|v| v["name"].as_str().map(str::to_owned))
+        .ok_or("Not the exact reviewed Composio REST read.")?;
+    client.execute_tool(&name).await
 }
 
 #[cfg(test)]
@@ -329,6 +374,7 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     enum Mode {
         Active,
+        ActiveCalendar,
         Inactive,
         Deleted,
         ExecuteFails,
@@ -386,11 +432,20 @@ mod tests {
                             200,
                             json!({"id":"ca_test0825","status":"INACTIVE","toolkit":{"slug":"slack"}}),
                         ),
+                        Mode::ActiveCalendar => (
+                            200,
+                            json!({"id":"ca_test0825","status":"ACTIVE","toolkit":{"slug":"googlecalendar"},"auth_config":{"id":"ac_test0825"}}),
+                        ),
                         _ => (
                             200,
                             json!({"id":"ca_test0825","status":"ACTIVE","toolkit":{"slug":"slack"}}),
                         ),
                     }
+                } else if first.starts_with("POST /tools/execute/GOOGLECALENDAR_EVENTS_LIST") {
+                    (
+                        200,
+                        json!({"successful":true,"error":null,"log_id":"log_cal1","data":{"items":[]}}),
+                    )
                 } else if first.starts_with("POST /tools/execute/SLACK_LIST_CHANNELS") {
                     if current == Mode::ExecuteFails {
                         (
@@ -505,6 +560,34 @@ mod tests {
         let m = mock(Mode::ExecuteFails);
         assert!(block_on(client(&m).execute_read()).is_err());
         assert_eq!(m.requests.lock().unwrap().len(), 2);
+    }
+    #[test]
+    fn calendar_exact_read_executes_and_wrong_args_denied() {
+        use crate::composio_adapter as adapter;
+        assert!(!adapter::rest_definition_matches(
+            CALENDAR_READ_TOOL,
+            &json!({"calendar_id":"primary","max_results":2}),
+            None
+        ));
+        assert!(!adapter::rest_definition_matches(
+            "GOOGLECALENDAR_CREATE_EVENT",
+            &json!({}),
+            None
+        ));
+        let m = mock(Mode::ActiveCalendar);
+        let receipt = block_on(client(&m).execute_tool(CALENDAR_READ_TOOL)).unwrap();
+        assert!(receipt.contains(CALENDAR_READ_TOOL), "{receipt}");
+        assert!(receipt.contains("\"http_status\":200"), "{receipt}");
+        assert!(receipt.contains("\"item_count\":0"), "{receipt}");
+        assert!(!receipt.contains(KEY));
+        let reqs = m.requests.lock().unwrap().clone();
+        assert!(
+            reqs[1].contains("POST /tools/execute/GOOGLECALENDAR_EVENTS_LIST"),
+            "{reqs:?}"
+        );
+        assert!(reqs[1].contains("\"calendar_id\":\"primary\""), "{reqs:?}");
+        assert!(reqs[1].contains("\"max_results\":1"), "{reqs:?}");
+        assert!(block_on(client(&m).execute_tool("GOOGLECALENDAR_CREATE_EVENT")).is_err());
     }
     #[test]
     fn shared_queue_exact_read_claim_routes_to_rest_client() {

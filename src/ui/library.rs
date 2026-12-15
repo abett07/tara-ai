@@ -1677,7 +1677,11 @@ pub fn connectors(s: &State, k: &Kit) -> El {
         composio = composio.child(detail("One bounded offline example: list synthetic Slack channels. Prepare a separate exact read approval; no socket, actual Slack account or write authority.",k))
             .child(Button::new("Review synthetic Composio read").variant(ButtonVariant::Outline)
                 .press_on_return(true).disabled(!s.live_allowed() || s.current().archived)
-                .on_press(State::propose_composio_offline_read).build(k).key("composio-offline-read"));
+                .on_press(State::propose_composio_offline_read).build(k).key("composio-offline-read"))
+            .child(detail("Exact live read only: GOOGLECALENDAR_EVENTS_LIST calendar_id=primary max_results=1 through the shared queue. Requires mode-0600 ~/.config/tara/composio.env and an ACTIVE googlecalendar connected account; ACTIVE is re-checked before execute. No write tool is admitted.",k))
+            .child(Button::new("Review Google Calendar read (Composio)").variant(ButtonVariant::Outline)
+                .press_on_return(true).disabled(!s.live_allowed() || s.current().archived)
+                .on_press(State::propose_composio_calendar_read).build(k).key("composio-calendar-read"));
         body = body.child(composio);
         if let Some(policy) = s.preflight_policy.filter(|p| p.bot == s.active_bot_id()) {
             let chat = s.current().id;
