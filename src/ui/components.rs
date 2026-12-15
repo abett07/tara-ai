@@ -133,7 +133,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
         .child(
             TextInput::new(&state.current().draft)
                 .label("Message")
-                .placeholder("Message")
+                .placeholder("Message — Enter to send")
                 .plain()
                 .text_style(BODY)
                 .height(44.0)
@@ -210,6 +210,15 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                         .instant_changes()
                         .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
+        );
+    }
+    if state.busy_current() {
+        wrapper = wrapper.child(
+            text("T.A.R.A. is replying… you can stop anytime.")
+                .key("composer-busy-status")
+                .role("status")
+                .font(kit.ty.small)
+                .color(kit.c.text_muted),
         );
     }
     wrapper.child(input_row)

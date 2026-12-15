@@ -85,7 +85,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             }));
         if let Some(part) = state.streaming_text() {
             history = history.child(if part.is_empty() {
-                text("Waiting for the provider…")
+                text("T.A.R.A. is thinking…")
                     .key("provider-loading")
                     .role("status")
                     .font(kit.ty.ui)
