@@ -127,12 +127,12 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                 .on_press(|s: &mut State| s.dialog = crate::app::Dialog::AttachMenu)
                 .build(kit)
                 .key("attach-text")
-                .size(24.0, 24.0),
+                .size(44.0, 44.0),
         )
         .child(
             TextInput::new(&state.current().draft)
                 .label("Message")
-                .placeholder("Message")
+                .placeholder("Message — Enter to send")
                 .plain()
                 .text_style(BODY)
                 .height(40.0)
@@ -154,7 +154,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                     .on_press(|s: &mut State| s.dialog = crate::app::Dialog::VoicePreview)
                     .build(kit)
                     .key("voice-control")
-                    .size(24.0, 24.0)
+                    .size(44.0, 44.0)
             },
         );
     let mut wrapper = col().w_full().gap(6.0).instant_changes();
@@ -207,8 +207,17 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
                         .build(kit)
                         .key("cancel-reply")
                         .instant_changes()
-                        .size(30.0, 30.0),
+                        .size(40.0, 40.0),
                 ),
+        );
+    }
+    if state.busy_current() {
+        wrapper = wrapper.child(
+            text("T.A.R.A. is replying… you can stop anytime.")
+                .key("composer-busy-status")
+                .role("status")
+                .font(kit.ty.small)
+                .color(kit.c.text_muted),
         );
     }
     wrapper.child(input_row)

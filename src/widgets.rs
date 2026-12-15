@@ -268,7 +268,7 @@ pub fn message_bubble_colored(
     };
     let actions = row()
         .gap(4.0)
-        .h(24.0)
+        .h(36.0)
         .child(
             small_action(
                 if incoming { &SMILE } else { kit.glyph.copy },
@@ -296,7 +296,7 @@ pub fn message_bubble_colored(
             })
             .build(kit)
             .key(format!("{key}-reaction"))
-            .size(24.0, 24.0)
+            .size(36.0, 36.0)
             .radius(12.0)
             .fill(if reacted { kit.c.layer_02 } else { kit.c.page }),
         )
@@ -310,7 +310,7 @@ pub fn message_bubble_colored(
                 })
                 .build(kit)
                 .key(format!("{key}-reply"))
-                .size(24.0, 24.0),
+                .size(36.0, 36.0),
         )
         .child(
             small_action(&MORE, "Message options")
@@ -321,7 +321,7 @@ pub fn message_bubble_colored(
                 })
                 .build(kit)
                 .key(format!("{key}-more"))
-                .size(24.0, 24.0),
+                .size(36.0, 36.0),
         );
     align.key(&key).w_full().child(
         (if incoming {

@@ -85,7 +85,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             }));
         if let Some(part) = state.streaming_text() {
             history = history.child(if part.is_empty() {
-                text("Waiting for the provider…")
+                text("T.A.R.A. is thinking…")
                     .key("provider-loading")
                     .role("status")
                     .font(kit.ty.ui)
@@ -124,7 +124,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 })
                 .build(kit)
-                .size(38.0, 38.0)
+                .size(44.0, 44.0)
         } else {
             Button::new(label)
                 .label_with(move |style, ink| {
@@ -144,7 +144,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     }
                 })
                 .build(kit)
-                .h(38.0)
+                .h(44.0)
                 .px(14.0)
         };
         control
@@ -275,8 +275,8 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 })
                 .build(kit)
                 .key("open-history")
-                .size(38.0, 38.0)
-                .radius(19.0)
+                .size(44.0, 44.0)
+                .radius(22.0)
                 .fill(kit.c.bg_base)
                 .absolute(12.0, 12.0)
                 .child(
