@@ -4133,6 +4133,12 @@ mod intelligence_native_tests {
             "settings-notifications",
             "settings-help",
             "settings-legal",
+            "settings-general-account",
+            "settings-general-usage",
+            "settings-permissions",
+            "settings-report-issue",
+            "settings-app-updates",
+            "settings-meta-account",
         ] {
             let rect = rect_of_key(&r, key);
             assert!(rect[3] >= 52.0, "{key} height {}", rect[3]);
@@ -4147,6 +4153,8 @@ mod intelligence_native_tests {
             "data-import-memory",
             "data-export-information",
             "data-reset-agent",
+            "data-reset-confirmation",
+            "data-help-improve",
         ] {
             assert!(
                 rect_of_key(&r, key)[3] >= 52.0,
@@ -4180,6 +4188,10 @@ mod intelligence_native_tests {
             "browser-protocol-ssh",
             "browser-protocol-smtp",
             "browser-protocol-tcp-udp",
+            "browser-extension-sidebar",
+            "browser-extension-approvals",
+            "perm-connector-default-some",
+            "perm-web-default-always",
         ] {
             assert!(
                 height_of_key(&r, key) >= 52.0,

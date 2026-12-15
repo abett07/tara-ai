@@ -227,6 +227,13 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .color(kit.c.text_muted)
                         .wrap(),
                 )
+                .child(if state.dialog == Dialog::WalletPreview {
+                    col().w_full().gap(8.).key("wallet-detail")
+                        .child(honest_row("Payment method", "No card or payment method is stored. Card details are never collected here.", "None", &crate::widgets::CHECK, kit).build(kit).key("wallet-payment-method").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+                        .child(honest_row("Purchase history", "No purchases have been made from this app.", "Empty", &crate::widgets::LIST, kit).build(kit).key("wallet-purchase-history").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+                } else {
+                    col()
+                })
                 .footer(
                     row()
                         .gap(8.0)
@@ -1108,6 +1115,12 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
             col()
                 .w_full()
                 .gap(12.0)
+                .child(text("GENERAL").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    col().w_full().padding(8.).gap(2.).radius(18.).fill(k.c.layer_01)
+                        .child(honest_row("Account", "Local profile only. No account service is connected.", "Local only", &crate::widgets::CHECK, k).build(k).key("settings-general-account").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+                        .child(honest_row("Usage", "No billing or metered usage is tracked here. Provider usage stays with the selected provider.", "Not tracked", &crate::widgets::LIST, k).build(k).key("settings-general-usage").w_full().h(crate::theme::SETTINGS_ROW).justify_start()),
+                )
                 .child(text("APPEARANCE").font(k.ty.small).color(k.c.text_muted))
                 .child(
                     row()
@@ -1294,7 +1307,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .radius(20.)
                         .fill(k.c.layer_01)
                         .child(
-                            menu_row("Wallet & purchases", &crate::widgets::FOLDER, k)
+                            menu_row("Wallet", &crate::widgets::FOLDER, k)
                                 .on_press(|s: &mut State| {
                                     s.dialog = crate::app::Dialog::WalletPreview
                                 })
@@ -1306,7 +1319,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         )
                         .child(
                             honest_row(
-                                "Secure store",
+                                "Secure credentials store",
                                 "No secret retrieval from Settings.",
                                 "Unavailable",
                                 &crate::widgets::CHECK,
@@ -1317,6 +1330,15 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                             .w_full()
                             .h(crate::theme::SETTINGS_ROW)
                             .justify_start(),
+                        )
+                        .child(
+                            menu_row("Permissions", &crate::widgets::CHECK, k)
+                                .on_press(|s: &mut State| s.open_computer())
+                                .build(k)
+                                .key("settings-permissions")
+                                .w_full()
+                                .h(crate::theme::SETTINGS_ROW)
+                                .justify_start(),
                         )
                         .child(
                             honest_row(
@@ -1376,7 +1398,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .fill(k.c.layer_01)
                         .child(
                             honest_row(
-                                "Help",
+                                "Help & support",
                                 "No help centre connected.",
                                 "Unavailable",
                                 &crate::widgets::NOTE,
@@ -1389,8 +1411,16 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                             .justify_start(),
                         )
                         .child(
+                            honest_row("Report an issue", "No issue reporter is connected here.", "Unavailable", &crate::widgets::NOTE, k)
+                            .build(k).key("settings-report-issue").w_full().h(crate::theme::SETTINGS_ROW).justify_start(),
+                        )
+                        .child(
+                            honest_row("App updates", "No update channel is configured in this build.", "Unavailable", &crate::widgets::LIST, k)
+                            .build(k).key("settings-app-updates").w_full().h(crate::theme::SETTINGS_ROW).justify_start(),
+                        )
+                        .child(
                             honest_row(
-                                "Legal",
+                                "Legal info",
                                 "No legal documents bundled.",
                                 "Unavailable",
                                 &crate::widgets::LIST,
@@ -1403,6 +1433,12 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                             .justify_start(),
                         ),
                 ),
+        )
+        .child(
+            col().w_full().gap(8.)
+                .child(text("YOUR ACCOUNT").font(k.ty.small).color(k.c.text_muted))
+                .child(col().w_full().padding(8.).gap(2.).radius(20.).fill(k.c.layer_01)
+                    .child(honest_row("Meta Account", "Password, security, personal details. No Meta account is connected here.", "Not connected", &crate::widgets::CHECK, k).build(k).key("settings-meta-account").w_full().h(crate::theme::SETTINGS_ROW).justify_start())),
         )
         .child(
             col()
@@ -1482,11 +1518,13 @@ fn data_controls(state: &State, k: &Kit) -> El {
         .filter(|c| c.archived && c.bot_id == state.active_bot_id())
         .count();
     col().w_full().gap(14.)
-        .child(text("Manage local conversation history for the selected agent.").font(k.ty.body).color(k.c.text_muted).wrap())
-        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
-        .child(honest_row("Import memory", "No import performed from this surface.", "Unavailable", &crate::widgets::FOLDER, k).build(k).key("data-import-memory").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
-        .child(honest_row("Export information", "Use a document export menu where available.", "Unavailable here", &crate::widgets::NOTE, k).build(k).key("data-export-information").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(text("Your privacy is important to us. Manage local conversation history for the selected agent; nothing here is shared or used to improve models.").font(k.ty.body).color(k.c.text_muted).wrap())
+        .child(honest_row("Help improve our AI models", "Allow interactions to be used to develop and improve AI. Off: no training use is configured.", "Off", &crate::widgets::CHECK, k).build(k).key("data-help-improve").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(Button::new(format!("Archived side chats ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Import memory to Muse", "No import performed from this surface.", "Unavailable", &crate::widgets::FOLDER, k).build(k).key("data-import-memory").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Download your agent data", "Use a document export menu where available. No agent-data download is generated here.", "Unavailable", &crate::widgets::NOTE, k).build(k).key("data-export-information").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
         .child(honest_row("Reset agent", "Destructive. Confirmation required; not performed.", "Unavailable", &crate::widgets::LIST, k).build(k).key("data-reset-agent").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Reset confirmation", "Reset would need a separate destructive confirmation naming the agent. That flow is not available, so nothing can be reset here.", "Unavailable", &crate::widgets::CHECK, k).build(k).key("data-reset-confirmation").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
         .child(text("Archiving hides conversations from active history and search. It is not deletion, a memory revocation, or cancellation of approved work.").font(k.ty.small).color(k.c.text_muted).wrap())
         .child(text("Provider privacy and retention are governed by the selected provider. No local control can delete a request already transmitted.").font(k.ty.small).color(k.c.text_muted).wrap())
 }
