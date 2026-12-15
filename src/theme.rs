@@ -16,6 +16,9 @@ pub const RADIUS_SM: f32 = 8.0;
 pub const RADIUS_MD: f32 = 12.0;
 pub const RADIUS_LG: f32 = 16.0;
 pub const TOUCH_TARGET: f32 = 44.0;
+// Calm premium settings/browser surface (swarm2 front-design spec).
+pub const SETTINGS_COLUMN: f32 = 720.0;
+pub const SETTINGS_ROW: f32 = 52.0;
 pub const MIN_TEXT_CONTRAST: f32 = 4.5;
 
 /// WCAG contrast ratio between two `#rrggbb` colors.

@@ -937,6 +937,46 @@ fn menu_row(label: &str, glyph: &'static rune::Icon, _kit: &Kit) -> Button {
                 .child(text(&name).font(style).color(ink))
         })
 }
+/// Honest unavailable row: visible, labelled, disabled. Never implies a
+/// connected account, stored secret, device, or payment method exists.
+fn honest_row(
+    label: &str,
+    detail: &str,
+    value: &str,
+    glyph: &'static rune::Icon,
+    k: &Kit,
+) -> Button {
+    let (name, detail, value) = (label.to_owned(), detail.to_owned(), value.to_owned());
+    let muted = k.c.text_muted;
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .disabled(true)
+        .label_with(move |style, ink| {
+            row()
+                .w_full()
+                .center_y()
+                .gap(11.0)
+                .child(rune::icon(glyph, 17.0).color(ink))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(&name).font(style).color(ink).wrap())
+                        .child(
+                            text(&detail)
+                                .font(rune::TextStyle::new(12.5, 400.0))
+                                .color(muted)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    text(&value)
+                        .font(rune::TextStyle::new(12.5, 500.0))
+                        .color(muted),
+                )
+        })
+}
 fn setting_row(title: &str, detail: &str, k: &Kit) -> El {
     col()
         .w_full()
@@ -951,8 +991,8 @@ fn setting_row(title: &str, detail: &str, k: &Kit) -> El {
 fn settings_page(state: &State, k: &Kit, width: f32) -> El {
     let settings = col()
         .w_full()
-        .max_w(640.0)
-        .gap(22.0)
+        .max_w(crate::theme::SETTINGS_COLUMN)
+        .gap(24.0)
         .child(
             row()
                 .w_full()
@@ -1063,7 +1103,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("settings-appearance")
                                 .w_full()
-                                .h(44.)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
                         )
                         .child(
@@ -1072,7 +1112,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("settings-connectors")
                                 .w_full()
-                                .h(44.)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
                         )
                         .child(
@@ -1081,7 +1121,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("settings-data-controls")
                                 .w_full()
-                                .h(44.)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
                         ),
                 ),
@@ -1106,7 +1146,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("open-notes")
                                 .w_full()
-                                .h(44.0)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
                         )
                         .child(
@@ -1118,7 +1158,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("open-search")
                                 .w_full()
-                                .h(44.0)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
                         )
                         .child(
@@ -1127,8 +1167,179 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .build(k)
                                 .key("settings-shortcuts")
                                 .w_full()
-                                .h(44.0)
+                                .h(crate::theme::SETTINGS_ROW)
                                 .justify_start(),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .child(
+                    text("BROWSER & PERMISSIONS")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .padding(8.)
+                        .gap(2.)
+                        .radius(20.)
+                        .fill(k.c.layer_01)
+                        .child(
+                            menu_row("Browser permissions", &crate::widgets::SHAPES, k)
+                                .on_press(|s: &mut State| s.open_computer())
+                                .build(k)
+                                .key("settings-browser-permissions")
+                                .w_full()
+                                .h(crate::theme::SETTINGS_ROW)
+                                .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Website permissions",
+                                "Default deny. No websites granted.",
+                                "None granted",
+                                &crate::widgets::CHECK,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-website-permissions")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .child(
+                    text("ACCOUNT & ACCESS")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .padding(8.)
+                        .gap(2.)
+                        .radius(20.)
+                        .fill(k.c.layer_01)
+                        .child(
+                            honest_row(
+                                "Wallet & purchases",
+                                "No payment method. No card collection.",
+                                "Unavailable",
+                                &crate::widgets::FOLDER,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-wallet")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Secure store",
+                                "No secret retrieval from Settings.",
+                                "Unavailable",
+                                &crate::widgets::CHECK,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-secure-store")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Messaging channels",
+                                "No channel connected here.",
+                                "Not connected",
+                                &crate::widgets::NOTE,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-messaging-channels")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Devices",
+                                "No device connected here.",
+                                "None",
+                                &crate::widgets::SHAPES,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-devices")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Notifications",
+                                "No notification delivery configured.",
+                                "Unavailable",
+                                &crate::widgets::LIST,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-notifications")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.)
+                .child(text("SUPPORT").font(k.ty.small).color(k.c.text_muted))
+                .child(
+                    col()
+                        .w_full()
+                        .padding(8.)
+                        .gap(2.)
+                        .radius(20.)
+                        .fill(k.c.layer_01)
+                        .child(
+                            honest_row(
+                                "Help",
+                                "No help centre connected.",
+                                "Unavailable",
+                                &crate::widgets::NOTE,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-help")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
+                        )
+                        .child(
+                            honest_row(
+                                "Legal",
+                                "No legal documents bundled.",
+                                "Unavailable",
+                                &crate::widgets::LIST,
+                                k,
+                            )
+                            .build(k)
+                            .key("settings-legal")
+                            .w_full()
+                            .h(crate::theme::SETTINGS_ROW)
+                            .justify_start(),
                         ),
                 ),
         )
@@ -1175,7 +1386,7 @@ fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
         .child(
             col()
                 .w_full()
-                .max_w(640.)
+                .max_w(crate::theme::SETTINGS_COLUMN)
                 .gap(18.)
                 .padding(if width < 600. { 18. } else { 36. })
                 .child(
@@ -1188,7 +1399,8 @@ fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
                                 .variant(ButtonVariant::Ghost)
                                 .on_press(State::close_dialog)
                                 .build(k)
-                                .key("settings-subpage-back"),
+                                .key("settings-subpage-back")
+                                .h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             text(title)
@@ -1209,7 +1421,10 @@ fn data_controls(state: &State, k: &Kit) -> El {
         .count();
     col().w_full().gap(14.)
         .child(text("Manage local conversation history for the selected agent.").font(k.ty.body).color(k.c.text_muted).wrap())
-        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived"))
+        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Import memory", "No import performed from this surface.", "Unavailable", &crate::widgets::FOLDER, k).build(k).key("data-import-memory").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Export information", "Use a document export menu where available.", "Unavailable here", &crate::widgets::NOTE, k).build(k).key("data-export-information").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
+        .child(honest_row("Reset agent", "Destructive. Confirmation required; not performed.", "Unavailable", &crate::widgets::LIST, k).build(k).key("data-reset-agent").w_full().h(crate::theme::SETTINGS_ROW).justify_start())
         .child(text("Archiving hides conversations from active history and search. It is not deletion, a memory revocation, or cancellation of approved work.").font(k.ty.small).color(k.c.text_muted).wrap())
         .child(text("Provider privacy and retention are governed by the selected provider. No local control can delete a request already transmitted.").font(k.ty.small).color(k.c.text_muted).wrap())
 }
