@@ -98,17 +98,31 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                     && state.library_split
                     && cx.window_size().0 >= 1400.
                 {
-                    row()
-                        .grow(1.)
-                        .min_w(0.)
-                        .h_full()
-                        .child(
-                            ui::chat::chat(state, kit, &ShellLayout::for_width(1024.))
-                                .grow(1.)
-                                .min_w(0.),
-                        )
-                        .child(rule())
-                        .child(ui::library::page(state, kit, true).w(state.library_split_width.clamp(380., 760.)).min_w(0.))
+                    if state.library_split_swapped {
+                        row()
+                            .grow(1.)
+                            .min_w(0.)
+                            .h_full()
+                            .child(ui::library::page(state, kit, true).w(state.library_split_width.clamp(380., 760.)).min_w(0.))
+                            .child(rule())
+                            .child(
+                                ui::chat::chat(state, kit, &ShellLayout::for_width(1024.))
+                                    .grow(1.)
+                                    .min_w(0.),
+                            )
+                    } else {
+                        row()
+                            .grow(1.)
+                            .min_w(0.)
+                            .h_full()
+                            .child(
+                                ui::chat::chat(state, kit, &ShellLayout::for_width(1024.))
+                                    .grow(1.)
+                                    .min_w(0.),
+                            )
+                            .child(rule())
+                            .child(ui::library::page(state, kit, true).w(state.library_split_width.clamp(380., 760.)).min_w(0.))
+                    }
                 } else {
                     section_page(
                         state,
@@ -283,6 +297,74 @@ mod tests {
         let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
         r.frame(0.);
         assert!(r.find("library-split-toggle").is_none());
+    }
+    #[test]
+    fn parity100_b_reference_surfaces() {
+        use crate::workspace::Section;
+        use rune::accesskit::Action;
+        // F07 identity: VIBE + Edit + SOUL/MEMORY cards
+        let mut s = State::default();
+        s.show_activity = true;
+        s.activity_tab = 2;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 1200.), Env::new(false, 1.));
+        r.frame(0.);
+        for key in ["identity-vibe", "identity-edit", "identity-soul-card", "identity-memory-card", "identity-soul", "identity-memory"] {
+            assert!(r.find(key).is_some(), "missing {key}");
+        }
+        drop(r);
+        // F06 soul toolbar inserts markdown into instructions draft
+        let mut s = State::default();
+        s.open_soul();
+        let mut r = super::boxed_test_runtime(s, view, (390., 1600.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("soul-toolbar").is_some());
+        assert!(r.accessibility_action("soul-tool-bullet", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.intelligence.fields[6].text.contains("- Item"));
+        drop(r);
+        // F09 mail onboarding Continue routes to Connectors
+        let mut s = State::default();
+        s.dialog = crate::app::Dialog::EmailPreview;
+        let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.accessibility_action("email-open-connectors", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.section, Some(Section::Connectors));
+        drop(r);
+        // F12 feed liked filter empty state (demo feed)
+        let mut s = State::default();
+        s.open_section(Section::Feed);
+        s.feed_liked_only = true;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 1200.), Env::new(false, 1.));
+        r.frame(0.);
+        if r.state.is_demo() {
+            assert!(r.find("feed-liked-only").is_some());
+            assert!(r.find("feed-liked-empty").is_some());
+            assert!(r.find("feed-prompt-help").is_some());
+        }
+        drop(r);
+        // F16/F17 library media images heading + podcast create honest notice
+        let mut s = State::default();
+        s.open_section(Section::Library);
+        s.library_media = true;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 1600.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("library-images-count").is_some());
+        assert!(r.accessibility_action("library-podcasts-create", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.library_error.as_deref().is_some_and(|e| e.contains("not available yet")));
+        drop(r);
+        // F18 split swap toggle
+        let mut s = State::default();
+        s.open_section(Section::Library);
+        s.library_split = true;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.accessibility_action("library-split-swap", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.library_split_swapped);
+        assert!(r.find("message-input").is_some());
+        assert!(r.find("library-search").is_some());
     }
     #[test]
     fn frontend_split_resize_mic_and_browser_toggles_fail_closed() {

@@ -61,6 +61,15 @@ fn error(s: &State, k: &Kit) -> El {
         .w_full()
         .wrap()
 }
+/// Editor-toolbar insert: appends a Markdown snippet to the
+/// Behavioral instructions draft field (index 6). Draft only;
+/// saving still goes through the reviewed Soul save path.
+fn soul_insert(s: &mut State, snippet: &str) {
+    if let Some(field) = s.intelligence.fields.get_mut(6) {
+        let next = format!("{}{snippet}", field.text);
+        field.replace_text(next);
+    }
+}
 pub fn soul(s: &State, k: &Kit) -> El {
     let mut body = col()
         .w_full()
@@ -76,6 +85,21 @@ pub fn soul(s: &State, k: &Kit) -> El {
         )
         .child(
             text("Local identity document · review changes before saving.")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(
+            row()
+                .key("soul-toolbar")
+                .w_full()
+                .gap(8.0)
+                .child(button("Heading").on_press(|s: &mut State| soul_insert(s, "\n## Heading\n")).build(k).key("soul-tool-heading").h(44.0))
+                .child(button("Bullet").on_press(|s: &mut State| soul_insert(s, "\n- Item")).build(k).key("soul-tool-bullet").h(44.0))
+                .child(button("Bold").on_press(|s: &mut State| soul_insert(s, " **bold**")).build(k).key("soul-tool-bold").h(44.0)),
+        )
+        .child(
+            text("Toolbar inserts Markdown into Behavioral instructions.")
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .wrap(),
@@ -473,6 +497,62 @@ pub fn memories(s: &State, k: &Kit) -> El {
                             .build(k)
                             .key(format!("memory-{id}-export"))
                             .h(44.0),
+                    )
+                    .child(
+                        text("Document menu")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .w_full()
+                            .key(format!("memory-{id}-menu")),
+                    )
+                    .child(
+                        button(if s.intelligence.memory_source { "Hide source" } else { "View source" })
+                            .pressed(s.intelligence.memory_source)
+                            .on_press(|s: &mut State| s.intelligence.memory_source = !s.intelligence.memory_source)
+                            .build(k)
+                            .key(format!("memory-{id}-source"))
+                            .h(44.0),
+                    );
+                let document = if s.intelligence.memory_source {
+                    document.child(
+                        text(m.markdown())
+                            .font(k.ty.small)
+                            .color(k.c.text_base)
+                            .w_full()
+                            .wrap_anywhere()
+                            .key(format!("memory-{id}-source-text")),
+                    )
+                } else {
+                    document
+                };
+                let copy_text = m.markdown();
+                let document = document
+                    .child(
+                        button("Copy Markdown")
+                            .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.copy(&copy_text))
+                            .build(k)
+                            .key(format!("memory-{id}-copy"))
+                            .h(44.0),
+                    )
+                    .child(
+                        button("Download PDF")
+                            .on_press(|s: &mut State| s.memory_export_unavailable("pdf"))
+                            .build(k)
+                            .key(format!("memory-{id}-pdf"))
+                            .h(44.0),
+                    )
+                    .child(
+                        button("Print")
+                            .on_press(|s: &mut State| s.memory_export_unavailable("print"))
+                            .build(k)
+                            .key(format!("memory-{id}-print"))
+                            .h(44.0),
+                    )
+                    .child(
+                        text("Delete uses Review withdrawal below; it clears stored bodies and revokes grants.")
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap(),
                     );
                 actions = actions.child(document.key(format!("memory-{id}-preview-text")));
             }

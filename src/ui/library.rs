@@ -166,6 +166,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .child(Button::new("Narrower").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width <= 380.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width - 40.)).build(k).key("library-split-narrower").h(crate::theme::TOUCH_TARGET))
                 .child(Button::new("Wider").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width >= 760.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width + 40.)).build(k).key("library-split-wider").h(crate::theme::TOUCH_TARGET))
                 .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.library_split_width = 540.).build(k).key("library-split-reset").h(crate::theme::TOUCH_TARGET))
+                .child(Button::new("Swap sides").variant(ButtonVariant::Ghost).press_on_return(true).pressed(s.library_split_swapped).on_press(|s: &mut State| s.library_split_swapped = !s.library_split_swapped).build(k).key("library-split-swap").h(crate::theme::TOUCH_TARGET))
         } else {
             col()
         })
@@ -235,6 +236,21 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .font(k.ty.small)
                             .color(k.c.text_muted)
                             .wrap(),
+                    )
+                    .child(
+                        Button::new(if kind == "podcasts" { "Create a podcast" } else { "Add a video" })
+                            .variant(ButtonVariant::Outline)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut State| {
+                                s.library_error = Some(if kind == "podcasts" {
+                                    "Podcast creation is not available yet. No audio is recorded, generated or stored.".into()
+                                } else {
+                                    "Video import is not available yet. Media import currently accepts images only.".into()
+                                });
+                            })
+                            .build(k)
+                            .key(format!("library-{kind}-create"))
+                            .h(crate::theme::TOUCH_TARGET),
                     ),
             );
         }
@@ -259,6 +275,22 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                         .h(crate::theme::TOUCH_TARGET),
                 ),
         );
+    }
+    if media {
+        let image_count = s
+            .library_entries
+            .iter()
+            .filter(|e| e.bot == bot && e.pixels.is_some())
+            .count();
+        body = body
+            .child(heading("Images", k))
+            .child(
+                detail(
+                    &format!("{image_count} local image previews \u{b7} PNG, JPEG or WebP, resized to 384 pixels maximum"),
+                    k,
+                )
+                .key("library-images-count"),
+            );
     }
     let mut count = 0;
     for entry in s.library_entries.iter().filter(|e| {

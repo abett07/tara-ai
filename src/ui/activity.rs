@@ -1790,18 +1790,90 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     ),
             )
             .child(
-                Button::new("Soul — edit identity and personality")
-                    .on_press(State::open_soul)
-                    .build(kit)
-                    .key("identity-soul")
-                    .h(44.0),
+                text("VIBE")
+                    .font(kit.ty.small)
+                    .color(kit.c.text_muted)
+                    .key("identity-vibe-label"),
             )
             .child(
-                Button::new("Memory — review and remember")
-                    .on_press(State::open_memories)
+                text({
+                    let vibe = state
+                        .bots
+                        .iter()
+                        .find(|b| b.id == state.active_bot_id())
+                        .map(|b| b.instructions.trim().to_owned())
+                        .unwrap_or_default();
+                    if vibe.is_empty() {
+                        "No vibe set yet. Edit Soul to describe how this agent should sound.".to_owned()
+                    } else {
+                        vibe.chars().take(280).collect::<String>()
+                    }
+                })
+                .font(kit.ty.ui)
+                .color(kit.c.text_base)
+                .wrap_anywhere()
+                .key("identity-vibe"),
+            )
+            .child(
+                Button::new("Edit")
+                    .variant(ButtonVariant::Outline)
+                    .press_on_return(true)
+                    .on_press(State::open_soul)
                     .build(kit)
-                    .key("identity-memory")
-                    .h(44.0),
+                    .key("identity-edit")
+                    .h(44.0)
+                    .radius(22.0),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        col()
+                            .key("identity-soul-card")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h(132.0)
+                            .padding(12.0)
+                            .gap(4.0)
+                            .radius(16.0)
+                            .fill(rune::color::hex("#5b4232").unwrap())
+                            .child(text("SOUL").font(kit.ty.ui_medium).color(rune::Color::WHITE))
+                            .child(text("ACCESS WITH CARE").font(kit.ty.small).color(rune::Color::WHITE.alpha(0.8)))
+                            .child(text(format!("Revision {}", state.intelligence.soul.as_ref().map_or(0, |s| s.revision))).font(kit.ty.small).color(rune::Color::WHITE.alpha(0.8)))
+                            .child(
+                                Button::new("Open Soul")
+                                    .variant(ButtonVariant::Ghost)
+                                    .press_on_return(true)
+                                    .on_press(State::open_soul)
+                                    .build(kit)
+                                    .key("identity-soul")
+                                    .h(44.0),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .key("identity-memory-card")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h(132.0)
+                            .padding(12.0)
+                            .gap(4.0)
+                            .radius(16.0)
+                            .fill(rune::color::hex("#4b2a6b").unwrap())
+                            .child(text("MEMORY").font(kit.ty.ui_medium).color(rune::Color::WHITE))
+                            .child(text("ACCESS WITH CARE").font(kit.ty.small).color(rune::Color::WHITE.alpha(0.8)))
+                            .child(text(if state.intelligence.memories.is_empty() { "Review remembered facts".to_owned() } else { format!("{} in current scope", state.intelligence.memories.len()) }).font(kit.ty.small).color(rune::Color::WHITE.alpha(0.8)).wrap())
+                            .child(
+                                Button::new("Open Memory")
+                                    .variant(ButtonVariant::Ghost)
+                                    .press_on_return(true)
+                                    .on_press(State::open_memories)
+                                    .build(kit)
+                                    .key("identity-memory")
+                                    .h(44.0),
+                            ),
+                    ),
             )
             .child(
                 Button::new("Inspect request context")

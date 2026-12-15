@@ -18,6 +18,7 @@ pub struct IntelligenceUi {
     pub preview: bool,
     pub memories: Vec<Memory>,
     pub memory_preview: Option<Memory>,
+    pub memory_source: bool,
     pub memory_grants: Vec<intelligence::MemoryGrant>,
     pub grant_inventory_scope: Option<(i64, i64, Owner)>,
     pub memory_share_source: Option<Memory>,
@@ -182,6 +183,7 @@ impl State {
     /// document; toggling the same snapshot closes the preview.
     /// Snapshots outside the current owner scope list are rejected.
     pub fn toggle_memory_preview(&mut self, snapshot: &Memory) {
+        self.intelligence.memory_source = false;
         if self.intelligence.memory_preview.as_ref() == Some(snapshot) {
             self.intelligence.memory_preview = None;
         } else if snapshot.owner == self.memory_owner()
@@ -189,6 +191,15 @@ impl State {
         {
             self.intelligence.memory_preview = Some(snapshot.clone());
         }
+    }
+    /// Reference export-menu rows that have no local backend yet.
+    /// Honest status only: never claims a PDF was rendered or a
+    /// print job was sent.
+    pub fn memory_export_unavailable(&mut self, kind: &str) {
+        self.intelligence.error = Some(match kind {
+            "pdf" => "PDF export is not available for memories yet. Download the Markdown file instead.".into(),
+            _ => "Printing is not available from this app yet. Download the Markdown file and print that.".into(),
+        });
     }
     /// Export the previewed exact revision as a new Markdown file.
     /// The picker callback holds BEGIN IMMEDIATE (Store::
