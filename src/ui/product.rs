@@ -250,6 +250,7 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                         .variant(ButtonVariant::Ghost)
                                         .on_press(move |s: &mut State| s.discuss_topic(title))
                                         .build(k)
+                                        .h(crate::theme::TOUCH_TARGET)
                                         .key(format!("feed-discuss-{i}")),
                                 ),
                         ),
