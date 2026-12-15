@@ -415,7 +415,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.living_report.key)
                     .build(k)
-                    .key("living-key"),
+                    .key("living-key")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 TextInput::new(&s.living_report.input)

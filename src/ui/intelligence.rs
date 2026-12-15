@@ -125,21 +125,21 @@ pub fn soul(s: &State, k: &Kit) -> El {
                     .on_press(|s: &mut State| s.intelligence.preview = !s.intelligence.preview)
                     .build(k)
                     .key("soul-preview")
-                    .h(44.0),
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 button("Reset draft")
                     .on_press(State::reset_soul_draft)
                     .build(k)
                     .key("soul-reset")
-                    .h(44.0),
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 button("Cancel")
                     .on_press(State::close_dialog)
                     .build(k)
                     .key("soul-cancel")
-                    .h(44.0),
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 Button::new("Save Soul")
@@ -147,7 +147,7 @@ pub fn soul(s: &State, k: &Kit) -> El {
                     .on_press(State::save_soul_draft)
                     .build(k)
                     .key("soul-save")
-                    .h(44.0),
+                    .h(crate::theme::TOUCH_TARGET),
             ),
     );
     if s.intelligence.preview
@@ -207,22 +207,22 @@ pub fn soul(s: &State, k: &Kit) -> El {
 }
 pub fn memories(s: &State, k: &Kit) -> El {
     let mut body=col().w_full().gap(12.0).child(text("User management. Personal records are private until explicitly shared with the selected agent. AI suggestions are excluded until accepted and remain inferences.").font(k.ty.ui).color(k.c.text_muted).w_full().wrap())
-        .child(row().gap(8.0).child(button("Agent private").pressed(!s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=false;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-agent").h(44.0))
-            .child(button("Personal private").pressed(s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=true;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-user").h(44.0)))
+        .child(row().gap(8.0).child(button("Agent private").pressed(!s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=false;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-agent").h(crate::theme::TOUCH_TARGET))
+            .child(button("Personal private").pressed(s.intelligence.personal).on_press(|s:&mut State|{s.intelligence.personal=true;s.clear_memory_draft();s.refresh_memories();}).build(k).key("memory-scope-user").h(crate::theme::TOUCH_TARGET)))
         .child(TextInput::new(&s.intelligence.query).label("Search memories").placeholder("Search memories").width(None).height(44.0).on_edit(|s:&mut State|&mut s.intelligence.query).on_change(|s:&mut State,_|s.refresh_memories()).build(k).key("memory-search"))
         .child(TextInput::new(&s.intelligence.topic).label("Memory topic").placeholder("Topic, e.g. garden").width(None).height(44.0).on_edit(|s:&mut State|&mut s.intelligence.topic).build(k).key("memory-topic"))
         .child(TextInput::new(&s.intelligence.body).label("Memory content").placeholder("Remember a fact — never a secret").width(None).height(60.0).on_edit(|s:&mut State|&mut s.intelligence.body).build(k).key("memory-body"))
-        .child(row().gap(8.0).child(button(if s.intelligence.learning_source.is_some(){"Save pending learning suggestion"}else if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save").h(44.0))
-            .child(button("Cancel edit").on_press(State::clear_memory_draft).build(k).key("memory-cancel").h(44.0)))
-        .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract").h(44.0))
-            .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop").h(44.0)))
+        .child(row().gap(8.0).child(button(if s.intelligence.learning_source.is_some(){"Save pending learning suggestion"}else if s.intelligence.selected.is_some(){"Save correction"}else{"Remember"}).on_press(State::save_memory).build(k).key("memory-save").h(crate::theme::TOUCH_TARGET))
+            .child(button("Cancel edit").on_press(State::clear_memory_draft).build(k).key("memory-cancel").h(crate::theme::TOUCH_TARGET)))
+        .child(row().gap(8.0).child(button("Suggest from this chat").on_press(State::extract_memory_suggestions).build(k).key("memory-extract").h(crate::theme::TOUCH_TARGET))
+            .child(button("Stop extraction").on_press(State::stop_extraction).build(k).key("memory-extract-stop").h(crate::theme::TOUCH_TARGET)))
         .child(error(s,k));
     body = body.child(
         button("Inspect explicit context-grant inventory")
             .on_press(State::inspect_context_grants)
             .build(k)
             .key("context-grant-inventory")
-            .h(44.0),
+            .h(crate::theme::TOUCH_TARGET),
     );
     if s.intelligence.grant_inventory_scope
         == Some((s.active_bot_id(), s.current().id, s.memory_owner()))
@@ -319,13 +319,15 @@ pub fn memories(s: &State, k: &Kit) -> El {
                 button("Edit")
                     .on_press(move |s: &mut State| s.edit_memory(id))
                     .build(k)
-                    .key(format!("memory-{id}-edit")),
+                    .key(format!("memory-{id}-edit"))
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 button("Review withdrawal")
                     .on_press(move |s: &mut State| s.review_memory_withdrawal(id, rev))
                     .build(k)
-                    .key(format!("memory-{id}-forget")),
+                    .key(format!("memory-{id}-forget"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
         {
             let snap = m.clone();
@@ -336,7 +338,7 @@ pub fn memories(s: &State, k: &Kit) -> El {
                     .on_press(move |s: &mut State| s.toggle_memory_preview(&snap))
                     .build(k)
                     .key(format!("memory-{id}-preview"))
-                    .h(44.0),
+                    .h(crate::theme::TOUCH_TARGET),
             );
             if previewing {
                 let owner = match m.owner {
@@ -416,7 +418,7 @@ pub fn memories(s: &State, k: &Kit) -> El {
                             })
                             .build(k)
                             .key(format!("memory-{id}-export"))
-                            .h(44.0),
+                            .h(crate::theme::TOUCH_TARGET),
                     );
                 actions = actions.child(document.key(format!("memory-{id}-preview-text")));
             }
@@ -426,7 +428,8 @@ pub fn memories(s: &State, k: &Kit) -> El {
                 button("Inspect version history")
                     .on_press(move |s: &mut State| s.inspect_memory_history(id, rev))
                     .build(k)
-                    .key(format!("memory-{id}-history")),
+                    .key(format!("memory-{id}-history"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         if let Some(ui) = s
@@ -463,20 +466,22 @@ pub fn memories(s: &State, k: &Kit) -> El {
                         button("Review restoration of this revision")
                             .on_press(move |s: &mut State| s.review_memory_restore(revision))
                             .build(k)
-                            .key(format!("memory-{id}-restore-{revision}")),
+                            .key(format!("memory-{id}-restore-{revision}"))
+                            .h(crate::theme::TOUCH_TARGET),
                     );
                 }
             }
             if let Some(r) = &ui.review {
                 let token = r.token().to_owned();
                 actions=actions.child(text(format!("Review exact before → after for memory #{}\nCurrent r{}: {}\n{}\nHistorical accepted r{}: {}\n{}\nCurrent source {}\nHistorical source {}\nCreates r{}. Five-minute one-use review; previous grants remain revoked.",id,m.revision,m.topic,m.body,r.source.revision,r.source.topic,r.source.body,h.versions.last().map(|v|v.digest.as_str()).unwrap_or("Unavailable"),r.source.digest,m.revision+1)).font(k.ty.small).wrap_anywhere())
-                    .child(button("Confirm reviewed restoration").on_press(move|s:&mut State|s.confirm_memory_restore(&token)).build(k).key("memory-restore-confirm"));
+                    .child(button("Confirm reviewed restoration").on_press(move|s:&mut State|s.confirm_memory_restore(&token)).build(k).key("memory-restore-confirm").h(crate::theme::TOUCH_TARGET));
             }
             actions = actions.child(
                 button("Close history")
                     .on_press(|s: &mut State| s.intelligence.memory_history = None)
                     .build(k)
-                    .key("memory-history-close"),
+                    .key("memory-history-close")
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         if let Some((bot, chat, r, _)) =
@@ -489,8 +494,8 @@ pub fn memories(s: &State, k: &Kit) -> El {
         {
             let _ = (bot, chat);
             actions=actions.child(text(format!("Withdraw exact memory #{} r{}? {} version records, {} grants, {} derived skills, {} dependent runs ({} awaiting/approved). Clear stored memory bodies, revoke grants and cancel/revoke dependent queued runs. Historical run payloads, source chats, backups and already-dispatched effects remain. No physical erasure.",m.id,m.revision,r.revisions,r.grants.len(),r.skills.len(),r.runs.len(),r.runs.iter().filter(|(_,s)|matches!(s.as_str(),"awaiting"|"approved")).count())).font(k.ty.small).wrap_anywhere())
-                .child(button("Confirm reviewed withdrawal").on_press(State::confirm_memory_withdrawal).build(k).key("memory-withdraw-confirm"))
-                .child(button("Keep memory").on_press(|s:&mut State|s.intelligence.withdrawal_review=None).build(k));
+                .child(button("Confirm reviewed withdrawal").on_press(State::confirm_memory_withdrawal).build(k).key("memory-withdraw-confirm").h(crate::theme::TOUCH_TARGET))
+                .child(button("Keep memory").on_press(|s:&mut State|s.intelligence.withdrawal_review=None).build(k).key("memory-withdraw-keep").h(crate::theme::TOUCH_TARGET));
         }
         if !s.intelligence.personal
             && m.owner == crate::context_access::Owner::Agent(s.active_bot_id())
@@ -501,7 +506,8 @@ pub fn memories(s: &State, k: &Kit) -> El {
                 button("Prepare skill from this memory")
                     .on_press(move |s: &mut State| s.begin_memory_skill(&snap))
                     .build(k)
-                    .key(format!("memory-{id}-skill")),
+                    .key(format!("memory-{id}-skill"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         if s.intelligence.skill_source.as_ref() == Some(m)
@@ -509,10 +515,10 @@ pub fn memories(s: &State, k: &Kit) -> El {
             && m.owner == crate::context_access::Owner::Agent(s.active_bot_id())
         {
             actions=actions.child(text("Candidate only · author general reusable instructions (1–12 lines), no private facts. Source correction or forgetting blocks future use.").font(k.ty.small).wrap_anywhere())
-            .child(TextInput::new(&s.intelligence.skill_name).label("Skill name").width(None).on_edit(|s:&mut State|{s.intelligence.skill_review=None;&mut s.intelligence.skill_name}).build(k).key("memory-skill-name"))
+            .child(TextInput::new(&s.intelligence.skill_name).label("Skill name").width(None).on_edit(|s:&mut State|{s.intelligence.skill_review=None;&mut s.intelligence.skill_name}).build(k).key("memory-skill-name").h(crate::theme::TOUCH_TARGET))
             .child(TextInput::new(&s.intelligence.skill_body).label("Reviewed instructions").height(90.).width(None).on_edit(|s:&mut State|{s.intelligence.skill_review=None;&mut s.intelligence.skill_body}).build(k).key("memory-skill-body"))
-            .child(button("Preview exact skill candidate").on_press(State::preview_memory_skill).build(k).key("memory-skill-preview"))
-            .child(button("Discard candidate").on_press(State::clear_memory_skill).build(k).key("memory-skill-discard"));
+            .child(button("Preview exact skill candidate").on_press(State::preview_memory_skill).build(k).key("memory-skill-preview").h(crate::theme::TOUCH_TARGET))
+            .child(button("Discard candidate").on_press(State::clear_memory_skill).build(k).key("memory-skill-discard").h(crate::theme::TOUCH_TARGET));
             if let Some(r) = s
                 .intelligence
                 .skill_review
@@ -535,7 +541,8 @@ Five-minute review. Local save only; controlled live benchmark required before r
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_memory_skill)
                             .build(k)
-                            .key("memory-skill-save"),
+                            .key("memory-skill-save")
+                            .h(crate::theme::TOUCH_TARGET),
                     );
             }
         }
@@ -545,13 +552,15 @@ Five-minute review. Local save only; controlled live benchmark required before r
                     button("Accept inference")
                         .on_press(move |s: &mut State| s.review_memory(id, rev, true))
                         .build(k)
-                        .key(format!("memory-{id}-accept")),
+                        .key(format!("memory-{id}-accept"))
+                        .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     button("Reject")
                         .on_press(move |s: &mut State| s.review_memory(id, rev, false))
                         .build(k)
-                        .key(format!("memory-{id}-reject")),
+                        .key(format!("memory-{id}-reject"))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
         }
         if m.status == "accepted" {
@@ -560,7 +569,8 @@ Five-minute review. Local save only; controlled live benchmark required before r
                 button("Select for reviewed memory sharing")
                     .on_press(move |s: &mut State| s.select_memory_share(&snap))
                     .build(k)
-                    .key(format!("memory-{id}-share")),
+                    .key(format!("memory-{id}-share"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
             if s.intelligence.memory_share_source.as_ref() == Some(m) {
                 actions=actions.child(text("Choose an exact recipient agent. Read grant applies to that agent's eligible future context across its conversations; no transfer of ownership or tool permissions.").font(k.ty.small).wrap_anywhere());
@@ -580,7 +590,8 @@ Five-minute review. Local save only; controlled live benchmark required before r
                         ))
                         .on_press(move |s: &mut State| s.review_memory_share(recipient))
                         .build(k)
-                        .key(format!("memory-share-target-{recipient}")),
+                        .key(format!("memory-share-target-{recipient}"))
+                        .h(crate::theme::TOUCH_TARGET),
                     );
                 }
                 if let Some((r, _)) = s
@@ -596,7 +607,7 @@ Five-minute review. Local save only; controlled live benchmark required before r
                         .map(|b| b.profile.name.as_str())
                         .unwrap_or("Unknown agent");
                     actions=actions.child(text(format!("Grant {name} #{} explicit read access to memory #{} r{} (no expiry until separately limited/revoked). Exact topic: {}\nExact content: {}\nSHA-256 {}",r.recipient,m.id,m.revision,m.topic,m.body,r.digest)).font(k.ty.small).wrap_anywhere())
-                        .child(button("Confirm reviewed memory share").on_press(State::confirm_memory_share).build(k).key("memory-share-confirm"));
+                        .child(button("Confirm reviewed memory share").on_press(State::confirm_memory_share).build(k).key("memory-share-confirm").h(crate::theme::TOUCH_TARGET));
                 }
                 actions = actions.child(
                     button("Discard share review")
@@ -604,7 +615,9 @@ Five-minute review. Local save only; controlled live benchmark required before r
                             s.intelligence.memory_share_source = None;
                             s.intelligence.memory_share_review = None;
                         })
-                        .build(k),
+                        .build(k)
+                        .key("memory-share-discard")
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
         }
@@ -658,7 +671,8 @@ Five-minute review. Local save only; controlled live benchmark required before r
                         button("Review 24-hour grant limit")
                             .on_press(move |s: &mut State| s.review_memory_grant_limit(&limit))
                             .build(k)
-                            .key(format!("memory-grant-limit-{}", grant.id)),
+                            .key(format!("memory-grant-limit-{}", grant.id))
+                            .h(crate::theme::TOUCH_TARGET),
                     );
                 }
                 if let Some((_, _, g, deadline, _)) = s
@@ -668,8 +682,8 @@ Five-minute review. Local save only; controlled live benchmark required before r
                     .filter(|(_, _, g, _, _)| g == grant)
                 {
                     actions=actions.child(text(format!("Replace grant #{} with a new identity expiring at UTC epoch {}. No extension or automatic renewal. Earlier context approvals no longer match.",g.id,deadline)).font(k.ty.small).wrap_anywhere())
-                        .child(button("Confirm time limit").on_press(State::confirm_memory_grant_limit).build(k).key("memory-grant-limit-confirm"))
-                        .child(button("Discard limit").on_press(|s:&mut State|s.intelligence.memory_limit_review=None).build(k));
+                        .child(button("Confirm time limit").on_press(State::confirm_memory_grant_limit).build(k).key("memory-grant-limit-confirm").h(crate::theme::TOUCH_TARGET))
+                        .child(button("Discard limit").on_press(|s:&mut State|s.intelligence.memory_limit_review=None).build(k).key("memory-limit-discard").h(crate::theme::TOUCH_TARGET));
                 }
                 if s.intelligence
                     .memory_grant_review
@@ -677,14 +691,15 @@ Five-minute review. Local save only; controlled live benchmark required before r
                     .is_some_and(|(_, _, g, _)| g == grant)
                 {
                     actions=actions.child(text("Revoke this exact recipient grant. Future retrieval and claims are fenced; already sent context cannot be recalled.").font(k.ty.small).wrap_anywhere())
-                        .child(button("Confirm revocation").on_press(State::confirm_memory_grant_revoke).build(k).key("memory-grant-confirm"))
-                        .child(button("Keep grant").on_press(|s:&mut State|s.intelligence.memory_grant_review=None).build(k));
+                        .child(button("Confirm revocation").on_press(State::confirm_memory_grant_revoke).build(k).key("memory-grant-confirm").h(crate::theme::TOUCH_TARGET))
+                        .child(button("Keep grant").on_press(|s:&mut State|s.intelligence.memory_grant_review=None).build(k).key("memory-grant-keep").h(crate::theme::TOUCH_TARGET));
                 } else {
                     actions = actions.child(
                         button("Review revoke grant")
                             .on_press(move |s: &mut State| s.review_memory_grant_revoke(&snap))
                             .build(k)
-                            .key(format!("memory-grant-revoke-{}", grant.id)),
+                            .key(format!("memory-grant-revoke-{}", grant.id))
+                            .h(crate::theme::TOUCH_TARGET),
                     );
                 }
             }
@@ -750,14 +765,15 @@ pub fn trace(s: &State, k: &Kit) -> El {
                 button("Review removal of metadata")
                     .on_press(move |s: &mut State| s.review_preparation_removal(&snap))
                     .build(k)
-                    .key(format!("preparation-remove-{}", r.id)),
+                    .key(format!("preparation-remove-{}", r.id))
+                    .h(crate::theme::TOUCH_TARGET),
             );
         if s.intelligence
             .preparation_review
             .as_ref()
             .is_some_and(|(v, _)| v == r)
         {
-            body=body.child(text("Remove this exact local preparation metadata only. Source memories, messages, actual run and approval history remain.").font(k.ty.small).wrap()).child(button("Confirm metadata removal").on_press(State::confirm_preparation_removal).build(k).key("preparation-remove-confirm")).child(button("Keep metadata").on_press(|s:&mut State|s.intelligence.preparation_review=None).build(k));
+            body=body.child(text("Remove this exact local preparation metadata only. Source memories, messages, actual run and approval history remain.").font(k.ty.small).wrap()).child(button("Confirm metadata removal").on_press(State::confirm_preparation_removal).build(k).key("preparation-remove-confirm").h(crate::theme::TOUCH_TARGET)).child(button("Keep metadata").on_press(|s:&mut State|s.intelligence.preparation_review=None).build(k).key("preparation-keep").h(crate::theme::TOUCH_TARGET));
         }
     }
     frame(
@@ -765,7 +781,9 @@ pub fn trace(s: &State, k: &Kit) -> El {
         body.child(
             button("Back to identity")
                 .on_press(State::close_dialog)
-                .build(k),
+                .build(k)
+                .key("context-trace-back")
+                .h(crate::theme::TOUCH_TARGET),
         ),
         k,
     )

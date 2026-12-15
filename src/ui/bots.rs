@@ -439,7 +439,8 @@ pub fn details(s: &State, k: &Kit) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.orbit_action.text)
                 .build(k)
-                .key("orbit-action-text"),
+                .key("orbit-action-text")
+                .h(crate::theme::TOUCH_TARGET),
         );
         for (key, label, kind) in [
             (
@@ -833,7 +834,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .key("agent-builder-import").h(crate::theme::TOUCH_TARGET),
             )
             .child(title("AI-assisted draft (optional)",k))
-            .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).build(k).key("agent-builder-ai-objective"))
+            .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).build(k).key("agent-builder-ai-objective").h(crate::theme::TOUCH_TARGET))
             .child(p("Only this objective and fixed template instructions are sent after separate Reason approval. No private context. Existing unsaved builder fields are discarded if a proposal is created.",k))
             .child(Button::new("Prepare AI draft proposal").disabled(!s.live_allowed()).on_press(State::request_agent_builder_ai).build(k).key("agent-builder-ai-request").h(crate::theme::TOUCH_TARGET))
             .child(title("Name", k))
@@ -843,7 +844,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.name)
                     .build(k)
-                    .key("agent-builder-name"),
+                    .key("agent-builder-name").h(crate::theme::TOUCH_TARGET),
             )
             .child(title("Objective", k))
             .child(
@@ -871,7 +872,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.tools)
                     .build(k)
-                    .key("agent-builder-tools"),
+                    .key("agent-builder-tools").h(crate::theme::TOUCH_TARGET),
             )
             .child(p(
                 "Known operation IDs only; proposals never grant access.",
@@ -885,7 +886,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.schedule)
                     .build(k)
-                    .key("agent-builder-schedule"),
+                    .key("agent-builder-schedule").h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 Button::new("Review agent")

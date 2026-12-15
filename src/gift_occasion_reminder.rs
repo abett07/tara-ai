@@ -295,7 +295,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.date)
                     .build(k)
-                    .key("gift-reminder-date"),
+                    .key("gift-reminder-date")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 TextInput::new(&p.offset)
@@ -303,7 +304,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.offset)
                     .build(k)
-                    .key("gift-reminder-offset"),
+                    .key("gift-reminder-offset")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 TextInput::new(&p.note)
@@ -311,7 +313,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.note)
                     .build(k)
-                    .key("gift-reminder-note"),
+                    .key("gift-reminder-note")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 Button::new("Review exact one-shot reminder")

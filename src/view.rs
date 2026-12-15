@@ -5369,4 +5369,68 @@ mod p0_computer_keyboard_tests {
             }
         }
     }
+    #[test]
+    fn remaining_24h_buttons_and_input_containers_at_least_44() {
+        use crate::workspace::Section;
+        fn rect_of(r: &Runtime<State>, key: &str) -> [f32; 4] {
+            r.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        }
+        for width in [390.0, 1440.0] {
+            // Avatar menu: the 24px-high Ghost button class.
+            let mut state = State::default();
+            state.dialog = crate::app::Dialog::AvatarMenu;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 900.0), Env::new(false, 1.0));
+            r.frame(0.0);
+            for key in [
+                "avatar-change",
+                "avatar-name",
+                "avatar-voice",
+                "avatar-reset",
+            ] {
+                let rect = rect_of(&r, key);
+                assert!(rect[3] >= 44.0, "{key} height at {width}: {rect:?}");
+            }
+            // Spaces: filter nav, artifact buttons, search input container.
+            let mut state = State::default();
+            state.open_section(Section::Spaces);
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 9000.0), Env::new(false, 1.0));
+            r.frame(0.0);
+            for key in [
+                "space-filter-0",
+                "space-filter-5",
+                "artifact-0",
+                "spaces-search",
+            ] {
+                let rect = rect_of(&r, key);
+                assert!(rect[3] >= 44.0, "{key} height at {width}: {rect:?}");
+            }
+            // Feed discuss + goals local-tasks were 24px high.
+            let mut state = State::default();
+            state.open_section(Section::Feed);
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 9000.0), Env::new(false, 1.0));
+            r.frame(0.0);
+            let rect = rect_of(&r, "feed-discuss-0");
+            assert!(
+                rect[3] >= 44.0,
+                "feed-discuss-0 height at {width}: {rect:?}"
+            );
+            let mut state = State::default();
+            state.open_section(Section::Goals);
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 9000.0), Env::new(false, 1.0));
+            r.frame(0.0);
+            let rect = rect_of(&r, "open-local-tasks");
+            assert!(
+                rect[3] >= 44.0,
+                "open-local-tasks height at {width}: {rect:?}"
+            );
+        }
+    }
 }

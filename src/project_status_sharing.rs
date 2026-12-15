@@ -430,7 +430,9 @@ pub fn project_button(s: &State, k: &rune_kit::Kit, p: &ProjectRecord) -> rune::
                         s.project_sharing.review = None;
                         &mut s.project_sharing.target
                     })
-                    .build(k),
+                    .build(k)
+                    .key("project-sharing-target")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 Button::new("Preview exact status share")

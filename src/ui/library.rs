@@ -232,7 +232,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.library_rename_text)
                             .build(k)
-                            .key("library-rename-text"),
+                            .key("library-rename-text")
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Save name")
@@ -484,7 +485,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.job_location_filter)
                     .build(k)
-                    .key("job-location-filter"),
+                    .key("job-location-filter")
+                    .h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 Button::new(if s.matching_jobs_only {
@@ -734,7 +736,8 @@ fn job_panel(s: &State, k: &Kit) -> El {
                     .width(None)
                     .on_edit(move |s: &mut State| s.candidate_field(i))
                     .build(k)
-                    .key(format!("candidate-field-{i}")),
+                    .key(format!("candidate-field-{i}"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         panel = panel.child(
@@ -1399,7 +1402,8 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
                         .width(None)
                         .on_edit(|s: &mut State| s.job_field_input(true))
                         .build(k)
-                        .key(format!("job-answer-input-{id}-{i}")),
+                        .key(format!("job-answer-input-{id}-{i}"))
+                        .h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     Button::new("Save answer (unconfirmed)")
@@ -1490,7 +1494,8 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
                 .width(None)
                 .on_edit(|s: &mut State| s.job_field_input(false))
                 .build(k)
-                .key(format!("job-field-label-{id}")),
+                .key(format!("job-field-label-{id}"))
+                .h(crate::theme::TOUCH_TARGET),
         )
         .child(
             Button::new(if edit.required {
@@ -1793,7 +1798,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Exact local MCP destination restrictions. Both discovery and invocation are covered. No network access is tested.",k))
-            .child(TextInput::new(&s.endpoint_policy_input).label("Loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.endpoint_policy_input).build(k).key("mcp-endpoint-input"))
+            .child(TextInput::new(&s.endpoint_policy_input).label("Loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.endpoint_policy_input).build(k).key("mcp-endpoint-input").h(crate::theme::TOUCH_TARGET))
             .child(Button::new("Review endpoint restriction").variant(ButtonVariant::Outline).on_press(State::review_endpoint_policy).build(k).key("mcp-endpoint-review"));
         for p in s
             .endpoint_policies
@@ -1836,7 +1841,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Exact MCP invocation restrictions at the endpoint above. Discovery remains separately controlled. No server contact.",k))
-            .child(TextInput::new(&s.tool_policy_name).label("Exact tool name").width(None).on_edit(|s:&mut State|&mut s.tool_policy_name).build(k).key("mcp-tool-policy-name"))
+            .child(TextInput::new(&s.tool_policy_name).label("Exact tool name").width(None).on_edit(|s:&mut State|&mut s.tool_policy_name).build(k).key("mcp-tool-policy-name").h(crate::theme::TOUCH_TARGET))
             .child(Button::new("Review exact tool restriction").on_press(State::review_tool_policy).build(k).key("mcp-tool-policy-review"));
         for p in s
             .tool_policies
@@ -1926,7 +1931,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Registered HTTPS host restrictions — both website launch and text retrieval, all paths and ports on this exact normalized host. Subdomains, other aliases, browser navigation and direct UI actions are not covered.",k))
-            .child(TextInput::new(&s.website_policy_input).label("HTTPS host root").width(None).on_edit(|s:&mut State|&mut s.website_policy_input).build(k).key("website-host-policy-input"))
+            .child(TextInput::new(&s.website_policy_input).label("HTTPS host root").width(None).on_edit(|s:&mut State|&mut s.website_policy_input).build(k).key("website-host-policy-input").h(crate::theme::TOUCH_TARGET))
             .child(Button::new("Review exact website host restriction").on_press(State::review_website_policy).build(k).key("website-host-policy-review"));
         for p in s
             .website_policies

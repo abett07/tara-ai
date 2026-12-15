@@ -150,6 +150,9 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
                 .instant_changes()
                 .role("button")
                 .label(&t.name)
+                .focusable(true)
+                .tab_always(true)
+                .press_on_return()
                 .on_press(move |s: &mut State| s.review_template(i))
                 .child(
                     row()
@@ -206,7 +209,7 @@ pub fn review(index: usize, k: &Kit) -> El {
             .child(title("Permissions: none",k))
             .child(detail("Import copies instructions into a new local bot. No browser, shell, external account or tool access is granted. Instructions are editable; agent execution is not connected.",k)))
         .child(Button::new("Import as bot").variant(ButtonVariant::Submit)
-            .on_press(move|s:&mut State|s.import_template(index)).build(k).key("catalog-import").w_full().h(44.0).radius(22.0))
+            .on_press(move|s:&mut State|s.import_template(index)).build(k).key("catalog-import").w_full().h(crate::theme::TOUCH_TARGET).radius(22.0))
         .child(title("Original instructions",k))
         .child(detail(&format!("Agency Agents · MIT · {}",t.id),k))
         .child(detail(&format!("Revision: {}",crate::catalog::REVISION),k))
@@ -283,7 +286,7 @@ mod tests {
                     && search[1] + search[3] <= height,
                 "catalog-search clipped at {width}x{height}: {search:?}"
             );
-            let card = r
+            let card_el = r
                 .elements()
                 .iter()
                 .find(|e| {
@@ -292,8 +295,12 @@ mod tests {
                         .is_some_and(|k| k.starts_with("catalog-agent-"))
                         && !e.exiting
                 })
-                .unwrap_or_else(|| panic!("missing catalog card at {width}x{height}"))
-                .rect;
+                .unwrap_or_else(|| panic!("missing catalog card at {width}x{height}"));
+            assert!(
+                card_el.focusable,
+                "catalog card not keyboard-focusable at {width}x{height}"
+            );
+            let card = card_el.rect;
             assert!(
                 card[2] >= 44.0 && card[3] >= 44.0,
                 "catalog card size at {width}x{height}: {card:?}"
