@@ -4987,6 +4987,51 @@ mod p0_computer_keyboard_tests {
     }
 
     #[test]
+    fn frontend6_activity_library_touch_targets_at_least_44() {
+        use crate::workspace::Section;
+        // Inbox create-email (activity.rs), Library removal receipts and
+        // Connectors provider/github input (library.rs): rendered h24/default
+        // in the 42-render frontend6 audit, raised to TOUCH_TARGET.
+        for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
+            let mut inbox = State::default();
+            inbox.mobile_pane = crate::app::MobilePane::Activity;
+            inbox.activity_tab = 3;
+            let mut library = State::default();
+            library.open_section(Section::Library);
+            let mut connectors = State::default();
+            connectors.open_section(Section::Connectors);
+            for (state, keys) in [
+                (inbox, vec!["create-email"]),
+                (library, vec!["library-removal-history"]),
+                (connectors, vec!["connector-provider", "github-public-repo"]),
+            ] {
+                let mut r =
+                    super::boxed_test_runtime(state, view, (width, height), Env::new(false, 1.0));
+                r.frame(0.0);
+                for key in keys {
+                    let rect = r
+                        .elements()
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                        .unwrap_or_else(|| panic!("missing {key} at {width}x{height}"))
+                        .rect;
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{key} size at {width}x{height}: {rect:?}"
+                    );
+                    assert!(
+                        rect[0] >= 0.0
+                            && rect[1] >= 0.0
+                            && rect[0] + rect[2] <= width
+                            && rect[1] + rect[3] <= height,
+                        "{key} clipped at {width}x{height}: {rect:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn connector_search_touch_targets_at_least_44() {
         use crate::workspace::Section;
         for (width, height) in [(390.0, 9000.0), (1440.0, 9000.0)] {
