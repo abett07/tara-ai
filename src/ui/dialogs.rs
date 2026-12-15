@@ -3,6 +3,29 @@ use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Kit, ScrollBar, TextI
 
 use crate::app::{Dialog, State};
 
+/// Mail folder views (pure): label + honest status. No mail backend is
+/// connected, so every folder states that instead of faking messages.
+pub(crate) fn mail_folder_copy(view: usize) -> (&'static str, &'static str) {
+    match view {
+        1 => (
+            "Sent",
+            "Nothing has been sent. Sending needs a connected email service and a companion address.",
+        ),
+        2 => (
+            "Drafts",
+            "Local drafts only. A draft saved here stays on this device and is never sent.",
+        ),
+        3 => (
+            "Compose",
+            "Write a local draft below. It cannot be sent until an email service is connected.",
+        ),
+        _ => (
+            "Inbox",
+            "No inbox yet. Connect an email service in Connectors to enable receiving mail. Local deadline reminders keep working without it.",
+        ),
+    }
+}
+
 pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
     let dialog_width = (width - 30.0).clamp(260.0, 460.0);
     let mut layer = Vec::new();
@@ -159,7 +182,8 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_profile_name)
                             .build(kit)
-                            .key("profile-name-save").h(crate::theme::TOUCH_TARGET)
+                            .key("profile-name-save")
+                            .h(crate::theme::TOUCH_TARGET)
                             .radius(20.0),
                     ),
                 );
@@ -177,22 +201,78 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
         }
         Dialog::VoicePreview => {
             let (status, detail_text) = match state.mic_capture_state {
-                1 => ("Microphone unavailable", "No audio provider is connected, so no capture started and nothing was recorded. Connect an audio provider to enable voice input."),
-                2 => ("Permission not requested", "T.A.R.A. has not asked for microphone permission. When a provider is connected, permission is requested only after you tap Check microphone, and recording never starts silently."),
-                _ => ("Microphone idle", "Voice input is not recording. Checking the microphone does not start capture."),
+                1 => (
+                    "Microphone unavailable",
+                    "No audio provider is connected, so no capture started and nothing was recorded. Connect an audio provider to enable voice input.",
+                ),
+                2 => (
+                    "Permission not requested",
+                    "T.A.R.A. has not asked for microphone permission. When a provider is connected, permission is requested only after you tap Check microphone, and recording never starts silently.",
+                ),
+                _ => (
+                    "Microphone idle",
+                    "Voice input is not recording. Checking the microphone does not start capture.",
+                ),
             };
             KitDialog::new("mic-capture", "Voice input")
                 .open(true)
                 .fit()
                 .width(dialog_width)
                 .on_close(State::close_dialog)
-                .child(col().w_full().gap(10.0).key("mic-capture-states")
-                    .child(text(status).role("status").key("mic-status").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
-                    .child(text(detail_text).font(kit.ty.body).color(kit.c.text_muted).wrap())
-                    .child(col().w_full().gap(8.0)
-                        .child(Button::new("Check microphone").variant(ButtonVariant::Outline).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 1).build(kit).key("mic-check").h(crate::theme::TOUCH_TARGET).grow(1.0))
-                        .child(Button::new("Permission info").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 2).build(kit).key("mic-permission-info").h(crate::theme::TOUCH_TARGET).grow(1.0))
-                        .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 0).build(kit).key("mic-reset").h(crate::theme::TOUCH_TARGET))))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(10.0)
+                        .key("mic-capture-states")
+                        .child(
+                            text(status)
+                                .role("status")
+                                .key("mic-status")
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base)
+                                .wrap(),
+                        )
+                        .child(
+                            text(detail_text)
+                                .font(kit.ty.body)
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        )
+                        .child(
+                            col()
+                                .w_full()
+                                .gap(8.0)
+                                .child(
+                                    Button::new("Check microphone")
+                                        .variant(ButtonVariant::Outline)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 1)
+                                        .build(kit)
+                                        .key("mic-check")
+                                        .h(crate::theme::TOUCH_TARGET)
+                                        .grow(1.0),
+                                )
+                                .child(
+                                    Button::new("Permission info")
+                                        .variant(ButtonVariant::Ghost)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 2)
+                                        .build(kit)
+                                        .key("mic-permission-info")
+                                        .h(crate::theme::TOUCH_TARGET)
+                                        .grow(1.0),
+                                )
+                                .child(
+                                    Button::new("Reset")
+                                        .variant(ButtonVariant::Ghost)
+                                        .press_on_return(true)
+                                        .on_press(|s: &mut State| s.mic_capture_state = 0)
+                                        .build(kit)
+                                        .key("mic-reset")
+                                        .h(crate::theme::TOUCH_TARGET),
+                                ),
+                        ),
+                )
                 .footer(row().justify_end().child(cancel()))
                 .build(kit, &mut layer);
         }
@@ -216,31 +296,119 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 .fit()
                 .width(dialog_width)
                 .on_close(State::close_dialog)
-                .child(
-                    text(message)
-                        .font(kit.ty.body)
-                        .color(kit.c.text_muted)
-                        .wrap(),
-                )
-                .footer(
-                    row()
-                        .gap(8.0)
-                        .justify_end()
-                        .child(cancel())
-                        .child(if state.dialog == Dialog::EmailPreview {
-                            Button::new("Open Connectors")
-                                .variant(ButtonVariant::Submit)
-                                .on_press(|s: &mut State| {
-                                    s.dialog = Dialog::None;
-                                    s.open_section(crate::workspace::Section::Connectors);
-                                })
+                .child(if state.dialog == Dialog::EmailPreview {
+                    let mut mail = col().w_full().gap(10.0).key("mail-surface");
+                    let mut folders = row().w_full().gap(8.0);
+                    for (idx, label) in ["Inbox", "Sent", "Drafts", "Compose"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        folders = folders.child(
+                            Button::new(label)
+                                .pressed(state.mail_view == idx)
+                                .variant(ButtonVariant::Ghost)
+                                .press_on_return(true)
+                                .on_press(move |s: &mut State| s.mail_view = idx)
                                 .build(kit)
-                                .key("email-open-connectors")
+                                .key(format!("mail-folder-{idx}"))
                                 .h(crate::theme::TOUCH_TARGET)
-                        } else {
-                            col()
-                        }),
-                )
+                                .radius(20.0)
+                                .grow(1.0),
+                        );
+                    }
+                    let (folder_title, folder_copy) = mail_folder_copy(state.mail_view);
+                    mail = mail
+                        .child(folders)
+                        .child(
+                            text(folder_title)
+                                .font(kit.ty.ui_medium)
+                                .color(kit.c.text_base),
+                        )
+                        .child(
+                            text(folder_copy)
+                                .key("mail-folder-status")
+                                .role("status")
+                                .font(kit.ty.body)
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        );
+                    if state.mail_view >= 2 {
+                        mail = mail
+                            .child(
+                                TextInput::new(&state.mail_draft)
+                                    .label("Local mail draft")
+                                    .placeholder("Write a local draft (not sent)")
+                                    .width(None)
+                                    .on_edit(|s: &mut State| {
+                                        s.mail_draft_saved = false;
+                                        &mut s.mail_draft
+                                    })
+                                    .height(crate::theme::TOUCH_TARGET)
+                                    .build(kit)
+                                    .key("mail-draft")
+                                    .h(crate::theme::TOUCH_TARGET),
+                            )
+                            .child(
+                                row()
+                                    .gap(8.0)
+                                    .child(
+                                        Button::new("Save local draft")
+                                            .variant(ButtonVariant::Outline)
+                                            .press_on_return(true)
+                                            .disabled(state.mail_draft.text.trim().is_empty())
+                                            .on_press(|s: &mut State| s.mail_draft_saved = true)
+                                            .build(kit)
+                                            .key("mail-draft-save")
+                                            .h(crate::theme::TOUCH_TARGET),
+                                    )
+                                    .child(
+                                        Button::new("Discard draft")
+                                            .variant(ButtonVariant::Ghost)
+                                            .press_on_return(true)
+                                            .on_press(|s: &mut State| {
+                                                s.mail_draft = Default::default();
+                                                s.mail_draft_saved = false;
+                                            })
+                                            .build(kit)
+                                            .key("mail-draft-discard")
+                                            .h(crate::theme::TOUCH_TARGET),
+                                    ),
+                            );
+                        if state.mail_draft_saved {
+                            mail = mail.child(
+                                text("Local draft saved on this device. It has not been sent.")
+                                    .key("mail-draft-saved")
+                                    .role("status")
+                                    .font(kit.ty.small)
+                                    .color(kit.c.text_muted)
+                                    .wrap(),
+                            );
+                        }
+                    }
+                    mail
+                } else {
+                    col().child(
+                        text(message)
+                            .font(kit.ty.body)
+                            .color(kit.c.text_muted)
+                            .wrap(),
+                    )
+                })
+                .footer(row().gap(8.0).justify_end().child(cancel()).child(
+                    if state.dialog == Dialog::EmailPreview {
+                        Button::new("Open Connectors")
+                            .variant(ButtonVariant::Submit)
+                            .on_press(|s: &mut State| {
+                                s.dialog = Dialog::None;
+                                s.open_section(crate::workspace::Section::Connectors);
+                            })
+                            .build(kit)
+                            .key("email-open-connectors")
+                            .h(crate::theme::TOUCH_TARGET)
+                    } else {
+                        col()
+                    },
+                ))
                 .build(kit, &mut layer);
         }
         Dialog::PersonalEdit | Dialog::PlanEdit => {
@@ -764,7 +932,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                     tx.focus_when_shown("avatar-tab-0", true);
                 })
                 .build(kit)
-                .key("avatar-change").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-change")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -773,7 +942,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::edit_profile)
                 .build(kit)
-                .key("avatar-name").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-name")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -782,7 +952,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
                 .build(kit)
-                .key("avatar-voice").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-voice")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -830,7 +1001,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 }
             })
             .build(kit)
-            .key("avatar-share").h(crate::theme::TOUCH_TARGET)
+            .key("avatar-share")
+            .h(crate::theme::TOUCH_TARGET)
             .justify_start(),
         )
         .child(
@@ -839,7 +1011,8 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::reset_avatar)
                 .build(kit)
-                .key("avatar-reset").h(crate::theme::TOUCH_TARGET)
+                .key("avatar-reset")
+                .h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     if let Some(err) = &state.settings_error {
@@ -2373,5 +2546,18 @@ mod app_menu_keyboard_regression {
             assert!(r.state.dialog == Dialog::None, "Escape close at {width}");
             assert!(focused(&r, "app-menu"), "Escape restore at {width}");
         }
+    }
+}
+
+#[cfg(test)]
+mod mail_folder_tests {
+    use super::mail_folder_copy;
+    #[test]
+    fn mail_folders_are_honest_about_missing_backend() {
+        assert!(mail_folder_copy(0).1.contains("Connect an email service"));
+        assert!(mail_folder_copy(1).1.contains("Nothing has been sent"));
+        assert!(mail_folder_copy(2).1.contains("never sent"));
+        assert!(mail_folder_copy(3).1.contains("cannot be sent"));
+        assert_eq!(mail_folder_copy(99).0, "Inbox");
     }
 }

@@ -140,6 +140,39 @@ fn preview_image(i: usize, topic: &str, k: &Kit) -> El {
 pub(crate) fn feed_empty_copy() -> &'static str {
     "No live feed items yet. Edit your feed prompt above, then Generate a preview. Sample articles appear only in demo mode."
 }
+/// Feed search/filter predicate (pure, unit-tested): topic chip, liked-only
+/// toggle and free-text query over title/description/topic.
+pub(crate) fn feed_item_matches(
+    title: &str,
+    description: &str,
+    topic: &str,
+    selected_topic: Option<&str>,
+    query: &str,
+    liked_only: bool,
+    liked: bool,
+) -> bool {
+    if selected_topic.is_some_and(|selected| selected != topic) {
+        return false;
+    }
+    if liked_only && !liked {
+        return false;
+    }
+    let q = query.trim().to_lowercase();
+    q.is_empty()
+        || format!("{title} {description} {topic}")
+            .to_lowercase()
+            .contains(&q)
+}
+
+/// Honest feed source notice: demo vs live, never a live-source claim.
+pub(crate) fn feed_source_notice(demo: bool) -> &'static str {
+    if demo {
+        "Demo preview articles. No live feed source is connected, so nothing here is fetched or personalized yet."
+    } else {
+        "No live feed source is connected. Connect a source in Connectors to enable real feed items."
+    }
+}
+
 pub fn feed(state: &State, k: &Kit) -> El {
     let mut body = col().gap(21.0).child(h("Feed", k)).child(
         col()
@@ -216,6 +249,90 @@ pub fn feed(state: &State, k: &Kit) -> El {
         }
         body = body.child(chips);
     }
+    body = body.child(
+        col()
+            .key("feed-source-notice")
+            .w_full()
+            .padding(14.0)
+            .gap(6.0)
+            .radius(16.0)
+            .fill(k.c.layer_01)
+            .child(
+                text(feed_source_notice(state.is_demo()))
+                    .role("status")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap(),
+            ),
+    );
+    if state.is_demo() {
+        body = body
+            .child(
+                TextInput::new(&state.feed_query)
+                    .label("Search feed")
+                    .placeholder("Search title, topic or description")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.feed_query)
+                    .height(crate::theme::TOUCH_TARGET)
+                    .build(k)
+                    .key("feed-search")
+                    .h(crate::theme::TOUCH_TARGET),
+            )
+            .child(
+                row().gap(8.0).child(
+                    Button::new("Liked only")
+                        .pressed(state.feed_liked_only)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.feed_liked_only = !s.feed_liked_only)
+                        .build(k)
+                        .key("feed-liked-only")
+                        .h(crate::theme::TOUCH_TARGET)
+                        .radius(20.0),
+                ),
+            );
+        if let Some(detail_i) = state.feed_detail.filter(|i| *i < FEED.len()) {
+            let (title, description, topic, _color) = FEED[detail_i];
+            body = body.child(
+                col()
+                    .key("feed-detail")
+                    .w_full()
+                    .padding(18.0)
+                    .gap(8.0)
+                    .radius(16.0)
+                    .fill(k.c.layer_02)
+                    .child(sub(title, k))
+                    .child(text(topic).font(k.ty.small).color(accent(k)))
+                    .child(p(description, k))
+                    .child(preview_image(detail_i, topic, k))
+                    .child(
+                        text("Demo article detail. Full text and source link need a connected live feed source.")
+                            .role("status")
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap(),
+                    )
+                    .child(
+                        row().gap(8.0)
+                            .child(
+                                Button::new("Discuss")
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_press(move |s: &mut State| s.discuss_topic(title))
+                                    .build(k)
+                                    .key("feed-detail-discuss")
+                                    .h(crate::theme::TOUCH_TARGET),
+                            )
+                            .child(
+                                Button::new("Close detail")
+                                    .variant(ButtonVariant::Outline)
+                                    .on_press(|s: &mut State| s.feed_detail = None)
+                                    .build(k)
+                                    .key("feed-detail-close")
+                                    .h(crate::theme::TOUCH_TARGET),
+                            ),
+                    ),
+            );
+        }
+    }
     if !state.is_demo() {
         body = body.child(
             col()
@@ -235,16 +352,22 @@ pub fn feed(state: &State, k: &Kit) -> El {
                 ),
         );
     }
+    let mut feed_shown = 0usize;
     for offset in 0..if state.is_demo() { FEED.len() } else { 0 } {
         let i = (offset + state.feed_generation as usize) % FEED.len();
         let (title, description, topic, color) = FEED[i];
-        if state
-            .feed_topic
-            .as_deref()
-            .is_some_and(|selected| selected != topic)
-        {
+        if !feed_item_matches(
+            title,
+            description,
+            topic,
+            state.feed_topic.as_deref(),
+            &state.feed_query.text,
+            state.feed_liked_only,
+            state.feed_liked.contains(&i),
+        ) {
             continue;
         }
+        feed_shown += 1;
         body = body.child(
             row()
                 .w_full()
@@ -309,6 +432,14 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                     ),
                                 )
                                 .child(
+                                    Button::new("Read more")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(move |s: &mut State| s.feed_detail = Some(i))
+                                        .build(k)
+                                        .h(crate::theme::TOUCH_TARGET)
+                                        .key(format!("feed-detail-open-{i}")),
+                                )
+                                .child(
                                     Button::new("Discuss")
                                         .variant(ButtonVariant::Ghost)
                                         .on_press(move |s: &mut State| s.discuss_topic(title))
@@ -319,6 +450,49 @@ pub fn feed(state: &State, k: &Kit) -> El {
                         ),
                 ),
         );
+    }
+    if state.is_demo() {
+        body = body.child(
+            text(format!(
+                "{feed_shown} of {} demo articles shown",
+                FEED.len()
+            ))
+            .key("feed-result-count")
+            .role("status")
+            .font(k.ty.small)
+            .color(k.c.text_muted),
+        );
+        if feed_shown == 0 {
+            body = body.child(
+                col()
+                    .key("feed-no-results")
+                    .w_full()
+                    .padding(18.0)
+                    .gap(8.0)
+                    .radius(16.0)
+                    .fill(k.c.layer_01)
+                    .child(sub("No articles match", k))
+                    .child(
+                        text("Try a different search, topic, or turn off Liked only.")
+                            .role("status")
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap(),
+                    )
+                    .child(
+                        Button::new("Clear filters")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| {
+                                s.feed_query = Default::default();
+                                s.feed_topic = None;
+                                s.feed_liked_only = false;
+                            })
+                            .build(k)
+                            .key("feed-clear-filters")
+                            .h(crate::theme::TOUCH_TARGET),
+                    ),
+            );
+        }
     }
     page_frame("workspace-feed", body, k)
 }
@@ -2313,7 +2487,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut State| s.open_section(Section::Tasks))
             .build(k)
-            .key("open-local-tasks").h(crate::theme::TOUCH_TARGET)
+            .key("open-local-tasks")
+            .h(crate::theme::TOUCH_TARGET)
             .justify_start()
             .pt(12.0),
     );
@@ -4570,7 +4745,8 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                             .variant(ButtonVariant::Ghost)
                             .on_press(move |s: &mut State| s.open_artifact(title))
                             .build(k)
-                            .key(format!("artifact-{i}")).h(crate::theme::TOUCH_TARGET)
+                            .key(format!("artifact-{i}"))
+                            .h(crate::theme::TOUCH_TARGET)
                             .fill(if state.selected_spaces.iter().any(|s| s == title) {
                                 k.c.layer_02
                             } else {
@@ -5219,7 +5395,8 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(|s: &mut State| s.open_section(Section::Spaces))
                         .build(k)
-                        .key("artifact-back").h(crate::theme::TOUCH_TARGET),
+                        .key("artifact-back")
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(
@@ -5282,7 +5459,10 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
 
 #[cfg(test)]
 mod gap_goals_feed_tests {
-    use super::{feed_empty_copy, feed_media_label, goal_category_hint, spaces_media_empty_copy};
+    use super::{
+        feed_empty_copy, feed_item_matches, feed_media_label, feed_source_notice,
+        goal_category_hint, spaces_media_empty_copy,
+    };
 
     #[test]
     fn feed_media_label_names_topic_and_demo() {
@@ -5295,6 +5475,60 @@ mod gap_goals_feed_tests {
         assert!(spaces_media_empty_copy(3).1.contains("not available yet"));
         assert!(spaces_media_empty_copy(4).1.contains("not available yet"));
         assert!(spaces_media_empty_copy(5).1.contains("does not browse"));
+    }
+    #[test]
+    #[test]
+    fn feed_item_matches_filters_topic_query_and_liked() {
+        assert!(feed_item_matches(
+            "Garden",
+            "Plants",
+            "Garden & home",
+            None,
+            "garden",
+            false,
+            false
+        ));
+        assert!(!feed_item_matches(
+            "Garden",
+            "Plants",
+            "Garden & home",
+            Some("Learning"),
+            "",
+            false,
+            false
+        ));
+        assert!(!feed_item_matches(
+            "Garden",
+            "Plants",
+            "Garden & home",
+            None,
+            "zzz",
+            false,
+            false
+        ));
+        assert!(!feed_item_matches(
+            "Garden",
+            "Plants",
+            "Garden & home",
+            None,
+            "",
+            true,
+            false
+        ));
+        assert!(feed_item_matches(
+            "Garden",
+            "Plants",
+            "Garden & home",
+            None,
+            "  ",
+            true,
+            true
+        ));
+    }
+    #[test]
+    fn feed_source_notice_never_claims_live() {
+        assert!(feed_source_notice(true).contains("No live feed source"));
+        assert!(feed_source_notice(false).contains("Connect a source"));
     }
     #[test]
     fn feed_empty_copy_gives_next_step_without_live_claim() {

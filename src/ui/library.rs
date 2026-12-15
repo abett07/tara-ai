@@ -91,13 +91,46 @@ pub(crate) const CONNECTOR_CATEGORIES: [&str; 3] =
 /// Library media kinds with honest empty states (gap: podcasts/videos absent).
 pub(crate) fn library_media_empty_copy(kind: &str) -> &'static str {
     match kind {
-        "podcasts" => "No podcasts yet. Audio import and playback are not available yet; Media import currently accepts images only.",
-        "videos" => "No videos yet. Video import and playback are not available yet; Media import currently accepts images only.",
+        "podcasts" => {
+            "No podcasts yet. Audio import and playback are not available yet; Media import currently accepts images only."
+        }
+        "videos" => {
+            "No videos yet. Video import and playback are not available yet; Media import currently accepts images only."
+        }
         _ => "Nothing here yet.",
     }
 }
 
-pub fn clamp_split_width(w: f32) -> f32 { w.clamp(380., 760.) }
+/// Media kind filter: 0 all, 1 images, 2 podcasts, 3 videos (pure).
+pub(crate) fn library_media_kind_visible(selected: usize, kind: &str) -> bool {
+    match selected {
+        1 => kind == "images",
+        2 => kind == "podcasts",
+        3 => kind == "videos",
+        _ => true,
+    }
+}
+
+/// Honest media detail copy per kind: what works today, what backend is
+/// missing. Never claims playback/import that does not exist.
+pub(crate) fn library_media_detail_copy(kind: &str) -> &'static str {
+    match kind {
+        "images" => {
+            "Images work today: import PNG, JPEG or WebP in Library Media, preview locally, rename the local copy, or export a reviewed copy. Sending images is not implemented."
+        }
+        "podcasts" => {
+            "Podcasts need an audio import, storage and playback pipeline, none of which is connected yet. Nothing can be imported or played here today."
+        }
+        "videos" => {
+            "Videos need a video import, storage and playback pipeline, none of which is connected yet. Nothing can be imported or played here today."
+        }
+        _ => "Media import currently accepts images only.",
+    }
+}
+
+pub fn clamp_split_width(w: f32) -> f32 {
+    w.clamp(380., 760.)
+}
 pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     let bot = s.active_bot_id();
     let media = s.library_media;
@@ -162,10 +195,49 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .center_y()
                 .gap(8.)
                 .key("library-split-resize")
-                .child(detail(&format!("Split width {}px", clamp_split_width(s.library_split_width) as i32), k).grow(1.))
-                .child(Button::new("Narrower").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width <= 380.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width - 40.)).build(k).key("library-split-narrower").h(crate::theme::TOUCH_TARGET))
-                .child(Button::new("Wider").variant(ButtonVariant::Outline).press_on_return(true).disabled(s.library_split_width >= 760.).on_press(|s: &mut State| s.library_split_width = clamp_split_width(s.library_split_width + 40.)).build(k).key("library-split-wider").h(crate::theme::TOUCH_TARGET))
-                .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.library_split_width = 540.).build(k).key("library-split-reset").h(crate::theme::TOUCH_TARGET))
+                .child(
+                    detail(
+                        &format!(
+                            "Split width {}px",
+                            clamp_split_width(s.library_split_width) as i32
+                        ),
+                        k,
+                    )
+                    .grow(1.),
+                )
+                .child(
+                    Button::new("Narrower")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .disabled(s.library_split_width <= 380.)
+                        .on_press(|s: &mut State| {
+                            s.library_split_width = clamp_split_width(s.library_split_width - 40.)
+                        })
+                        .build(k)
+                        .key("library-split-narrower")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Wider")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .disabled(s.library_split_width >= 760.)
+                        .on_press(|s: &mut State| {
+                            s.library_split_width = clamp_split_width(s.library_split_width + 40.)
+                        })
+                        .build(k)
+                        .key("library-split-wider")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
+                .child(
+                    Button::new("Reset")
+                        .variant(ButtonVariant::Ghost)
+                        .press_on_return(true)
+                        .on_press(|s: &mut State| s.library_split_width = 540.)
+                        .build(k)
+                        .key("library-split-reset")
+                        .h(crate::theme::TOUCH_TARGET),
+                )
         } else {
             col()
         })
@@ -219,24 +291,86 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .h(crate::theme::TOUCH_TARGET),
         );
     if media {
-        for (kind, title) in [("podcasts", "Podcasts"), ("videos", "Videos")] {
-            body = body.child(
-                col()
-                    .key(format!("library-{kind}-empty"))
-                    .w_full()
-                    .gap(4.)
-                    .padding(14.)
-                    .radius(14.)
-                    .fill(k.c.layer_01)
-                    .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(
-                        text(library_media_empty_copy(kind))
-                            .role("status")
-                            .font(k.ty.small)
-                            .color(k.c.text_muted)
-                            .wrap(),
-                    ),
+        let mut kind_chips = row().w_full().gap(8.);
+        for (idx, label) in ["All media", "Images", "Podcasts", "Videos"]
+            .into_iter()
+            .enumerate()
+        {
+            kind_chips = kind_chips.child(
+                Button::new(label)
+                    .pressed(s.library_media_kind == idx)
+                    .variant(ButtonVariant::Ghost)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut State| {
+                        s.library_media_kind = idx;
+                        s.library_media_detail = None;
+                    })
+                    .build(k)
+                    .key(format!("library-media-kind-{idx}"))
+                    .h(crate::theme::TOUCH_TARGET)
+                    .radius(20.)
+                    .grow(1.),
             );
+        }
+        body = body.child(kind_chips);
+        for (kind, title) in [
+            ("images", "Images"),
+            ("podcasts", "Podcasts"),
+            ("videos", "Videos"),
+        ] {
+            if !library_media_kind_visible(s.library_media_kind, kind) {
+                continue;
+            }
+            let detail_open = s.library_media_detail.as_deref() == Some(kind);
+            let mut card = col()
+                .key(format!("library-{kind}-empty"))
+                .w_full()
+                .gap(6.)
+                .padding(14.)
+                .radius(14.)
+                .fill(k.c.layer_01)
+                .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                .child(
+                    text(if kind == "images" {
+                        "Imported images appear below. PNG, JPEG or WebP only."
+                    } else {
+                        library_media_empty_copy(kind)
+                    })
+                    .role("status")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap(),
+                )
+                .child(
+                    Button::new(if detail_open {
+                        "Hide details"
+                    } else {
+                        "Details"
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .press_on_return(true)
+                    .on_press(move |s: &mut State| {
+                        s.library_media_detail = if detail_open {
+                            None
+                        } else {
+                            Some(kind.to_owned())
+                        };
+                    })
+                    .build(k)
+                    .key(format!("library-{kind}-detail-toggle"))
+                    .h(crate::theme::TOUCH_TARGET),
+                );
+            if detail_open {
+                card = card.child(
+                    text(library_media_detail_copy(kind))
+                        .key(format!("library-{kind}-detail"))
+                        .role("status")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                );
+            }
+            body = body.child(card);
         }
     }
     if let Some(error) = &s.library_error {
@@ -262,7 +396,10 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     }
     let mut count = 0;
     for entry in s.library_entries.iter().filter(|e| {
-        e.bot == bot && e.pixels.is_some() == media && e.name.to_lowercase().contains(&query)
+        e.bot == bot
+            && e.pixels.is_some() == media
+            && e.name.to_lowercase().contains(&query)
+            && (!media || library_media_kind_visible(s.library_media_kind, "images"))
     }) {
         count += 1;
         let id = entry.id;
@@ -2507,7 +2644,8 @@ pub fn connectors(s: &State, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::{
-        CONNECTOR_CATEGORIES, FEATURED_CONNECTORS, library_empty_copy, library_media_empty_copy,
+        CONNECTOR_CATEGORIES, FEATURED_CONNECTORS, library_empty_copy, library_media_detail_copy,
+        library_media_empty_copy, library_media_kind_visible,
     };
 
     #[test]
@@ -2523,6 +2661,12 @@ mod tests {
         assert_eq!(FEATURED_CONNECTORS.len(), 4);
         assert!(FEATURED_CONNECTORS.iter().all(|(_, t)| !t.is_empty()));
         assert!(CONNECTOR_CATEGORIES.contains(&"Productivity"));
+        assert!(library_media_kind_visible(0, "videos"));
+        assert!(library_media_kind_visible(1, "images"));
+        assert!(!library_media_kind_visible(2, "images"));
+        assert!(library_media_kind_visible(3, "videos"));
+        assert!(library_media_detail_copy("podcasts").contains("not"));
+        assert!(library_media_detail_copy("images").contains("PNG"));
         assert!(library_media_empty_copy("podcasts").contains("No podcasts"));
         assert!(library_media_empty_copy("videos").contains("No videos"));
     }
