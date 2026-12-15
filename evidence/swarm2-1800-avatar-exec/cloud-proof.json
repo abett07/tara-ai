@@ -1,0 +1,74 @@
+[
+  {
+    "character": "cloud",
+    "pose": "idle",
+    "path": "three-webgpu",
+    "backend": "webgpu",
+    "bodyColor": "#F4F7FB",
+    "clips": [
+      "idle",
+      "talking",
+      "happy",
+      "thinking"
+    ],
+    "morphMeshes": 5,
+    "badge": "● WebGPU|three-webgpu",
+    "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5; crossfade 280ms; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+    "file": "/run/media/gypsy/frr/tara-build/swarm2-1800-avatar-exec/evidence/swarm2-1800-avatar-exec/cloud-idle.png",
+    "bytes": 329367
+  },
+  {
+    "character": "cloud",
+    "pose": "talking",
+    "path": "three-webgpu",
+    "backend": "webgpu",
+    "bodyColor": "#F4F7FB",
+    "clips": [
+      "idle",
+      "talking",
+      "happy",
+      "thinking"
+    ],
+    "morphMeshes": 5,
+    "badge": "● WebGPU|three-webgpu",
+    "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5; crossfade 280ms; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+    "file": "/run/media/gypsy/frr/tara-build/swarm2-1800-avatar-exec/evidence/swarm2-1800-avatar-exec/cloud-talking.png",
+    "bytes": 331144
+  },
+  {
+    "character": "cloud",
+    "pose": "happy",
+    "path": "three-webgpu",
+    "backend": "webgpu",
+    "bodyColor": "#F4F7FB",
+    "clips": [
+      "idle",
+      "talking",
+      "happy",
+      "thinking"
+    ],
+    "morphMeshes": 5,
+    "badge": "● WebGPU|three-webgpu",
+    "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5; crossfade 280ms; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+    "file": "/run/media/gypsy/frr/tara-build/swarm2-1800-avatar-exec/evidence/swarm2-1800-avatar-exec/cloud-happy.png",
+    "bytes": 331211
+  },
+  {
+    "character": "cloud",
+    "pose": "thinking",
+    "path": "three-webgpu",
+    "backend": "webgpu",
+    "bodyColor": "#F4F7FB",
+    "clips": [
+      "idle",
+      "talking",
+      "happy",
+      "thinking"
+    ],
+    "morphMeshes": 5,
+    "badge": "● WebGPU|three-webgpu",
+    "status": "three-webgpu active; GLB cloud.glb clips=[idle,talking,happy,thinking] morphMeshes=5; crossfade 280ms; frame cap per A1 budget (83ms focused / 250ms unfocused)",
+    "file": "/run/media/gypsy/frr/tara-build/swarm2-1800-avatar-exec/evidence/swarm2-1800-avatar-exec/cloud-thinking.png",
+    "bytes": 328967
+  }
+]
