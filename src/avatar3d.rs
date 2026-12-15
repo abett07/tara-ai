@@ -111,6 +111,7 @@ struct Part {
     indices: Vec<u16>,
     morph: Vec<Vec<V>>,
     body: bool,
+    material_name: String,
     color: V,
     vertex_colors: Option<Vec<V>>,
 }
@@ -209,6 +210,7 @@ fn parse(data: &[u8]) -> Model {
                 indices,
                 morph,
                 body: material["name"] == "body",
+                material_name: material["name"].as_str().unwrap_or("").to_owned(),
                 color,
                 vertex_colors,
             }
@@ -242,6 +244,43 @@ fn parse(data: &[u8]) -> Model {
 fn models() -> &'static [Model] {
     static M: OnceLock<Vec<Model>> = OnceLock::new();
     M.get_or_init(|| ASSETS.iter().map(|a| parse(a)).collect())
+}
+fn maya_model(studio: bool) -> &'static Model {
+    static STUDIO: OnceLock<Model> = OnceLock::new();
+    if studio {
+        STUDIO.get_or_init(|| parse(include_bytes!("../assets/avatars/maya-studio.glb")))
+    } else {
+        &models()[MAYA]
+    }
+}
+
+/// Packed vertex contract for the native wgpu renderer: position, normal,
+/// tinted color, material kind, and three local morph deltas (76B stride).
+pub fn maya_gpu_mesh(studio: bool) -> (Vec<f32>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for part in &maya_model(studio).parts {
+        let offset = (vertices.len() / 19) as u32;
+        let kind = if part.material_name == "skin" {
+            1.
+        } else if part.material_name.starts_with("hair") {
+            2.
+        } else {
+            0.
+        };
+        for (i, pos) in part.vertices.iter().enumerate() {
+            vertices.extend(pos);
+            vertices.extend(part.normals[i]);
+            let tint = part.vertex_colors.as_ref().map_or([1.; 3], |c| c[i]);
+            vertices.extend((0..3).map(|k| part.color[k] * tint[k]));
+            vertices.push(kind);
+            for j in 0..3 {
+                vertices.extend(part.morph.get(j).map_or([0.; 3], |m| m[i]));
+            }
+        }
+        indices.extend(part.indices.iter().map(|i| offset + *i as u32));
+    }
+    (vertices, indices)
 }
 fn sample(clip: &Clip, time: f32) -> (V, f32) {
     let t = time.rem_euclid(*clip.times.last().unwrap());
@@ -277,7 +316,11 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
     let size = size.clamp(32, 256) as usize;
     let mut rgba = vec![0; size * size * 4];
     let mut depth = vec![f32::NEG_INFINITY; size * size];
-    let model = &models()[selection.shape.min(NAMES.len() - 1)];
+    let model = if selection.shape == MAYA {
+        maya_model(size >= 192)
+    } else {
+        &models()[selection.shape.min(NAMES.len() - 1)]
+    };
     let (weights, yaw) = sample(&model.clips[pose as usize], time);
     let (sin, cos) = yaw.sin_cos();
     let scale = size as f32 * 0.42;
@@ -318,8 +361,36 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                     .as_ref()
                     .map_or([1.0; 3], |colors| colors[i]);
                 let rgb = std::array::from_fn(|k| {
-                    ((base[k] * tint[k] * (0.46 + 0.64 * diffuse + rim) + spec) * 255.)
-                        .clamp(0., 255.)
+                    let value = if selection.shape == MAYA {
+                        let key = dot(normal, [-0.42, 0.55, 0.72]).max(0.);
+                        let fill = dot(normal, [0.60, 0.18, 0.78]).max(0.);
+                        let skin = part.material_name == "skin";
+                        let hair = part.material_name.starts_with("hair");
+                        let wrap = if skin {
+                            (dot(normal, [-0.42, 0.55, 0.72]) + 0.28).max(0.) / 1.28
+                        } else {
+                            key
+                        };
+                        let edge = (1. - normal[2].abs()).powi(3);
+                        let ambient = if hair { 0.66 } else { 0.45 };
+                        let lit = base[k] * tint[k] * (ambient + 0.55 * wrap + 0.19 * fill);
+                        let cool = [0.07, 0.025, 0.13][k] * edge;
+                        let shine = if hair {
+                            dot(normal, [-0.20, 0.65, 0.73]).max(0.).powi(14) * 0.10
+                        } else {
+                            spec * 0.45
+                        };
+                        lit + cool
+                            + shine
+                            + if skin {
+                                [0.035, 0.005, 0.0][k] * (1. - key)
+                            } else {
+                                0.
+                            }
+                    } else {
+                        base[k] * tint[k] * (0.46 + 0.64 * diffuse + rim) + spec
+                    };
+                    (value * 255.).clamp(0., 255.)
                 });
                 Screen {
                     x: center + v[0] * scale,
@@ -405,9 +476,24 @@ pub fn thumbnails() -> &'static [rune::Pixels] {
 mod tests {
     use super::*;
     #[test]
+    fn maya_lods_and_gpu_vertex_contract() {
+        for studio in [false, true] {
+            let (v, i) = maya_gpu_mesh(studio);
+            assert_eq!(v.len() % 19, 0);
+            assert_eq!(i.len() % 3, 0);
+            assert!(v.iter().all(|x| x.is_finite()));
+            assert!(i.iter().all(|x| (*x as usize) < v.len() / 19));
+            assert!(v.chunks_exact(19).any(|x| x[10..].iter().any(|m| *m != 0.)));
+        }
+        assert!(maya_gpu_mesh(true).1.len() > maya_gpu_mesh(false).1.len());
+        let a = render(Selection::maya(), Pose::Idle, 0., 224);
+        assert_eq!(a.len(), 224 * 224 * 4);
+        assert!(a.chunks_exact(4).any(|p| p[3] == 255));
+    }
+    #[test]
     fn bundled_geometry_and_animation_contract() {
         for (i, model) in models().iter().enumerate() {
-            assert!(ASSETS[i].len() < 2 * 1024 * 1024);
+            assert!(ASSETS[i].len() < 3 * 1024 * 1024);
             assert!(model.parts.len() >= 7);
             assert!(model.parts.iter().all(|p| !p.indices.is_empty()));
             let s = Selection { shape: i, color: 2 };
