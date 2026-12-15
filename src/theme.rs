@@ -23,14 +23,14 @@ pub const SPACE_XL: f32 = 24.0;
 pub const SPACE_2XL: f32 = 32.0;
 pub const SPACE_3XL: f32 = 48.0;
 pub const RADIUS_SM: f32 = 14.0;
-pub const RADIUS_MD: f32 = 18.0;
-pub const RADIUS_LG: f32 = 20.0;
+pub const RADIUS_MD: f32 = 20.0;
+pub const RADIUS_LG: f32 = 24.0;
 pub const RADIUS_TILE: f32 = 16.0;
 pub const RADIUS_PILL: f32 = 999.0;
 pub const TOUCH_TARGET: f32 = 44.0;
 // Calm premium settings/browser surface (swarm2 front-design spec).
 pub const SETTINGS_COLUMN: f32 = 720.0;
-pub const SETTINGS_ROW: f32 = 52.0;
+pub const SETTINGS_ROW: f32 = 56.0;
 pub const MIN_TEXT_CONTRAST: f32 = 4.5;
 
 /// WCAG contrast ratio between two `#rrggbb` colors.
@@ -211,9 +211,9 @@ impl ChatSurfaces {
     pub fn new(kit: &Kit) -> Self {
         if kit.dark {
             Self {
-                incoming: ink("#1f1f1f"),
+                incoming: ink("#1c1c1c"),
                 outgoing: ChatPalette::Blue.bubble(true),
-                composer: ink("#2a2a2a"),
+                composer: ink("#232323"),
             }
         } else {
             Self {
@@ -270,7 +270,7 @@ impl Appearance {
             Self::System => system_dark,
         };
         if dark {
-            DARK.get_or_init(|| build("#141414", "#f5f5f5", "#2f7bff"))
+            DARK.get_or_init(|| build("#050505", "#f5f5f5", "#1296f5"))
         } else {
             LIGHT.get_or_init(|| build("#fcfcfc", "#171717", "#0866d9"))
         }
@@ -287,22 +287,22 @@ fn build(background: &str, foreground: &str, accent: &str) -> Kit {
         PaletteFocus::Accent,
     );
     if kit.dark {
-        // Dark: page #141414, card #1f1f1f, raised #2a2a2a, single accent
-        // #2f7bff. Border is the solid equivalent of #ffffff14 over the
+        // Dark: page #050505, card #1c1c1c, raised #262626, single accent
+        // #1296f5. Border is the solid equivalent of #ffffff14 over the
         // card/page pair. Accent is for large text/icons/focus (>=3:1);
         // white-on-accent is 3.89:1, so submit keeps #0866d9 below (AA).
-        kit.c.page = ink("#141414");
+        kit.c.page = ink("#050505");
         kit.c.bg_base = kit.c.page;
-        kit.c.layer_01 = ink("#1f1f1f");
-        kit.c.layer_02 = ink("#2a2a2a");
-        kit.c.border_base = ink("#2b2b2b");
+        kit.c.layer_01 = ink("#1c1c1c");
+        kit.c.layer_02 = ink("#262626");
+        kit.c.border_base = ink("#262626");
         kit.c.text_muted = ink("#a8a8a8");
         kit.c.icon_base = ink("#f5f5f5");
         kit.c.icon_muted = ink("#a8a8a8");
-        kit.c.bg_accent = ink("#2f7bff");
+        kit.c.bg_accent = ink("#1296f5");
     } else {
         // Light: page #fcfcfc, card #ffffff, raised #f3f4f5, text #171717.
-        // Accent stays #0866d9: #2f7bff fails AA under white submit text.
+        // Accent stays #0866d9: #1296f5 fails AA under white submit text.
         kit.c.page = ink("#fcfcfc");
         kit.c.bg_base = kit.c.page;
         kit.c.layer_01 = ink("#ffffff");
@@ -329,7 +329,7 @@ mod tests {
                 "light muted on {bg}"
             );
         }
-        for bg in ["#141414", "#1f1f1f", "#2a2a2a"] {
+        for bg in ["#050505", "#1c1c1c", "#262626"] {
             assert!(
                 contrast_ratio_hex("#a8a8a8", bg) >= MIN_TEXT_CONTRAST,
                 "dark muted on {bg}"
@@ -346,8 +346,8 @@ mod tests {
             );
         }
         // Accent: large text/icons/focus only (>=3:1), never body text.
-        assert!(contrast_ratio_hex("#2f7bff", "#141414") >= 3.0);
-        assert!(contrast_ratio_hex("#2f7bff", "#1f1f1f") >= 3.0);
+        assert!(contrast_ratio_hex("#1296f5", "#050505") >= 3.0);
+        assert!(contrast_ratio_hex("#1296f5", "#1c1c1c") >= 3.0);
         assert!(contrast_ratio_hex("#ffffff", "#0866d9") >= MIN_TEXT_CONTRAST);
     }
     #[test]
