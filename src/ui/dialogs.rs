@@ -970,16 +970,19 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
         })
 }
 
-fn menu_row(label: &str, glyph: &'static rune::Icon, _kit: &Kit) -> Button {
+fn menu_row(label: &str, glyph: &'static rune::Icon, kit: &Kit) -> Button {
     let name = label.to_owned();
+    let muted = kit.c.text_muted;
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .label_with(move |style, ink| {
             row()
+                .w_full()
                 .center_y()
                 .gap(11.0)
                 .child(rune::icon(glyph, 17.0).color(ink))
-                .child(text(&name).font(style).color(ink))
+                .child(text(&name).font(style).color(ink).grow(1.0))
+                .child(text("\u{203a}").font(style).color(muted))
         })
 }
 /// Honest unavailable row: visible, labelled, disabled. Never implies a
@@ -1037,7 +1040,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
     let settings = col()
         .w_full()
         .max_w(crate::theme::SETTINGS_COLUMN)
-        .gap(24.0)
+        .gap(18.0)
         .child(
             row()
                 .w_full()

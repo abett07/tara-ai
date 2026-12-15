@@ -80,14 +80,14 @@ pub fn soul(s: &State, k: &Kit) -> El {
                 .color(k.c.text_muted)
                 .wrap(),
         );
-    for (i, label) in [
-        "Name",
-        "Role",
-        "Purpose",
-        "Personality",
-        "Communication style",
-        "Values",
-        "Behavioral instructions",
+    for (i, (label, hint)) in [
+        ("Name", "e.g. T.A.R.A."),
+        ("Role", "e.g. Companion"),
+        ("Purpose", "What this agent is here to help with"),
+        ("Personality", "e.g. Warm, direct, playful"),
+        ("Communication style", "e.g. Short answers first, detail on request"),
+        ("Values", "e.g. Honesty, privacy, calm focus"),
+        ("Behavioral instructions", "Standing instructions for every reply"),
     ]
     .into_iter()
     .enumerate()
@@ -99,6 +99,7 @@ pub fn soul(s: &State, k: &Kit) -> El {
                     if i == 6 {
                         TextArea::new(field)
                             .label(label)
+                            .placeholder(hint)
                             .width(None)
                             .on_edit(move |s: &mut State| &mut s.intelligence.fields[i])
                             .build(k)
@@ -106,6 +107,7 @@ pub fn soul(s: &State, k: &Kit) -> El {
                     } else {
                         TextInput::new(field)
                             .label(label)
+                            .placeholder(hint)
                             .width(None)
                             .height(44.0)
                             .on_edit(move |s: &mut State| &mut s.intelligence.fields[i])

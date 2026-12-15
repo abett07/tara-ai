@@ -568,6 +568,9 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 .key(format!("goal-category-{i}"))
                 .w_full()
                 .h(60.0)
+                .px(16.0)
+                .radius(16.0)
+                .fill(k.c.layer_01)
                 .justify_start(),
         );
     }

@@ -341,9 +341,11 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .key("jump-to-latest")
                         .h(crate::theme::TOUCH_TARGET)
                         .px(16.0)
-                        .radius(999.0),
+                        .radius(999.0)
+                        .fill(kit.c.layer_01)
+                        .shadow(3.0, 18.0, kit.c.border_base),
                 )
-                .pin(None, Some(0.0), Some(96.0), Some(0.0))
+                .pin(Some(0.0), None, Some(0.0), Some(96.0))
         } else {
             row().key("jump-to-latest-row")
         })

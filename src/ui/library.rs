@@ -821,7 +821,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
         }
     }
     body=body.child(detail("Local only · 48 items per agent · text up to 64 KiB · PDF/DOCX up to 8 MiB, original and extracted text retained locally · image previews up to 384 pixels. No automatic provider upload.",k))
-        .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces").h(crate::theme::TOUCH_TARGET)).child(Button::new("Saved messages").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections").h(crate::theme::TOUCH_TARGET)));
+        .child(row().gap(8.).child(Button::new("Spaces").variant(ButtonVariant::Outline).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("library-spaces").h(crate::theme::TOUCH_TARGET)).child(Button::new("Saved messages").variant(ButtonVariant::Outline).on_press(|s:&mut State|s.open_section(Section::Collections)).build(k).key("library-collections").h(crate::theme::TOUCH_TARGET)));
     frame("library-page", body, k)
 }
 fn job_panel(s: &State, k: &Kit) -> El {
@@ -1720,7 +1720,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .gap(8.)
                     .children(CONNECTOR_CATEGORIES.into_iter().map(|category| {
                         Button::new(category)
-                            .variant(ButtonVariant::Ghost)
+                            .variant(ButtonVariant::Outline)
                             .press_on_return(true)
                             .on_press(move |s: &mut State| {
                                 s.connector_query.replace_text(category.to_lowercase())
