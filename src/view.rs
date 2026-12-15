@@ -2480,6 +2480,25 @@ mod tests {
         assert_eq!(r.state.current().id, child);
     }
     #[test]
+    fn grouped_history_and_streaming_status_visible() {
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("history-group-main").is_some());
+        assert!(r.find("history-group-side").is_none());
+        click(&mut r, "new-linked-side-chat");
+        assert!(r.find("history-group-main").is_some());
+        assert!(r.find("history-group-side").is_some());
+        click(&mut r, "thread-parent");
+        assert!(r.find("history-group-side").is_some());
+        assert!(r.find("streaming-status").is_none());
+        r.state.preview_streaming();
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.find("provider-stream").is_some());
+        assert!(r.find("streaming-status").is_some());
+    }
+    #[test]
     fn chat_routes_keyboard_and_button_submissions_to_the_selected_conversation() {
         let env = Env {
             system_dark: false,

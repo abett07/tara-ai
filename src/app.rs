@@ -605,6 +605,7 @@ pub struct State {
     pub notion_fixture: crate::notion_fixture::Panel,
     pub agent_stop: crate::agent_stop::Panel,
     pending: Option<Pending>,
+    streaming_preview: Option<String>,
     pending_runs: Vec<PendingRun>,
     pub(crate) wake: Option<Waker>,
     next_id: i64,
@@ -999,6 +1000,7 @@ impl Default for State {
             notion_fixture: Default::default(),
             agent_stop: Default::default(),
             pending: None,
+            streaming_preview: None,
             pending_runs: Vec::new(),
             wake: None,
             next_id: 1,
@@ -9356,6 +9358,13 @@ impl State {
             .as_ref()
             .filter(|pending| pending.chat == self.current().id)
             .map(|pending| pending.text.as_str())
+            .or(self.streaming_preview.as_deref())
+    }
+
+    /// Synthetic streaming text for screenshot scenes/tests only; never set
+    /// by a provider dispatch, so it cannot masquerade as a live reply.
+    pub fn preview_streaming(&mut self) {
+        self.streaming_preview = Some("Here is the reply arriving token by token\u{2026}".into());
     }
 
     pub fn notice(&self) -> Option<&str> {

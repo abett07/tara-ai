@@ -91,15 +91,28 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .font(kit.ty.ui)
                     .color(kit.c.text_muted)
             } else {
-                message(
-                    "provider-stream",
-                    &Role::Assistant,
-                    part,
-                    false,
-                    kit,
-                    layout,
-                    state.presentation.palette,
-                )
+                col()
+                    .w_full()
+                    .gap(6.0)
+                    .child(message(
+                        "provider-stream",
+                        &Role::Assistant,
+                        part,
+                        false,
+                        kit,
+                        layout,
+                        state.presentation.palette,
+                    ))
+                    .child(
+                        text(format!(
+                            "Streaming reply \u{b7} {} characters received",
+                            part.chars().count()
+                        ))
+                        .key("streaming-status")
+                        .role("status")
+                        .font(kit.ty.small)
+                        .color(kit.c.text_muted),
+                    )
             });
         }
         col()

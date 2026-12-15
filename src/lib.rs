@@ -263,6 +263,13 @@ pub fn run() {
             ("history", |s: &mut State| {
                 s.mobile_pane = app::MobilePane::History;
             }),
+            ("side-chats", |s: &mut State| {
+                let owner = s.active_bot_id();
+                let parent = s.current().id;
+                s.start_side_chat(owner, parent);
+                s.open_owned_chat(owner, parent);
+            }),
+            ("streaming", |s: &mut State| s.preview_streaming()),
         ],
         ..AppSpec::new("T.A.R.A", theme::WINDOW_SIZE, State::start, view::view)
     });
