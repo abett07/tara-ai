@@ -102,6 +102,7 @@ pub fn soul(s: &State, k: &Kit) -> El {
                             .width(None)
                             .on_edit(move |s: &mut State| &mut s.intelligence.fields[i])
                             .build(k)
+                            .h(96.0)
                     } else {
                         TextInput::new(field)
                             .label(label)
