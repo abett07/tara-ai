@@ -12,16 +12,22 @@
 // Every frame is gated by the exact A1 frame-budget policy (83ms focused /
 // 250ms unfocused / static reduced motion / paused hidden).
 //
-// Premium look (avatar-style.js): Cloud pearl #F4F7FB, Bean sage #7FB069,
-// ACES tone mapping, warm key + cool fill + rim + hemisphere 0.55, PCFSoft
-// shadows + contact blob, MeshPhysicalMaterial body/eye/glint, gradient
-// blush. Poses idle/talking/happy/thinking crossfade GLB clip actions.
+// Premium look (avatar-materials.js, materials lane): one call to
+// applyAvatarMaterialsAndLighting owns renderer ACES/sRGB/PCFSoft config,
+// PMREM room environment, hemi/key/fill/rim/bounce rig, physical materials
+// (Cloud pearl #F4F7FB, Bean sage #7FB069, gradient blush) and the contact
+// shadow. No second lighting/material spec lives in this file. Poses
+// idle/talking/happy/thinking crossfade GLB clip actions.
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { decide, frameDue } from './frame-budget.js';
-import { BODY_COLORS, LIGHTING, RENDERER_SPEC, materialSpecFor } from './avatar-style.js';
+import {
+  applyAvatarMaterialsAndLighting,
+  classifyAvatarPart,
+  paletteForCharacter,
+} from './avatar-materials.js';
 
 export const POSES = ['idle', 'talking', 'happy', 'thinking'];
 export const CHARACTERS = [
@@ -41,19 +47,6 @@ export function characterFromGlbUrl(glbUrl) {
   return CHARACTERS.includes(name) ? name : 'cloud';
 }
 
-function radialTexture(stops, size = 128) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  for (const [offset, color] of stops) g.addColorStop(offset, color);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
-  const texture = new THREE.CanvasTexture(c);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
 // GLB meshes carry no UVs; derive cheek UVs from the XY bounding box so the
 // radial blush gradient fades at the edges instead of a hard disc.
 function ensurePlanarUvs(geometry) {
@@ -67,33 +60,6 @@ function ensurePlanarUvs(geometry) {
     uv[i * 2 + 1] = (pos.getY(i) - min.y) / Math.max(max.y - min.y, 0.0001);
   }
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-}
-
-function premiumMaterial(mesh, character, blushTexture) {
-  const spec = materialSpecFor(mesh.material?.name ?? '', character);
-  const params = {
-    roughness: spec.roughness,
-    clearcoat: spec.clearcoat,
-    clearcoatRoughness: spec.clearcoatRoughness ?? 0.35,
-    metalness: 0,
-  };
-  if (spec.color) params.color = new THREE.Color(spec.color);
-  else if (mesh.material?.color) params.color = mesh.material.color.clone();
-  if (spec.emissive) {
-    params.emissive = new THREE.Color(spec.emissive);
-    params.emissiveIntensity = spec.emissiveIntensity ?? 1;
-  }
-  if (spec.gradientBlush) {
-    ensurePlanarUvs(mesh.geometry);
-    params.map = blushTexture;
-    params.transparent = true;
-    params.depthWrite = false;
-    params.polygonOffset = true;
-    params.polygonOffsetFactor = -1;
-  }
-  mesh.castShadow = spec.castShadow;
-  mesh.receiveShadow = false;
-  return new THREE.MeshPhysicalMaterial(params);
 }
 
 function fallback2d(canvas, getPose, onStatus, reason, setPoseState) {
@@ -170,11 +136,8 @@ export async function startThreeAvatar(canvas, {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(canvas.width, canvas.height, false);
   renderer.setClearColor(0x000000, 0);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = RENDERER_SPEC.toneMappingExposure;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Tone mapping / colour space / shadow map are configured by
+  // applyAvatarMaterialsAndLighting once the model is loaded.
   if ('onDeviceLost' in renderer) {
     renderer.onDeviceLost = (info) => {
       onStatus(`GPU device lost (${info?.message ?? 'unknown'}) — native fallback required`);
@@ -185,28 +148,6 @@ export async function startThreeAvatar(canvas, {
   const camera = new THREE.PerspectiveCamera(35, canvas.width / canvas.height, 0.1, 100);
   camera.position.set(0, 0.35, 4.4);
   camera.lookAt(0, 0, 0);
-
-  const hemi = new THREE.HemisphereLight(
-    LIGHTING.hemisphere.sky, LIGHTING.hemisphere.ground, LIGHTING.hemisphere.intensity);
-  scene.add(hemi);
-  const key = new THREE.DirectionalLight(LIGHTING.key.color, LIGHTING.key.intensity);
-  key.position.set(...LIGHTING.key.position);
-  key.castShadow = true;
-  key.shadow.mapSize.set(1024, 1024);
-  key.shadow.camera.left = -2;
-  key.shadow.camera.right = 2;
-  key.shadow.camera.top = 2;
-  key.shadow.camera.bottom = -2;
-  key.shadow.camera.near = 0.5;
-  key.shadow.camera.far = 12;
-  key.shadow.bias = -0.0005;
-  scene.add(key);
-  const fill = new THREE.DirectionalLight(LIGHTING.fill.color, LIGHTING.fill.intensity);
-  fill.position.set(...LIGHTING.fill.position);
-  scene.add(fill);
-  const rim = new THREE.DirectionalLight(LIGHTING.rim.color, LIGHTING.rim.intensity);
-  rim.position.set(...LIGHTING.rim.position);
-  scene.add(rim);
 
   let gltf;
   try {
@@ -226,37 +167,22 @@ export async function startThreeAvatar(canvas, {
   model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
   scene.add(model);
 
-  const blushTexture = radialTexture([
-    [0, 'rgba(244,143,177,0.85)'],
-    [0.55, 'rgba(244,143,177,0.45)'],
-    [1, 'rgba(244,143,177,0)'],
-  ]);
+  // Cheek meshes carry no UVs in the shipped GLBs; derive planar UVs so
+  // the materials lane can apply its gradient-blush alphaMap instead of
+  // the flat-translucent fallback.
   let morphMeshes = 0;
   model.traverse((node) => {
     if (!node.isMesh) return;
     if (node.morphTargetInfluences?.length) morphMeshes += 1;
-    node.material = premiumMaterial(node, charName, blushTexture);
+    const mats = Array.isArray(node.material) ? node.material : [node.material];
+    if (mats.some((m) => classifyAvatarPart(node.name, m?.name) === 'cheek')) {
+      ensurePlanarUvs(node.geometry);
+    }
   });
 
-  // Ground: PCFSoft shadow catcher + soft contact blob under the model.
-  const groundY = (-size.y * scale) / 2 - 0.03;
-  const catcher = new THREE.Mesh(
-    new THREE.PlaneGeometry(6, 6),
-    new THREE.ShadowMaterial({ opacity: 0.18 }));
-  catcher.rotation.x = -Math.PI / 2;
-  catcher.position.y = groundY;
-  catcher.receiveShadow = true;
-  scene.add(catcher);
-  const blob = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.3, 1.5),
-    new THREE.MeshBasicMaterial({
-      map: radialTexture([[0, 'rgba(10,14,24,0.42)'], [0.6, 'rgba(10,14,24,0.18)'], [1, 'rgba(10,14,24,0)']]),
-      transparent: true,
-      depthWrite: false,
-    }));
-  blob.rotation.x = -Math.PI / 2;
-  blob.position.y = groundY + 0.005;
-  scene.add(blob);
+  const avatarLook = applyAvatarMaterialsAndLighting(THREE, {
+    renderer, scene, model, character: charName,
+  });
 
   const mixer = new THREE.AnimationMixer(model);
   const actions = new Map();
@@ -302,13 +228,16 @@ export async function startThreeAvatar(canvas, {
   raf = requestAnimationFrame(frame);
   onStatus(
     `${path} active; GLB ${glbUrl.split('/').pop()} clips=[${[...actions.keys()].join(',')}] ` +
-    `morphMeshes=${morphMeshes}; frame cap per A1 budget (83ms focused / 250ms unfocused)`);
+    `morphMeshes=${morphMeshes} materials=${avatarLook.materials.total} ` +
+    `env=${avatarLook.environment.ok ? 'pmrem' : 'unavailable'}; ` +
+    `frame cap per A1 budget (83ms focused / 250ms unfocused)`);
 
   return {
     path,
     backend,
     character: charName,
-    bodyColor: BODY_COLORS[charName] ?? null,
+    bodyColor: paletteForCharacter(charName).body,
+    avatarLook,
     clips: [...actions.keys()],
     morphMeshes,
     setPose(p) {
@@ -318,6 +247,7 @@ export async function startThreeAvatar(canvas, {
       stopped = true;
       cancelAnimationFrame(raf);
       mixer.stopAllAction();
+      avatarLook.dispose();
       renderer.dispose?.();
     },
   };

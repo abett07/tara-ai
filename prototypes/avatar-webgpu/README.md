@@ -33,8 +33,9 @@ Owner authorized vendoring Three.js and loading avatar GLB. avatar-threejs.js lo
 
 ## Integrated (2026-12-14)
 
-`avatar-threejs.js` + `avatar-style.js` (premium spec) are now embedded in
-the app via `src/avatar_web.rs` and opened from the avatar studio card;
-the app page is `assets/avatar-web/index.html`. See
-`docs/Avatar Three.js GLB.md`. Checks: `node --check avatar-threejs.js`,
-`node --test avatar-style.test.mjs frame-budget.test.mjs`.
+`avatar-threejs.js` + `avatar-materials.js` (premium materials/lighting,
+wired via `applyAvatarMaterialsAndLighting`) are now embedded in the app
+via `src/avatar_web.rs` and opened from the avatar studio card; the app
+page is `assets/avatar-web/index.html`. See `docs/Avatar Three.js GLB.md`.
+Checks: `node --check avatar-threejs.js`,
+`node --test avatar-materials.test.mjs avatar-wiring.test.mjs frame-budget.test.mjs`.

@@ -1505,9 +1505,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
         .w_full()
         .max_w(580.0)
         .gap(16.0)
-        .padding(16.0)
-        .radius(24.0)
-        .fill(k.c.layer_01)
+        .padding(18.0)
+        .radius(28.0)
+        .linear_gradient(2.35, [(0.0, k.c.layer_02), (1.0, k.c.layer_01)])
+        .border(1.0, k.c.border_base)
+        .shadow(6.0, 24.0, k.c.border_base)
         .child(
             row()
                 .w_full()
@@ -1527,8 +1529,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .role("tab")
                                 .a11y_selected(a.tab == i)
                                 .grow(1.0)
-                                .h(38.0)
-                                .radius(20.0)
+                                .h(44.0)
+                                .radius(22.0)
                                 .fill(if a.tab == i {
                                     k.c.layer_02
                                 } else {
@@ -1544,7 +1546,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         })
                         .build(k)
                         .key("studio-reset")
-                        .h(38.0),
+                        .h(44.0),
                 ),
         );
     if a.tab == 0 {
@@ -1555,7 +1557,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .role("radiogroup")
             .label("Character color");
         for (i, c) in crate::profile::COLORS.iter().enumerate() {
-            let size = if width < 500.0 { 29.0 } else { 42.0 };
+            let size = if width < 500.0 { 29.0 } else { 44.0 };
             palette = palette.child(
                 el().size(size, size)
                     .radius(size / 2.0)
@@ -1611,9 +1613,21 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .padding(8.0)
-                        .radius(18.0)
-                        .fill(k.c.layer_02)
+                        .padding(10.0)
+                        .radius(22.0)
+                        .fill(if !a.custom && a.shape == i {
+                            k.c.layer_01
+                        } else {
+                            k.c.layer_02
+                        })
+                        .shadow(
+                            if !a.custom && a.shape == i { 4.0 } else { 0.0 },
+                            18.0,
+                            rune::Color {
+                                a: 0.35,
+                                ..k.c.bg_accent
+                            },
+                        )
                         .items_center()
                         .key(format!("avatar-shape-{i}"))
                         .role("radio")
@@ -1685,7 +1699,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
     } else if a.tab == 1 {
         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
             .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
-            .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(42.0).radius(22.0));
+            .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(44.0).radius(22.0));
     } else {
         card = card
             .child(
@@ -1725,7 +1739,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     .build(k)
                     .key("avatar-upload")
                     .w_full()
-                    .h(42.0)
+                    .h(44.0)
                     .radius(22.0),
             );
     }
@@ -1789,19 +1803,35 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         .padding(20.0)
                         .gap(16.0)
                         .child(
-                            el().size(
-                                if width < 500.0 { 170.0 } else { 200.0 },
-                                if width < 500.0 { 170.0 } else { 200.0 },
-                            )
-                            .pixels_fit(
-                                if !a.custom && a.animate {
-                                    state.live_avatar(a.selection()).unwrap_or(&a.pixels)
-                                } else {
-                                    &a.pixels
-                                },
-                                rune::SurfaceFit::Fit,
-                            )
-                            .key("avatar-live-viewport"),
+                            col()
+                                .items_center()
+                                .padding(18.0)
+                                .radius(32.0)
+                                .linear_gradient(2.35, [(0.0, k.c.layer_02), (1.0, k.c.layer_01)])
+                                .border(1.0, k.c.border_base)
+                                .shadow(
+                                    0.0,
+                                    36.0,
+                                    rune::Color {
+                                        a: 0.30,
+                                        ..k.c.bg_accent
+                                    },
+                                )
+                                .child(
+                                    el().size(
+                                        if width < 500.0 { 170.0 } else { 200.0 },
+                                        if width < 500.0 { 170.0 } else { 200.0 },
+                                    )
+                                    .pixels_fit(
+                                        if !a.custom && a.animate {
+                                            state.live_avatar(a.selection()).unwrap_or(&a.pixels)
+                                        } else {
+                                            &a.pixels
+                                        },
+                                        rune::SurfaceFit::Fit,
+                                    )
+                                    .key("avatar-live-viewport"),
+                                ),
                         )
                         .child(
                             text(&state.profile.name)
@@ -1831,7 +1861,21 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                             .key(format!("avatar-pose-{}", pose.name()))
                                             .a11y_selected(a.pose == pose)
                                             .grow(1.)
-                                            .h(38.)
+                                            .h(44.)
+                                            .radius(22.)
+                                            .fill(if a.pose == pose {
+                                                k.c.layer_02
+                                            } else {
+                                                k.c.layer_01
+                                            })
+                                            .border(
+                                                if a.pose == pose { 2.0 } else { 1.0 },
+                                                if a.pose == pose {
+                                                    k.c.bg_accent
+                                                } else {
+                                                    k.c.border_base
+                                                },
+                                            )
                                     }),
                                 ))
                                 .child(if state.reduced_motion.get() {
@@ -1852,7 +1896,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                         s.avatar_studio.animate = !s.avatar_studio.animate
                                     })
                                     .build(k)
-                                    .key("avatar-motion"),
+                                    .key("avatar-motion")
+                                    .h(44.0),
                                 )
                                 .child(
                                     text(
