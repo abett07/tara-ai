@@ -1626,13 +1626,13 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         .min_w(0.0)
                         .padding(10.0)
                         .radius(22.0)
-                        .fill(if !a.custom && a.shape == i {
+                        .fill(if !a.custom && !a.maya && a.shape == i {
                             k.c.layer_01
                         } else {
                             k.c.layer_02
                         })
                         .shadow(
-                            if !a.custom && a.shape == i { 4.0 } else { 0.0 },
+                            if !a.custom && !a.maya && a.shape == i { 4.0 } else { 0.0 },
                             18.0,
                             rune::Color {
                                 a: 0.35,
@@ -1645,16 +1645,16 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         .label(format!(
                             "{} character preset{}",
                             crate::profile::SHAPES[i],
-                            if !a.custom && a.shape == i {
+                            if !a.custom && !a.maya && a.shape == i {
                                 ", selected"
                             } else {
                                 ""
                             }
                         ))
-                        .checked(!a.custom && a.shape == i)
+                        .checked(!a.custom && !a.maya && a.shape == i)
                         .focusable(true)
                         .border(
-                            if !a.custom && a.shape == i { 2.0 } else { 0.0 },
+                            if !a.custom && !a.maya && a.shape == i { 2.0 } else { 0.0 },
                             k.c.bg_accent,
                         )
                         .on_press(move |s: &mut State| s.avatar_studio.choose_shape(i))
@@ -1682,7 +1682,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .font(k.ty.small)
                                 .color(k.c.text_base),
                         )
-                        .child(if !a.custom && a.shape == i {
+                        .child(if !a.custom && !a.maya && a.shape == i {
                             text("Selected").font(k.ty.small).color(k.c.text_base)
                         } else {
                             text("").font(k.ty.small)
@@ -1691,7 +1691,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             }
             grid = grid.child(line);
         }
-        if !a.custom && !crate::avatar3d::is_v1_preset(a.shape) {
+        if !a.custom && !a.maya && !crate::avatar3d::is_v1_preset(a.shape) {
             card = card.child(
                 text(format!(
                     "Saved legacy character {} is kept until you choose a preset.",
@@ -1705,11 +1705,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             );
         }
         card = card
-            .child(text("Characters").font(k.ty.ui_medium).color(k.c.text_base))
+            .child(text("Alternate companions").font(k.ty.ui_medium).color(k.c.text_base))
             .child(grid);
     } else if a.tab == 1 {
         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
-            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
+            .child(text("Maya stays selected and variation cycles accent color only. Choose an alternate companion to cycle the bundled Cloud, Bean, Frog and Star presets. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
             .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(44.0).radius(22.0));
     } else {
         card = card
@@ -1834,7 +1834,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                         if width < 500.0 { 170.0 } else { 200.0 },
                                     )
                                     .pixels_fit(
-                                        if !a.custom && a.animate {
+                                        if !a.custom && !a.maya && a.animate {
                                             state.live_avatar(a.selection()).unwrap_or(&a.pixels)
                                         } else {
                                             &a.pixels
@@ -1845,6 +1845,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .role("img")
                                     .label(if a.custom {
                                         "Custom avatar image preview".to_string()
+                                    } else if a.maya {
+                                        "MAYA human avatar selected; native preview pending".to_string()
                                     } else {
                                         format!(
                                             "{} character avatar preview, {} pose{}",
@@ -1871,7 +1873,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .gap(6.)
                                 .items_center()
                                 .child(
-                                    text("Live 3D · GLB animation preview")
+                                    text(if a.maya { "MAYA · human bust (open 3D for live preview)" } else { "Live 3D · GLB animation preview" })
                                         .font(k.ty.small)
                                         .color(k.c.text_base),
                                 )
@@ -1952,18 +1954,23 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                         .color(k.c.text_base),
                                 )
                                 .child(
-                                    Button::new("Open 3D avatar (Three.js)")
+                                    Button::new(if a.maya { "Open MAYA (Three.js)" } else { "Open 3D avatar (Three.js)" })
                                         .variant(ButtonVariant::Submit)
                                         .on_press(|s: &mut State| {
-                                            let character = crate::avatar3d::NAMES[s
-                                                .avatar_studio
-                                                .shape
-                                                .min(crate::avatar3d::NAMES.len() - 1)]
-                                            .to_lowercase();
-                                            match crate::avatar_web::open(
-                                                &character,
-                                                s.avatar_studio.pose.name(),
-                                            ) {
+                                            let opened = if s.avatar_studio.maya {
+                                                crate::avatar_web::open_human("widget", "connected", "low")
+                                            } else {
+                                                let character = crate::avatar3d::NAMES[s
+                                                    .avatar_studio
+                                                    .shape
+                                                    .min(crate::avatar3d::NAMES.len() - 1)]
+                                                .to_lowercase();
+                                                crate::avatar_web::open(
+                                                    &character,
+                                                    s.avatar_studio.pose.name(),
+                                                )
+                                            };
+                                            match opened {
                                                 Ok(()) => s.settings_error = None,
                                                 Err(error) => s.settings_error = Some(error),
                                             }

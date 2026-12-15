@@ -4,7 +4,7 @@ pub struct Profile {
     pub name: String,
     pub bytes: Vec<u8>,
     pub pixels: Option<rune::Pixels>,
-    pub character: Option<crate::avatar3d::Selection>,
+    pub character: Option<crate::avatar3d::Identity>,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -17,7 +17,7 @@ impl Profile {
             name,
             bytes: Vec::new(),
             pixels: None,
-            character: Some(crate::avatar3d::Selection::default()),
+            character: Some(crate::avatar3d::Identity::Maya),
         };
         if bytes.len() == AVATAR_BYTES {
             p.set_avatar(bytes);
@@ -34,18 +34,23 @@ impl Profile {
     }
     pub fn set_character(&mut self, selection: crate::avatar3d::Selection) {
         self.set_avatar(crate::avatar3d::still(selection));
-        self.character = Some(selection);
+        self.character = Some(crate::avatar3d::Identity::Blob(selection));
+    }
+    pub fn set_maya(&mut self) {
+        self.character = Some(crate::avatar3d::Identity::Maya);
+        self.bytes.clear();
+        self.pixels = None;
     }
     pub fn render_type(&self) -> &'static str {
-        if self.character.is_some() {
-            "3d_glb"
-        } else {
-            "2d_sprite"
+        match self.character {
+            Some(crate::avatar3d::Identity::Maya) => "3d_human",
+            Some(crate::avatar3d::Identity::Blob(_)) => "3d_glb",
+            None => "2d_sprite",
         }
     }
     pub fn avatar_id(&self) -> String {
-        if let Some(selection) = self.character {
-            selection.id().into()
+        if let Some(identity) = self.character {
+            identity.id().into()
         } else {
             let digest = ring::digest::digest(&ring::digest::SHA256, &self.bytes);
             let hex = digest
@@ -57,9 +62,7 @@ impl Profile {
         }
     }
     pub fn reset_avatar(&mut self) {
-        self.character = Some(crate::avatar3d::Selection::default());
-        self.bytes.clear();
-        self.pixels = None;
+        self.set_maya();
     }
 }
 pub fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
@@ -103,6 +106,7 @@ pub struct AvatarStudio {
     pub color: usize,
     pub tab: usize,
     pub custom: bool,
+    pub maya: bool,
     pub pose: crate::avatar3d::Pose,
     pub animate: bool,
 }
@@ -116,6 +120,7 @@ impl Default for AvatarStudio {
             color: 0,
             tab: 0,
             custom: false,
+            maya: true,
             pose: crate::avatar3d::Pose::Idle,
             animate: true,
         }
@@ -124,12 +129,18 @@ impl Default for AvatarStudio {
 impl AvatarStudio {
     pub fn set_image(&mut self, bytes: Vec<u8>) {
         self.custom = true;
+        self.maya = false;
         self.pixels = rune::Pixels::from_rgba(SIZE, SIZE, bytes.clone());
         self.bytes = bytes;
     }
     pub fn update(&mut self) {
+        if self.maya {
+            self.custom = false;
+            return;
+        }
         self.set_image(crate::avatar3d::still(self.selection()));
         self.custom = false;
+        self.maya = false;
     }
     pub fn selection(&self) -> crate::avatar3d::Selection {
         crate::avatar3d::Selection {
@@ -138,6 +149,7 @@ impl AvatarStudio {
         }
     }
     pub fn select_character(&mut self, selection: crate::avatar3d::Selection) {
+        self.maya = false;
         self.shape = selection.shape;
         self.color = selection.color;
         self.update();
@@ -146,6 +158,7 @@ impl AvatarStudio {
         // Only v1 presets are newly selectable; a saved legacy character
         // (restored via select_character) is kept until a preset is chosen.
         if crate::avatar3d::is_v1_preset(i) {
+            self.maya = false;
             self.shape = i;
             self.update();
         }
@@ -157,6 +170,11 @@ impl AvatarStudio {
     /// Honest local variation: cycle bundled v1 presets and palette only.
     /// No generation, import, network or paid service.
     pub fn next_variation(&mut self) {
+        if self.maya {
+            // Maya variation cycles accent color only, never blob shapes.
+            self.color = (self.color + 3) % COLORS.len();
+            return;
+        }
         self.shape = crate::avatar3d::next_v1_preset(self.shape);
         self.color = (self.color + 3) % COLORS.len();
         self.update();
@@ -216,15 +234,31 @@ mod tests {
         assert_eq!(profile.pixels.as_ref().unwrap().size(), (256, 256));
         profile.reset_avatar();
         assert!(profile.pixels.is_none() && profile.bytes.is_empty());
+        assert_eq!(profile.avatar_id(), "char_maya_01");
+        assert_eq!(profile.render_type(), "3d_human");
+    }
+    #[test]
+    fn new_profile_and_bot_default_to_maya_custom_upload_unchanged() {
+        let profile = super::Profile::default();
+        assert_eq!(profile.avatar_id(), "char_maya_01");
+        let bot = super::Bot::new(7, "Fixture".into(), String::new());
+        assert_eq!(bot.profile.avatar_id(), "char_maya_01");
+        let mut custom = super::Profile::default();
+        custom.set_avatar(vec![9; super::AVATAR_BYTES]);
+        assert!(custom.character.is_none());
+        assert_eq!(custom.render_type(), "2d_sprite");
+        assert!(custom.avatar_id().starts_with("custom_"));
     }
     #[test]
     fn studio_new_selections_stay_in_v1_presets_but_legacy_restore_is_kept() {
         let mut studio = super::AvatarStudio::default();
-        assert_eq!(super::SHAPES[studio.shape], "Cloud");
-        // Heart (8) is a hidden legacy shape: not newly selectable.
+        assert!(studio.maya, "studio opens on Maya by default");
+        // Heart (8) is a hidden legacy shape: not newly selectable,
+        // and trying it does not leave Maya.
         studio.choose_shape(8);
-        assert_eq!(super::SHAPES[studio.shape], "Cloud");
+        assert!(studio.maya);
         studio.choose_shape(7);
+        assert!(!studio.maya);
         assert_eq!(super::SHAPES[studio.shape], "Frog");
         // A saved legacy selection restores exactly and survives until a
         // preset is explicitly chosen.

@@ -58,7 +58,7 @@
 <body>
 <main class="card">
   <header>
-    <h1 id="title">Cloud</h1>
+    <h1 id="title">Avatar</h1>
     <p class="sub">T.A.R.A. avatar · real-time 3D GLB · Three.js</p>
   </header>
   <div class="stage">
@@ -87,6 +87,10 @@
     ['cloud', 'Cloud'], ['bean', 'Bean'], ['frog', 'Frog'], ['star', 'Star'],
   ];
   const params = new URLSearchParams(location.search);
+  // Alternate-companion page only: Maya/missing/unknown go to MAYA.
+  if (!CHARACTERS.some(([id]) => id === params.get('character'))) {
+    location.replace('../avatar-human/index.html?mode=widget&state=connected&tier=low');
+  }
   let character = CHARACTERS.some(([id]) => id === params.get('character'))
     ? params.get('character') : 'cloud';
   let pose = POSES.includes(params.get('pose')) ? params.get('pose') : 'idle';

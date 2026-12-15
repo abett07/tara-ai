@@ -2010,10 +2010,14 @@ impl Store {
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)),
                 )
                 .optional()?;
-            if let Some((id, color)) = selected
-                && let Some(selection) = crate::avatar3d::Selection::from_id(&id, color)
-            {
-                bot.profile.character = Some(selection);
+            if let Some((id, color)) = selected {
+                // Saved Maya/blob restore exactly; unknown IDs -> Maya.
+                let identity = crate::avatar3d::Identity::from_saved_id(&id, color);
+                if identity == crate::avatar3d::Identity::Maya {
+                    bot.profile.bytes.clear();
+                    bot.profile.pixels = None;
+                }
+                bot.profile.character = Some(identity);
             }
         }
         let (feed_prompt,feed_liked,feed_generation)=self.0.query_row("SELECT prompt,liked,generation FROM feed_preferences WHERE id=1",[],|r| {
@@ -2160,10 +2164,10 @@ impl Store {
         tx.execute("DELETE FROM bots", [])?;
         for bot in bots {
             tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine,hidden) VALUES(?,?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine,bot.hidden])?;
-            if let Some(selection) = bot.profile.character {
+            if let Some(identity) = bot.profile.character {
                 tx.execute(
                     "INSERT INTO avatar_selections(bot_id,avatar_id,color) VALUES(?,?,?)",
-                    params![bot.id, selection.id(), selection.color],
+                    params![bot.id, identity.id(), identity.color()],
                 )?;
             }
             if bot.id == 0 {
@@ -3309,7 +3313,7 @@ mod intelligence_tests {
 
     #[test]
     fn avatar_ids_colors_and_legacy_images_are_agent_scoped_on_restart() {
-        use crate::avatar3d::Selection;
+        use crate::avatar3d::{Identity, Selection};
         let path =
             std::env::temp_dir().join(format!("tara-avatar-3d-{}.sqlite3", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -3328,15 +3332,15 @@ mod intelligence_tests {
         s.avatar_studio.select_character(second);
         s.save_avatar_studio();
         s.choose_bot(0);
-        assert_eq!(s.profile.character, Some(selected));
+        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
         s.checkpoint();
         drop(s);
         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
         assert_eq!(s.profile.avatar_id(), selected.id());
-        assert_eq!(s.profile.character, Some(selected));
+        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
         s.choose_bot(bot);
         assert_eq!(s.profile.avatar_id(), second.id());
-        assert_eq!(s.profile.character, Some(second));
+        assert_eq!(s.profile.character, Some(Identity::Blob(second)));
         let custom = vec![123; crate::profile::AVATAR_BYTES];
         s.open_avatar_studio();
         s.avatar_studio.set_image(custom.clone());
@@ -3350,7 +3354,7 @@ mod intelligence_tests {
         assert_eq!(s.profile.bytes, custom);
         assert!(s.profile.character.is_none());
         s.choose_bot(0);
-        assert_eq!(s.profile.character, Some(selected));
+        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
         drop(s);
         std::fs::remove_file(path).unwrap();
     }

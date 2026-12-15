@@ -104,7 +104,7 @@ symbol!(
 );
 pub fn profile_avatar(state: &crate::app::State, size: f32, _kit: &Kit) -> El {
     if state.dialog != crate::app::Dialog::AvatarStudio
-        && let Some(selection) = state.profile.character
+        && let Some(selection) = state.profile.character.and_then(|i| i.blob())
         && let Some(pixels) = state.live_avatar(selection)
     {
         return el()

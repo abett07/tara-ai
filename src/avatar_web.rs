@@ -287,14 +287,14 @@ fn asset_for_path(path: &str) -> Option<&'static Asset> {
     ASSETS.iter().find(|asset| asset.path == path)
 }
 
-/// URL of the bundled avatar page for a character/pose. Unknown values fall
-/// back to Cloud/idle, so studio state can never inject into the URL.
+/// URL of the bundled avatar page for a character/pose. Maya and any
+/// unknown value route to the MAYA human page (the default); an
+/// explicit blob character keeps its blob page. Caller state can
+/// never inject into the URL.
 pub fn avatar_url(port: u16, character: &str, pose: &str) -> String {
-    let character = if CHARACTERS.contains(&character) {
-        character
-    } else {
-        "cloud"
-    };
+    if !CHARACTERS.contains(&character) {
+        return human_url(port, "widget", "connected", "low");
+    }
     let pose = if POSES.contains(&pose) { pose } else { "idle" };
     format!(
         "http://127.0.0.1:{port}/assets/avatar-web/index.html?character={character}&pose={pose}"
@@ -551,8 +551,16 @@ mod tests {
             avatar_url(1234, "bean", "happy"),
             "http://127.0.0.1:1234/assets/avatar-web/index.html?character=bean&pose=happy"
         );
+        // Unknown/Maya route to the MAYA human page, never to Cloud.
+        for character in ["bean&pose=evil", "maya", ""] {
+            assert_eq!(
+                avatar_url(1234, character, "../../etc"),
+                "http://127.0.0.1:1234/assets/avatar-human/index.html?mode=widget&state=connected&tier=low"
+            );
+        }
+        // Explicit saved blob characters keep their blob page.
         assert_eq!(
-            avatar_url(1234, "bean&pose=evil", "../../etc"),
+            avatar_url(1234, "cloud", "idle"),
             "http://127.0.0.1:1234/assets/avatar-web/index.html?character=cloud&pose=idle"
         );
     }

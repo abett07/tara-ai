@@ -64,13 +64,57 @@ impl Selection {
     pub fn is_v1_preset(self) -> bool {
         is_v1_preset(self.shape)
     }
-    /// Default character for a newly created agent. New agents only ever
-    /// start on a visible v1 preset; hidden legacy shapes remain valid
-    /// solely when restored from a saved selection.
+    /// Alternate-companion rotation only. New agents default to Maya
+    /// (see Identity); this never assigns a blob by default. Hidden
+    /// legacy shapes remain valid solely when restored from a save.
     pub fn default_for_agent(id: usize) -> Self {
         Self {
             shape: V1_PRESETS[id % V1_PRESETS.len()],
             color: (id + 2) % crate::profile::COLORS.len(),
+        }
+    }
+}
+/// The companion identity. Maya (human bust) is the default for new,
+/// reset and unknown saves; blob companions are alternate only and a
+/// saved blob selection restores unchanged. Maya is deliberately not
+/// a Selection shape index and has no maya.glb.
+pub const MAYA_ID: &str = "char_maya_01";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Identity {
+    Maya,
+    Blob(Selection),
+}
+impl Default for Identity {
+    fn default() -> Self {
+        Self::Maya
+    }
+}
+impl Identity {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Maya => MAYA_ID,
+            Self::Blob(selection) => selection.id(),
+        }
+    }
+    pub fn color(self) -> usize {
+        match self {
+            Self::Maya => 0,
+            Self::Blob(selection) => selection.color,
+        }
+    }
+    pub fn blob(self) -> Option<Selection> {
+        match self {
+            Self::Maya => None,
+            Self::Blob(selection) => Some(selection),
+        }
+    }
+    /// Restore a saved avatar_id: Maya stays Maya, a known blob ID
+    /// restores exactly, and any unknown ID falls back to Maya.
+    pub fn from_saved_id(id: &str, color: usize) -> Self {
+        if id == MAYA_ID {
+            Self::Maya
+        } else {
+            Selection::from_id(id, color).map_or(Self::Maya, Self::Blob)
         }
     }
 }
@@ -450,8 +494,30 @@ mod tests {
     }
 
     #[test]
-    fn new_agent_defaults_select_only_v1_presets_across_ids() {
-        // New agents must never default to a hidden legacy shape, for any id.
+    fn maya_is_default_and_saved_blob_or_unknown_restores_safely() {
+        assert_eq!(Identity::default(), Identity::Maya);
+        assert_eq!(Identity::default().id(), "char_maya_01");
+        assert_eq!(Identity::from_saved_id("char_maya_01", 3), Identity::Maya);
+        // Saved blob selections restore unchanged, legacy included.
+        assert_eq!(
+            Identity::from_saved_id("char_cloud_01", 2),
+            Identity::Blob(Selection { shape: 1, color: 2 })
+        );
+        assert_eq!(
+            Identity::from_saved_id("char_heart_01", 2)
+                .blob()
+                .unwrap()
+                .shape,
+            8
+        );
+        // Unknown saved IDs fall back to Maya, never to Cloud.
+        assert_eq!(Identity::from_saved_id("char_nope_99", 0), Identity::Maya);
+        assert_eq!(Identity::from_saved_id("", 0), Identity::Maya);
+    }
+
+    #[test]
+    fn alternate_rotation_selects_only_v1_presets_across_ids() {
+        // Alternate rotation must never pick a hidden legacy shape.
         let mut seen = std::collections::BTreeSet::new();
         for id in 0..64usize {
             let selection = Selection::default_for_agent(id);
@@ -463,7 +529,7 @@ mod tests {
             assert!(selection.color < crate::profile::COLORS.len());
             seen.insert(selection.shape);
         }
-        // Defaults still vary across agents: all four presets are used.
+        // Alternates still vary: all four presets are used.
         assert_eq!(seen.len(), V1_PRESETS.len());
         // Restoring a saved legacy selection is unchanged by the default rule.
         let heart = Selection::from_id("char_heart_01", 2).unwrap();

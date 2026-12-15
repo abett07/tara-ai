@@ -1462,14 +1462,14 @@ impl State {
         }
         let studio = self.dialog == Dialog::AvatarStudio;
         let selection = if studio {
-            (!self.avatar_studio.custom && self.avatar_studio.animate)
+            (!self.avatar_studio.custom && !self.avatar_studio.maya && self.avatar_studio.animate)
                 .then(|| self.avatar_studio.selection())
         } else if matches!(self.dialog, Dialog::CallPreview | Dialog::BotDetails)
             || (self.dialog == Dialog::None
                 && self.section.is_none()
                 && self.mobile_pane != MobilePane::History)
         {
-            self.profile.character
+            self.profile.character.and_then(|identity| identity.blob())
         } else {
             None
         };
@@ -1816,9 +1816,9 @@ impl State {
     }
     pub fn open_avatar_studio(&mut self) {
         self.avatar_studio = crate::profile::AvatarStudio::default();
-        if let Some(selection) = self.profile.character {
+        if let Some(selection) = self.profile.character.and_then(|i| i.blob()) {
             self.avatar_studio.select_character(selection);
-        } else if !self.profile.bytes.is_empty() {
+        } else if self.profile.character.is_none() && !self.profile.bytes.is_empty() {
             self.avatar_studio.set_image(self.profile.bytes.clone());
         }
         self.settings_error = None;
@@ -1827,6 +1827,8 @@ impl State {
     pub fn save_avatar_studio(&mut self) {
         if self.avatar_studio.custom {
             self.profile.set_avatar(self.avatar_studio.bytes.clone());
+        } else if self.avatar_studio.maya {
+            self.profile.set_maya();
         } else {
             self.profile.set_character(self.avatar_studio.selection());
         }
@@ -2144,13 +2146,12 @@ impl State {
         }
         self.sync_bot_profile();
         let id = self.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
-        let mut bot = crate::profile::Bot::new(
+        // New agents default to Maya; blob companions are alternate only.
+        let bot = crate::profile::Bot::new(
             id,
             name.clone(),
             self.bot_instructions.text.trim().to_owned(),
         );
-        bot.profile
-            .set_character(crate::avatar3d::Selection::default_for_agent(id as usize));
         self.bots.push(bot);
         let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
         chat.bot_id = id;
@@ -11462,6 +11463,7 @@ mod provider_context_tests {
         use crate::avatar3d::{Pose, Selection};
         let mut s = State::default();
         s.open_avatar_studio();
+        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
         // Unknown visibility at startup is paused until the shell reports.
         assert!(!s.poll_avatar());
         s.set_window_visible(true);
@@ -11495,6 +11497,7 @@ mod provider_context_tests {
     fn avatar_frame_budget_uses_live_focus_and_reduced_motion() {
         let mut s = State::default();
         s.open_avatar_studio();
+        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
         s.set_window_visible(true);
         // Focus unknown at startup maps to visible-unfocused: 250ms budget.
         assert!(s.poll_avatar());
@@ -11526,6 +11529,7 @@ mod provider_context_tests {
     fn avatar_host_visibility_pauses_and_restores_frame_budget() {
         let mut s = State::default();
         s.open_avatar_studio();
+        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
         s.set_window_visible(true);
         assert!(s.poll_avatar());
         // Simulate 2s of animation, then hide for a simulated 60s: the

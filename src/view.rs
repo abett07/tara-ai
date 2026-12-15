@@ -2810,7 +2810,7 @@ mod tests {
                 .state
                 .profile
                 .character
-                .is_some_and(|selection| selection.is_v1_preset())
+                .is_some_and(|identity| identity.blob().is_some_and(|s| s.is_v1_preset()))
         );
     }
     #[test]
@@ -2837,7 +2837,7 @@ mod tests {
         // A saved legacy character is announced as kept, by name (fresh
         // runtime, as after a restart with a legacy selection saved).
         let mut legacy_state = State::default();
-        legacy_state.profile.character = Some(crate::avatar3d::Selection { shape: 8, color: 0 });
+        legacy_state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 8, color: 0 }));
         legacy_state.open_avatar_studio();
         assert_eq!(legacy_state.avatar_studio.shape, 8);
         let mut legacy =
@@ -2904,7 +2904,7 @@ mod tests {
         for width in [390.0, 1440.0] {
             for done_key in [Key::Enter, Key::Text(" ".into())] {
                 let mut state = State::default();
-                state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+                state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 }));
                 state.open_profile();
                 state.open_avatar_studio();
                 let mut runtime =
@@ -2926,7 +2926,7 @@ mod tests {
                 );
                 assert_eq!(
                     runtime.state.profile.character,
-                    Some(crate::avatar3d::Selection { shape: 7, color: 3 }),
+                    Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 7, color: 3 })),
                     "Done must persist exactly the draft at width {width}"
                 );
                 assert_eq!(
@@ -2937,7 +2937,7 @@ mod tests {
             }
             // Cancel: Enter closes without persisting, focus returns.
             let mut state = State::default();
-            state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
+            state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 }));
             state.open_profile();
             state.open_avatar_studio();
             let mut runtime =
@@ -2950,7 +2950,7 @@ mod tests {
             assert!(runtime.state.dialog != crate::app::Dialog::AvatarStudio);
             assert_eq!(
                 runtime.state.profile.character,
-                Some(crate::avatar3d::Selection { shape: 1, color: 0 }),
+                Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 })),
                 "Cancel must not persist at width {width}"
             );
             assert_eq!(focused_label(&runtime).as_deref(), Some("Edit avatar"));
