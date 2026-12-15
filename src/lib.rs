@@ -222,6 +222,8 @@ pub fn run() {
             ("avatar-studio", |s: &mut State| s.open_avatar_studio()),
             ("settings", |s: &mut State| s.open_settings()),
             ("library", |s: &mut State| s.open_library()),
+            ("library-split", |s: &mut State| { s.open_library(); s.library_split = true; }),
+            ("mic", |s: &mut State| s.dialog = app::Dialog::VoicePreview),
             ("connectors", |s: &mut State| s.open_connectors()),
             ("appearance-settings", |s: &mut State| {
                 s.open_appearance_settings()

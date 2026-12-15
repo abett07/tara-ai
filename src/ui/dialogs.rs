@@ -174,12 +174,29 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 8.0,
             ));
         }
-        Dialog::VoicePreview | Dialog::EmailPreview | Dialog::InvitePreview => {
+        Dialog::VoicePreview => {
+            let (status, detail_text) = match state.mic_capture_state {
+                1 => ("Microphone unavailable", "No audio provider is connected, so no capture started and nothing was recorded. Connect an audio provider to enable voice input."),
+                2 => ("Permission not requested", "T.A.R.A. has not asked for microphone permission. When a provider is connected, permission is requested only after you tap Check microphone, and recording never starts silently."),
+                _ => ("Microphone idle", "Voice input is not recording. Checking the microphone does not start capture."),
+            };
+            KitDialog::new("mic-capture", "Voice input")
+                .open(true)
+                .fit()
+                .width(dialog_width)
+                .on_close(State::close_dialog)
+                .child(col().w_full().gap(10.0).key("mic-capture-states")
+                    .child(text(status).role("status").key("mic-status").font(kit.ty.ui_medium).color(kit.c.text_base).wrap())
+                    .child(text(detail_text).font(kit.ty.body).color(kit.c.text_muted).wrap())
+                    .child(col().w_full().gap(8.0)
+                        .child(Button::new("Check microphone").variant(ButtonVariant::Outline).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 1).build(kit).key("mic-check").h(crate::theme::TOUCH_TARGET).grow(1.0))
+                        .child(Button::new("Permission info").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 2).build(kit).key("mic-permission-info").h(crate::theme::TOUCH_TARGET).grow(1.0))
+                        .child(Button::new("Reset").variant(ButtonVariant::Ghost).press_on_return(true).on_press(|s: &mut State| s.mic_capture_state = 0).build(kit).key("mic-reset").h(crate::theme::TOUCH_TARGET))))
+                .footer(row().justify_end().child(cancel()))
+                .build(kit, &mut layer);
+        }
+        Dialog::EmailPreview | Dialog::InvitePreview => {
             let (title, message) = match state.dialog {
-                Dialog::VoicePreview => (
-                    "Voice",
-                    "Voice recording and selection require a connected audio provider.",
-                ),
                 Dialog::InvitePreview => (
                     "Invite",
                     "Invitations require a connected account service. Nothing has been sent.",

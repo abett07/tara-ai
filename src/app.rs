@@ -235,6 +235,9 @@ pub struct State {
 
     pub show_history: bool,
     pub library_split: bool,
+    pub library_split_width: f32,
+    pub browser_perm_notice: Option<String>,
+    pub mic_capture_state: u8,
     pub history_menu: bool,
     pub activity_tab: usize,
     pub section: Option<Section>,
@@ -706,6 +709,9 @@ impl Default for State {
 
             show_history: true,
             library_split: false,
+            library_split_width: 540.0,
+            browser_perm_notice: None,
+            mic_capture_state: 0,
             history_menu: false,
             activity_tab: 0,
             section: None,
