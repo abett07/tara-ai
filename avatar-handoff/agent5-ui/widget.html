@@ -1,0 +1,171 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T.A.R.A. Companion Widget — Agent5</title><style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Inter,'Noto Sans',system-ui,sans-serif}
+body{height:100vh;overflow:hidden;color:#f4f1ff;background:#07060d;
+ background-image:radial-gradient(900px 600px at 60% -10%,#2a1650 0%,transparent 60%)}
+.chat{display:grid;grid-template-columns:230px 1fr 220px;gap:16px;padding:18px;height:100vh}
+.glass{background:rgba(255,255,255,.045);border:1px solid rgba(168,130,255,.20);border-radius:22px;
+ backdrop-filter:blur(18px)}
+body.tier-low .glass{backdrop-filter:none;-webkit-backdrop-filter:none;
+ background:rgba(16,18,26,0.92);border:1px solid rgba(196,160,255,.35)}
+.side{padding:20px 14px}.logo{font-size:18px;letter-spacing:.14em;font-weight:800;padding:4px 8px 18px}
+.nav a{display:block;padding:11px 14px;border-radius:13px;color:#cfc8e8;text-decoration:none;font-size:14px;font-weight:550}
+.nav a.on{background:linear-gradient(90deg,rgba(168,85,247,.85),rgba(124,58,237,.55));color:#fff}
+.main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.head{display:none}
+.msgs{flex:1;padding:22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.msg{max-width:72%;padding:13px 17px;border-radius:18px;font-size:14.5px;line-height:1.55;
+ background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+.msg.me{align-self:flex-end;background:linear-gradient(135deg,#7c3aed,#a855f7);border:0}
+.msg small{display:block;color:#c4b5fd;font-size:11px;letter-spacing:.12em;margin-bottom:5px}
+.talkbar{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 20px;border-radius:999px}
+.talkbar .ph{flex:1;color:#a79fc0;font-size:14.5px}
+.send{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#7c3aed);display:grid;place-items:center}
+.rail{padding:20px 16px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.widgetWrap{position:relative;width:140px;height:140px;flex:none}
+.widget{width:140px;height:140px;border-radius:50%;overflow:hidden;position:relative;
+ border:2px solid rgba(196,160,255,.55);background:radial-gradient(circle at 50% 30%,#2a1650,#0a0716 75%);
+ box-shadow:0 0 0 4px rgba(168,85,247,.18),0 0 34px rgba(168,85,247,.45)}
+.widget canvas{width:100%;height:100%;display:block}
+.liveDot{position:absolute;right:8px;bottom:10px;width:16px;height:16px;border-radius:50%;
+ background:#4ade80;border:3px solid #0a0716;box-shadow:0 0 10px #4ade80;z-index:2}
+.wname{font-size:20px;letter-spacing:.22em;font-weight:800;margin-top:4px}
+.wstatus{font-size:12.5px;color:#c4b5fd;font-weight:650}
+.wstatus i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4ade80;margin-right:6px}
+.rail .note{font-size:11.5px;color:#a79fc0;text-align:center;line-height:1.6;margin-top:8px}
+.studioBtn{margin-top:auto;width:100%;padding:12px;border-radius:14px;border:1px solid rgba(196,160,255,.4);
+ background:rgba(168,85,247,.14);color:#e9d5ff;font-weight:700;font-size:13.5px;cursor:pointer}
+body.mobile .chat{grid-template-columns:1fr;padding:12px;gap:12px}
+body.mobile .side,body.mobile .rail{display:none}
+body.mobile .head{display:flex;align-items:center;gap:14px;padding:10px 16px 10px 10px;border-radius:999px}
+body.mobile .head .widgetWrap{width:80px;height:80px}
+body.mobile .head .widget{width:80px;height:80px}
+body.mobile .head .liveDot{right:2px;bottom:4px;width:13px;height:13px}
+body.mobile .head .wname{font-size:17px;margin:0}
+body.mobile .msg{max-width:88%}
+@media (max-width:700px){
+ .chat{grid-template-columns:1fr;padding:12px;gap:12px}
+ .side,.rail{display:none}
+ .head{display:flex;align-items:center;gap:14px;padding:10px 16px 10px 10px;border-radius:999px}
+ .head .widgetWrap{width:80px;height:80px}
+ .head .widget{width:80px;height:80px}
+ .head .liveDot{right:2px;bottom:4px;width:13px;height:13px}
+ .head .wname{font-size:17px;margin:0}
+ .msg{max-width:88%}
+}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script></head><body>
+<div class="chat">
+ <aside class="glass side"><div class="logo">T.A.R.A.</div><nav class="nav">
+  <a class="on" href="#">Chat</a><a href="#">Avatar Studio</a><a href="#">Memory</a>
+  <a href="#">Goals</a><a href="#">Settings</a></nav></aside>
+ <section class="main">
+  <header class="glass head">
+   <div class="widgetWrap"><div class="widget" id="widgetMobile"></div><span class="liveDot"></span></div>
+   <div><div class="wname">MAYA</div><div class="wstatus"><i></i><span class="statusTxt">Connected</span></div></div>
+  </header>
+  <div class="glass msgs">
+   <div class="msg"><small>MAYA</small>Cheppu baby, em kavali neeku iroju?</div>
+   <div class="msg me">Avatar widget ela undi?</div>
+   <div class="msg"><small>MAYA</small>Live ga unna, nee pakkane. Studio open chesthe customize cheyachu.</div>
+  </div>
+  <div class="glass talkbar"><span class="ph">Talk to your Muse…</span><div class="send">➤</div></div>
+ </section>
+ <aside class="glass rail">
+  <div class="widgetWrap"><div class="widget" id="widgetDesktop"></div><span class="liveDot"></span></div>
+  <div class="wname">MAYA</div>
+  <div class="wstatus"><i></i><span class="statusTxt">Connected</span></div>
+  <p class="note">Live 3D companion<br>ICT bust · LOD2 widget</p>
+  <button class="studioBtn">Open Avatar Studio</button>
+ </aside>
+</div>
+<script type="module">
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search);
+const status = q.get('status') || 'Connected';
+const smile = +(q.get('smile') || 35), talk = +(q.get('talk') || 0), blink = +(q.get('blink') || 0);
+if (q.get('tier') === 'low') document.body.classList.add('tier-low');
+document.querySelectorAll('.statusTxt').forEach(e => e.textContent = status);
+const mobile = q.get('layout') === 'mobile' || innerWidth <= 700;
+if (mobile) document.body.classList.add('mobile');
+const host = document.getElementById(mobile ? 'widgetMobile' : 'widgetDesktop');
+const cssPx = mobile ? 80 : 140;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(2); renderer.setSize(cssPx, cssPx, false);
+renderer.domElement.style.width = cssPx + 'px'; renderer.domElement.style.height = cssPx + 'px';
+host.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+camera.position.set(0, 0.02, 0.62); camera.lookAt(0, -0.01, 0);
+const mat = new THREE.MeshStandardMaterial({ color: 0xc98a6b, roughness: 0.55, side: THREE.DoubleSide });
+const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); scene.add(mesh);
+scene.add(new THREE.AmbientLight(0x8b7fd4, 1.2));
+const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(0.4, 0.5, 0.8); scene.add(key);
+const rim = new THREE.PointLight(0xa855f7, 0.5, 3); rim.position.set(-0.4, 0.2, 0.3); scene.add(rim);
+let ict = null;
+async function loadICT() {
+  const lod = 'lod2';
+  const bin = async (n) => new Uint8Array(await (await fetch(`ict/${lod}.${n}.bin`)).arrayBuffer());
+  const [vb, ib, mib, mdb, ranges] = await Promise.all([bin('vertices'), bin('indices'),
+    bin('morphIndex'), bin('morphDelta'), fetch(`ict/${lod}.morphRanges.json`).then(r => r.json())]);
+  const inter = new Float32Array(vb.buffer, vb.byteOffset, vb.byteLength / 4);
+  const count = inter.length / 12;
+  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    pos.set(inter.subarray(i * 12, i * 12 + 3), i * 3);
+    nor.set(inter.subarray(i * 12 + 3, i * 12 + 6), i * 3);
+    uv.set(inter.subarray(i * 12 + 6, i * 12 + 8), i * 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ib.buffer, ib.byteOffset, ib.byteLength / 4), 1));
+  mesh.geometry.dispose(); mesh.geometry = geo;
+  ict = { base: pos.slice(), verts: count,
+    morphIndex: new Uint32Array(mib.buffer, mib.byteOffset, mib.byteLength / 4),
+    morphDelta: new Float32Array(mdb.buffer, mdb.byteOffset, mdb.byteLength / 4), ranges };
+  deform();
+  console.log(`WIDGET_ICT_LOADED lod=${lod} verts=${count} tris=${geo.index.count / 3}`);
+}
+function deform() {
+  if (!ict) return;
+  const pos = mesh.geometry.attributes.position; pos.array.set(ict.base);
+  for (const [shape, w] of [[44, smile/100],[45, smile/100],[24, talk/100],[8, blink/100],[9, blink/100]]) {
+    if (!w) continue;
+    const { offset, count } = ict.ranges[shape];
+    for (let e = offset; e < offset + count; e++) {
+      const v = ict.morphIndex[e] * 3;
+      pos.array[v] += ict.morphDelta[e*3] * w;
+      pos.array[v+1] += ict.morphDelta[e*3+1] * w;
+      pos.array[v+2] += ict.morphDelta[e*3+2] * w;
+    }
+  }
+  pos.needsUpdate = true; mesh.geometry.computeVertexNormals();
+}
+loadICT().catch(e => console.log('WIDGET_ICT_ERROR ' + e.message));
+let frames = 0, emaMs = 16.7, last = performance.now(), readyAt = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = now - last; last = now;
+  if (dt > 0 && dt < 250) emaMs = emaMs * 0.92 + dt * 0.08;
+  mesh.rotation.y = Math.sin(now / 2600) * 0.06;
+  mesh.position.y = Math.sin(now / 1800) * 0.003;
+  renderer.render(scene, camera); frames++;
+  if (frames >= 90 && ict && !readyAt) {
+    readyAt = now;
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const adapter = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown';
+    window.__proof = { layout: mobile ? 'mobile' : 'desktop', widgetCssPx: cssPx,
+      backingPx: [renderer.domElement.width, renderer.domElement.height], status,
+      fps: Math.round(1000 / emaMs), emaMs: +emaMs.toFixed(2),
+      draws: renderer.info.render.calls, tris: renderer.info.render.triangles,
+      heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
+      adapter, mesh: 'ict-lod2', verts: ict.verts, tierLowBlurOff: document.body.classList.contains('tier-low') };
+    document.body.dataset.proof = JSON.stringify(window.__proof);
+    console.log('WIDGET_PROOF ' + JSON.stringify(window.__proof));
+  }
+}
+requestAnimationFrame(loop);
+</script></body></html>

@@ -1,0 +1,470 @@
+[
+ {
+  "arkitIndex": 0,
+  "arkit": "browDownLeft",
+  "ictFiles": [
+   "browDown_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00648823385598885
+ },
+ {
+  "arkitIndex": 1,
+  "arkit": "browDownRight",
+  "ictFiles": [
+   "browDown_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00648823385598885
+ },
+ {
+  "arkitIndex": 2,
+  "arkit": "browInnerUp",
+  "ictFiles": [
+   "browInnerUp_L.obj",
+   "browInnerUp_R.obj"
+  ],
+  "combine": "sum of _L+_R deltas",
+  "maxDeltaMeters": 0.0063429990359450536
+ },
+ {
+  "arkitIndex": 3,
+  "arkit": "browOuterUpLeft",
+  "ictFiles": [
+   "browOuterUp_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008619399137991007
+ },
+ {
+  "arkitIndex": 4,
+  "arkit": "browOuterUpRight",
+  "ictFiles": [
+   "browOuterUp_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008619399137991007
+ },
+ {
+  "arkitIndex": 5,
+  "arkit": "cheekPuff",
+  "ictFiles": [
+   "cheekPuff_L.obj",
+   "cheekPuff_R.obj"
+  ],
+  "combine": "sum of _L+_R deltas",
+  "maxDeltaMeters": 0.014102934548880244
+ },
+ {
+  "arkitIndex": 6,
+  "arkit": "cheekSquintLeft",
+  "ictFiles": [
+   "cheekSquint_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.006273998161969764
+ },
+ {
+  "arkitIndex": 7,
+  "arkit": "cheekSquintRight",
+  "ictFiles": [
+   "cheekSquint_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.006273998161969764
+ },
+ {
+  "arkitIndex": 8,
+  "arkit": "eyeBlinkLeft",
+  "ictFiles": [
+   "eyeBlink_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.01779178189642623
+ },
+ {
+  "arkitIndex": 9,
+  "arkit": "eyeBlinkRight",
+  "ictFiles": [
+   "eyeBlink_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.01779193782026006
+ },
+ {
+  "arkitIndex": 10,
+  "arkit": "eyeLookDownLeft",
+  "ictFiles": [
+   "eyeLookDown_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.007735100519062436
+ },
+ {
+  "arkitIndex": 11,
+  "arkit": "eyeLookDownRight",
+  "ictFiles": [
+   "eyeLookDown_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.007735100519062436
+ },
+ {
+  "arkitIndex": 12,
+  "arkit": "eyeLookInLeft",
+  "ictFiles": [
+   "eyeLookIn_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00247582964276623
+ },
+ {
+  "arkitIndex": 13,
+  "arkit": "eyeLookInRight",
+  "ictFiles": [
+   "eyeLookIn_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00247582964276623
+ },
+ {
+  "arkitIndex": 14,
+  "arkit": "eyeLookOutLeft",
+  "ictFiles": [
+   "eyeLookOut_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0025487976871458595
+ },
+ {
+  "arkitIndex": 15,
+  "arkit": "eyeLookOutRight",
+  "ictFiles": [
+   "eyeLookOut_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0025499738704543584
+ },
+ {
+  "arkitIndex": 16,
+  "arkit": "eyeLookUpLeft",
+  "ictFiles": [
+   "eyeLookUp_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0037024912302394434
+ },
+ {
+  "arkitIndex": 17,
+  "arkit": "eyeLookUpRight",
+  "ictFiles": [
+   "eyeLookUp_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0037023961457412977
+ },
+ {
+  "arkitIndex": 18,
+  "arkit": "eyeSquintLeft",
+  "ictFiles": [
+   "eyeSquint_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.003722342470810552
+ },
+ {
+  "arkitIndex": 19,
+  "arkit": "eyeSquintRight",
+  "ictFiles": [
+   "eyeSquint_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.003722342470810552
+ },
+ {
+  "arkitIndex": 20,
+  "arkit": "eyeWideLeft",
+  "ictFiles": [
+   "eyeWide_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0035676890363371063
+ },
+ {
+  "arkitIndex": 21,
+  "arkit": "eyeWideRight",
+  "ictFiles": [
+   "eyeWide_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0035677421361415686
+ },
+ {
+  "arkitIndex": 22,
+  "arkit": "jawForward",
+  "ictFiles": [
+   "jawForward.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.011169288260672648
+ },
+ {
+  "arkitIndex": 23,
+  "arkit": "jawLeft",
+  "ictFiles": [
+   "jawLeft.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008920795507828885
+ },
+ {
+  "arkitIndex": 24,
+  "arkit": "jawOpen",
+  "ictFiles": [
+   "jawOpen.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.04198653461122983
+ },
+ {
+  "arkitIndex": 25,
+  "arkit": "jawRight",
+  "ictFiles": [
+   "jawRight.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008920795507828885
+ },
+ {
+  "arkitIndex": 26,
+  "arkit": "mouthClose",
+  "ictFiles": [
+   "mouthClose.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.041755665241738155
+ },
+ {
+  "arkitIndex": 27,
+  "arkit": "mouthDimpleLeft",
+  "ictFiles": [
+   "mouthDimple_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008859908881021297
+ },
+ {
+  "arkitIndex": 28,
+  "arkit": "mouthDimpleRight",
+  "ictFiles": [
+   "mouthDimple_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008859908881021297
+ },
+ {
+  "arkitIndex": 29,
+  "arkit": "mouthFrownLeft",
+  "ictFiles": [
+   "mouthFrown_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.006118373470947984
+ },
+ {
+  "arkitIndex": 30,
+  "arkit": "mouthFrownRight",
+  "ictFiles": [
+   "mouthFrown_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.006118373470947984
+ },
+ {
+  "arkitIndex": 31,
+  "arkit": "mouthFunnel",
+  "ictFiles": [
+   "mouthFunnel.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.011740630811417255
+ },
+ {
+  "arkitIndex": 32,
+  "arkit": "mouthLeft",
+  "ictFiles": [
+   "mouthLeft.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0188309874168324
+ },
+ {
+  "arkitIndex": 33,
+  "arkit": "mouthLowerDownLeft",
+  "ictFiles": [
+   "mouthLowerDown_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.004585941588158312
+ },
+ {
+  "arkitIndex": 34,
+  "arkit": "mouthLowerDownRight",
+  "ictFiles": [
+   "mouthLowerDown_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.004585941588158312
+ },
+ {
+  "arkitIndex": 35,
+  "arkit": "mouthPressLeft",
+  "ictFiles": [
+   "mouthPress_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00432718745260708
+ },
+ {
+  "arkitIndex": 36,
+  "arkit": "mouthPressRight",
+  "ictFiles": [
+   "mouthPress_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.00432718745260708
+ },
+ {
+  "arkitIndex": 37,
+  "arkit": "mouthPucker",
+  "ictFiles": [
+   "mouthPucker.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.012352145565852115
+ },
+ {
+  "arkitIndex": 38,
+  "arkit": "mouthRight",
+  "ictFiles": [
+   "mouthRight.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.0188309874168324
+ },
+ {
+  "arkitIndex": 39,
+  "arkit": "mouthRollLower",
+  "ictFiles": [
+   "mouthRollLower.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.014207509032198416
+ },
+ {
+  "arkitIndex": 40,
+  "arkit": "mouthRollUpper",
+  "ictFiles": [
+   "mouthRollUpper.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.01161992362281267
+ },
+ {
+  "arkitIndex": 41,
+  "arkit": "mouthShrugLower",
+  "ictFiles": [
+   "mouthShrugLower.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.011314225559003152
+ },
+ {
+  "arkitIndex": 42,
+  "arkit": "mouthShrugUpper",
+  "ictFiles": [
+   "mouthShrugUpper.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.006199749111778641
+ },
+ {
+  "arkitIndex": 43,
+  "arkit": "mouthSmileLeft",
+  "ictFiles": [
+   "mouthSmile_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.015757523910500653
+ },
+ {
+  "arkitIndex": 44,
+  "arkit": "mouthSmileRight",
+  "ictFiles": [
+   "mouthSmile_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.015757523910500653
+ },
+ {
+  "arkitIndex": 45,
+  "arkit": "mouthStretchLeft",
+  "ictFiles": [
+   "mouthStretch_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.010271882572951271
+ },
+ {
+  "arkitIndex": 46,
+  "arkit": "mouthStretchRight",
+  "ictFiles": [
+   "mouthStretch_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.010271915090186446
+ },
+ {
+  "arkitIndex": 47,
+  "arkit": "mouthUpperUpLeft",
+  "ictFiles": [
+   "mouthUpperUp_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008794052582637884
+ },
+ {
+  "arkitIndex": 48,
+  "arkit": "mouthUpperUpRight",
+  "ictFiles": [
+   "mouthUpperUp_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.008794055729076319
+ },
+ {
+  "arkitIndex": 49,
+  "arkit": "noseSneerLeft",
+  "ictFiles": [
+   "noseSneer_L.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.01029746230874384
+ },
+ {
+  "arkitIndex": 50,
+  "arkit": "noseSneerRight",
+  "ictFiles": [
+   "noseSneer_R.obj"
+  ],
+  "combine": "direct",
+  "maxDeltaMeters": 0.01029746230874384
+ },
+ {
+  "arkitIndex": 51,
+  "arkit": "tongueOut",
+  "ictFiles": [],
+  "combine": "zero-count slot (absent in ICT set)",
+  "maxDeltaMeters": 0.0
+ }
+]

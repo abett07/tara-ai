@@ -1,0 +1,145 @@
+<!doctype html><html><head><meta charset="utf-8"><title>TARA Agent4 Slider Proof</title>
+<style>body{margin:0;background:#0b0b14;color:#eee;font-family:system-ui;display:flex}
+#ui{width:270px;padding:16px;background:#141422}canvas{flex:1;height:100vh}
+label{display:block;margin:14px 0 4px}input[type=range]{width:100%}
+button{margin:4px 2px;padding:6px 10px;background:#2a2a44;color:#eee;border:1px solid #7b5cff;border-radius:6px;cursor:pointer}
+#log{white-space:pre-wrap;font:11px monospace;color:#9fe8a9;margin-top:12px}</style></head>
+<body><div id="ui"><h3>T.A.R.A. Avatar — Agent 4</h3><div id="status">loading buffers…</div>
+<label>Smile <span id="v-smile">0</span></label><input id="s-smile" type="range" min="0" max="1" step="0.01" value="0">
+<label>Talk (jawOpen) <span id="v-talk">0</span></label><input id="s-talk" type="range" min="0" max="1" step="0.01" value="0">
+<label>Blink <span id="v-blink">0</span></label><input id="s-blink" type="range" min="0" max="1" step="0.01" value="0">
+<div><button data-view="front">Front</button><button data-view="34">3/4</button><button id="wire">Wireframe</button></div>
+<div>Tier: <button data-tier="low">Low</button><button data-tier="mid">Mid</button><button data-tier="high">High</button></div>
+<div><button id="jawsmile">jawOpen+mouthSmile</button><button id="reset">Reset</button></div>
+<div id="log"></div></div><canvas id="c" width="960" height="960"></canvas>
+<script type="module">
+import {ARKIT52, buildActiveList, evaluateSparseCPU} from './sparse-morphs.js';
+const q=new URLSearchParams(location.search);
+const base=q.get('buffers')||'../../agent2/build/';
+const logEl=document.getElementById('log'); const lines=[];
+const log=s=>{lines.push(s);logEl.textContent=lines.join('\n');console.log(s);};
+let tier=q.get('tier')||'high'; const LOD={low:'lod2',mid:'lod1',high:'lod0'};
+let view=q.get('view')||'front', wire=q.get('wire')==='1';
+const pose={}; let mesh=null, gl, prog, posBuf, nrmBuf, idxBuf, drawCalls=0;
+const canvas=document.getElementById('c');
+const widgetPx=+(q.get('widget')||0); let pitch=0;
+if(widgetPx){document.getElementById('ui').style.display='none';
+ document.body.style.cssText='margin:0;background:#10101c;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:system-ui;color:#eee';
+ canvas.width=widgetPx*2;canvas.height=widgetPx*2;
+ canvas.style.cssText=`width:${widgetPx}px;height:${widgetPx}px;border-radius:50%;flex:none;box-shadow:0 0 0 3px #7b5cff,0 0 24px #7b5cff88`;
+ const lab=document.createElement('div');lab.id='widget-label';
+ lab.style.cssText='margin-top:10px;font-size:14px';lab.textContent='TARA · '+(q.get('preset')||'idle');
+ document.body.appendChild(lab);}
+gl=canvas.getContext('webgl2',{antialias:true,preserveDrawingBuffer:true});
+const dbg=gl.getExtension('WEBGL_debug_renderer_info');
+const renderer=dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+const vendor=dbg?gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL):gl.getParameter(gl.VENDOR);
+log('renderer: WebGL2 (fallback path; WebGPU primary = Agent1 lane)');
+log('adapter vendor: '+vendor); log('adapter renderer: '+renderer);
+async function fetchBuf(n){const r=await fetch(base+n);if(!r.ok)throw new Error(n+' '+r.status);return r.arrayBuffer();}
+async function loadTier(t){tier=t;const lod=LOD[t];
+  const [vb,ib,mi,md,rj]=await Promise.all([fetchBuf(lod+'.vertices.bin'),fetchBuf(lod+'.indices.bin'),
+    fetchBuf(lod+'.morphIndex.bin'),fetchBuf(lod+'.morphDelta.bin'),fetch(base+lod+'.morphRanges.json').then(r=>r.json())]);
+  const vf=new Float32Array(vb), nv=vf.length/12, pos=new Float32Array(nv*3), nrm=new Float32Array(nv*3);
+  for(let i=0;i<nv;i++){pos.set(vf.subarray(i*12,i*12+3),i*3);nrm.set(vf.subarray(i*12+3,i*12+6),i*3);}
+  const ranges=Array.isArray(rj)?rj:(rj.ranges||rj.morphRanges);
+  const rangeTable=new Uint32Array(104);
+  ranges.forEach((r,i)=>{rangeTable[i*2]=r.offset??r[0];rangeTable[i*2+1]=r.count??r[1];});
+  mesh={pos,nrm,idx:new Uint32Array(ib),nv,
+    packed:{morphIndex:new Uint32Array(mi),morphDelta:new Float32Array(md),rangeTable},
+    out:new Float32Array(nv*3)};
+  // centre/scale from bbox (meters expected)
+  let mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  for(let i=0;i<nv;i++)for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],pos[i*3+k]);mx[k]=Math.max(mx[k],pos[i*3+k]);}
+  mesh.c=mn.map((v,k)=>(v+mx[k])/2); mesh.h=mx[1]-mn[1];
+  log(`tier ${t} ${lod}: verts=${nv} tris=${mesh.idx.length/3} sparseEntries=${mesh.packed.morphIndex.length} bboxH=${mesh.h.toFixed(4)}m tongueOutCount=${rangeTable[51*2+1]}`);
+  upload(); applyPose();
+  document.getElementById('status').textContent=`${t} / ${lod} loaded`;
+}
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+function initGL(){
+  prog=gl.createProgram();
+  gl.attachShader(prog,shader(gl.VERTEX_SHADER,`#version 300 es
+    layout(location=0) in vec3 p; layout(location=1) in vec3 n;
+    uniform mat4 mvp; uniform mat3 nm; out vec3 N; out vec3 P;
+    void main(){gl_Position=mvp*vec4(p,1.);N=nm*n;P=p;}`));
+  gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,`#version 300 es
+    precision highp float; in vec3 N; in vec3 P; out vec4 o; uniform float wire;
+    void main(){vec3 n=normalize(N);vec3 L=normalize(vec3(.4,.6,.8));
+      float wrap=max(0.,(dot(n,L)+.35)/1.8225);
+      vec3 skin=vec3(.76,.57,.47); vec3 sss=vec3(.35,.08,.05)*pow(max(0.,1.-abs(dot(n,vec3(0,0,1)))),2.);
+      float spec=pow(max(0.,dot(n,normalize(L+vec3(0,0,1)))),48.)*.25;
+      vec3 col=skin*wrap+sss+spec+skin*.12;
+      vec3 rim=vec3(.55,.35,1.)*pow(1.-max(0.,n.z),3.)*.35;
+      o=vec4(pow(col+rim,vec3(.4545)),1.); if(wire>.5)o=vec4(.65,.5,1.,1.);}`));
+  gl.linkProgram(prog); gl.useProgram(prog); gl.enable(gl.DEPTH_TEST);
+  posBuf=gl.createBuffer(); nrmBuf=gl.createBuffer(); idxBuf=gl.createBuffer();
+}
+function upload(){gl.bindBuffer(gl.ARRAY_BUFFER,posBuf);gl.bufferData(gl.ARRAY_BUFFER,mesh.out,gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,nrmBuf);gl.bufferData(gl.ARRAY_BUFFER,mesh.nrm,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idxBuf);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.idx,gl.STATIC_DRAW);}
+function applyPose(){if(!mesh)return;
+  const {weights,activeList,activeCount}=buildActiveList(pose,tier);
+  evaluateSparseCPU(mesh.pos,mesh.packed,weights,activeList,activeCount,mesh.out);
+  gl.bindBuffer(gl.ARRAY_BUFFER,posBuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.out);
+  window.__activeCount=activeCount; draw();}
+function rot(){const a=Math.PI+(view==='34'?-0.6:0),ca=Math.cos(a),sa=Math.sin(a),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ return {R:[ca,0,-sa, sa*sp,cp,ca*sp, -sa*cp,sp,ca*cp]};}
+function mat(){const s=(widgetPx?3.3:1.7)/mesh.h,{R}=rot();
+ const c=[mesh.c[0],mesh.c[1]+(widgetPx?0.20*mesh.h:0),mesh.c[2]];
+ const t=[0,1,2].map(r=>-s*(R[r]*c[0]+R[3+r]*c[1]+R[6+r]*c[2]));
+ return new Float32Array([s*R[0],s*R[1],s*R[2],0, s*R[3],s*R[4],s*R[5],0, s*R[6],s*R[7],s*R[8],0, t[0],t[1],t[2],1]);}
+function draw(){gl.viewport(0,0,canvas.width,canvas.height);
+  gl.clearColor(.05,.05,.09,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog,'mvp'),false,mat());
+  gl.uniformMatrix3fv(gl.getUniformLocation(prog,'nm'),false,new Float32Array(rot().R));
+  gl.uniform1f(gl.getUniformLocation(prog,'wire'),wire?1:0); drawCalls=0;
+  gl.drawElements(wire?gl.LINES:gl.TRIANGLES,mesh.idx.length,gl.UNSIGNED_INT,0); drawCalls++;}
+// sliders
+const bind=(id,fn)=>{const el=document.getElementById(id);
+  el.addEventListener('input',()=>{document.getElementById('v-'+id.slice(2)).textContent=el.value;fn(+el.value);applyPose();});};
+bind('s-smile',v=>{pose.mouthSmileLeft=v;pose.mouthSmileRight=v;pose.cheekSquintLeft=v*.5;pose.cheekSquintRight=v*.5;});
+bind('s-talk',v=>{pose.jawOpen=v;pose.mouthLowerDownLeft=v*.5;pose.mouthLowerDownRight=v*.5;});
+bind('s-blink',v=>{pose.eyeBlinkLeft=v;pose.eyeBlinkRight=v;});
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;draw();});
+document.querySelectorAll('[data-tier]').forEach(b=>b.onclick=async()=>{await loadTier(b.dataset.tier);});
+document.getElementById('wire').onclick=()=>{wire=!wire;draw();};
+document.getElementById('jawsmile').onclick=()=>{Object.assign(pose,{jawOpen:.7,mouthSmileLeft:.85,mouthSmileRight:.85});applyPose();};
+document.getElementById('reset').onclick=()=>{for(const k in pose)delete pose[k];applyPose();};
+// capture presets via URL for screenshot automation (same code paths as UI)
+function preset(name){const ex=widgetPx?1:0;
+  if(name==='smile'){document.getElementById('s-smile').value=ex?1:.9;document.getElementById('s-smile').dispatchEvent(new Event('input'));
+    if(ex){pose.cheekSquintLeft=pose.cheekSquintRight=.75;pose.eyeSquintLeft=pose.eyeSquintRight=.3;applyPose();}}
+  if(name==='talk'){document.getElementById('s-talk').value=ex?1:.8;document.getElementById('s-talk').dispatchEvent(new Event('input'));}
+  if(name==='blink'){document.getElementById('s-blink').value=1;document.getElementById('s-blink').dispatchEvent(new Event('input'));
+    if(ex){pose.browDownLeft=pose.browDownRight=.25;applyPose();}}
+  if(name==='nod'){pitch=ex?0.14:0.07;pose.eyeBlinkLeft=pose.eyeBlinkRight=.35;applyPose();}
+  if(name==='jawsmile')document.getElementById('jawsmile').click();}
+initGL();
+await loadTier(tier);
+if(q.get('preset'))preset(q.get('preset'));
+// measured FPS: 3s rAF loop with pose oscillation (slider-equivalent weight churn)
+await new Promise(res=>{let frames=0,t0=performance.now(),last=t0,evalMs=0;
+  function frame(now){frames++;const e0=performance.now();
+    pose.mouthSmileLeft=pose.mouthSmileRight=.5+.4*Math.sin(now/300);
+    pose.jawOpen=.3+.25*Math.sin(now/170);
+    const {weights,activeList,activeCount}=buildActiveList(pose,tier);
+    evaluateSparseCPU(mesh.pos,mesh.packed,weights,activeList,activeCount,mesh.out);
+    gl.bindBuffer(gl.ARRAY_BUFFER,posBuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,mesh.out);
+    evalMs+=performance.now()-e0; draw();
+    if(now-t0<3000)requestAnimationFrame(frame);else{
+      const fps=frames/((now-t0)/1000);
+      log(`measured FPS (${tier}, 3s rAF, morph churn): ${fps.toFixed(1)}`);
+      log(`cpu morph-eval+upload avg: ${(evalMs/frames).toFixed(2)}ms/frame`);
+      log(`drawCalls/frame: ${drawCalls} activeTris: ${mesh.idx.length/3} activeMorphs: ${window.__activeCount}`);
+      if(performance.memory)log(`JS heap used: ${(performance.memory.usedJSHeapSize/1048576).toFixed(1)}MB total: ${(performance.memory.totalJSHeapSize/1048576).toFixed(1)}MB`);
+      log('VRAM: not exposed by WebGL2; see nvidia-smi in capture log');
+      res();}}
+  requestAnimationFrame(frame);});
+if(q.get('preset'))preset(q.get('preset')); else {for(const k in pose)delete pose[k];applyPose();}
+window.__proof={lines,renderer,vendor,tier,view,wire,tris:mesh.idx.length/3,verts:mesh.nv};
+document.title='PROOF-READY';
+</script></body></html>

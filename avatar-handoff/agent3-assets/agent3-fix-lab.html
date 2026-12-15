@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T.A.R.A. Avatar — Agent 3 FIX PASS (TSL, merged hair, draped collar)</title>
+<style>
+  body{margin:0;background:#0b0d14;color:#e8ecf4;font-family:system-ui,sans-serif;display:flex}
+  #stage{position:relative} canvas{display:block}
+  #hud{width:360px;padding:16px;background:rgba(20,24,38,.94);border-left:1px solid #3a2a5e}
+  h1{font-size:17px;margin:0 0 4px}.sub{color:#a99fd0;font-size:12px;margin-bottom:12px;line-height:1.45}
+  button{background:#241a3d;color:#e8ecf4;border:1px solid #6d4fc2;border-radius:8px;padding:7px 12px;margin:2px;cursor:pointer}
+  button.on{background:#6d4fc2}
+  label{display:block;font-size:12px;color:#aab4c8;margin:10px 0 2px}
+  input[type=range]{width:100%}
+  #log{white-space:pre-wrap;font-family:monospace;font-size:11px;color:#9fe8c0;background:#0d1420;border-radius:8px;padding:10px;margin-top:12px;min-height:260px}
+  #viewlabel{position:absolute;left:14px;bottom:12px;font-weight:700;letter-spacing:.06em;text-shadow:0 2px 8px #000}
+</style></head>
+<body>
+<div id="stage"><canvas id="c" width="980" height="980"></canvas><div id="viewlabel"></div></div>
+<aside id="hud">
+  <h1>Agent 3 — FIX PASS</h1>
+  <div class="sub">TSL NodeMaterials (WGSL + GLSL fallback), merged hair 1 draw call,
+  draped hoodie collar on ICT neck/shoulder rings, ICT bust buffers (Agent 2).
+  No raw GLSL, no lathe collar, no stiff fringe, no fake numbers.</div>
+  <div><button data-tier="0">Low T0</button><button data-tier="1">Mid T1</button><button data-tier="2" class="on">High T2</button></div>
+  <label>Smile (mouthSmile) <span id="v-smile">0</span></label><input id="s-smile" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Talk (jawOpen) <span id="v-talk">0</span></label><input id="s-talk" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Blink <span id="v-blink">0</span></label><input id="s-blink" type="range" min="0" max="1" step="0.01" value="0">
+  <div id="log">loading…</div>
+</aside>
+<script type="importmap">
+{"imports":{
+  "three":"./vendor/three/build/three.module.js",
+  "three/webgpu":"./vendor/three/build/three.webgpu.js",
+  "three/tsl":"./vendor/three/build/three.tsl.js",
+  "three/addons/":"./vendor/three/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
+import * as WebGPU from 'three/webgpu';
+// NodeMaterials live in three/webgpu, not three.module — merged namespace
+// for the TSL material factories.
+const THREE_ALL = { ...THREE, ...WebGPU };
+import * as TSL from 'three/tsl';
+import { createStrandAlphaTexture } from './agent3-assets.js';
+import {
+  createSkinMaterialTSL, createIrisMaterialTSL, createCorneaMaterialTSL,
+  createHairMaterialTSL, createFabricMaterialTSL, createNeonMaterialTSL,
+  createMetalMaterialTSL,
+} from './agent3-tsl.js';
+import {
+  createMergedHairGeometry, createDrapedHoodieGeometry, createPipingGeometry,
+  createMergedEyesGeometry, createMergedHoopsGeometry, createHairCapGeometry,
+} from './agent3-fix-geometry.js';
+
+const params = new URLSearchParams(location.search);
+const view = params.get('view') || 'front'; // front|34|wire|jaw
+const forceWebGL = params.get('renderer') === 'webgl';
+document.getElementById('viewlabel').textContent = {
+  front: 'FIX — FRONT · TSL skin/eyes/hair + draped collar on ICT bust',
+  '34': 'FIX — 3/4 VIEW',
+  wire: 'FIX — WIREFRAME',
+  jaw: 'FIX — jawOpen + mouthSmile (lips/eyelids not welded)',
+  widget: 'WIDGET — LOD1 + LUT + strong rim, tight head+bun+collar (96-160px readable)',
+}[view] || view;
+
+const logEl = document.getElementById('log');
+const lines = [];
+const log = s => { lines.push(s); logEl.textContent = lines.slice(-20).join('\n'); console.log('AGENT3FIX ' + s); };
+window.__result = null;
+
+const canvas = document.getElementById('c');
+let renderer, backend;
+try {
+  if (!forceWebGL && !navigator.gpu) throw new Error('navigator.gpu missing');
+  renderer = new WebGPURenderer({ canvas, antialias: true, alphaToCoverage: true, forceWebGL });
+  await Promise.race([renderer.init(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('init timeout 6s')), 6000))]);
+  backend = renderer.backend?.isWebGPUBackend === true ? 'webgpu' : 'webgl';
+} catch (e) {
+  log('WebGPU unavailable (' + e.message + ') — WebGL fallback');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alphaToCoverage: true });
+  backend = 'webgl';
+}
+renderer.setSize(980, 980, false);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.info.autoReset = false;
+log(`three REVISION=r${THREE.REVISION} backend=${backend} forceWebGL=${forceWebGL}`);
+if (backend === 'webgl') {
+  const gl = renderer.getContext();
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  log('WebGL renderer: ' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)));
+} else if (navigator.gpu) {
+  const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  const info = ad?.info || {};
+  log(`WebGPU adapter vendor=${info.vendor || ''} architecture=${info.architecture || ''} device=${info.device || ''} description=${info.description || ''}`);
+}
+log('Rust+wgpu NATIVE desktop path stays in plan (not WASM, not dropped)');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14101f);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 50);
+const key = new THREE.DirectionalLight(0xffe3c2, 2.6); key.position.set(0.45, 0.75, 0.65); scene.add(key);
+const fill = new THREE.DirectionalLight(0xbfd9ff, 0.7); fill.position.set(-0.6, 0.1, 0.5); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xd8f0e2, 1.25); rim.position.set(0, 0.4, -0.8); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xcfd4e6, 0x1a1428, 0.45));
+
+// ---- ICT buffers (Agent 2 contract .bin) ----
+async function loadLod(lod) {
+  const base = `./ict/${lod}.`;
+  const [vBuf, iBuf, miBuf, mdBuf, ranges, manifest] = await Promise.all([
+    fetch(base + 'vertices.bin').then(r => r.arrayBuffer()),
+    fetch(base + 'indices.bin').then(r => r.arrayBuffer()),
+    fetch(base + 'morphIndex.bin').then(r => r.arrayBuffer()),
+    fetch(base + 'morphDelta.bin').then(r => r.arrayBuffer()),
+    fetch(base + 'morphRanges.json').then(r => r.json()),
+    fetch('./ict/manifest.json').then(r => r.json()),
+  ]);
+  const interleaved = new Float32Array(vBuf);
+  const vertCount = interleaved.length / 12;
+  const pos = new Float32Array(vertCount * 3);
+  const nor = new Float32Array(vertCount * 3);
+  const uvA = new Float32Array(vertCount * 2);
+  for (let i = 0; i < vertCount; i += 1) {
+    pos.set(interleaved.subarray(i * 12, i * 12 + 3), i * 3);
+    nor.set(interleaved.subarray(i * 12 + 3, i * 12 + 6), i * 3);
+    uvA.set(interleaved.subarray(i * 12 + 6, i * 12 + 8), i * 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvA, 2));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(iBuf), 1));
+  return {
+    geo, basePos: pos, vertCount,
+    morphIndex: new Uint32Array(miBuf),
+    morphDelta: new Float32Array(mdBuf),
+    ranges, names: manifest.arkit52,
+    tris: new Uint32Array(iBuf).length / 3,
+  };
+}
+const lods = {};
+for (const lod of ['lod2', 'lod1', 'lod0']) lods[lod] = await loadLod(lod);
+log(`ICT buffers lod0 verts=${lods.lod0.vertCount} tris=${lods.lod0.tris} lod1 tris=${lods.lod1.tris} lod2 tris=${lods.lod2.tris}`);
+
+const lutTex = new THREE.TextureLoader().load('./agent3-assets/skin-lut.png');
+lutTex.minFilter = THREE.LinearFilter; lutTex.generateMipmaps = false;
+lutTex.colorSpace = THREE.NoColorSpace;
+
+const assembly = new THREE.Group();
+const isWidget = view === 'widget';
+if (isWidget) rim.intensity = 2.4; // strong silhouette rim for small circle
+const skinMat = createSkinMaterialTSL(THREE_ALL, TSL, { lutTexture: lutTex, microPore: !isWidget });
+const head = new THREE.Mesh(lods.lod0.geo, skinMat);
+head.name = 'ict-head-skin-tsl';
+const iris = new THREE.Mesh(createMergedEyesGeometry(THREE), createIrisMaterialTSL(THREE_ALL, TSL));
+iris.name = 'eyes-iris-merged';
+const cornea = new THREE.Mesh(createMergedEyesGeometry(THREE, { cornea: true }), createCorneaMaterialTSL(THREE_ALL));
+cornea.name = 'eyes-cornea-merged';
+const hairGeo = createMergedHairGeometry(THREE);
+const hair = new THREE.Mesh(hairGeo,
+  createHairMaterialTSL(THREE_ALL, TSL, {
+    strandTexture: createStrandAlphaTexture(THREE),
+    rimStrength: isWidget ? 0.45 : 0.10,
+  }));
+hair.name = 'hair-cards-MERGED-1draw';
+const collar = new THREE.Mesh(createDrapedHoodieGeometry(THREE), createFabricMaterialTSL(THREE_ALL, TSL));
+collar.name = 'draped-hoodie-collar';
+const piping = new THREE.Mesh(createPipingGeometry(THREE), createNeonMaterialTSL(THREE_ALL, TSL));
+piping.name = 'neon-piping-merged';
+const hoops = new THREE.Mesh(createMergedHoopsGeometry(THREE), createNeonMaterialTSL(THREE_ALL, TSL));
+hoops.name = 'hoop-earrings-merged';
+const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.006), createMetalMaterialTSL(THREE_ALL));
+zipper.position.set(0, -0.115, 0.084); zipper.name = 'zipper-metal';
+const hairCap = new THREE.Mesh(createHairCapGeometry(THREE),
+  new THREE_ALL.MeshStandardNodeMaterial({ color: 0x20130b, roughness: 0.62, metalness: 0 }));
+hairCap.name = 'hair-cap-underlayer';
+assembly.add(head, iris, cornea, hairCap, hair, collar, piping, hoops, zipper);
+scene.add(assembly);
+log(`hairCardsMerged=${hairGeo.userData.cardCount} hairTris=${hairGeo.index.count / 3} meshes=9`);
+
+if (view === 'wire') {
+  assembly.traverse(n => {
+    if (n.isMesh) n.material = new THREE.MeshBasicMaterial({ wireframe: true, color: 0x9a7bd8 });
+  });
+}
+
+// ---- morph sliders (sparse CPU apply, contract buffers) ----
+let currentLod = isWidget ? 'lod1' : 'lod0'; // widget defaults LOD2/LOD1
+head.geometry = lods[currentLod].geo;
+const weights = { smile: 0, talk: 0, blink: 0 };
+if (view === 'jaw') { weights.talk = 0.85; weights.smile = 0.7; }
+function applyMorphs() {
+  const L = lods[currentLod];
+  const posAttr = L.geo.attributes.position;
+  const out = posAttr.array;
+  out.set(L.basePos);
+  const idxOf = n => L.names.indexOf(n);
+  const sets = [
+    [idxOf('mouthSmileLeft'), weights.smile], [idxOf('mouthSmileRight'), weights.smile],
+    [idxOf('jawOpen'), weights.talk],
+    [idxOf('eyeBlinkLeft'), weights.blink], [idxOf('eyeBlinkRight'), weights.blink],
+  ];
+  for (const [mi, w] of sets) {
+    if (!w || mi < 0) continue;
+    const { offset, count } = L.ranges[mi];
+    for (let e = 0; e < count; e += 1) {
+      const vi = L.morphIndex[offset + e] * 3;
+      const di = (offset + e) * 3;
+      out[vi] += L.morphDelta[di] * w;
+      out[vi + 1] += L.morphDelta[di + 1] * w;
+      out[vi + 2] += L.morphDelta[di + 2] * w;
+    }
+  }
+  posAttr.needsUpdate = true;
+  L.geo.computeVertexNormals();
+}
+applyMorphs();
+for (const k of ['smile', 'talk', 'blink']) {
+  const el = document.getElementById('s-' + k);
+  el.value = weights[k];
+  document.getElementById('v-' + k).textContent = weights[k];
+  el.oninput = () => {
+    weights[k] = Number(el.value);
+    document.getElementById('v-' + k).textContent = el.value;
+    applyMorphs();
+  };
+}
+let tier = isWidget ? 1 : 2;
+document.querySelectorAll('[data-tier]').forEach(btn => btn.onclick = () => {
+  tier = Number(btn.dataset.tier);
+  document.querySelectorAll('[data-tier]').forEach(b => b.classList.toggle('on', b === btn));
+  currentLod = ['lod2', 'lod1', 'lod0'][tier];
+  head.geometry = lods[currentLod].geo;
+  applyMorphs();
+  log(`tier -> ${tier} lod=${currentLod} tris=${lods[currentLod].tris}`);
+});
+
+const target = new THREE.Vector3(0, isWidget ? 0.015 : -0.02, 0.01);
+if (view === '34') camera.position.set(0.42, 0.02, 0.92);
+else if (isWidget) camera.position.set(0, 0.03, 0.60); // tight head+bun+collar
+else camera.position.set(0, 0.0, 1.02);
+camera.lookAt(target);
+
+let frames = 0; const times = []; let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = now - last; last = now;
+  const callsBefore = renderer.info.render.calls;
+  const trisBefore = renderer.info.render.triangles;
+  renderer.render(scene, camera);
+  frame.drawDelta = renderer.info.render.calls - callsBefore;
+  frame.triDelta = renderer.info.render.triangles - trisBefore;
+  frames += 1;
+  if (frames > 40 && times.length < 240) times.push(dt);
+  if (times.length === 240 && !frame.done) {
+    frame.done = true;
+    const sorted = [...times].sort((a, b) => a - b);
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    const result = {
+      view, backend, tier, lod: currentLod,
+      fpsAvg: Math.round(1000 / avg * 10) / 10,
+      frameMsAvg: Math.round(avg * 100) / 100,
+      frameMsP95: Math.round(sorted[Math.floor(sorted.length * 0.95)] * 100) / 100,
+      drawCalls: frame.drawDelta,
+      trisRendered: frame.triDelta,
+      heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+      hairCards: hairGeo.userData.cardCount,
+    };
+    log(`RESULT fps=${result.fpsAvg} frame=${result.frameMsAvg}ms p95=${result.frameMsP95}ms drawCalls=${result.drawCalls} tris=${result.trisRendered} heapMB=${result.heapMB}`);
+    window.__result = result;
+    console.log('AGENT3FIX_RESULT ' + JSON.stringify(result));
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

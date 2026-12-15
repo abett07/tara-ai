@@ -1,0 +1,1257 @@
+{
+ "source": "ICT-FaceKit FaceXModel (plain-text OBJ only, own parser)",
+ "scope": "V1 bust/head+shoulders face topology; eyes/hair/outfit Agent 3",
+ "units": {
+  "sourceUnit": "centimeters",
+  "scaleToMeters": 0.01,
+  "bboxHeightSource": 33.8131,
+  "bboxHeightMeters": 0.338131,
+  "bboxSizeMeters": [
+   0.24832400000000002,
+   0.338131,
+   0.2232036
+  ],
+  "sparseThresholdMeters": 0.0002
+ },
+ "wgslPacking": {
+  "vertices": "48B stride = 3 x vec4<f32> or flat array<f32> (12 f32/vertex); NEVER array<vec3<f32>>",
+  "morphDelta": "12B/entry f32x3 via flat array<f32> indexing (3 f32/entry); NEVER array<vec3<f32>> (16B alignment explodes mesh)",
+  "morphIndex": "u32/entry",
+  "indices": "u32",
+  "morphRanges": "52 x {offset u32, count u32}"
+ },
+ "arkit52": [
+  "browDownLeft",
+  "browDownRight",
+  "browInnerUp",
+  "browOuterUpLeft",
+  "browOuterUpRight",
+  "cheekPuff",
+  "cheekSquintLeft",
+  "cheekSquintRight",
+  "eyeBlinkLeft",
+  "eyeBlinkRight",
+  "eyeLookDownLeft",
+  "eyeLookDownRight",
+  "eyeLookInLeft",
+  "eyeLookInRight",
+  "eyeLookOutLeft",
+  "eyeLookOutRight",
+  "eyeLookUpLeft",
+  "eyeLookUpRight",
+  "eyeSquintLeft",
+  "eyeSquintRight",
+  "eyeWideLeft",
+  "eyeWideRight",
+  "jawForward",
+  "jawLeft",
+  "jawOpen",
+  "jawRight",
+  "mouthClose",
+  "mouthDimpleLeft",
+  "mouthDimpleRight",
+  "mouthFrownLeft",
+  "mouthFrownRight",
+  "mouthFunnel",
+  "mouthLeft",
+  "mouthLowerDownLeft",
+  "mouthLowerDownRight",
+  "mouthPressLeft",
+  "mouthPressRight",
+  "mouthPucker",
+  "mouthRight",
+  "mouthRollLower",
+  "mouthRollUpper",
+  "mouthShrugLower",
+  "mouthShrugUpper",
+  "mouthSmileLeft",
+  "mouthSmileRight",
+  "mouthStretchLeft",
+  "mouthStretchRight",
+  "mouthUpperUpLeft",
+  "mouthUpperUpRight",
+  "noseSneerLeft",
+  "noseSneerRight",
+  "tongueOut"
+ ],
+ "ictToArkit52": [
+  {
+   "arkitIndex": 0,
+   "arkit": "browDownLeft",
+   "ictFiles": [
+    "browDown_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00648823385598885
+  },
+  {
+   "arkitIndex": 1,
+   "arkit": "browDownRight",
+   "ictFiles": [
+    "browDown_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00648823385598885
+  },
+  {
+   "arkitIndex": 2,
+   "arkit": "browInnerUp",
+   "ictFiles": [
+    "browInnerUp_L.obj",
+    "browInnerUp_R.obj"
+   ],
+   "combine": "sum of _L+_R deltas",
+   "maxDeltaMeters": 0.0063429990359450536
+  },
+  {
+   "arkitIndex": 3,
+   "arkit": "browOuterUpLeft",
+   "ictFiles": [
+    "browOuterUp_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008619399137991007
+  },
+  {
+   "arkitIndex": 4,
+   "arkit": "browOuterUpRight",
+   "ictFiles": [
+    "browOuterUp_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008619399137991007
+  },
+  {
+   "arkitIndex": 5,
+   "arkit": "cheekPuff",
+   "ictFiles": [
+    "cheekPuff_L.obj",
+    "cheekPuff_R.obj"
+   ],
+   "combine": "sum of _L+_R deltas",
+   "maxDeltaMeters": 0.014102934548880244
+  },
+  {
+   "arkitIndex": 6,
+   "arkit": "cheekSquintLeft",
+   "ictFiles": [
+    "cheekSquint_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.006273998161969764
+  },
+  {
+   "arkitIndex": 7,
+   "arkit": "cheekSquintRight",
+   "ictFiles": [
+    "cheekSquint_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.006273998161969764
+  },
+  {
+   "arkitIndex": 8,
+   "arkit": "eyeBlinkLeft",
+   "ictFiles": [
+    "eyeBlink_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.01779178189642623
+  },
+  {
+   "arkitIndex": 9,
+   "arkit": "eyeBlinkRight",
+   "ictFiles": [
+    "eyeBlink_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.01779193782026006
+  },
+  {
+   "arkitIndex": 10,
+   "arkit": "eyeLookDownLeft",
+   "ictFiles": [
+    "eyeLookDown_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.007735100519062436
+  },
+  {
+   "arkitIndex": 11,
+   "arkit": "eyeLookDownRight",
+   "ictFiles": [
+    "eyeLookDown_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.007735100519062436
+  },
+  {
+   "arkitIndex": 12,
+   "arkit": "eyeLookInLeft",
+   "ictFiles": [
+    "eyeLookIn_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00247582964276623
+  },
+  {
+   "arkitIndex": 13,
+   "arkit": "eyeLookInRight",
+   "ictFiles": [
+    "eyeLookIn_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00247582964276623
+  },
+  {
+   "arkitIndex": 14,
+   "arkit": "eyeLookOutLeft",
+   "ictFiles": [
+    "eyeLookOut_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0025487976871458595
+  },
+  {
+   "arkitIndex": 15,
+   "arkit": "eyeLookOutRight",
+   "ictFiles": [
+    "eyeLookOut_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0025499738704543584
+  },
+  {
+   "arkitIndex": 16,
+   "arkit": "eyeLookUpLeft",
+   "ictFiles": [
+    "eyeLookUp_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0037024912302394434
+  },
+  {
+   "arkitIndex": 17,
+   "arkit": "eyeLookUpRight",
+   "ictFiles": [
+    "eyeLookUp_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0037023961457412977
+  },
+  {
+   "arkitIndex": 18,
+   "arkit": "eyeSquintLeft",
+   "ictFiles": [
+    "eyeSquint_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.003722342470810552
+  },
+  {
+   "arkitIndex": 19,
+   "arkit": "eyeSquintRight",
+   "ictFiles": [
+    "eyeSquint_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.003722342470810552
+  },
+  {
+   "arkitIndex": 20,
+   "arkit": "eyeWideLeft",
+   "ictFiles": [
+    "eyeWide_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0035676890363371063
+  },
+  {
+   "arkitIndex": 21,
+   "arkit": "eyeWideRight",
+   "ictFiles": [
+    "eyeWide_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0035677421361415686
+  },
+  {
+   "arkitIndex": 22,
+   "arkit": "jawForward",
+   "ictFiles": [
+    "jawForward.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.011169288260672648
+  },
+  {
+   "arkitIndex": 23,
+   "arkit": "jawLeft",
+   "ictFiles": [
+    "jawLeft.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008920795507828885
+  },
+  {
+   "arkitIndex": 24,
+   "arkit": "jawOpen",
+   "ictFiles": [
+    "jawOpen.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.04198653461122983
+  },
+  {
+   "arkitIndex": 25,
+   "arkit": "jawRight",
+   "ictFiles": [
+    "jawRight.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008920795507828885
+  },
+  {
+   "arkitIndex": 26,
+   "arkit": "mouthClose",
+   "ictFiles": [
+    "mouthClose.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.041755665241738155
+  },
+  {
+   "arkitIndex": 27,
+   "arkit": "mouthDimpleLeft",
+   "ictFiles": [
+    "mouthDimple_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008859908881021297
+  },
+  {
+   "arkitIndex": 28,
+   "arkit": "mouthDimpleRight",
+   "ictFiles": [
+    "mouthDimple_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008859908881021297
+  },
+  {
+   "arkitIndex": 29,
+   "arkit": "mouthFrownLeft",
+   "ictFiles": [
+    "mouthFrown_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.006118373470947984
+  },
+  {
+   "arkitIndex": 30,
+   "arkit": "mouthFrownRight",
+   "ictFiles": [
+    "mouthFrown_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.006118373470947984
+  },
+  {
+   "arkitIndex": 31,
+   "arkit": "mouthFunnel",
+   "ictFiles": [
+    "mouthFunnel.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.011740630811417255
+  },
+  {
+   "arkitIndex": 32,
+   "arkit": "mouthLeft",
+   "ictFiles": [
+    "mouthLeft.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0188309874168324
+  },
+  {
+   "arkitIndex": 33,
+   "arkit": "mouthLowerDownLeft",
+   "ictFiles": [
+    "mouthLowerDown_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.004585941588158312
+  },
+  {
+   "arkitIndex": 34,
+   "arkit": "mouthLowerDownRight",
+   "ictFiles": [
+    "mouthLowerDown_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.004585941588158312
+  },
+  {
+   "arkitIndex": 35,
+   "arkit": "mouthPressLeft",
+   "ictFiles": [
+    "mouthPress_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00432718745260708
+  },
+  {
+   "arkitIndex": 36,
+   "arkit": "mouthPressRight",
+   "ictFiles": [
+    "mouthPress_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.00432718745260708
+  },
+  {
+   "arkitIndex": 37,
+   "arkit": "mouthPucker",
+   "ictFiles": [
+    "mouthPucker.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.012352145565852115
+  },
+  {
+   "arkitIndex": 38,
+   "arkit": "mouthRight",
+   "ictFiles": [
+    "mouthRight.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.0188309874168324
+  },
+  {
+   "arkitIndex": 39,
+   "arkit": "mouthRollLower",
+   "ictFiles": [
+    "mouthRollLower.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.014207509032198416
+  },
+  {
+   "arkitIndex": 40,
+   "arkit": "mouthRollUpper",
+   "ictFiles": [
+    "mouthRollUpper.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.01161992362281267
+  },
+  {
+   "arkitIndex": 41,
+   "arkit": "mouthShrugLower",
+   "ictFiles": [
+    "mouthShrugLower.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.011314225559003152
+  },
+  {
+   "arkitIndex": 42,
+   "arkit": "mouthShrugUpper",
+   "ictFiles": [
+    "mouthShrugUpper.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.006199749111778641
+  },
+  {
+   "arkitIndex": 43,
+   "arkit": "mouthSmileLeft",
+   "ictFiles": [
+    "mouthSmile_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.015757523910500653
+  },
+  {
+   "arkitIndex": 44,
+   "arkit": "mouthSmileRight",
+   "ictFiles": [
+    "mouthSmile_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.015757523910500653
+  },
+  {
+   "arkitIndex": 45,
+   "arkit": "mouthStretchLeft",
+   "ictFiles": [
+    "mouthStretch_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.010271882572951271
+  },
+  {
+   "arkitIndex": 46,
+   "arkit": "mouthStretchRight",
+   "ictFiles": [
+    "mouthStretch_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.010271915090186446
+  },
+  {
+   "arkitIndex": 47,
+   "arkit": "mouthUpperUpLeft",
+   "ictFiles": [
+    "mouthUpperUp_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008794052582637884
+  },
+  {
+   "arkitIndex": 48,
+   "arkit": "mouthUpperUpRight",
+   "ictFiles": [
+    "mouthUpperUp_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.008794055729076319
+  },
+  {
+   "arkitIndex": 49,
+   "arkit": "noseSneerLeft",
+   "ictFiles": [
+    "noseSneer_L.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.01029746230874384
+  },
+  {
+   "arkitIndex": 50,
+   "arkit": "noseSneerRight",
+   "ictFiles": [
+    "noseSneer_R.obj"
+   ],
+   "combine": "direct",
+   "maxDeltaMeters": 0.01029746230874384
+  },
+  {
+   "arkitIndex": 51,
+   "arkit": "tongueOut",
+   "ictFiles": [],
+   "combine": "zero-count slot (absent in ICT set)",
+   "maxDeltaMeters": 0.0
+  }
+ ],
+ "decimation": "seam-safe QEM edge-collapse, boundary penalty quadrics, boundary vertices survive, morph-activity cost weight, foldover + link-condition checks; NO vertex clustering",
+ "lods": {
+  "lod0": {
+   "vertices": 28911,
+   "triangles": 52220,
+   "vertexStrideBytes": 48,
+   "indexType": "u32",
+   "morphSparseEntries": 225595,
+   "files": {
+    "vertices": {
+     "file": "lod0.vertices.bin",
+     "bytes": 1387728
+    },
+    "indices": {
+     "file": "lod0.indices.bin",
+     "bytes": 626640
+    },
+    "morphIndex": {
+     "file": "lod0.morphIndex.bin",
+     "bytes": 902380
+    },
+    "morphDelta": {
+     "file": "lod0.morphDelta.bin",
+     "bytes": 2707140
+    }
+   },
+   "morphRanges": [
+    {
+     "offset": 0,
+     "count": 1904
+    },
+    {
+     "offset": 1904,
+     "count": 1899
+    },
+    {
+     "offset": 3803,
+     "count": 4376
+    },
+    {
+     "offset": 8179,
+     "count": 3449
+    },
+    {
+     "offset": 11628,
+     "count": 3454
+    },
+    {
+     "offset": 15082,
+     "count": 7054
+    },
+    {
+     "offset": 22136,
+     "count": 8049
+    },
+    {
+     "offset": 30185,
+     "count": 8066
+    },
+    {
+     "offset": 38251,
+     "count": 2012
+    },
+    {
+     "offset": 40263,
+     "count": 2006
+    },
+    {
+     "offset": 42269,
+     "count": 2019
+    },
+    {
+     "offset": 44288,
+     "count": 2019
+    },
+    {
+     "offset": 46307,
+     "count": 2068
+    },
+    {
+     "offset": 48375,
+     "count": 2059
+    },
+    {
+     "offset": 50434,
+     "count": 2066
+    },
+    {
+     "offset": 52500,
+     "count": 2057
+    },
+    {
+     "offset": 54557,
+     "count": 1829
+    },
+    {
+     "offset": 56386,
+     "count": 1829
+    },
+    {
+     "offset": 58215,
+     "count": 1959
+    },
+    {
+     "offset": 60174,
+     "count": 1959
+    },
+    {
+     "offset": 62133,
+     "count": 1411
+    },
+    {
+     "offset": 63544,
+     "count": 1411
+    },
+    {
+     "offset": 64955,
+     "count": 11985
+    },
+    {
+     "offset": 76940,
+     "count": 11683
+    },
+    {
+     "offset": 88623,
+     "count": 13820
+    },
+    {
+     "offset": 102443,
+     "count": 11683
+    },
+    {
+     "offset": 114126,
+     "count": 3272
+    },
+    {
+     "offset": 117398,
+     "count": 3061
+    },
+    {
+     "offset": 120459,
+     "count": 3061
+    },
+    {
+     "offset": 123520,
+     "count": 3750
+    },
+    {
+     "offset": 127270,
+     "count": 3766
+    },
+    {
+     "offset": 131036,
+     "count": 6598
+    },
+    {
+     "offset": 137634,
+     "count": 6768
+    },
+    {
+     "offset": 144402,
+     "count": 1822
+    },
+    {
+     "offset": 146224,
+     "count": 1842
+    },
+    {
+     "offset": 148066,
+     "count": 3979
+    },
+    {
+     "offset": 152045,
+     "count": 3993
+    },
+    {
+     "offset": 156038,
+     "count": 6599
+    },
+    {
+     "offset": 162637,
+     "count": 6742
+    },
+    {
+     "offset": 169379,
+     "count": 2573
+    },
+    {
+     "offset": 171952,
+     "count": 4072
+    },
+    {
+     "offset": 176024,
+     "count": 3909
+    },
+    {
+     "offset": 179933,
+     "count": 2479
+    },
+    {
+     "offset": 182412,
+     "count": 6560
+    },
+    {
+     "offset": 188972,
+     "count": 6576
+    },
+    {
+     "offset": 195548,
+     "count": 4221
+    },
+    {
+     "offset": 199769,
+     "count": 4221
+    },
+    {
+     "offset": 203990,
+     "count": 4278
+    },
+    {
+     "offset": 208268,
+     "count": 4280
+    },
+    {
+     "offset": 212548,
+     "count": 6515
+    },
+    {
+     "offset": 219063,
+     "count": 6532
+    },
+    {
+     "offset": 225595,
+     "count": 0
+    }
+   ]
+  },
+  "lod1": {
+   "vertices": 21442,
+   "triangles": 16000,
+   "vertexStrideBytes": 48,
+   "indexType": "u32",
+   "morphSparseEntries": 161979,
+   "files": {
+    "vertices": {
+     "file": "lod1.vertices.bin",
+     "bytes": 1029216
+    },
+    "indices": {
+     "file": "lod1.indices.bin",
+     "bytes": 192000
+    },
+    "morphIndex": {
+     "file": "lod1.morphIndex.bin",
+     "bytes": 647916
+    },
+    "morphDelta": {
+     "file": "lod1.morphDelta.bin",
+     "bytes": 1943748
+    }
+   },
+   "morphRanges": [
+    {
+     "offset": 0,
+     "count": 1391
+    },
+    {
+     "offset": 1391,
+     "count": 1361
+    },
+    {
+     "offset": 2752,
+     "count": 3143
+    },
+    {
+     "offset": 5895,
+     "count": 2547
+    },
+    {
+     "offset": 8442,
+     "count": 2556
+    },
+    {
+     "offset": 10998,
+     "count": 4965
+    },
+    {
+     "offset": 15963,
+     "count": 5765
+    },
+    {
+     "offset": 21728,
+     "count": 5791
+    },
+    {
+     "offset": 27519,
+     "count": 1450
+    },
+    {
+     "offset": 28969,
+     "count": 1445
+    },
+    {
+     "offset": 30414,
+     "count": 1432
+    },
+    {
+     "offset": 31846,
+     "count": 1433
+    },
+    {
+     "offset": 33279,
+     "count": 1499
+    },
+    {
+     "offset": 34778,
+     "count": 1482
+    },
+    {
+     "offset": 36260,
+     "count": 1490
+    },
+    {
+     "offset": 37750,
+     "count": 1477
+    },
+    {
+     "offset": 39227,
+     "count": 1297
+    },
+    {
+     "offset": 40524,
+     "count": 1293
+    },
+    {
+     "offset": 41817,
+     "count": 1403
+    },
+    {
+     "offset": 43220,
+     "count": 1384
+    },
+    {
+     "offset": 44604,
+     "count": 1065
+    },
+    {
+     "offset": 45669,
+     "count": 1060
+    },
+    {
+     "offset": 46729,
+     "count": 9578
+    },
+    {
+     "offset": 56307,
+     "count": 9197
+    },
+    {
+     "offset": 65504,
+     "count": 10745
+    },
+    {
+     "offset": 76249,
+     "count": 9206
+    },
+    {
+     "offset": 85455,
+     "count": 2039
+    },
+    {
+     "offset": 87494,
+     "count": 2024
+    },
+    {
+     "offset": 89518,
+     "count": 2053
+    },
+    {
+     "offset": 91571,
+     "count": 2478
+    },
+    {
+     "offset": 94049,
+     "count": 2480
+    },
+    {
+     "offset": 96529,
+     "count": 4707
+    },
+    {
+     "offset": 101236,
+     "count": 4849
+    },
+    {
+     "offset": 106085,
+     "count": 1271
+    },
+    {
+     "offset": 107356,
+     "count": 1280
+    },
+    {
+     "offset": 108636,
+     "count": 2760
+    },
+    {
+     "offset": 111396,
+     "count": 2793
+    },
+    {
+     "offset": 114189,
+     "count": 4758
+    },
+    {
+     "offset": 118947,
+     "count": 4820
+    },
+    {
+     "offset": 123767,
+     "count": 1787
+    },
+    {
+     "offset": 125554,
+     "count": 2514
+    },
+    {
+     "offset": 128068,
+     "count": 2729
+    },
+    {
+     "offset": 130797,
+     "count": 1229
+    },
+    {
+     "offset": 132026,
+     "count": 4630
+    },
+    {
+     "offset": 136656,
+     "count": 4658
+    },
+    {
+     "offset": 141314,
+     "count": 2964
+    },
+    {
+     "offset": 144278,
+     "count": 2958
+    },
+    {
+     "offset": 147236,
+     "count": 2891
+    },
+    {
+     "offset": 150127,
+     "count": 2888
+    },
+    {
+     "offset": 153015,
+     "count": 4491
+    },
+    {
+     "offset": 157506,
+     "count": 4473
+    },
+    {
+     "offset": 161979,
+     "count": 0
+    }
+   ],
+   "qemTargetTriangles": 16000
+  },
+  "lod2": {
+   "vertices": 12618,
+   "triangles": 6000,
+   "vertexStrideBytes": 48,
+   "indexType": "u32",
+   "morphSparseEntries": 93815,
+   "files": {
+    "vertices": {
+     "file": "lod2.vertices.bin",
+     "bytes": 605664
+    },
+    "indices": {
+     "file": "lod2.indices.bin",
+     "bytes": 72000
+    },
+    "morphIndex": {
+     "file": "lod2.morphIndex.bin",
+     "bytes": 375260
+    },
+    "morphDelta": {
+     "file": "lod2.morphDelta.bin",
+     "bytes": 1125780
+    }
+   },
+   "morphRanges": [
+    {
+     "offset": 0,
+     "count": 727
+    },
+    {
+     "offset": 727,
+     "count": 748
+    },
+    {
+     "offset": 1475,
+     "count": 1570
+    },
+    {
+     "offset": 3045,
+     "count": 1419
+    },
+    {
+     "offset": 4464,
+     "count": 1437
+    },
+    {
+     "offset": 5901,
+     "count": 2676
+    },
+    {
+     "offset": 8577,
+     "count": 3319
+    },
+    {
+     "offset": 11896,
+     "count": 3350
+    },
+    {
+     "offset": 15246,
+     "count": 1017
+    },
+    {
+     "offset": 16263,
+     "count": 1000
+    },
+    {
+     "offset": 17263,
+     "count": 979
+    },
+    {
+     "offset": 18242,
+     "count": 984
+    },
+    {
+     "offset": 19226,
+     "count": 1028
+    },
+    {
+     "offset": 20254,
+     "count": 1022
+    },
+    {
+     "offset": 21276,
+     "count": 1032
+    },
+    {
+     "offset": 22308,
+     "count": 1022
+    },
+    {
+     "offset": 23330,
+     "count": 920
+    },
+    {
+     "offset": 24250,
+     "count": 922
+    },
+    {
+     "offset": 25172,
+     "count": 862
+    },
+    {
+     "offset": 26034,
+     "count": 859
+    },
+    {
+     "offset": 26893,
+     "count": 780
+    },
+    {
+     "offset": 27673,
+     "count": 771
+    },
+    {
+     "offset": 28444,
+     "count": 5818
+    },
+    {
+     "offset": 34262,
+     "count": 5494
+    },
+    {
+     "offset": 39756,
+     "count": 6365
+    },
+    {
+     "offset": 46121,
+     "count": 5503
+    },
+    {
+     "offset": 51624,
+     "count": 1122
+    },
+    {
+     "offset": 52746,
+     "count": 1066
+    },
+    {
+     "offset": 53812,
+     "count": 1103
+    },
+    {
+     "offset": 54915,
+     "count": 1271
+    },
+    {
+     "offset": 56186,
+     "count": 1319
+    },
+    {
+     "offset": 57505,
+     "count": 2687
+    },
+    {
+     "offset": 60192,
+     "count": 2712
+    },
+    {
+     "offset": 62904,
+     "count": 702
+    },
+    {
+     "offset": 63606,
+     "count": 734
+    },
+    {
+     "offset": 64340,
+     "count": 1490
+    },
+    {
+     "offset": 65830,
+     "count": 1513
+    },
+    {
+     "offset": 67343,
+     "count": 2672
+    },
+    {
+     "offset": 70015,
+     "count": 2679
+    },
+    {
+     "offset": 72694,
+     "count": 1016
+    },
+    {
+     "offset": 73710,
+     "count": 1288
+    },
+    {
+     "offset": 74998,
+     "count": 1624
+    },
+    {
+     "offset": 76622,
+     "count": 584
+    },
+    {
+     "offset": 77206,
+     "count": 2644
+    },
+    {
+     "offset": 79850,
+     "count": 2637
+    },
+    {
+     "offset": 82487,
+     "count": 1690
+    },
+    {
+     "offset": 84177,
+     "count": 1713
+    },
+    {
+     "offset": 85890,
+     "count": 1474
+    },
+    {
+     "offset": 87364,
+     "count": 1515
+    },
+    {
+     "offset": 88879,
+     "count": 2433
+    },
+    {
+     "offset": 91312,
+     "count": 2503
+    },
+    {
+     "offset": 93815,
+     "count": 0
+    }
+   ],
+   "qemTargetTriangles": 6000
+  }
+ }
+}

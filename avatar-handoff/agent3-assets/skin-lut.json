@@ -1,0 +1,13 @@
+{
+  "size": 256,
+  "maxCurvature": 2,
+  "xAxis": "NdotL [-1,1]",
+  "yAxis": "curvature 1/r [0,2] 1/cm",
+  "profile": "dEon 6-gaussian",
+  "channelScale": [
+    1,
+    0.45,
+    0.28
+  ],
+  "samples": 256
+}

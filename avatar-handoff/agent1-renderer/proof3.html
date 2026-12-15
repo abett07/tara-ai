@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T.A.R.A. Avatar — Agent1 Contract Proof</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #0d0f14; color: #e8ecf4;
+         margin: 0; padding: 14px; display: grid; gap: 10px; justify-items: center; }
+  h1 { font-size: 17px; margin: 0; text-align: center; }
+  .sub { color: #aab4c8; font-size: 12px; margin: 0; text-align: center; max-width: 920px; }
+  .layout { display: flex; gap: 14px; align-items: start; }
+  .stage { position: relative; width: 460px; height: 460px; border-radius: 22px; overflow: hidden;
+           background: radial-gradient(90% 70% at 50% 18%, rgba(255,227,194,.18), transparent 60%),
+                       linear-gradient(180deg, #1a2030 0%, #12161f 100%);
+           border: 1px solid rgba(244,247,251,.12); }
+  canvas#avatar { width: 100%; height: 100%; display: block; }
+  .badge { position: absolute; top: 10px; left: 10px; padding: 5px 10px; border-radius: 999px;
+           font-size: 12px; font-weight: 700; background: rgba(13,15,20,.78);
+           border: 1px solid rgba(244,247,251,.2); color: #9be3b8; }
+  .panel { width: 300px; display: grid; gap: 12px; padding: 14px; border-radius: 18px;
+           background: rgba(244,247,251,.05); border: 1px solid rgba(244,247,251,.12);
+           backdrop-filter: blur(8px); }
+  .panel h2 { font-size: 12px; margin: 0; text-transform: uppercase; letter-spacing: .12em; color: #aab4c8; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { min-height: 38px; padding: 0 13px; border-radius: 999px; border: 1px solid #39415a;
+           background: #1b2030; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+  button[aria-pressed="true"] { background: #4a2c7c; border-color: #9b7bff; }
+  label.slider { display: grid; grid-template-columns: 52px 1fr 36px; gap: 8px; align-items: center; font-size: 13px; }
+  input[type="range"] { width: 100%; accent-color: #9b7bff; }
+  #hud { font: 12px/1.6 ui-monospace, monospace; color: #b9f5cd; white-space: pre-wrap; }
+  pre#log { width: min(920px, 100%); margin: 0; padding: 12px 14px; border-radius: 14px;
+            background: #10141d; border: 1px solid #2a3247; color: #b9f5cd;
+            font: 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace;
+            white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<h1 id="title">T.A.R.A. Avatar — shared buffer contract proof (Agent 1)</h1>
+<p class="sub">Renderer pipeline proof on the current test GLB only — shape REJECTED, premium character (top bun / freckles / neon-purple hoops / cropped hoodie) is Agent 2+3 topology/materials. UI 100% native res; DRS scales 3D canvas only.</p>
+<div class="layout">
+  <div class="stage">
+    <canvas id="avatar" width="460" height="460"></canvas>
+    <span class="badge" id="badge">Loading…</span>
+  </div>
+  <div class="panel">
+    <h2>Quality tier</h2>
+    <div class="row" id="tiers">
+      <button data-tier="0">Low</button><button data-tier="1">Mid</button><button data-tier="2">High</button>
+    </div>
+    <h2>View</h2>
+    <div class="row" id="views">
+      <button data-view="front">Front</button><button data-view="three-quarter">3/4</button><button data-view="wireframe">Wireframe</button>
+    </div>
+    <h2>Expressions (sparse morph weights)</h2>
+    <label class="slider">Smile <input id="smile" type="range" min="0" max="1" step="0.01" value="0"><span id="smile-v">0.00</span></label>
+    <label class="slider">Talk <input id="talk" type="range" min="0" max="1" step="0.01" value="0"><span id="talk-v">0.00</span></label>
+    <label class="slider">Blink <input id="blink" type="range" min="0" max="1" step="0.01" value="0"><span id="blink-v">0.00</span></label>
+    <h2>GPU readback (screenshot-safe)</h2><canvas id="readback" width="260" height="260" style="width:260px;height:260px;border-radius:14px;background:#14171f"></canvas>
+    <h2>Live stats (measured)</h2>
+    <div id="hud">…</div>
+  </div>
+</div>
+<pre id="log">PROOF: starting…</pre>
+<script type="importmap">
+  { "imports": {
+      "three": "../../prototypes/avatar-webgpu/vendor/three/build/three.module.js",
+      "three/webgpu": "../../prototypes/avatar-webgpu/vendor/three/build/three.webgpu.js",
+      "three/tsl": "../../prototypes/avatar-webgpu/vendor/three/build/three.tsl.js",
+      "three/addons/": "../../prototypes/avatar-webgpu/vendor/three/examples/jsm/"
+  } }
+</script>
+<script type="module">
+  import * as THREE from 'three';
+  import { WebGPURenderer } from 'three/webgpu';
+  import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+  import { glbUrlForCharacter } from '../../prototypes/avatar-webgpu/avatar-threejs.js';
+  import { detectGpuTier, QUALITY_CONFIGS } from './gpu-tier.js';
+  import { DynamicResolutionGovernor } from './drs.js';
+  import { runWgslMorphProof } from './wgsl-morph.js';
+  import { ARKIT_52, VERTEX_STRIDE_BYTES, VERTEX_STRIDE_FLOATS, OFFSETS,
+           makeWeights, makeActiveList, rebuildActiveList, applySparseMorphs,
+           contractBufferBytes } from './buffer-contract.js';
+
+  const params = new URLSearchParams(location.search);
+  const character = params.get('character') || 'cloud';
+  const forceWebGL = params.get('renderer') === 'webgl';
+  const blockGpu = params.get('cascade') === 'block-gpu';
+  const logEl = document.getElementById('log');
+  const hud = document.getElementById('hud');
+  const badge = document.getElementById('badge');
+  const lines = [];
+  const log = (s) => { lines.push(s); logEl.textContent = lines.join('\n'); console.log('PROOF: ' + s); };
+  window.__proof = { done: false, lines };
+  window.__ready = false;
+
+  log(`CONTRACT CONFIRMED (Abett lock 2026-12-14 17:29): vertex stride ${VERTEX_STRIDE_BYTES}B pos f32x3@${OFFSETS.position} normal f32x3@${OFFSETS.normal} uv f32x2@${OFFSETS.uv} tangent f32x4@${OFFSETS.tangent}; index u32; sparse morphIndex u32 + morphDelta f32x3; range table 52; weights f32[52]; active u32[32] >0.005 caps Low8/Mid16/High32; no variants`);
+  log('NATIVE vs WASM: this proof = Three.js WebGPU/WebGL2 in browser (JS, NOT WASM). Rust+wgpu NATIVE desktop path stays in plan, NOT dropped, NOT proven here. Current app integration = bundled loopback page opened in system browser (avatar_web.rs), native CPU renderer remains in-app fallback.');
+  log(`three REVISION=r${THREE.REVISION} vendored, no CDN`);
+  if (blockGpu) {
+    try { Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true }); } catch (e) { log('block-gpu failed: ' + e.message); }
+    log('CASCADE TRIGGER: navigator.gpu removed');
+  }
+  log(`navigator.gpu=${navigator.gpu ? 'present' : 'MISSING'} forceWebGL=${forceWebGL}`);
+
+  const tierResult = await detectGpuTier();
+  if (tierResult.tried) log(`requestAdapter attempts: ${tierResult.tried.join(' | ')}`);
+  if (tierResult.adapter) {
+    const a = tierResult.adapter;
+    log(`adapter via=${a.via} vendor=${a.info.vendor || '(blank)'} architecture=${a.info.architecture || '(blank)'} device=${a.info.device || '(blank)'} description=${a.info.description || '(blank)'} isFallbackAdapter=${a.isFallbackAdapter}`);
+    log(`adapter.limits maxTextureDimension2D=${a.limits.maxTextureDimension2D} maxBufferSize=${a.limits.maxBufferSize} maxComputeWorkgroupSizeX=${a.limits.maxComputeWorkgroupSizeX}`);
+  } else if (tierResult.note) log(`adapter: ${tierResult.note}`);
+  log(`auto GPU tier -> Tier ${tierResult.tier} ${tierResult.config.name} (${tierResult.reasons.join('; ')})`);
+
+  // --- Renderer cascade: WebGPURenderer -> WebGL2 fallback, labelled ---
+  const canvas = document.getElementById('avatar');
+  let renderer, backend, path;
+  try {
+    if (!forceWebGL && !navigator.gpu) throw new Error('navigator.gpu missing');
+    renderer = new WebGPURenderer({ canvas, antialias: true, alpha: true, forceWebGL });
+    await Promise.race([renderer.init(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('WebGPU init timeout 5s')), 5000))]);
+    backend = renderer.backend?.isWebGPUBackend === true ? 'webgpu' : 'webgl';
+    path = backend === 'webgpu' ? 'three-webgpu' : 'three-webgl-fallback';
+    if (backend !== 'webgpu') log(`WebGL fallback ${forceWebGL ? '(forced)' : '(WebGPU backend unavailable)'} — WebGPU not used`);
+  } catch (e) {
+    log(`WebGPU unavailable (${e.message}) — WebGL fallback`);
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    backend = 'webgl'; path = 'three-webgl-fallback';
+  }
+  let rendererName = backend;
+  if (backend === 'webgl') {
+    const gl = renderer.getContext?.() || canvas.getContext('webgl2');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    if (ext) rendererName = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+    log(`WebGL renderer string: ${rendererName}`);
+  }
+  log(`renderer path=${path} backend=${backend}`);
+  badge.textContent = backend === 'webgpu' ? '● WebGPU' : '● WebGL fallback';
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  // --- Build ONE shared-contract buffer from the test GLB ---
+  const gltf = await new GLTFLoader().loadAsync(glbUrlForCharacter(character));
+  gltf.scene.updateMatrixWorld(true);
+  const meshes = [];
+  gltf.scene.traverse((n) => { if (n.isMesh) meshes.push(n); });
+  let vertexCount = 0, indexCount = 0;
+  for (const m of meshes) {
+    vertexCount += m.geometry.getAttribute('position').count;
+    indexCount += m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count;
+  }
+  const interleaved = new Float32Array(vertexCount * VERTEX_STRIDE_FLOATS);
+  const basePositions = new Float32Array(vertexCount * 3);
+  const index = new Uint32Array(indexCount);
+  const morphEntriesByName = { blink: [], mouthOpen: [], smile: [] };
+  const groups = [];
+  const tmpV = new THREE.Vector3(), tmpN = new THREE.Vector3(), tmpT = new THREE.Vector3();
+  let vOff = 0, iOff = 0;
+  const matCategory = (name) => name === 'body' ? 0 : (name === 'eye' || name === 'glint') ? 1 : name === 'cheek' ? 2 : 3;
+  for (const m of meshes) {
+    const g = m.geometry;
+    const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), uv = g.getAttribute('uv');
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(m.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      tmpV.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      tmpN.fromBufferAttribute(nor, i).applyMatrix3(normalMatrix).normalize();
+      // Tangent: GLB has none; derive perpendicular, w=+1 (contract slot filled).
+      tmpT.set(0, 1, 0);
+      if (Math.abs(tmpN.y) > 0.9) tmpT.set(1, 0, 0);
+      tmpT.crossVectors(tmpT, tmpN).normalize();
+      const o = (vOff + i) * VERTEX_STRIDE_FLOATS;
+      interleaved[o] = tmpV.x; interleaved[o + 1] = tmpV.y; interleaved[o + 2] = tmpV.z;
+      interleaved[o + 3] = tmpN.x; interleaved[o + 4] = tmpN.y; interleaved[o + 5] = tmpN.z;
+      interleaved[o + 6] = uv ? uv.getX(i) : 0; interleaved[o + 7] = uv ? uv.getY(i) : 0;
+      interleaved[o + 8] = tmpT.x; interleaved[o + 9] = tmpT.y; interleaved[o + 10] = tmpT.z; interleaved[o + 11] = 1;
+      basePositions[(vOff + i) * 3] = tmpV.x;
+      basePositions[(vOff + i) * 3 + 1] = tmpV.y;
+      basePositions[(vOff + i) * 3 + 2] = tmpV.z;
+    }
+    const start = iOff;
+    if (g.index) { for (let i = 0; i < g.index.count; i++) index[iOff++] = vOff + g.index.getX(i); }
+    else { for (let i = 0; i < pos.count; i++) index[iOff++] = vOff + i; }
+    groups.push({ start, count: iOff - start, materialIndex: matCategory(m.material?.name ?? '') });
+    const targetNames = m.morphTargetDictionary ? Object.keys(m.morphTargetDictionary) : [];
+    for (const name of targetNames) {
+      const attr = g.morphAttributes.position[m.morphTargetDictionary[name]];
+      if (!attr || !morphEntriesByName[name]) continue;
+      for (let i = 0; i < attr.count; i++) {
+        const dx = attr.getX(i), dy = attr.getY(i), dz = attr.getZ(i);
+        if (dx === 0 && dy === 0 && dz === 0) continue;
+        tmpV.set(dx, dy, dz).transformDirection(m.matrixWorld);
+        const len = Math.hypot(dx, dy, dz);
+        morphEntriesByName[name].push([vOff + i, tmpV.x * len, tmpV.y * len, tmpV.z * len]);
+      }
+    }
+    vOff += pos.count;
+  }
+  // Center + scale base into view (bake into basePositions + interleaved).
+  const box = new THREE.Box3();
+  for (let i = 0; i < vertexCount; i++) box.expandByPoint(tmpV.set(basePositions[i*3], basePositions[i*3+1], basePositions[i*3+2]));
+  const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const s = 2.2 / Math.max(size.x, size.y, size.z, 0.001);
+  for (let i = 0; i < vertexCount; i++) {
+    for (let k = 0; k < 3; k++) basePositions[i * 3 + k] = (basePositions[i * 3 + k] - center.getComponent(k)) * s;
+    const o = i * VERTEX_STRIDE_FLOATS;
+    interleaved[o] = basePositions[i * 3]; interleaved[o + 1] = basePositions[i * 3 + 1]; interleaved[o + 2] = basePositions[i * 3 + 2];
+  }
+  for (const name of Object.keys(morphEntriesByName)) {
+    for (const e of morphEntriesByName[name]) { e[1] *= s; e[2] *= s; e[3] *= s; }
+  }
+  // Sparse arrays + 52 range table. Test-GLB morphs map onto ARKit slots:
+  // smile -> mouthSmileLeft/Right, mouthOpen -> jawOpen, blink -> eyeBlinkLeft/Right.
+  const sparseIndex = [], sparseDelta = [];
+  const rangeTable = Array.from({ length: 52 }, () => ({ offset: 0, count: 0 }));
+  const slotFor = { smile: ['mouthSmileLeft', 'mouthSmileRight'], mouthOpen: ['jawOpen'], blink: ['eyeBlinkLeft', 'eyeBlinkRight'] };
+  for (const [name, entries] of Object.entries(morphEntriesByName)) {
+    const offset = sparseIndex.length;
+    for (const [v, dx, dy, dz] of entries) { sparseIndex.push(v); sparseDelta.push(dx, dy, dz); }
+    for (const slot of slotFor[name]) rangeTable[ARKIT_52.indexOf(slot)] = { offset, count: entries.length };
+    log(`morph ${name}: sparse entries=${entries.length} -> ARKit slots [${slotFor[name].join(', ')}] offset=${offset}`);
+  }
+  const morphIndex = new Uint32Array(sparseIndex);
+  const morphDelta = new Float32Array(sparseDelta);
+  const weights = makeWeights();
+  const activeList = makeActiveList();
+  let activeCount = 0;
+  const bytes = contractBufferBytes({ vertexCount, indexCount, morphEntries: morphIndex.length });
+  log(`contract buffers: vertices=${vertexCount} indices=${indexCount} tris=${indexCount / 3} morphEntries=${morphIndex.length}`);
+  log(`buffer bytes: vertex=${bytes.vertexBytes} index=${bytes.indexBytes} morphIndex=${bytes.morphIndexBytes} morphDelta=${bytes.morphDeltaBytes} rangeTable=${bytes.rangeTableBytes} weights=${bytes.weightsBytes} activeList=${bytes.activeListBytes} total=${Object.values(bytes).reduce((a, b) => a + b, 0)}`);
+  log('normal/tangent morph deltas: NOT in v1 contract — base normals kept, approximation noted');
+
+  const geometry = new THREE.BufferGeometry();
+  const interleavedBuffer = new THREE.InterleavedBuffer(interleaved, VERTEX_STRIDE_FLOATS);
+  interleavedBuffer.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(interleavedBuffer, 3, 0));
+  geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(interleavedBuffer, 3, 3));
+  geometry.setAttribute('uv', new THREE.InterleavedBufferAttribute(interleavedBuffer, 2, 6));
+  geometry.setAttribute('tangent', new THREE.InterleavedBufferAttribute(interleavedBuffer, 4, 8));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  for (const g of groups) geometry.addGroup(g.start, g.count, g.materialIndex);
+  const materials = [
+    new THREE.MeshPhysicalMaterial({ color: 0xf4f7fb, roughness: 0.42, clearcoat: 0.55 }),
+    new THREE.MeshPhysicalMaterial({ color: 0x14161c, roughness: 0.12, clearcoat: 1.0 }),
+    new THREE.MeshPhysicalMaterial({ color: 0xf48fb1, roughness: 0.6, transparent: true, opacity: 0.85 }),
+    new THREE.MeshPhysicalMaterial({ color: 0x8a4b5a, roughness: 0.45, clearcoat: 0.3 }),
+  ];
+  const model = new THREE.Mesh(geometry, materials);
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x33415c, 0.55));
+  const key = new THREE.DirectionalLight(0xffe3c2, 2.6); key.position.set(2.5, 3.5, 4); scene.add(key);
+  const fill = new THREE.DirectionalLight(0xbcd6ff, 0.7); fill.position.set(-3, 1, 2.5); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xdcebff, 1.4); rim.position.set(-1.5, 2.5, -3); scene.add(rim);
+  scene.add(model);
+  const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+  camera.position.set(0, 0.35, 4.4); camera.lookAt(0, 0, 0);
+
+  // --- State: tier / view / sliders ---
+  const state = { tier: tierResult.tier, view: 'front', smile: 0, talk: 0, blink: 0 };
+  const governor = new DynamicResolutionGovernor({ initial: QUALITY_CONFIGS[state.tier].render_scale });
+  let morphApplyMs = 0, morphTouched = 0;
+  function applyState(source) {
+    const cfg = QUALITY_CONFIGS[state.tier];
+    governor.min = 0.65; governor.max = 1.0;
+    governor.scale = cfg.render_scale;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * governor.scale);
+    renderer.setSize(460, 460, false);
+    model.rotation.y = state.view === 'three-quarter' ? 0.6 : 0;
+    for (const m of materials) m.wireframe = state.view === 'wireframe';
+    weights.fill(0);
+    weights[ARKIT_52.indexOf('mouthSmileLeft')] = state.smile;
+    weights[ARKIT_52.indexOf('mouthSmileRight')] = state.smile;
+    weights[ARKIT_52.indexOf('jawOpen')] = state.talk;
+    weights[ARKIT_52.indexOf('eyeBlinkLeft')] = state.blink;
+    weights[ARKIT_52.indexOf('eyeBlinkRight')] = state.blink;
+    activeCount = rebuildActiveList(weights, activeList, state.tier);
+    const t = performance.now();
+    morphTouched = applySparseMorphs({ interleaved, basePositions, morphIndex, morphDelta,
+      rangeTable, weights, activeList, activeCount });
+    morphApplyMs = performance.now() - t;
+    interleavedBuffer.needsUpdate = true;
+    let readbackBusy = false;
+  async function queueReadback() {
+    if (readbackBusy || !renderer.readRenderTargetPixelsAsync) return;
+    readbackBusy = true;
+    try {
+      const target = new THREE.RenderTarget(440, 440);
+      target.texture.colorSpace = THREE.SRGBColorSpace;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 440, 440);
+      renderer.setRenderTarget(null);
+      const rb = document.getElementById('readback');
+      const ctx = rb.getContext('2d');
+      const img = ctx.createImageData(440, 440);
+      for (let y = 0; y < 440; y++) for (let x = 0; x < 440; x++) {
+        const src = (y * 440 + x) * 4, dst = (y * 440 + x) * 4; // WebGPU readback is top-down
+        img.data[dst] = pixels[src]; img.data[dst + 1] = pixels[src + 1];
+        img.data[dst + 2] = pixels[src + 2]; img.data[dst + 3] = 255;
+      }
+      const tmp = document.createElement('canvas'); tmp.width = tmp.height = 440;
+      tmp.getContext('2d').putImageData(img, 0, 0);
+      ctx.fillStyle = '#1a2030'; ctx.fillRect(0, 0, 260, 260);
+      ctx.drawImage(tmp, 0, 0, 260, 260);
+      target.dispose();
+    } catch (e) { log('readback ERROR: ' + e.message); }
+    readbackBusy = false;
+  }
+  for (const b of document.querySelectorAll('#tiers button')) b.setAttribute('aria-pressed', String(+b.dataset.tier === state.tier));
+    for (const b of document.querySelectorAll('#views button')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
+    for (const id of ['smile', 'talk', 'blink']) {
+      document.getElementById(id).value = state[id];
+      document.getElementById(id + '-v').textContent = state[id].toFixed(2);
+    }
+    log(`state(${source}) tier=${state.tier} ${cfg.name} lod=${cfg.lod_level} render_scale=${cfg.render_scale} ssss=${cfg.use_ssss} bloom=${cfg.bloom} morphCap=${cfg.max_active_morphs} tex=${cfg.texture_max_dim} view=${state.view} smile=${state.smile} talk=${state.talk} blink=${state.blink} activeMorphs=${activeCount} sparseTouched=${morphTouched} morphApplyMs=${morphApplyMs.toFixed(2)}`);
+    window.__state = { ...state, activeCount, morphTouched };
+    queueReadback();
+  }
+  let readbackBusy = false;
+  async function queueReadback() {
+    if (readbackBusy || !renderer.readRenderTargetPixelsAsync) return;
+    readbackBusy = true;
+    try {
+      const target = new THREE.RenderTarget(440, 440);
+      target.texture.colorSpace = THREE.SRGBColorSpace;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 440, 440);
+      renderer.setRenderTarget(null);
+      const rb = document.getElementById('readback');
+      const ctx = rb.getContext('2d');
+      const img = ctx.createImageData(440, 440);
+      for (let y = 0; y < 440; y++) for (let x = 0; x < 440; x++) {
+        const src = (y * 440 + x) * 4, dst = (y * 440 + x) * 4; // WebGPU readback is top-down
+        img.data[dst] = pixels[src]; img.data[dst + 1] = pixels[src + 1];
+        img.data[dst + 2] = pixels[src + 2]; img.data[dst + 3] = 255;
+      }
+      const tmp = document.createElement('canvas'); tmp.width = tmp.height = 440;
+      tmp.getContext('2d').putImageData(img, 0, 0);
+      ctx.fillStyle = '#1a2030'; ctx.fillRect(0, 0, 260, 260);
+      ctx.drawImage(tmp, 0, 0, 260, 260);
+      target.dispose();
+    } catch (e) { log('readback ERROR: ' + e.message); }
+    readbackBusy = false;
+  }
+  for (const b of document.querySelectorAll('#tiers button')) b.addEventListener('click', () => { state.tier = +b.dataset.tier; applyState('tier-button'); });
+  for (const b of document.querySelectorAll('#views button')) b.addEventListener('click', () => { state.view = b.dataset.view; applyState('view-button'); });
+  for (const id of ['smile', 'talk', 'blink']) document.getElementById(id).addEventListener('input', (e) => { state[id] = +e.target.value; applyState('slider'); });
+  window.__setProof = (patch) => { Object.assign(state, patch); applyState('driver'); return window.__state; };
+
+  // --- Render loop + measured stats ---
+  let frames = 0, fpsWindowStart = performance.now(), measuredFps = 0, lastRenderMs = 0;
+  let drawCalls = 0, activeTris = 0, prevCalls = 0, prevTris = 0;
+  function frame() {
+    requestAnimationFrame(frame);
+    const t = performance.now();
+    renderer.render(scene, camera);
+    lastRenderMs = performance.now() - t;
+    const callsNow = renderer.info?.render?.calls ?? 0;
+    const trisNow = renderer.info?.render?.triangles ?? 0;
+    drawCalls = (callsNow > prevCalls) ? callsNow - prevCalls : callsNow; prevCalls = callsNow; // WebGPU calls accumulates, WebGL resets
+    activeTris = trisNow; prevTris = trisNow; // info.render.triangles resets per frame; calls accumulates
+    frames++;
+    const now = performance.now();
+    if (now - fpsWindowStart >= 1000) {
+      measuredFps = frames * 1000 / (now - fpsWindowStart);
+      frames = 0; fpsWindowStart = now;
+      const heap = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + 'MB' : 'unavailable';
+      hud.textContent =
+        `backend=${backend} tier=${state.tier} view=${state.view}\n` +
+        `fps=${measuredFps.toFixed(1)} renderMs=${lastRenderMs.toFixed(2)}\n` +
+        `drawCalls=${drawCalls} activeTris=${activeTris}\n` +
+        `activeMorphs=${activeCount} sparseTouched=${morphTouched}\n` +
+        `drsScale=${governor.scale} jsHeap=${heap}\n` +
+        `vram=not exposed by WebGPU page API`;
+      log(`stats fps=${measuredFps.toFixed(1)} renderMs=${lastRenderMs.toFixed(2)} drawCalls=${drawCalls} activeTris=${activeTris} jsHeap=${heap} vram=not-exposed bufferBytes=${Object.values(bytes).reduce((a, b) => a + b, 0)}`);
+      window.__stats = { measuredFps, lastRenderMs, drawCalls, activeTris, backend, path };
+    }
+  }
+  // WGSL compute morph proof: flat array<f32> packing, CPU cross-check.
+  try {
+    const w2 = makeWeights();
+    w2[ARKIT_52.indexOf('mouthSmileLeft')] = 0.8; w2[ARKIT_52.indexOf('mouthSmileRight')] = 0.8;
+    w2[ARKIT_52.indexOf('jawOpen')] = 0.5;
+    w2[ARKIT_52.indexOf('eyeBlinkLeft')] = 0.9; w2[ARKIT_52.indexOf('eyeBlinkRight')] = 0.9;
+    const a2 = makeActiveList();
+    const ac2 = rebuildActiveList(w2, a2, 2);
+    const cpuOut = new Float32Array(interleaved);
+    applySparseMorphs({ interleaved: cpuOut, basePositions, morphIndex, morphDelta,
+      rangeTable, weights: w2, activeList: a2, activeCount: ac2 });
+    const gpu = await runWgslMorphProof({ interleaved: new Float32Array(interleaved),
+      basePositions, morphIndex, morphDelta, rangeTable, weights: w2, activeList: a2, activeCount: ac2 });
+    let maxDiff = 0, checksum = 0;
+    for (let i = 0; i < cpuOut.length; i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(cpuOut[i] - gpu.out[i]));
+      checksum += gpu.out[i];
+    }
+    log(`WGSL compute morph: flat array<f32> vertex stride 12 floats/48B, morphDelta flat 3 floats/12B, NEVER array<vec3<f32>>; active=${ac2} dispatch+readback=${gpu.ms.toFixed(2)}ms maxDiffVsCPU=${maxDiff.toExponential(2)} checksum=${checksum.toFixed(3)} adapterVendor=${gpu.adapterInfo.vendor || '(blank)'} arch=${gpu.adapterInfo.architecture || '(blank)'}`);
+  } catch (e) {
+    log(`WGSL compute morph ERROR: ${e.name}: ${e.message}`);
+  }
+  applyState('init');
+  requestAnimationFrame(frame);
+  await new Promise((r) => setTimeout(r, 2500));
+  log(`DRS governor: scale=${governor.scale} clamp=[0.65,1.0] UI native 100%, 3D canvas only`);
+  window.__proof = { done: true, lines, path, backend, tier: state.tier,
+                     vertexCount, indexCount, morphEntries: morphIndex.length };
+  window.__ready = true;
+  log('PROOF READY');
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[package]
+name = "tara-native-widget"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+wgpu = "30.0.2"
+winit = "0.30.13"
+pollster = "0.4"
+
+[profile.release]
+opt-level = 2
