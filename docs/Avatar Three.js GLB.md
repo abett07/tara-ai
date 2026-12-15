@@ -22,8 +22,10 @@ shipping path; Avatar stays Partial, counts unchanged, release HOLD.
 ## GLB loading
 
 avatar-threejs.js: WebGPURenderer first, labelled WebGLRenderer fallback,
-2D canvas last resort. GLTFLoader loads selected bundled GLB (default
-assets/avatars/cloud.glb; nine characters bean/cloud/cube/droplet/frog/
+2D canvas last resort. GLTFLoader loads selected bundled GLB (alternate-companion renderer;
+default assets/avatars/cloud.glb only when this blob page is opened
+directly without a character — the app default is Maya char_maya_01,
+routed to the human page; nine characters bean/cloud/cube/droplet/frog/
 heart/pebble/star/triangle, ?character= or ?glb= override). All nine GLBs
 carry idle/talking/happy/thinking clips and 3-target morphs on eye/cheek
 meshes (structural parse in evidence). Pose buttons crossfade clip actions.
