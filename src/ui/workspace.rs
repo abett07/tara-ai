@@ -106,6 +106,7 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
                         .width(None)
                         .on_edit(|s: &mut State| &mut s.workspace_input)
                         .on_submit(|s: &mut State, _| s.add_workspace_item())
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(kit)
                         .key("workspace-input")
                         .grow(1.0)

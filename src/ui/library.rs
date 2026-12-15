@@ -199,6 +199,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .leading_icon(k.glyph.search)
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.library_query)
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key("library-search")
                 .h(crate::theme::TOUCH_TARGET),
@@ -304,6 +305,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .label("Local display name")
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.library_rename_text)
+                            .height(crate::theme::TOUCH_TARGET)
                             .build(k)
                             .key("library-rename-text")
                             .h(crate::theme::TOUCH_TARGET),
@@ -573,6 +575,7 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                     .placeholder("City, region or Remote")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.job_location_filter)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("job-location-filter"),
             )
@@ -823,6 +826,7 @@ fn job_panel(s: &State, k: &Kit) -> El {
                     .placeholder(*label)
                     .width(None)
                     .on_edit(move |s: &mut State| s.candidate_field(i))
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key(format!("candidate-field-{i}")),
             );
@@ -1488,6 +1492,7 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
                         .placeholder("Your answer")
                         .width(None)
                         .on_edit(|s: &mut State| s.job_field_input(true))
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(k)
                         .key(format!("job-answer-input-{id}-{i}")),
                 )
@@ -1579,6 +1584,7 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
                 .placeholder("Add a manual field")
                 .width(None)
                 .on_edit(|s: &mut State| s.job_field_input(false))
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key(format!("job-field-label-{id}")),
         )
@@ -1640,6 +1646,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .leading_icon(k.glyph.search)
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.connector_query)
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key("connector-search")
                 .h(crate::theme::TOUCH_TARGET),
@@ -1926,7 +1933,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Exact local MCP destination restrictions. Both discovery and invocation are covered. No network access is tested.",k))
-            .child(TextInput::new(&s.endpoint_policy_input).label("Loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.endpoint_policy_input).build(k).key("mcp-endpoint-input"))
+            .child(TextInput::new(&s.endpoint_policy_input).label("Loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.endpoint_policy_input).height(crate::theme::TOUCH_TARGET).build(k).key("mcp-endpoint-input"))
             .child(Button::new("Review endpoint restriction").variant(ButtonVariant::Outline).on_press(State::review_endpoint_policy).build(k).key("mcp-endpoint-review"));
         for p in s
             .endpoint_policies
@@ -1969,7 +1976,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Exact MCP invocation restrictions at the endpoint above. Discovery remains separately controlled. No server contact.",k))
-            .child(TextInput::new(&s.tool_policy_name).label("Exact tool name").width(None).on_edit(|s:&mut State|&mut s.tool_policy_name).build(k).key("mcp-tool-policy-name"))
+            .child(TextInput::new(&s.tool_policy_name).label("Exact tool name").width(None).on_edit(|s:&mut State|&mut s.tool_policy_name).height(crate::theme::TOUCH_TARGET).build(k).key("mcp-tool-policy-name"))
             .child(Button::new("Review exact tool restriction").on_press(State::review_tool_policy).build(k).key("mcp-tool-policy-review"));
         for p in s
             .tool_policies
@@ -2059,7 +2066,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             }
         }
         body=body.child(detail("Registered HTTPS host restrictions — both website launch and text retrieval, all paths and ports on this exact normalized host. Subdomains, other aliases, browser navigation and direct UI actions are not covered.",k))
-            .child(TextInput::new(&s.website_policy_input).label("HTTPS host root").width(None).on_edit(|s:&mut State|&mut s.website_policy_input).build(k).key("website-host-policy-input"))
+            .child(TextInput::new(&s.website_policy_input).label("HTTPS host root").width(None).on_edit(|s:&mut State|&mut s.website_policy_input).height(crate::theme::TOUCH_TARGET).build(k).key("website-host-policy-input"))
             .child(Button::new("Review exact website host restriction").on_press(State::review_website_policy).build(k).key("website-host-policy-review"));
         for p in s
             .website_policies
@@ -2316,7 +2323,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
             body=body.child(col().w_full().gap(7.).padding(12.).radius(14.).fill(k.c.layer_01)
                 .child(text("GitHub public repositories").font(k.ty.ui_medium))
                 .child(detail("Exact GET public repository metadata via existing reviewed HTTPS retrieval. No ref selection, account login, private access or write permission.",k))
-                .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).build(k).key("github-public-repo").h(crate::theme::TOUCH_TARGET))
+                .child(TextInput::new(&s.github_repo).label("Public owner/repository").width(None).on_edit(|s:&mut State|&mut s.github_repo).height(crate::theme::TOUCH_TARGET).build(k).key("github-public-repo").h(crate::theme::TOUCH_TARGET))
                 .child(Button::new("Prepare public repository review").variant(ButtonVariant::Outline).disabled(!s.live_allowed()||s.github_repo.text.trim().split_once('/').and_then(|(owner,repo)|crate::github_public::connector::repository_review(owner,repo,None,crate::github_public::connector::Action::RepositoryMetadata).ok()).is_none()).on_press(|s:&mut State|{let command=format!("/github repo {}",s.github_repo.text.trim());s.prepare_tool(&command);}).build(k).key("github-public-prepare")));
         }
         if query.is_empty() || "google drive sheets synthetic fixture".contains(&query) {

@@ -437,7 +437,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
         }
         if s.recipe_plan.scope == Some(scope) {
             c=c.child(rune::text("For plans, copy the exact recipe reference (owner, id, revision, digest) displayed in the saved recipe; scale with {\u{22}servings\u{22}:4} or {\u{22}batches\u{22}:2}. Null planned means blank.").font(k.ty.small).wrap_anywhere().color(k.c.text_base))
- .child(TextInput::new(&s.recipe_plan.key).label("Numeric record ID").width(None).on_edit(|s:&mut State|&mut s.recipe_plan.key).build(k).key("recipe-plan-id"))
+ .child(TextInput::new(&s.recipe_plan.key).label("Numeric record ID").width(None).on_edit(|s:&mut State|&mut s.recipe_plan.key).height(crate::theme::TOUCH_TARGET).build(k).key("recipe-plan-id"))
  .child(TextInput::new(&s.recipe_plan.input).label("Recipe or weekly plan JSON").width(None).height(170.).on_edit(|s:&mut State|&mut s.recipe_plan.input).build(k).key("recipe-plan-input"))
  .child(Button::new("Review exact recipe or plan").on_press(State::review_recipe_plan).build(k).key("recipe-plan-review"))
  .child(Button::new("Discard draft").on_press(|s:&mut State|s.recipe_plan.clear()).build(k));

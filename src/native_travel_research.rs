@@ -613,7 +613,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                         .key("travel-request-confirm"),
                 );
         }
-        c=c.child(TextInput::new(&s.travel_research.key).label("Research key").width(None).on_edit(|s:&mut State|&mut s.travel_research.key).build(k).key("travel-research-key"))
+        c=c.child(TextInput::new(&s.travel_research.key).label("Research key").width(None).on_edit(|s:&mut State|&mut s.travel_research.key).height(crate::theme::TOUCH_TARGET).build(k).key("travel-research-key"))
  .child(TextInput::new(&s.travel_research.input).label("Research observations and exact source citations JSON").width(None).height(180.).on_edit(|s:&mut State|&mut s.travel_research.input).build(k).key("travel-research-input"))
  .child(rune::text("Attach a supplied document block containing request, url, title, captured_at and text JSON, or an exact completed reviewed travel page. Discovery snippets are not accepted as observations.").font(k.ty.small).wrap_anywhere().color(k.c.text_base));
         for r in s.structured_artifacts.iter().take(32) {

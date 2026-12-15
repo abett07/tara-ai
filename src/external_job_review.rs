@@ -218,6 +218,7 @@ pub fn card(s: &State, k: &rune_kit::Kit, d: &j::Draft) -> rune::El {
                         .placeholder("Exact employer name")
                         .width(None)
                         .on_edit(State::external_employer_input)
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(k)
                         .key(format!("external-employer-input-{}", d.id)),
                 )

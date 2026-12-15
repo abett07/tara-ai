@@ -29,16 +29,18 @@ for theme in ('light','dark'):
     j=json.loads((out/(name+'.json')).read_text())
     if not (out/(name+'.png')).stat().st_size: raise RuntimeError('empty screenshot')
     found=[]
-    def walk(x, path=()):
+    def walk(x, path=(), ancestors=()):
      if isinstance(x,dict):
       raw=x.get('key')
-      if raw: path=path+(raw,)
+      if raw: path=path+(raw,); ancestors=ancestors+((raw,x.get('bounds')),)
       if 'click' in x.get('actions',[]):
        # Rune Kit text-input internals share "value/input" within a
        # component; the public parent key identifies each actual control.
        key=path[-3] if raw=='input' and len(path)>=3 and path[-2]=='value' else raw
-       found.append({'key':key,'path':'/'.join(path),'name':x.get('name'),'role':x.get('role'),'bounds':x.get('bounds')})
-      for ch in x.get('children',[]):walk(ch,path)
+       bounds=x.get('bounds')
+       if raw=='input' and len(ancestors)>=3 and ancestors[-3][1]: bounds=ancestors[-3][1]
+       found.append({'key':key,'path':'/'.join(path),'name':x.get('name'),'role':x.get('role'),'bounds':bounds,'inner_bounds':x.get('bounds')})
+      for ch in x.get('children',[]):walk(ch,path,ancestors)
      elif isinstance(x,list):
       for v in x:walk(v,path)
     walk(j.get('accessibility',{}))

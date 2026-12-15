@@ -294,6 +294,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .label("Reminder date and time (YYYY-MM-DD HH:MM)")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.date)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("gift-reminder-date"),
             )
@@ -302,6 +303,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .label("UTC offset in minutes, e.g. -360")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.offset)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("gift-reminder-offset"),
             )
@@ -310,6 +312,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .label("Exact local reminder text")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.local_report.reminder.note)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("gift-reminder-note"),
             )

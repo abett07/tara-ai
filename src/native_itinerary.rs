@@ -369,7 +369,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     }
     if s.itinerary.scope.as_ref() == Some(&scope) {
         c=c.child(rune::text("Supply title and items: id, date, place, activity, clock (basis/start/end or null), cost_minor and currency (null when unknown).").font(k.ty.small).color(k.c.text_base).wrap_anywhere())
- .child(TextInput::new(&s.itinerary.key).label("Positive record ID").width(None).on_edit(|s:&mut State|&mut s.itinerary.key).build(k).key("itinerary-id"))
+ .child(TextInput::new(&s.itinerary.key).label("Positive record ID").width(None).on_edit(|s:&mut State|&mut s.itinerary.key).height(crate::theme::TOUCH_TARGET).build(k).key("itinerary-id"))
  .child(TextInput::new(&s.itinerary.input).label("Itinerary JSON").width(None).height(160.).on_edit(|s:&mut State|&mut s.itinerary.input).build(k).key("itinerary-input"))
  .child(Button::new("Review itinerary and supplied totals").on_press(State::review_itinerary).build(k).key("itinerary-review"))
  .child(Button::new("Discard itinerary draft").on_press(|s:&mut State|s.itinerary.clear()).build(k));

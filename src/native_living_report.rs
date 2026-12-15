@@ -414,6 +414,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .label("Page key")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.living_report.key)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("living-key"),
             )

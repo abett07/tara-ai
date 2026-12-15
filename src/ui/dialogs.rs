@@ -79,6 +79,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .width(None)
                         .on_edit(|s: &mut State| &mut s.workspace_input)
                         .on_submit(|s: &mut State, _| s.finish_space())
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(kit)
                         .key("space-name"),
                 )
@@ -273,6 +274,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     })
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.personal_input)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(kit)
                     .key("personal-input"),
             );
@@ -322,6 +324,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.workspace_input)
                     .on_submit(|s: &mut State, _| s.finish_goal())
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(kit)
                     .key("goal-input"),
             )
@@ -353,6 +356,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .width(None)
                         .on_edit(|s: &mut State| &mut s.feed_draft)
                         .on_submit(|s: &mut State, _| s.save_feed_prompt())
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(kit)
                         .key("feed-prompt-input"),
                 )
@@ -532,7 +536,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
             } else {
                 fields=fields.child(text("Base URL").font(kit.ty.ui_medium).color(kit.c.text_base))
                     .child(TextInput::new(&state.settings.base_url).label("Provider base URL").width(None)
-                        .on_edit(|state:&mut State|&mut state.settings.base_url).build(kit).key("provider-url"))
+                        .on_edit(|state:&mut State|&mut state.settings.base_url).height(crate::theme::TOUCH_TARGET).build(kit).key("provider-url"))
                     .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch. Custom endpoints require a matching STILLROOM_API_BASE_URL.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
             }
             fields = fields
@@ -547,6 +551,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .width(None)
                         .placeholder("Model name supplied by your provider")
                         .on_edit(|state: &mut State| &mut state.settings.model)
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(kit)
                         .key("provider-model"),
                 );
@@ -590,6 +595,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .width(None)
                         .on_edit(|state: &mut State| &mut state.rename)
                         .on_submit(|state: &mut State, _| state.commit_rename())
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(kit)
                         .key("rename-input"),
                 )
@@ -2120,29 +2126,25 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .a11y_selected(!a.animate),
                                 )
                                 .child(
-                                    text(
-                                        "Three.js · WebGPU first, labelled WebGL/2D fallback",
-                                    )
-                                    .font(k.ty.small)
-                                    .color(k.c.text_base),
+                                    text("Three.js · WebGPU first, labelled WebGL/2D fallback")
+                                        .font(k.ty.small)
+                                        .color(k.c.text_base),
                                 )
                                 .child(
                                     Button::new("Open 3D avatar (Three.js)")
                                         .variant(ButtonVariant::Submit)
                                         .on_press(|s: &mut State| {
-                                            let character = crate::avatar3d::NAMES
-                                                [s.avatar_studio
-                                                    .shape
-                                                    .min(crate::avatar3d::NAMES.len() - 1)]
+                                            let character = crate::avatar3d::NAMES[s
+                                                .avatar_studio
+                                                .shape
+                                                .min(crate::avatar3d::NAMES.len() - 1)]
                                             .to_lowercase();
                                             match crate::avatar_web::open(
                                                 &character,
                                                 s.avatar_studio.pose.name(),
                                             ) {
                                                 Ok(()) => s.settings_error = None,
-                                                Err(error) => {
-                                                    s.settings_error = Some(error)
-                                                }
+                                                Err(error) => s.settings_error = Some(error),
                                             }
                                         })
                                         .build(k)
