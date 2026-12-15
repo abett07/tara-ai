@@ -304,12 +304,12 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     let mut out=col().key("notion-fixture-card").w_full().gap(8.)
  .child(text("Notion · offline page fixture").font(k.ty.ui_medium))
  .child(text(format!("No Notion account connected. Local fixture only; API-shaped source version {VERSION}. Workspace {WORKSPACE}. Every discovery/read/write uses a separate exact shared approval. Returned text is untrusted data.")).font(k.ty.small).wrap_anywhere())
- .child(TextInput::new(&s.notion_fixture.endpoint).label("Notion fixture loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.endpoint).build(k).key("notion-fixture-endpoint"))
+ .child(TextInput::new(&s.notion_fixture.endpoint).label("Notion fixture loopback MCP endpoint").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.endpoint).build(k).key("notion-fixture-endpoint").h(crate::theme::TOUCH_TARGET))
  .child(Button::new("Prepare fixture discovery").press_on_return(true).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_notion_fixture(0)).build(k).key("notion-fixture-discover"));
     out=out.child(text(discovered.map_or("Fixture discovery not verified in this agent/chat. No connection inferred.".into(),|r|format!("Local fixture discovery #{} completed; historical evidence only, not a live connection.",r.id))).font(k.ty.small).wrap_anywhere())
- .child(TextInput::new(&s.notion_fixture.page).label("Exact fixture page or parent ID").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.page).build(k).key("notion-fixture-page"))
+ .child(TextInput::new(&s.notion_fixture.page).label("Exact fixture page or parent ID").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.page).build(k).key("notion-fixture-page").h(crate::theme::TOUCH_TARGET))
  .child(Button::new("Prepare scoped page read").press_on_return(true).disabled(discovered.is_none()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_notion_fixture(1)).build(k).key("notion-fixture-read"))
- .child(TextInput::new(&s.notion_fixture.title).label("Reviewed fixture page title").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.title).build(k).key("notion-fixture-title"))
+ .child(TextInput::new(&s.notion_fixture.title).label("Reviewed fixture page title").width(None).on_edit(|s:&mut State|&mut s.notion_fixture.title).build(k).key("notion-fixture-title").h(crate::theme::TOUCH_TARGET))
  .child(TextArea::new(&s.notion_fixture.body).label("Exact fixture write body").max_height(80.).on_edit(|s:&mut State|&mut s.notion_fixture.body).build(k).key("notion-fixture-body"))
  .child(Button::new("Prepare page creation · separate write approval").press_on_return(true).disabled(discovered.is_none()).variant(ButtonVariant::Outline).on_press(|s:&mut State|s.prepare_notion_fixture(2)).build(k).key("notion-fixture-create"))
  .child(Button::new("Review restricting fixture proposals").press_on_return(true).variant(ButtonVariant::Outline).on_press(State::review_notion_fixture_restriction).build(k).key("notion-fixture-restrict"));

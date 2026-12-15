@@ -219,7 +219,7 @@ pub fn card(s: &State, k: &rune_kit::Kit, d: &j::Draft) -> rune::El {
                         .width(None)
                         .on_edit(State::external_employer_input)
                         .build(k)
-                        .key(format!("external-employer-input-{}", d.id)),
+                        .key(format!("external-employer-input-{}", d.id)).h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     Button::new("Preview local application handoff")

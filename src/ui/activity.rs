@@ -504,7 +504,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium).color(kit.c.text_base))
                 .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                 .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
-                .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
+                .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset").h(crate::theme::TOUCH_TARGET))
                 .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
             if !state.calendar_briefing {
                 entries = entries.child(
@@ -706,7 +706,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .width(None)
                                     .on_edit(|s: &mut State| &mut s.schedule_edit_text)
                                     .build(kit)
-                                    .key(format!("schedule-{id}-edit-text")),
+                                    .key(format!("schedule-{id}-edit-text")).h(crate::theme::TOUCH_TARGET),
                             )
                             .child(
                                 Button::new("Review exact named cron edit")
@@ -752,7 +752,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .width(None)
                                     .on_edit(|s: &mut State| &mut s.schedule_edit_text)
                                     .build(kit)
-                                    .key(format!("schedule-{id}-edit-text")),
+                                    .key(format!("schedule-{id}-edit-text")).h(crate::theme::TOUCH_TARGET),
                             )
                             .child(
                                 Button::new(if state.schedule_edit_recurring {
@@ -1206,7 +1206,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .label("Skill name")
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.skill_name)
-                                .build(kit),
+                                .build(kit)
+                            .key("skill-name-input").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             TextInput::new(&state.skill_text)
@@ -1214,7 +1215,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .width(None)
                                 .height(100.)
                                 .on_edit(|s: &mut State| &mut s.skill_text)
-                                .build(kit),
+                                .build(kit)
+                            .key("skill-text-input"),
                         )
                         .child(
                             Button::new("Save local skill")
@@ -1953,7 +1955,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(|s: &mut State| s.dialog = crate::app::Dialog::EmailPreview)
                             .build(kit)
-                            .key("create-email")
+                            .key("create-email").h(crate::theme::TOUCH_TARGET)
                             .radius(24.0),
                     ),
             );

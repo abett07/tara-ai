@@ -389,7 +389,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.inventory_dashboard.key)
                     .build(k)
-                    .key("inventory-dashboard-key"),
+                    .key("inventory-dashboard-key").h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 TextInput::new(&s.inventory_dashboard.input)

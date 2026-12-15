@@ -80,7 +80,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .on_edit(|s: &mut State| &mut s.workspace_input)
                         .on_submit(|s: &mut State, _| s.finish_space())
                         .build(kit)
-                        .key("space-name"),
+                        .key("space-name").h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     text(state.settings_error.as_deref().unwrap_or(""))
@@ -158,12 +158,15 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_profile_name)
                             .build(kit)
-                            .key("profile-name-save")
+                            .key("profile-name-save").h(crate::theme::TOUCH_TARGET)
                             .radius(20.0),
                     ),
                 );
             layer.push(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .key("dialog-scrim")
+                    .role("button")
+                    .label("Dismiss")
                     .on_press(State::close_dialog),
             );
             layer.push(rune_kit::popover::anchored(
@@ -274,7 +277,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.personal_input)
                     .build(kit)
-                    .key("personal-input"),
+                    .key("personal-input").h(crate::theme::TOUCH_TARGET),
             );
             if let Some(error) = &state.personal_error {
                 fields = fields.child(text(error).color(kit.c.danger.fg).wrap());
@@ -323,7 +326,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     .on_edit(|s: &mut State| &mut s.workspace_input)
                     .on_submit(|s: &mut State, _| s.finish_goal())
                     .build(kit)
-                    .key("goal-input"),
+                    .key("goal-input").h(crate::theme::TOUCH_TARGET),
             )
             .child(
                 text(state.personal_error.as_deref().unwrap_or(""))
@@ -354,7 +357,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .on_edit(|s: &mut State| &mut s.feed_draft)
                         .on_submit(|s: &mut State, _| s.save_feed_prompt())
                         .build(kit)
-                        .key("feed-prompt-input"),
+                        .key("feed-prompt-input").h(crate::theme::TOUCH_TARGET),
                 )
                 .footer(
                     row().gap(8.0).justify_end().child(cancel()).child(
@@ -532,7 +535,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
             } else {
                 fields=fields.child(text("Base URL").font(kit.ty.ui_medium).color(kit.c.text_base))
                     .child(TextInput::new(&state.settings.base_url).label("Provider base URL").width(None)
-                        .on_edit(|state:&mut State|&mut state.settings.base_url).build(kit).key("provider-url"))
+                        .on_edit(|state:&mut State|&mut state.settings.base_url).build(kit).key("provider-url").h(crate::theme::TOUCH_TARGET))
                     .child(text("Live requests send the current conversation and its bot instructions to that provider. Set STILLROOM_API_KEY before launch. Custom endpoints require a matching STILLROOM_API_BASE_URL.").font(kit.ty.ui).color(kit.c.text_muted).w_full().wrap());
             }
             fields = fields
@@ -548,7 +551,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .placeholder("Model name supplied by your provider")
                         .on_edit(|state: &mut State| &mut state.settings.model)
                         .build(kit)
-                        .key("provider-model"),
+                        .key("provider-model").h(crate::theme::TOUCH_TARGET),
                 );
             if let Some(error) = &state.settings_error {
                 fields = fields.child(
@@ -591,7 +594,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .on_edit(|state: &mut State| &mut state.rename)
                         .on_submit(|state: &mut State, _| state.commit_rename())
                         .build(kit)
-                        .key("rename-input"),
+                        .key("rename-input").h(crate::theme::TOUCH_TARGET),
                 )
                 .footer(
                     row().gap(8.0).justify_end().child(cancel()).child(
@@ -681,6 +684,9 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 );
             layer.push(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .key("dialog-scrim")
+                    .role("button")
+                    .label("Dismiss")
                     .on_press(State::close_dialog),
             );
             layer.push(rune_kit::popover::anchored(
@@ -719,7 +725,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                     tx.focus_when_shown("avatar-tab-0", true);
                 })
                 .build(kit)
-                .key("avatar-change")
+                .key("avatar-change").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -728,7 +734,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::edit_profile)
                 .build(kit)
-                .key("avatar-name")
+                .key("avatar-name").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -737,7 +743,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
                 .build(kit)
-                .key("avatar-voice")
+                .key("avatar-voice").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -785,7 +791,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 }
             })
             .build(kit)
-            .key("avatar-share")
+            .key("avatar-share").h(crate::theme::TOUCH_TARGET)
             .justify_start(),
         )
         .child(
@@ -794,7 +800,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::reset_avatar)
                 .build(kit)
-                .key("avatar-reset")
+                .key("avatar-reset").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     if let Some(err) = &state.settings_error {
@@ -1188,7 +1194,7 @@ fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
                                 .variant(ButtonVariant::Ghost)
                                 .on_press(State::close_dialog)
                                 .build(k)
-                                .key("settings-subpage-back"),
+                                .key("settings-subpage-back").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             text(title)
@@ -1209,7 +1215,7 @@ fn data_controls(state: &State, k: &Kit) -> El {
         .count();
     col().w_full().gap(14.)
         .child(text("Manage local conversation history for the selected agent.").font(k.ty.body).color(k.c.text_muted).wrap())
-        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived"))
+        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived").h(crate::theme::TOUCH_TARGET))
         .child(text("Archiving hides conversations from active history and search. It is not deletion, a memory revocation, or cancellation of approved work.").font(k.ty.small).color(k.c.text_muted).wrap())
         .child(text("Provider privacy and retention are governed by the selected provider. No local control can delete a request already transmitted.").font(k.ty.small).color(k.c.text_muted).wrap())
 }

@@ -616,7 +616,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                         .width(None)
                         .on_edit(move |s: &mut State| &mut s.local_ats.answers[i])
                         .build(k)
-                        .key(format!("local-ats-answer-{i}")),
+                        .key(format!("local-ats-answer-{i}")).h(crate::theme::TOUCH_TARGET),
                 );
             if p.answers[i].text.is_empty() {
                 if let Some(candidate) = &s.job_data.candidate {

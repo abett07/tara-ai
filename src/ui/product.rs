@@ -250,7 +250,7 @@ pub fn feed(state: &State, k: &Kit) -> El {
                                         .variant(ButtonVariant::Ghost)
                                         .on_press(move |s: &mut State| s.discuss_topic(title))
                                         .build(k)
-                                        .key(format!("feed-discuss-{i}")),
+                                        .key(format!("feed-discuss-{i}")).h(crate::theme::TOUCH_TARGET),
                                 ),
                         ),
                 ),
@@ -922,7 +922,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                             s.tracking_revision = None;
                                             &mut s.tracking_revision_body
                                         })
-                                        .build(k),
+                                        .build(k)
+                                        .key("tracking-revision-body").h(crate::theme::TOUCH_TARGET),
                                 )
                                 .child(
                                     TextInput::new(&state.tracking_revision_due)
@@ -931,7 +932,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                             s.tracking_revision = None;
                                             &mut s.tracking_revision_due
                                         })
-                                        .build(k),
+                                        .build(k)
+                                        .key("tracking-revision-due").h(crate::theme::TOUCH_TARGET),
                                 )
                                 .child(
                                     Button::new("Review exact tracking edit")
@@ -1025,7 +1027,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.tracking_body)
                                 .build(k)
-                                .key("tracking-body"),
+                                .key("tracking-body").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             TextInput::new(&state.tracking_hours)
@@ -1033,7 +1035,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.tracking_hours)
                                 .build(k)
-                                .key("tracking-hours"),
+                                .key("tracking-hours").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             Button::new("Save tracking item")
@@ -1113,7 +1115,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.project_title)
                             .build(k)
-                            .key("project-title"),
+                            .key("project-title").h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         TextInput::new(&state.project_objective)
@@ -1130,7 +1132,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.project_hours)
                             .build(k)
-                            .key("project-due"),
+                            .key("project-due").h(crate::theme::TOUCH_TARGET),
                     );
                 if old.is_some() {
                     for status in [P::Active, P::Paused, P::Completed] {
@@ -1286,7 +1288,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 );
                 if state.project_link_review.as_ref() == Some(r) {
                     card=card.child(p("Choose another project ID owned by this agent. Cycles rejected. Completion never starts work automatically.",k))
-                        .child(TextInput::new(&state.project_link_id).label("Prerequisite project ID").width(None).on_edit(|s:&mut State|&mut s.project_link_id).build(k).key("project-link-id"))
+                        .child(TextInput::new(&state.project_link_id).label("Prerequisite project ID").width(None).on_edit(|s:&mut State|&mut s.project_link_id).build(k).key("project-link-id").h(crate::theme::TOUCH_TARGET))
                         .child(Button::new("Save reviewed dependency").variant(ButtonVariant::Outline).on_press(State::save_project_link).build(k))
                         .child(Button::new("Discard dependency review").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.project_link_review=None).build(k));
                 }
@@ -1419,7 +1421,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.project_item_title)
                                 .build(k)
-                                .key("project-item-title"),
+                                .key("project-item-title").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             TextInput::new(&state.project_item_hours)
@@ -1427,7 +1429,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.project_item_hours)
                                 .build(k)
-                                .key("project-item-hours"),
+                                .key("project-item-hours").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             Button::new("Save item")
@@ -1503,7 +1505,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                 );
         }
         body=body.child(sub("Specialist handoff",k)).child(p("Choose an existing specialist conversation and enter the exact task to transfer. No private goal or memory is copied automatically; both source and recipient require review.",k))
-            .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task"));
+            .child(TextInput::new(&state.specialist_task).label("Task for another agent").width(None).on_edit(|s:&mut State|&mut s.specialist_task).build(k).key("specialist-task").h(crate::theme::TOUCH_TARGET));
         body=body.child(Button::new("Request AI specialist recommendation").variant(ButtonVariant::Outline).disabled(state.specialist_task.text.trim().is_empty()||!state.live_allowed()).on_press(State::request_specialist_ai).build(k).key("specialist-ai"))
             .child(p("AI recommendation sends the explicit task and up to 20 existing conversation IDs and agent display names after approval. No other agents' private instructions are included.",k));
         body=body.child(Button::new("Suggest a team dependency plan").variant(ButtonVariant::Outline).disabled(state.specialist_task.text.trim().is_empty()||!state.live_allowed()).on_press(State::request_team_plan).build(k).key("team-ai-plan"))
@@ -1955,7 +1957,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
                         .width(None)
                         .on_edit(|s: &mut State| &mut s.benchmark_score)
                         .build(k)
-                        .key("benchmark-score"),
+                        .key("benchmark-score").h(crate::theme::TOUCH_TARGET),
                 )
                 .child(
                     TextInput::new(&state.benchmark_evidence)
@@ -2195,7 +2197,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut State| s.open_section(Section::Tasks))
             .build(k)
-            .key("open-local-tasks")
+            .key("open-local-tasks").h(crate::theme::TOUCH_TARGET)
             .justify_start()
             .pt(12.0),
     );
@@ -2249,7 +2251,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 s.space_filter = i;
             })
             .build(k)
-            .key(format!("space-filter-{i}"))
+            .key(format!("space-filter-{i}")).h(crate::theme::TOUCH_TARGET)
             .w_full()
             .justify_start()
     };
@@ -2264,7 +2266,8 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .label("Search library")
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.search)
-                .build(k),
+                .build(k)
+                .key("spaces-search").h(crate::theme::TOUCH_TARGET),
         )
         .child(p("Files", k).pt(10.0))
         .child(nav("Spaces", 0))
@@ -2699,7 +2702,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.slide_title)
                                 .build(k)
-                                .key("slide-title"),
+                                .key("slide-title").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             TextInput::new(&state.slide_bullets)
@@ -2822,7 +2825,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                                     &mut s.structured_copy.title
                                 })
                                 .build(k)
-                                .key("structured-copy-title"),
+                                .key("structured-copy-title").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             Button::new("Review exact local copy")
@@ -3034,7 +3037,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.document_title)
                             .build(k)
-                            .key("document-title"),
+                            .key("document-title").h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         TextInput::new(&state.document_body)
@@ -3287,7 +3290,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.local_report.title)
                             .build(k)
-                            .key("local-report-title"),
+                            .key("local-report-title").h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         TextInput::new(&state.local_report.input)
@@ -3346,7 +3349,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .child(Button::new("Create reviewed prospect plan").variant(ButtonVariant::Outline).on_press(State::begin_prospect_plan).build(k).key("prospect-plan-begin"));
             if state.prospect_plan.open {
                 body=body.child(p("Rows (1–20): organization, status (research, qualified, draft_reviewed, follow_up_planned), source_id, source_excerpt, optional draft_id and exact outreach_excerpt together, next_step, optional follow_up (YYYY-MM-DD). Draft-reviewed needs a separate draft; follow-up planned requires a date. All statuses local only.",k))
-                    .child(TextInput::new(&state.prospect_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.prospect_plan.title).build(k).key("prospect-plan-title"))
+                    .child(TextInput::new(&state.prospect_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.prospect_plan.title).build(k).key("prospect-plan-title").h(crate::theme::TOUCH_TARGET))
                     .child(TextInput::new(&state.prospect_plan.input).label("Explicit prospect rows (JSON)").width(None).height(140.).on_edit(|s:&mut State|&mut s.prospect_plan.input).build(k).key("prospect-plan-input"));
                 for r in state
                     .structured_artifacts
@@ -3396,7 +3399,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .child(Button::new("Create reviewed content plan").variant(ButtonVariant::Outline).on_press(State::begin_content_plan).build(k).key("content-plan-begin"));
             if state.content_plan.open {
                 body=body.child(p("Rows: title, channel, date (YYYY-MM-DD), role, status (draft or reviewed), optional draft_id (saved document ID). Reviewed rows require a document. Status is planning metadata only.",k))
-                    .child(TextInput::new(&state.content_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.content_plan.title).build(k).key("content-plan-title"))
+                    .child(TextInput::new(&state.content_plan.title).label("Plan title").width(None).on_edit(|s:&mut State|&mut s.content_plan.title).build(k).key("content-plan-title").h(crate::theme::TOUCH_TARGET))
                     .child(TextInput::new(&state.content_plan.input).label("Explicit content plan rows (JSON)").width(None).height(130.).on_edit(|s:&mut State|&mut s.content_plan.input).build(k).key("content-plan-input"));
                 for r in state.structured_artifacts.iter().filter(|r| {
                     r.bot == state.active_bot_id()
@@ -3462,7 +3465,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.dashboard_title)
                             .build(k)
-                            .key("dashboard-title"),
+                            .key("dashboard-title").h(crate::theme::TOUCH_TARGET),
                     );
                 for kind in [Kind::Table, Kind::Metric, Kind::Bar, Kind::Tracker] {
                     body = body.child(
@@ -3569,7 +3572,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.dashboard_filter_value)
                             .build(k)
-                            .key("dashboard-filter-value"),
+                            .key("dashboard-filter-value").h(crate::theme::TOUCH_TARGET),
                     );
                     let matches = state
                         .dashboard_filter_column
@@ -3775,7 +3778,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                     }
 
                     body=body.child(p(&format!("Edit card #{} · row,column,width,height (row and column start at 1)",rect.id),k))
-                        .child(TextInput::new(&state.dashboard_rect_input).label("Rectangle").width(None).on_edit(|s:&mut State|&mut s.dashboard_rect_input).build(k).key("dashboard-rectangle-input"))
+                        .child(TextInput::new(&state.dashboard_rect_input).label("Rectangle").width(None).on_edit(|s:&mut State|&mut s.dashboard_rect_input).build(k).key("dashboard-rectangle-input").h(crate::theme::TOUCH_TARGET))
                         .child(Button::new("Save reviewed rectangle").variant(ButtonVariant::Submit).on_press(State::save_dashboard_rect).build(k).key("dashboard-rectangle-save"))
                         .child(Button::new("Discard rectangle edit").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.dashboard_rect_edit=None).build(k));
                 }
@@ -4117,7 +4120,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                                         &mut s.dashboard_refresh_interval
                                     })
                                     .build(k)
-                                    .key("refresh-interval"),
+                                    .key("refresh-interval").h(crate::theme::TOUCH_TARGET),
                             )
                             .child(
                                 Button::new("Preview exact refresh interval")
@@ -4388,7 +4391,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                             .variant(ButtonVariant::Ghost)
                             .on_press(move |s: &mut State| s.open_artifact(title))
                             .build(k)
-                            .key(format!("artifact-{i}"))
+                            .key(format!("artifact-{i}")).h(crate::theme::TOUCH_TARGET)
                             .fill(if state.selected_spaces.iter().any(|s| s == title) {
                                 k.c.layer_02
                             } else {
@@ -4470,7 +4473,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
         let mut body=col().gap(14.)
             .child(h("Local table",k))
             .child(p("Edit the table as structured JSON. Cells are text, not executable formulas. Save to keep it in this agent's Spaces.",k))
-            .child(TextInput::new(&state.table_title).label("Table title").width(None).on_edit(|s:&mut State|&mut s.table_title).build(k).key("table-title"))
+            .child(TextInput::new(&state.table_title).label("Table title").width(None).on_edit(|s:&mut State|&mut s.table_title).build(k).key("table-title").h(crate::theme::TOUCH_TARGET))
             .child(TextInput::new(&state.table_data).label("Columns and rows (JSON)").width(None).height(140.).on_edit(|s:&mut State|&mut s.table_data).build(k).key("table-json"))
             .child(Button::new("Save table").variant(ButtonVariant::Submit).disabled(parsed.is_err()||!state.live_allowed()||state.table_cell.is_some()||state.table_header.is_some()).on_press(State::save_table).build(k).key("table-save"))
             .child(Button::new("Back to Spaces · discard edit").variant(ButtonVariant::Outline).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("table-discard"));
@@ -4498,9 +4501,9 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                     .child(Button::new("Replace draft from CSV").variant(ButtonVariant::Outline).disabled(state.table_csv.text.is_empty()).on_press(State::import_table_csv).build(k).key("table-import-csv"))
                     .child(Button::new("Add empty row").variant(ButtonVariant::Outline).disabled(t.rows.len()>=200).on_press(State::append_table_row).build(k).key("table-add-row"));
                 body=body.child(sub("Calculate from cells",k)).child(p("Explicit arithmetic replaces the selected destination with a text value in the unsaved draft. No formula execution or recalculation.",k))
-                    .child(TextInput::new(&state.calc_left).label("Left operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_left).build(k).key("calc-left"))
-                    .child(TextInput::new(&state.calc_right).label("Right operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_right).build(k).key("calc-right"))
-                    .child(TextInput::new(&state.calc_target).label("Replace destination cell").width(None).on_edit(|s:&mut State|&mut s.calc_target).build(k).key("calc-target"));
+                    .child(TextInput::new(&state.calc_left).label("Left operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_left).build(k).key("calc-left").h(crate::theme::TOUCH_TARGET))
+                    .child(TextInput::new(&state.calc_right).label("Right operand cell").width(None).on_edit(|s:&mut State|&mut s.calc_right).build(k).key("calc-right").h(crate::theme::TOUCH_TARGET))
+                    .child(TextInput::new(&state.calc_target).label("Replace destination cell").width(None).on_edit(|s:&mut State|&mut s.calc_target).build(k).key("calc-target").h(crate::theme::TOUCH_TARGET));
                 for (label, op) in [
                     ("Add", crate::numeric_operation::Operation::Add),
                     ("Subtract", crate::numeric_operation::Operation::Subtract),
@@ -4559,7 +4562,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                                     .width(None)
                                     .on_edit(|s: &mut State| &mut s.calculator_value)
                                     .build(k)
-                                    .key("calculator-value"),
+                                    .key("calculator-value").h(crate::theme::TOUCH_TARGET),
                             )
                             .child(
                                 Button::new("Apply input edit")
@@ -4607,8 +4610,8 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                         );
                 }
                 body=body.child(sub("Cell range tools",k)).child(p("A1 references are based on data rows, excluding headers. Select a rectangle to summarize or paste text into existing cells.",k))
-                    .child(TextInput::new(&state.range_first).label("First cell").width(None).on_edit(|s:&mut State|&mut s.range_first).build(k).key("range-first"))
-                    .child(TextInput::new(&state.range_last).label("Last cell").width(None).on_edit(|s:&mut State|&mut s.range_last).build(k).key("range-last"));
+                    .child(TextInput::new(&state.range_first).label("First cell").width(None).on_edit(|s:&mut State|&mut s.range_first).build(k).key("range-first").h(crate::theme::TOUCH_TARGET))
+                    .child(TextInput::new(&state.range_last).label("Last cell").width(None).on_edit(|s:&mut State|&mut s.range_last).build(k).key("range-last").h(crate::theme::TOUCH_TARGET));
                 match crate::table_range::summary(&t,&state.range_first.text,&state.range_last.text){
                     Ok(v)=>body=body.child(p(&format!("{} cells · {} blank · {} numeric · {} text · sum {:?} · mean {:?} · min {:?} · max {:?}",v.count,v.missing,v.numeric,v.text,v.sum,v.mean,v.min,v.max),k)),
                     Err(e)=>body=body.child(p(&e,k)),
@@ -4691,7 +4694,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.table_header_text)
                                 .build(k)
-                                .key("table-header-text"),
+                                .key("table-header-text").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             Button::new("Apply column name")
@@ -4717,7 +4720,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.table_filter_text)
                             .build(k)
-                            .key("table-filter-text"),
+                            .key("table-filter-text").h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new(if state.table_filter_exact {
@@ -4928,7 +4931,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.table_cell_text)
                                 .build(k)
-                                .key("table-cell-text"),
+                                .key("table-cell-text").h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             Button::new("Apply cell edit")
@@ -5010,14 +5013,14 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
     {
         return page_frame("workspace-artifact",col().gap(18.0)
             .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
-            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back").h(crate::theme::TOUCH_TARGET)))
             .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
                 .child(sub("Your space is ready",k)).child(p("This is a local frontend preview. Documents and generated artifacts will be connected later.",k))),k);
     }
     if state.artifact_title == "A weekend project brief" {
         return page_frame("workspace-artifact",col().gap(18.0)
             .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
-            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back").h(crate::theme::TOUCH_TARGET)))
             .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
                 .child(sub("Weekend project",k)).child(p("Define one outcome, gather materials, set aside two focused sessions, and review what you built.",k))),k);
     }
@@ -5033,7 +5036,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(|s: &mut State| s.open_section(Section::Spaces))
                         .build(k)
-                        .key("artifact-back"),
+                        .key("artifact-back").h(crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(
