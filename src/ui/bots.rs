@@ -563,7 +563,21 @@ fn perm_row(label: &str, detail: &str, value: &str, k: &Kit) -> El {
         .h(crate::theme::SETTINGS_ROW)
         .justify_start()
 }
-fn browser_permissions(k: &Kit) -> El {
+fn perm_toggle(label: &str, detail_text: &str, key: &str, notice: &str, k: &Kit) -> El {
+    let notice = notice.to_owned();
+    Button::new(format!("{label} — Off"))
+        .variant(ButtonVariant::Outline)
+        .pressed(false)
+        .press_on_return(true)
+        .on_press(move |s: &mut State| s.browser_perm_notice = Some(notice.clone()))
+        .build(k)
+        .key(key.to_owned())
+        .h(crate::theme::TOUCH_TARGET)
+        .w_full()
+        .justify_start()
+        .label(format!("{label}. {detail_text}. Currently off."))
+}
+fn browser_permissions(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(8.)
@@ -635,6 +649,34 @@ fn browser_permissions(k: &Kit) -> El {
                     .key("browser-websites"),
                 ),
         )
+        .child(title("Per-site toggles", k))
+        .child(p("Fail-closed: turning a toggle on here grants nothing. Each site still needs an exact-origin reviewed decision before any access.", k))
+        .child(perm_toggle("Read pages per site", "Exact-origin review required", "browser-toggle-read", "Read stays off: no exact-origin reviewed grant exists, so nothing was granted.", k))
+        .child(perm_toggle("Write or act per site", "Reviewed action required, no standing grant", "browser-toggle-write", "Write stays off: reviewed actions are required and no standing grant exists.", k))
+        .child(perm_toggle("Cookies per site", "No cookie store is connected", "browser-toggle-cookies", "Cookies stay off: no cookie store is connected, so nothing was stored or cleared.", k))
+        .child(perm_toggle("Background sync per site", "No background browser sync configured", "browser-toggle-sync", "Background sync stays off: no sync backend is configured.", k))
+        .child(if s.website_policies.iter().any(|p| p.bot == s.active_bot_id()) {
+            let mut sites = col().w_full().gap(6.).key("browser-site-list");
+            for pol in s.website_policies.iter().filter(|pol| pol.bot == s.active_bot_id()) {
+                let host = pol.host.clone();
+                let host_key = host.clone();
+                let url = format!("https://{}/", pol.host);
+                sites = sites.child(
+                    row().w_full().center_y().gap(8.)
+                        .child(p(&format!("{} · {}", pol.host, if pol.blocked { "Restricted" } else { "No added restriction" }), k).grow(1.))
+                        .child(Button::new("Review").variant(ButtonVariant::Outline).press_on_return(true).on_press(move |s: &mut State| { s.website_policy_input.replace_text(&url); s.browser_perm_notice = Some(format!("{host} selected. Confirm or discard the reviewed host change in Library policies; no permission was granted here.")); }).build(k).key(format!("browser-site-{host_key}")).h(crate::theme::TOUCH_TARGET)),
+                );
+            }
+            sites
+        } else {
+            col().w_full().padding(12.).radius(14.).fill(k.c.layer_01).key("browser-site-empty")
+                .child(text("No websites granted. Per-site decisions appear here after an exact-origin review.").role("status").font(k.ty.small).color(k.c.text_muted).wrap())
+        })
+        .child(if let Some(notice) = &s.browser_perm_notice {
+            text(notice).role("status").key("browser-perm-notice").font(k.ty.small).color(k.c.text_muted).wrap()
+        } else {
+            col()
+        })
         .child(title("Direct protocols", k))
         .child(
             col()
@@ -851,7 +893,7 @@ pub fn computer(s: &State, k: &Kit, width: f32) -> El {
                 .child(p("  Desktop preview",k)))
             .child(col().w_full().h(235.0).radius(18.0).fill(k.c.layer_02).items_center().justify_center().gap(10.0)
                 .child(widgets::profile_avatar(s,68.0,k)).child(h("Local fixture desktop",k)).child(p("No agent-controlled session attached",k))))
-        .child(browser_permissions(k))
+        .child(browser_permissions(s, k))
         .child(live)
         .child(col().gap(5.).w_full().key("browser-agent-egress")
             .child(title("Browser agent egress",k))

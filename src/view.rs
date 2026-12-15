@@ -108,7 +108,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                                 .min_w(0.),
                         )
                         .child(rule())
-                        .child(ui::library::page(state, kit, true).w(540.).min_w(0.))
+                        .child(ui::library::page(state, kit, true).w(state.library_split_width.clamp(380., 760.)).min_w(0.))
                 } else {
                     section_page(
                         state,
@@ -283,6 +283,54 @@ mod tests {
         let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
         r.frame(0.);
         assert!(r.find("library-split-toggle").is_none());
+    }
+    #[test]
+    fn frontend_split_resize_mic_and_browser_toggles_fail_closed() {
+        use crate::workspace::Section;
+        use rune::accesskit::Action;
+        let mut s = State::default();
+        s.open_section(Section::Library);
+        s.library_split = true;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("library-split-resize").is_some());
+        assert!(r.accessibility_action("library-split-wider", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.library_split_width, 580.);
+        assert!(r.accessibility_action("library-split-narrower", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.library_split_width, 540.);
+        r.state.library_split_width = 760.;
+        r.invalidate();
+        r.frame(0.);
+        assert!(r.accessibility_action("library-split-reset", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.library_split_width, 540.);
+        drop(r);
+        let mut s = State::default();
+        s.dialog = crate::app::Dialog::VoicePreview;
+        let mut r = super::boxed_test_runtime(s, view, (390., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("mic-status").is_some());
+        assert!(r.accessibility_action("mic-check", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.mic_capture_state, 1);
+        assert!(r.accessibility_action("mic-permission-info", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.mic_capture_state, 2);
+        assert!(r.accessibility_action("mic-reset", Action::Click, None));
+        r.frame(0.);
+        assert_eq!(r.state.mic_capture_state, 0);
+        drop(r);
+        let mut s = State::default();
+        s.dialog = crate::app::Dialog::BotComputer;
+        let mut r = super::boxed_test_runtime(s, view, (1440., 2400.), Env::new(false, 1.));
+        r.frame(0.);
+        assert!(r.find("browser-site-empty").is_some());
+        assert!(r.accessibility_action("browser-toggle-read", Action::Click, None));
+        r.frame(0.);
+        assert!(r.state.browser_perm_notice.as_deref().unwrap_or_default().contains("nothing was granted"));
+        assert!(r.find("browser-perm-notice").is_some());
     }
     #[test]
     fn sr138_native_pitch_create_edit_reopen_and_reviewed_export() {
