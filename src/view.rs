@@ -2655,7 +2655,7 @@ mod tests {
         let mut runtime = super::boxed_test_runtime(
             State::default(),
             view,
-            (1024.0, 900.0),
+            (1024.0, 2400.0),
             Env::new(false, 1.0),
         );
         runtime.frame(0.0);
@@ -4396,7 +4396,7 @@ mod intelligence_native_tests {
             let mut r = super::boxed_test_runtime(
                 State::default(),
                 view,
-                (width, 900.0),
+                (width, 2400.0),
                 Env::new(false, 1.0),
             );
             r.state.show_activity = true;
@@ -4417,7 +4417,7 @@ mod intelligence_native_tests {
             let mut r = super::boxed_test_runtime(
                 State::default(),
                 view,
-                (width, 900.0),
+                (width, 2400.0),
                 Env::new(false, 1.0),
             );
             r.frame(0.0);
