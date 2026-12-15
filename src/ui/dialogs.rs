@@ -174,7 +174,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 8.0,
             ));
         }
-        Dialog::VoicePreview | Dialog::EmailPreview | Dialog::InvitePreview => {
+        Dialog::VoicePreview | Dialog::EmailPreview | Dialog::InvitePreview | Dialog::WalletPreview => {
             let (title, message) = match state.dialog {
                 Dialog::VoicePreview => (
                     "Voice",
@@ -183,6 +183,10 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                 Dialog::InvitePreview => (
                     "Invite",
                     "Invitations require a connected account service. Nothing has been sent.",
+                ),
+                Dialog::WalletPreview => (
+                    "Wallet & purchases",
+                    "No payment method is connected and no card details are collected here. Purchases stay unavailable until a wallet provider is connected; nothing can be charged from this app today.",
                 ),
                 _ => (
                     "Create an email",
@@ -200,7 +204,25 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .color(kit.c.text_muted)
                         .wrap(),
                 )
-                .footer(row().justify_end().child(cancel()))
+                .footer(
+                    row()
+                        .gap(8.0)
+                        .justify_end()
+                        .child(cancel())
+                        .child(if state.dialog == Dialog::EmailPreview {
+                            Button::new("Open Connectors")
+                                .variant(ButtonVariant::Submit)
+                                .on_press(|s: &mut State| {
+                                    s.dialog = Dialog::None;
+                                    s.open_section(crate::workspace::Section::Connectors);
+                                })
+                                .build(kit)
+                                .key("email-open-connectors")
+                                .h(crate::theme::TOUCH_TARGET)
+                        } else {
+                            col()
+                        }),
+                )
                 .build(kit, &mut layer);
         }
         Dialog::PersonalEdit | Dialog::PlanEdit => {
@@ -1230,18 +1252,15 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .radius(20.)
                         .fill(k.c.layer_01)
                         .child(
-                            honest_row(
-                                "Wallet & purchases",
-                                "No payment method. No card collection.",
-                                "Unavailable",
-                                &crate::widgets::FOLDER,
-                                k,
-                            )
-                            .build(k)
-                            .key("settings-wallet")
-                            .w_full()
-                            .h(crate::theme::SETTINGS_ROW)
-                            .justify_start(),
+                            menu_row("Wallet & purchases", &crate::widgets::FOLDER, k)
+                                .on_press(|s: &mut State| {
+                                    s.dialog = crate::app::Dialog::WalletPreview
+                                })
+                                .build(k)
+                                .key("settings-wallet")
+                                .w_full()
+                                .h(crate::theme::SETTINGS_ROW)
+                                .justify_start(),
                         )
                         .child(
                             honest_row(
