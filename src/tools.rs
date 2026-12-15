@@ -401,13 +401,20 @@ pub fn export_bytes_new(path: &std::path::Path, body: &[u8]) -> Result<(), Strin
         .map_err(|_| "Export failed; the newly created file may be incomplete.".into())
 }
 fn launch(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, String> {
+    // G3: an approved website must run through the bubblewrap browser
+    // worker (exact-origin allowlist + deny-by-default egress proxy +
+    // custody ledger), never the system launcher. tools::invoke has no
+    // owner/bot/chat custody identity or observation marker, so routing
+    // here would require inventing both; fail closed instead of the
+    // previous /usr/bin/xdg-open handoff, which bypassed the worker.
+    if op == Operation::OpenWebsite {
+        website(payload).ok_or("Invalid HTTPS destination.")?;
+        return Err(
+            "Open website denied: websites must run through the bubblewrap browser worker, not the system launcher. No website was opened."
+                .into(),
+        );
+    }
     let (program, arg) = match op {
-        Operation::OpenWebsite => (
-            "/usr/bin/xdg-open",
-            website(payload)
-                .ok_or("Invalid HTTPS destination.")?
-                .to_string(),
-        ),
         Operation::OpenApp => (
             "/usr/bin/gtk-launch",
             app_id(payload)
@@ -1084,6 +1091,14 @@ pub async fn invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_website_never_uses_system_launcher() {
+        let dispatch = AtomicU8::new(0);
+        let err = launch(Operation::OpenWebsite, "https://example.com/", &dispatch)
+            .expect_err("xdg-open handoff must fail closed");
+        assert!(err.contains("bubblewrap browser worker"), "{err}");
+        assert_eq!(dispatch.load(Ordering::Acquire), 0, "nothing dispatched");
+    }
     #[test]
     fn sdk_projection_never_replaces_exact_raw_review() {
         let raw =
