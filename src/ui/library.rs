@@ -78,6 +78,25 @@ pub(crate) fn library_empty_copy(live: bool, query: &str, media: bool) -> &'stat
     }
 }
 
+/// Featured connectors shown first on the Available tab (gap: no Featured).
+pub(crate) const FEATURED_CONNECTORS: [(&str, &str); 4] = [
+    ("Gmail", "gmail"),
+    ("Google Calendar", "google calendar"),
+    ("GitHub", "github"),
+    ("Local MCP", "mcp"),
+];
+/// Connector category chips; pressing one filters via the search query.
+pub(crate) const CONNECTOR_CATEGORIES: [&str; 3] =
+    ["Productivity", "Computer and web", "Communication"];
+/// Library media kinds with honest empty states (gap: podcasts/videos absent).
+pub(crate) fn library_media_empty_copy(kind: &str) -> &'static str {
+    match kind {
+        "podcasts" => "No podcasts yet. Import audio from Media to listen here.",
+        "videos" => "No videos yet. Import video from Media to watch here.",
+        _ => "Nothing here yet.",
+    }
+}
+
 pub fn page(s: &State, k: &Kit, wide: bool) -> El {
     let bot = s.active_bot_id();
     let media = s.library_media;
@@ -184,6 +203,27 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 .key("library-search")
                 .h(crate::theme::TOUCH_TARGET),
         );
+    if media {
+        for (kind, title) in [("podcasts", "Podcasts"), ("videos", "Videos")] {
+            body = body.child(
+                col()
+                    .key(format!("library-{kind}-empty"))
+                    .w_full()
+                    .gap(4.)
+                    .padding(14.)
+                    .radius(14.)
+                    .fill(k.c.layer_01)
+                    .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+                    .child(
+                        text(library_media_empty_copy(kind))
+                            .role("status")
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap(),
+                    ),
+            );
+        }
+    }
     if let Some(error) = &s.library_error {
         body = body.child(
             col()
@@ -1618,6 +1658,49 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .h(crate::theme::TOUCH_TARGET)
                 })),
         );
+    if !s.connector_connected && query.is_empty() {
+        body = body
+            .child(detail("Featured", k))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .children(FEATURED_CONNECTORS.into_iter().map(|(label, term)| {
+                        Button::new(label)
+                            .variant(ButtonVariant::Outline)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut State| {
+                                s.connector_query.replace_text(term.to_string())
+                            })
+                            .build(k)
+                            .key(format!("connector-featured-{term}"))
+                            .h(crate::theme::TOUCH_TARGET)
+                            .grow(1.)
+                    })),
+            );
+        body = body
+            .child(detail("Categories", k))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .children(CONNECTOR_CATEGORIES.into_iter().map(|category| {
+                        Button::new(category)
+                            .variant(ButtonVariant::Ghost)
+                            .press_on_return(true)
+                            .on_press(move |s: &mut State| {
+                                s.connector_query.replace_text(category.to_lowercase())
+                            })
+                            .build(k)
+                            .key(format!(
+                                "connector-category-{}",
+                                category.to_lowercase().replace(' ', "-")
+                            ))
+                            .h(crate::theme::TOUCH_TARGET)
+                            .grow(1.)
+                    })),
+            );
+    }
     if s.live_allowed() {
         body = body
             .child(crate::gmail_native::card(s, k))
@@ -2389,7 +2472,9 @@ pub fn connectors(s: &State, k: &Kit) -> El {
 
 #[cfg(test)]
 mod tests {
-    use super::library_empty_copy;
+    use super::{
+        CONNECTOR_CATEGORIES, FEATURED_CONNECTORS, library_empty_copy, library_media_empty_copy,
+    };
 
     #[test]
     fn empty_copy_priority_is_workspace_then_search_then_media() {
@@ -2397,5 +2482,14 @@ mod tests {
         assert_eq!(library_empty_copy(true, "x", false), "No matching files.");
         assert!(library_empty_copy(true, "", true).contains("No images yet"));
         assert!(library_empty_copy(true, "", false).contains("No files yet"));
+    }
+
+    #[test]
+    fn featured_and_categories_cover_connector_gaps() {
+        assert_eq!(FEATURED_CONNECTORS.len(), 4);
+        assert!(FEATURED_CONNECTORS.iter().all(|(_, t)| !t.is_empty()));
+        assert!(CONNECTOR_CATEGORIES.contains(&"Productivity"));
+        assert!(library_media_empty_copy("podcasts").contains("No podcasts"));
+        assert!(library_media_empty_copy("videos").contains("No videos"));
     }
 }
