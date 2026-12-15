@@ -928,7 +928,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                         .on_press(State::close_dialog)
                         .build(k)
                         .key("dialog-cancel")
-                        .size(40.0, 40.0),
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(
@@ -955,7 +955,8 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .on_press(State::open_profile)
                                 .build(k)
                                 .key("settings-profile")
-                                .radius(20.0),
+                                .h(crate::theme::TOUCH_TARGET)
+                                .radius(22.0),
                         ),
                 ),
         )
@@ -989,8 +990,8 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                     .build(k)
                                     .key(format!("appearance-{}", a.label().to_lowercase()))
                                     .grow(1.0)
-                                    .h(42.0)
-                                    .radius(21.0)
+                                    .h(crate::theme::TOUCH_TARGET)
+                                    .radius(22.0)
                                     .fill(if state.appearance == a {
                                         k.c.layer_02
                                     } else {
@@ -1110,7 +1111,8 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
                                 .on_press(State::open_provider_settings)
                                 .build(k)
                                 .key("provider-settings")
-                                .radius(20.0),
+                                .h(crate::theme::TOUCH_TARGET)
+                                .radius(22.0),
                         ),
                 ),
         );
@@ -1122,6 +1124,7 @@ fn settings_page(state: &State, k: &Kit, width: f32) -> El {
         .items_center()
         .scroll(rune::ScrollSpec::default())
         .child(settings.padding(if width < 600.0 { 18.0 } else { 36.0 }))
+        .scroll_bar(k)
 }
 fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
     col()
@@ -1146,7 +1149,8 @@ fn settings_subpage(title: &str, content: El, k: &Kit, width: f32) -> El {
                                 .variant(ButtonVariant::Ghost)
                                 .on_press(State::close_dialog)
                                 .build(k)
-                                .key("settings-subpage-back"),
+                                .key("settings-subpage-back")
+                                .h(crate::theme::TOUCH_TARGET),
                         )
                         .child(
                             text(title)
@@ -1167,7 +1171,7 @@ fn data_controls(state: &State, k: &Kit) -> El {
         .count();
     col().w_full().gap(14.)
         .child(text("Manage local conversation history for the selected agent.").font(k.ty.body).color(k.c.text_muted).wrap())
-        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived"))
+        .child(Button::new(format!("Archived conversations ({count})")).on_press(State::open_archived_chats).build(k).key("data-archived").h(crate::theme::TOUCH_TARGET))
         .child(text("Archiving hides conversations from active history and search. It is not deletion, a memory revocation, or cancellation of approved work.").font(k.ty.small).color(k.c.text_muted).wrap())
         .child(text("Provider privacy and retention are governed by the selected provider. No local control can delete a request already transmitted.").font(k.ty.small).color(k.c.text_muted).wrap())
 }
@@ -1211,7 +1215,8 @@ fn archived_chats(state: &State, k: &Kit) -> El {
                     Button::new("Restore and open")
                         .on_press(move |s: &mut State| s.restore_archived(id))
                         .build(k)
-                        .key(format!("restore-chat-{id}")),
+                        .key(format!("restore-chat-{id}"))
+                        .h(crate::theme::TOUCH_TARGET),
                 ),
         );
     }
