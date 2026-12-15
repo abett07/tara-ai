@@ -24,7 +24,9 @@ fn sub(t: &str, k: &Kit) -> El {
         .wrap()
 }
 fn accent(k: &Kit) -> rune::Color {
-    rune::color::hex(if k.dark { "#168bff" } else { "#0875e9" }).unwrap()
+    // Theme token, not a local hex: light #0866d9 meets AA for this
+    // small text (the old #0875e9 was 4.33:1 on the light page).
+    crate::theme::accent_text(k)
 }
 fn page_frame(key: &str, content: El, k: &Kit) -> El {
     col()

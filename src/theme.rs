@@ -29,6 +29,21 @@ pub const RADIUS_TILE: f32 = 16.0;
 pub const RADIUS_PILL: f32 = 999.0;
 pub const TOUCH_TARGET: f32 = 44.0;
 pub const MIN_TEXT_CONTRAST: f32 = 4.5;
+// Accent for small text (feed topic, artifact eyebrow). The dark
+// bg_accent #2f7bff is large-text/icon/focus only (4.24:1 on card
+// #1f1f1f), so small accent text gets its own AA token: light
+// #0866d9 (5.23:1 page #fcfcfc, 5.37:1 card #ffffff, 4.87:1 raised
+// #f3f4f5), dark #168bff (5.41:1 page #141414, 4.84:1 card #1f1f1f).
+pub const ACCENT_TEXT_LIGHT: &str = "#0866d9";
+pub const ACCENT_TEXT_DARK: &str = "#168bff";
+
+pub fn accent_text(kit: &Kit) -> Color {
+    ink(if kit.dark {
+        ACCENT_TEXT_DARK
+    } else {
+        ACCENT_TEXT_LIGHT
+    })
+}
 
 /// WCAG contrast ratio between two `#rrggbb` colors.
 pub fn contrast_ratio_hex(a: &str, b: &str) -> f32 {
@@ -346,6 +361,20 @@ mod tests {
         assert!(contrast_ratio_hex("#2f7bff", "#141414") >= 3.0);
         assert!(contrast_ratio_hex("#2f7bff", "#1f1f1f") >= 3.0);
         assert!(contrast_ratio_hex("#ffffff", "#0866d9") >= MIN_TEXT_CONTRAST);
+        // Small accent text (product feed topic / artifact eyebrow)
+        // must meet AA on the page and card surfaces it sits on.
+        for bg in ["#fcfcfc", "#ffffff", "#f3f4f5"] {
+            assert!(
+                contrast_ratio_hex(ACCENT_TEXT_LIGHT, bg) >= MIN_TEXT_CONTRAST,
+                "light accent text on {bg}"
+            );
+        }
+        for bg in ["#141414", "#1f1f1f"] {
+            assert!(
+                contrast_ratio_hex(ACCENT_TEXT_DARK, bg) >= MIN_TEXT_CONTRAST,
+                "dark accent text on {bg}"
+            );
+        }
     }
     #[test]
     fn tokens_are_ordered() {
