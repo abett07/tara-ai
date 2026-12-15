@@ -1505,9 +1505,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
         .w_full()
         .max_w(580.0)
         .gap(16.0)
-        .padding(16.0)
-        .radius(24.0)
-        .fill(k.c.layer_01)
+        .padding(18.0)
+        .radius(28.0)
+        .linear_gradient(2.35, [(0.0, k.c.layer_02), (1.0, k.c.layer_01)])
+        .border(1.0, k.c.border_base)
+        .shadow(6.0, 24.0, k.c.border_base)
         .child(
             row()
                 .w_full()
@@ -1530,7 +1532,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .a11y_selected(a.tab == i)
                                 .grow(1.0)
                                 .h(44.0)
-                                .radius(20.0)
+                                .radius(22.0)
                                 .fill(if a.tab == i {
                                     k.c.layer_02
                                 } else {
@@ -1622,9 +1624,21 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .padding(8.0)
-                        .radius(18.0)
-                        .fill(k.c.layer_02)
+                        .padding(10.0)
+                        .radius(22.0)
+                        .fill(if !a.custom && a.shape == i {
+                            k.c.layer_01
+                        } else {
+                            k.c.layer_02
+                        })
+                        .shadow(
+                            if !a.custom && a.shape == i { 4.0 } else { 0.0 },
+                            18.0,
+                            rune::Color {
+                                a: 0.35,
+                                ..k.c.bg_accent
+                            },
+                        )
                         .items_center()
                         .key(format!("avatar-shape-{i}"))
                         .role("radio")
@@ -1800,34 +1814,50 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         .padding(20.0)
                         .gap(16.0)
                         .child(
-                            el().size(
-                                if width < 500.0 { 170.0 } else { 200.0 },
-                                if width < 500.0 { 170.0 } else { 200.0 },
-                            )
-                            .pixels_fit(
-                                if !a.custom && a.animate {
-                                    state.live_avatar(a.selection()).unwrap_or(&a.pixels)
-                                } else {
-                                    &a.pixels
-                                },
-                                rune::SurfaceFit::Fit,
-                            )
-                            .key("avatar-live-viewport")
-                            .role("img")
-                            .label(if a.custom {
-                                "Custom avatar image preview".to_string()
-                            } else {
-                                format!(
-                                    "{} character avatar preview, {} pose{}",
-                                    crate::profile::SHAPES[a.shape.min(8)],
-                                    a.pose.name(),
-                                    if state.reduced_motion.get() || !a.animate {
-                                        ", held still"
-                                    } else {
-                                        ""
-                                    }
+                            col()
+                                .items_center()
+                                .padding(18.0)
+                                .radius(32.0)
+                                .linear_gradient(2.35, [(0.0, k.c.layer_02), (1.0, k.c.layer_01)])
+                                .border(1.0, k.c.border_base)
+                                .shadow(
+                                    0.0,
+                                    36.0,
+                                    rune::Color {
+                                        a: 0.30,
+                                        ..k.c.bg_accent
+                                    },
                                 )
-                            }),
+                                .child(
+                                    el().size(
+                                        if width < 500.0 { 170.0 } else { 200.0 },
+                                        if width < 500.0 { 170.0 } else { 200.0 },
+                                    )
+                                    .pixels_fit(
+                                        if !a.custom && a.animate {
+                                            state.live_avatar(a.selection()).unwrap_or(&a.pixels)
+                                        } else {
+                                            &a.pixels
+                                        },
+                                        rune::SurfaceFit::Fit,
+                                    )
+                                    .key("avatar-live-viewport")
+                                    .role("img")
+                                    .label(if a.custom {
+                                        "Custom avatar image preview".to_string()
+                                    } else {
+                                        format!(
+                                            "{} character avatar preview, {} pose{}",
+                                            crate::profile::SHAPES[a.shape.min(8)],
+                                            a.pose.name(),
+                                            if state.reduced_motion.get() || !a.animate {
+                                                ", held still"
+                                            } else {
+                                                ""
+                                            }
+                                        )
+                                    }),
+                                ),
                         )
                         .child(
                             text(&state.profile.name)
@@ -1875,6 +1905,20 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                                     .a11y_selected(a.pose == pose)
                                                     .grow(1.)
                                                     .h(44.)
+                                                    .radius(22.)
+                                                    .fill(if a.pose == pose {
+                                                        k.c.layer_02
+                                                    } else {
+                                                        k.c.layer_01
+                                                    })
+                                                    .border(
+                                                        if a.pose == pose { 2.0 } else { 1.0 },
+                                                        if a.pose == pose {
+                                                            k.c.bg_accent
+                                                        } else {
+                                                            k.c.border_base
+                                                        },
+                                                    )
                                             },
                                         )),
                                 )
@@ -1903,29 +1947,25 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .a11y_selected(!a.animate),
                                 )
                                 .child(
-                                    text(
-                                        "Three.js · WebGPU first, labelled WebGL/2D fallback",
-                                    )
-                                    .font(k.ty.small)
-                                    .color(k.c.text_base),
+                                    text("Three.js · WebGPU first, labelled WebGL/2D fallback")
+                                        .font(k.ty.small)
+                                        .color(k.c.text_base),
                                 )
                                 .child(
                                     Button::new("Open 3D avatar (Three.js)")
                                         .variant(ButtonVariant::Submit)
                                         .on_press(|s: &mut State| {
-                                            let character = crate::avatar3d::NAMES
-                                                [s.avatar_studio
-                                                    .shape
-                                                    .min(crate::avatar3d::NAMES.len() - 1)]
+                                            let character = crate::avatar3d::NAMES[s
+                                                .avatar_studio
+                                                .shape
+                                                .min(crate::avatar3d::NAMES.len() - 1)]
                                             .to_lowercase();
                                             match crate::avatar_web::open(
                                                 &character,
                                                 s.avatar_studio.pose.name(),
                                             ) {
                                                 Ok(()) => s.settings_error = None,
-                                                Err(error) => {
-                                                    s.settings_error = Some(error)
-                                                }
+                                                Err(error) => s.settings_error = Some(error),
                                             }
                                         })
                                         .build(k)

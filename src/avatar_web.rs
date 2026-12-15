@@ -37,14 +37,19 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../prototypes/avatar-webgpu/avatar-threejs.js"),
     },
     Asset {
-        path: "/prototypes/avatar-webgpu/avatar-style.js",
+        path: "/prototypes/avatar-webgpu/avatar-materials.js",
         content_type: JS,
-        bytes: include_bytes!("../prototypes/avatar-webgpu/avatar-style.js"),
+        bytes: include_bytes!("../prototypes/avatar-webgpu/avatar-materials.js"),
     },
     Asset {
         path: "/prototypes/avatar-webgpu/frame-budget.js",
         content_type: JS,
         bytes: include_bytes!("../prototypes/avatar-webgpu/frame-budget.js"),
+    },
+    Asset {
+        path: "/prototypes/avatar-webgpu/gpu-tier.js",
+        content_type: JS,
+        bytes: include_bytes!("../prototypes/avatar-webgpu/gpu-tier.js"),
     },
     Asset {
         path: "/prototypes/avatar-webgpu/vendor/three/build/three.module.js",
@@ -283,13 +288,22 @@ mod tests {
         let renderer = asset_for_path("/prototypes/avatar-webgpu/avatar-threejs.js").unwrap();
         let renderer = String::from_utf8_lossy(renderer.bytes);
         assert!(renderer.contains("WebGPURenderer"));
-        assert!(renderer.contains("ACESFilmicToneMapping"));
-        assert!(renderer.contains("PCFSoftShadowMap"));
-        assert!(renderer.contains("MeshPhysicalMaterial"));
-        let style = asset_for_path("/prototypes/avatar-webgpu/avatar-style.js").unwrap();
-        let style = String::from_utf8_lossy(style.bytes);
-        assert!(style.contains("#F4F7FB")); // Cloud pearl
-        assert!(style.contains("#7FB069")); // Bean sage
+        assert!(renderer.contains("applyAvatarMaterialsAndLighting"));
+        assert!(renderer.contains("detectGpuTier"));
+        let gpu_tier = asset_for_path("/prototypes/avatar-webgpu/gpu-tier.js").unwrap();
+        let gpu_tier = String::from_utf8_lossy(gpu_tier.bytes);
+        // Blank-name RTX adapters classify by vendor/architecture.
+        assert!(gpu_tier.contains("lovelace"));
+        assert!(gpu_tier.contains("classifyAdapter"));
+        assert!(!renderer.contains("HemisphereLight"));
+        assert!(!renderer.contains("DirectionalLight"));
+        let materials = asset_for_path("/prototypes/avatar-webgpu/avatar-materials.js").unwrap();
+        let materials = String::from_utf8_lossy(materials.bytes);
+        assert!(materials.contains("ACESFilmicToneMapping"));
+        assert!(materials.contains("PCFSoftShadowMap"));
+        assert!(materials.contains("MeshPhysicalMaterial"));
+        assert!(materials.contains("#F4F7FB")); // Cloud pearl
+        assert!(materials.contains("#7FB069")); // Bean sage
         for name in CHARACTERS {
             let glb = asset_for_path(&format!("/assets/avatars/{name}.glb")).unwrap();
             assert_eq!(&glb.bytes[..4], b"glTF", "{name} GLB magic");
@@ -313,6 +327,7 @@ mod tests {
             "/",
             "/assets/avatars/../avatar-web/index.html",
             "/assets/avatars/bean.glb/extra",
+            "/prototypes/avatar-webgpu/avatar-style.js",
             "/etc/passwd",
             "/assets/avatar-web/",
             "",

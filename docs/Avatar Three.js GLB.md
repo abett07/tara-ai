@@ -46,7 +46,7 @@ Branch `feat/avatar-threejs-webgpu-integrate` from `integration/deadline-1100`
 "Three.js · WebGPU first, labelled WebGL/2D fallback". It opens the bundled
 page `assets/avatar-web/index.html` for the studio's current character and
 pose. The native app has no webview, so `src/avatar_web.rs` embeds the page,
-`avatar-threejs.js`/`avatar-style.js`/`frame-budget.js`, the vendored
+`avatar-threejs.js`/`avatar-materials.js`/`frame-budget.js`, the vendored
 three@0.187.0 build, and all nine GLBs into the binary and serves them from
 an exact allowlist on a loopback-only ephemeral port (no CDN, no filesystem
 fetch). The same page also runs from a static repo-root server.
@@ -58,13 +58,17 @@ backend is active, otherwise `three-webgl-fallback`, then `fallback-2d`.
 idle/talking/happy/thinking crossfade the GLB clips; character tabs switch
 Cloud/Bean/Frog/Star without reload.
 
-Premium look (`prototypes/avatar-webgpu/avatar-style.js`, pinned by
-`avatar-style.test.mjs`): Cloud pearl `#F4F7FB` (not GLB pink), Bean sage
-`#7FB069` (not GLB orange), ACES tone mapping (exposure 1.06), warm key +
-cool fill + rim + hemisphere 0.55, PCFSoft shadows + contact blob,
-MeshPhysicalMaterial body roughness 0.42/clearcoat 0.55, eye roughness
+Premium look (`prototypes/avatar-webgpu/avatar-materials.js`, pinned by
+`avatar-materials.test.mjs` + `avatar-wiring.test.mjs`): the single
+`applyAvatarMaterialsAndLighting` call in `avatar-threejs.js` owns ACES
+tone mapping, PMREM room environment, warm key + cool fill + rim + bounce
++ hemisphere 0.55, PCFSoft shadows + contact shadow, and physical
+materials — Cloud pearl `#F4F7FB` (not GLB pink), Bean sage `#7FB069`
+(not GLB orange), body roughness 0.42/clearcoat 0.55, eye roughness
 0.12/clearcoat 1, emissive glint, gradient blush (planar UVs derived from
-the cheek bounding box; GLBs carry no UVs).
+the cheek bounding box; GLBs carry no UVs). The earlier duplicate
+`avatar-style.js` spec and the in-file hemi/key/fill/rim rig were removed
+so there is exactly one lighting/material source of truth.
 
 Screenshot proof: `evidence/avatar-threejs-integrate/` (BEFORE Bean/Cloud,
 AFTER Bean+Cloud × 4 poses). Headless Chromium on this host does not

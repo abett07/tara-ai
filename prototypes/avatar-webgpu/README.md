@@ -33,8 +33,28 @@ Owner authorized vendoring Three.js and loading avatar GLB. avatar-threejs.js lo
 
 ## Integrated (2026-12-14)
 
-`avatar-threejs.js` + `avatar-style.js` (premium spec) are now embedded in
-the app via `src/avatar_web.rs` and opened from the avatar studio card;
-the app page is `assets/avatar-web/index.html`. See
-`docs/Avatar Three.js GLB.md`. Checks: `node --check avatar-threejs.js`,
-`node --test avatar-style.test.mjs frame-budget.test.mjs`.
+`avatar-threejs.js` + `avatar-materials.js` (premium materials/lighting,
+wired via `applyAvatarMaterialsAndLighting`) are now embedded in the app
+via `src/avatar_web.rs` and opened from the avatar studio card; the app
+page is `assets/avatar-web/index.html`. See `docs/Avatar Three.js GLB.md`.
+Checks: `node --check avatar-threejs.js`,
+`node --test avatar-materials.test.mjs avatar-wiring.test.mjs frame-budget.test.mjs`.
+
+## GPU tier classifier (2026-12-14)
+
+`gpu-tier.js` classifies the WebGPU adapter into Tier 0 Low / 1 Medium /
+2 High from vendor + architecture + limits, not the adapter name alone:
+the headed RTX 4050 proof reported `vendor=nvidia
+architecture=lovelace` with blank device/description, which a name-only
+classifier capped at Medium. Discrete-only archs at/above the RTX 4050
+floor (lovelace, blackwell, rdna-4) earn High with strong limits;
+archs spanning iGPU and discrete parts (rdna-2/3, Intel xe, Apple) and
+unknown identities cap at Medium. The name table obeys the same floor:
+sub-floor discrete names (RTX 3050, RX 6400 class) are Medium even with
+strong limits, and a bare family name with no model number falls
+through to vendor/architecture. Present-but-below-WebGPU-guaranteed
+limits demote; absent limits and ordinary browser caps do not.
+`avatar-threejs.js` reports the tier
+in its status line and returns `gpuTier`/`qualityConfig`; render-scale
+DRS wiring is not yet driven by it. Checks: `node --check gpu-tier.js`,
+`node --test gpu-tier.test.mjs`.
