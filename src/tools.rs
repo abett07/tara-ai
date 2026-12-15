@@ -508,7 +508,7 @@ fn launch(op: Operation, payload: &str, dispatch: &AtomicU8) -> Result<String, S
     if op == Operation::OpenWebsite {
         return dispatch_open_website(payload, dispatch);
     }
-    let (program, arg) = match op {
+    let (program, arg): (&str, String) = match op {
         Operation::OpenApp => (
             "/usr/bin/gtk-launch",
             app_id(payload)
