@@ -377,6 +377,13 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         )
                         .child(
                             text(&state.profile.name)
+                                .key("mobile-profile-name")
+                                .font(rune::TextStyle::new(15.0, 650.0))
+                                .color(kit.c.text_base),
+                        )
+                        .child(
+                            text("online")
+                                .key("mobile-profile-status")
                                 .font(kit.ty.small)
                                 .color(kit.c.text_muted),
                         ),

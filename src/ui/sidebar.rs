@@ -214,9 +214,10 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .color(kit.c.text_base)
                     .wrap(),
             )
-            .child(heading("WORKSPACE"));
+            .child(heading("TABS"))
+            .child(text("You can reorder with long press").font(rune::TextStyle::new(12.0,400.0)).color(kit.c.text_muted).px(10.0));
         for (label, glyph, section) in [
-            ("Chat", &widgets::CHAT, None),
+            ("Main chat", &widgets::CHAT, None),
             ("Feed", &widgets::NOTE, Some(Section::Feed)),
             ("Ideas", &widgets::BULB, Some(Section::Ideas)),
             ("Goals", &widgets::CHECK, Some(Section::Goals)),
@@ -238,9 +239,11 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         None => s.show_chat(),
                     })
                     .build(kit)
-                    .key(format!("drawer-{}", label.to_lowercase()))
+                    .key(format!("drawer-{}", label.to_lowercase().replace(' ', "-")))
                     .w_full()
                     .h(crate::theme::TOUCH_TARGET)
+                    .radius(14.0)
+                    .fill(if state.section == section { kit.c.page } else { kit.c.layer_01 })
                     .justify_start(),
             );
         }
@@ -248,6 +251,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         for (label, glyph, section) in [
             ("Connectors", &widgets::SHAPES, Section::Connectors),
             ("Spaces", &widgets::FOLDER, Section::Spaces),
+            ("Create a space", &widgets::PLUS, Section::Spaces),
         ] {
             tabs = tabs.child(
                 Button::new(label)
@@ -267,7 +271,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         }
                     })
                     .build(kit)
-                    .key(format!("drawer-{}", label.to_lowercase()))
+                    .key(format!("drawer-{}", label.to_lowercase().replace(' ', "-")))
                     .w_full()
                     .h(crate::theme::TOUCH_TARGET)
                     .justify_start(),
@@ -373,14 +377,45 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         );
     let panel = if layout.handheld {
         panel.child(
-            Button::new("Settings")
-                .variant(ButtonVariant::Ghost)
-                .on_press(State::open_settings)
-                .build(kit)
-                .key("drawer-settings")
+            row()
                 .w_full()
-                .h(crate::theme::TOUCH_TARGET)
-                .justify_start(),
+                .center_y()
+                .gap(8.0)
+                .child(
+                    icon_action(&widgets::SUN, "Settings")
+                        .on_press(State::open_settings)
+                        .build(kit)
+                        .key("drawer-settings")
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                        .radius(22.0)
+                        .fill(kit.c.layer_01),
+                )
+                .child(
+                    Button::new("Search")
+                        .label_with(|style, ink| {
+                            row().center_y().gap(8.0)
+                                .child(rune::icon(&widgets::SEARCH, 15.0).color(ink))
+                                .child(text("Search").font(style).color(ink))
+                        })
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| s.open_section(Section::Search))
+                        .build(kit)
+                        .key("drawer-search")
+                        .grow(1.0)
+                        .h(crate::theme::TOUCH_TARGET)
+                        .radius(22.0)
+                        .fill(kit.c.layer_01)
+                        .justify_start(),
+                )
+                .child(
+                    icon_action(&widgets::PENCIL, "New conversation")
+                        .on_press(State::new_conversation)
+                        .build(kit)
+                        .key("drawer-compose")
+                        .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET)
+                        .radius(22.0)
+                        .fill(kit.c.layer_01),
+                ),
         )
     } else {
         panel
@@ -567,7 +602,6 @@ pub fn rail(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         kit.c.page
                     }),
             )
-            .child(menu)
     } else {
         col()
             .key("desktop-rail")

@@ -32,6 +32,7 @@ symbol!(
     COMPUTER,
     r#"<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>"#
 );
+symbol!(SEARCH, r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#);
 symbol!(MENU, r#"<path d="M4 7h16M4 16h16"/>"#);
 symbol!(PLUS, r#"<path d="M12 5v14M5 12h14"/>"#);
 symbol!(
@@ -267,8 +268,11 @@ pub fn message_bubble_colored(
     } else {
         row().justify_end()
     };
+    let _ = fraction;
+    // Reference video: assistant text plain on the page (no bubble),
+    // user message in a dark rounded bubble.
     let bubble = if incoming {
-        col().w_frac(fraction).max_w(612.0)
+        col().w_full()
     } else {
         col().max_w_frac(0.80)
     };
@@ -344,16 +348,20 @@ pub fn message_bubble_colored(
         .gap(5.0)
         .max_w_frac(1.0)
         .child(
-            bubble
-                .key(format!("{key}-bubble"))
-                .padding(15.0)
-                .radius(22.0)
-                .fill(if incoming {
-                    surfaces.incoming
-                } else {
-                    palette.bubble(kit.dark)
-                })
-                .child(styled_body(body, kit)),
+            if incoming {
+                bubble
+                    .key(format!("{key}-bubble"))
+                    .child(styled_body(body, kit))
+            } else {
+                let _ = palette;
+                bubble
+                    .key(format!("{key}-bubble"))
+                    .px(16.0)
+                    .py(12.0)
+                    .radius(20.0)
+                    .fill(surfaces.outgoing)
+                    .child(styled_body(body, kit))
+            },
         )
         .child(actions),
     )

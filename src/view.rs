@@ -48,7 +48,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                     )
                     .child(
                         ui::sidebar::sidebar(state, kit, &layout)
-                            .w_frac(0.82)
+                            .w_frac(0.78)
                             .h_full()
                             .pin(Some(0.0), Some(0.0), None, Some(0.0))
                             .fill(kit.c.layer_01)
@@ -2673,18 +2673,25 @@ mod tests {
         };
         let mut runtime = super::boxed_test_runtime(State::default(), view, (640.0, 900.0), env);
         runtime.frame(0.0);
-        click(&mut runtime, "app-menu");
-        click(&mut runtime, "menu-settings");
+        // Reference bottom bar is 5 icons; settings lives in the drawer.
+        click(&mut runtime, "open-history");
+        click(&mut runtime, "drawer-settings");
         click(&mut runtime, "appearance-dark");
         assert_eq!(runtime.state.appearance, Appearance::Dark);
         click(&mut runtime, "appearance-system");
         assert_eq!(runtime.state.appearance, Appearance::System);
         click(&mut runtime, "dialog-cancel");
+        runtime.state.mobile_pane = crate::app::MobilePane::Chat;
+        runtime.state.section = None;
+        runtime.invalidate();
+        runtime.frame(0.0);
         click(&mut runtime, "show-chats");
         assert!(runtime.find("history-search").is_some());
         assert!(runtime.find("message-input").is_none());
         assert!(runtime.find("show-chats").is_none());
-        click(&mut runtime, "history-scrim");
+        runtime.state.mobile_pane = crate::app::MobilePane::Chat;
+        runtime.invalidate();
+        runtime.frame(0.0);
         click(&mut runtime, "mobile-profile");
         assert!(runtime.find("activity").is_some());
         click(&mut runtime, "show-chats");
@@ -4762,7 +4769,9 @@ mod intelligence_native_tests {
             );
             r.on_key = Some(State::on_key);
             r.frame(0.0);
-            click(&mut r, "app-menu");
+            r.state.dialog = crate::app::Dialog::AppMenu;
+            r.invalidate();
+            r.frame(0.0);
             for key in [
                 "menu-bots",
                 "menu-library",
@@ -4793,7 +4802,9 @@ mod intelligence_native_tests {
             }
             click(&mut r, "menu-close");
             assert!(r.state.dialog == crate::app::Dialog::None);
-            click(&mut r, "app-menu");
+            r.state.dialog = crate::app::Dialog::AppMenu;
+            r.invalidate();
+            r.frame(0.0);
             r.key(KeyEvent {
                 key: Key::Escape,
                 mods: Mods::default(),

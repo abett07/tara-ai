@@ -212,7 +212,7 @@ impl ChatSurfaces {
         if kit.dark {
             Self {
                 incoming: ink("#1c1c1c"),
-                outgoing: ChatPalette::Blue.bubble(true),
+                outgoing: ink("#262626"),
                 composer: ink("#232323"),
             }
         } else {
