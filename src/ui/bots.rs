@@ -582,6 +582,18 @@ fn browser_permissions(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(8.)
         .key("browser-permissions")
+        .child(title("Permissions", k))
+        .child(p("Connector defaults", k))
+        .child(col().w_full().padding(8.).gap(2.).radius(20.).fill(k.c.layer_01)
+            .child(perm_row("Ask for some actions", "Before actions that may share your information or make important changes.", "Selected", k).key("perm-connector-default-some"))
+            .child(perm_row("Always ask", "Before any action.", "Not selected", k).key("perm-connector-default-always")))
+        .child(p("Web access defaults", k))
+        .child(col().w_full().padding(8.).gap(2.).radius(20.).fill(k.c.layer_01)
+            .child(perm_row("Ask for some actions", "When your information may be shared or the website is unfamiliar.", "Selected", k).key("perm-web-default-some"))
+            .child(perm_row("Always ask", "Ask before accessing any website.", "Not selected", k).key("perm-web-default-always")))
+        .child(p("Manage permissions", k))
+        .child(Button::new("Connectors").variant(ButtonVariant::Outline).press_on_return(true).on_press(State::open_connectors).build(k).key("perm-manage-connectors").h(crate::theme::TOUCH_TARGET).w_full().justify_start())
+        .child(Button::new("Spaces and scheduled tasks").variant(ButtonVariant::Outline).press_on_return(true).on_press(State::open_connectors).build(k).key("perm-manage-spaces-scheduled").h(crate::theme::TOUCH_TARGET).w_full().justify_start())
         .child(title("Browser permissions", k))
         .child(p(
             "Default deny. Nothing below grants browser, network, or account authority.",
@@ -602,6 +614,24 @@ fn browser_permissions(s: &State, k: &Kit) -> El {
                         k,
                     )
                     .key("browser-extension"),
+                )
+                .child(
+                    perm_row(
+                        "Agent sidebar (extension)",
+                        "Preview only. No extension sidebar is installed or connected.",
+                        "Unavailable",
+                        k,
+                    )
+                    .key("browser-extension-sidebar"),
+                )
+                .child(
+                    perm_row(
+                        "Extension approvals",
+                        "Approvals stay in Activity. The extension cannot approve actions.",
+                        "In-app only",
+                        k,
+                    )
+                    .key("browser-extension-approvals"),
                 )
                 .child(
                     perm_row(
@@ -677,7 +707,12 @@ fn browser_permissions(s: &State, k: &Kit) -> El {
         } else {
             col()
         })
+        .child(Button::new("Clear cookies\u{2026}").variant(ButtonVariant::Outline).disabled(true).build(k).key("browser-clear-cookies-confirm").h(crate::theme::TOUCH_TARGET).w_full().justify_start().label("Clear cookies. Unavailable: no cookie store is connected, so there is nothing to clear and no confirmation can run."))
         .child(title("Direct protocols", k))
+        .child(p("Fail-closed toggles: switching one on here opens no socket and grants no protocol access.", k))
+        .child(perm_toggle("SSH", "Direct protocol access is fail-closed", "browser-toggle-ssh", "SSH stays off: direct protocol access is fail-closed and nothing was enabled.", k))
+        .child(perm_toggle("SMTP", "Direct protocol access is fail-closed", "browser-toggle-smtp", "SMTP stays off: direct protocol access is fail-closed and nothing was enabled.", k))
+        .child(perm_toggle("TCP / UDP", "No arbitrary outbound sockets", "browser-toggle-tcp-udp", "TCP / UDP stays off: no arbitrary outbound sockets are permitted.", k))
         .child(
             col()
                 .w_full()

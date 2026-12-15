@@ -1648,6 +1648,47 @@ fn job_fields(s: &State, k: &Kit, draft: &crate::job_store::Draft) -> El {
         )
 }
 
+
+/// F25/F26/F27 scoped permission lists. Frontend-only, fail-closed:
+/// every row is disabled and labelled default-deny; nothing here grants
+/// space, scheduled-task, or connector-operation authority.
+fn scope_row(label: &str, detail_text: &str, value: &str, key: &str, k: &Kit) -> El {
+    let (name, detail_text, value) = (label.to_owned(), detail_text.to_owned(), value.to_owned());
+    let muted = k.c.text_muted;
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .disabled(true)
+        .label_with(move |style, ink| {
+            row().w_full().center_y().gap(11.0)
+                .child(col().grow(1.0).min_w(0.0).gap(2.0)
+                    .child(text(&name).font(style).color(ink).wrap())
+                    .child(text(&detail_text).font(rune::TextStyle::new(12.5, 400.0)).color(muted).wrap()))
+                .child(text(&value).font(rune::TextStyle::new(12.5, 500.0)).color(muted))
+        })
+        .build(k).key(key.to_owned()).w_full()
+        .h(crate::theme::SETTINGS_ROW).justify_start()
+}
+fn permission_scopes(s: &State, k: &Kit) -> El {
+    let selected = s.selected_spaces.len();
+    col().w_full().gap(8.).key("connector-permission-scopes")
+        .child(detail("Permission scopes · default deny", k))
+        .child(col().w_full().padding(8.).gap(2.).radius(20.).fill(k.c.layer_01)
+            .child(scope_row("Space permissions",
+                &format!("{selected} space(s) selected in Spaces. Selection is not a grant; each space needs an exact reviewed decision."),
+                "None granted", "scope-space-permissions", k))
+            .child(scope_row("Scheduled-task permissions",
+                "A schedule never creates authority. Each scheduled run still needs its own reviewed connector decision.",
+                "None granted", "scope-scheduled-permissions", k))
+            .child(scope_row("Connector read operations",
+                "Exact operation and scope review required before any read.",
+                "Ask \u{b7} default deny", "scope-connector-read", k))
+            .child(scope_row("Connector write operations",
+                "Reviewed write approval required; no standing write grant.",
+                "Ask \u{b7} default deny", "scope-connector-write", k))
+            .child(scope_row("Connector background operations",
+                "No background connector operation is configured.",
+                "Off", "scope-connector-background", k)))
+}
 pub fn connectors(s: &State, k: &Kit) -> El {
     let query = s.connector_query.text.trim().to_lowercase();
     let mut body = col()
@@ -1674,7 +1715,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                 .fill(k.c.layer_01)
                 .children([false, true].into_iter().map(|connected| {
                     Button::new(if connected {
-                        "Registered grants"
+                        "Connected"
                     } else {
                         "Available"
                     })
@@ -1692,6 +1733,20 @@ pub fn connectors(s: &State, k: &Kit) -> El {
                     .h(crate::theme::TOUCH_TARGET)
                 })),
         );
+    if s.connector_connected {
+        body = body.child(detail(
+            "Connected lists registered local grants only. A grant is not proof of a live provider connection, and restoring eligibility never grants execution.",
+            k,
+        ));
+    }
+    body = body.child(permission_scopes(s, k));
+    body = body.child(detail("From this device", k))
+        .child(col().w_full().padding(8.).gap(2.).radius(20.).fill(k.c.layer_01)
+            .child(scope_row("Calendar", "From this device. No device calendar is connected here.", "Not connected", "connector-device-calendar", k))
+            .child(scope_row("Contacts", "From this device. No device contacts are connected here.", "Not connected", "connector-device-contacts", k))
+            .child(scope_row("Messages", "From this device. No device messages are connected here.", "Not connected", "connector-device-messages", k))
+            .child(scope_row("Phone dialer", "From this device. No phone dialer is connected here.", "Not connected", "connector-device-phone", k))
+            .child(scope_row("Notifications", "From this device. No device notifications are connected here.", "Not connected", "connector-device-notifications", k)));
     if !s.connector_connected && query.is_empty() {
         body = body
             .child(detail("Featured", k))
