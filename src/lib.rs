@@ -5,9 +5,9 @@ mod app;
 #[allow(dead_code)]
 mod ats_backend;
 mod avatar3d;
-mod avatar_web;
 #[allow(dead_code)]
 mod avatar_frame_budget;
+mod avatar_web;
 mod backend_worker;
 #[allow(dead_code)]
 mod benchmark_store;

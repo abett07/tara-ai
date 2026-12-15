@@ -5230,6 +5230,16 @@ mod p0_computer_keyboard_tests {
 
     #[test]
     fn frontend6_activity_library_touch_targets_at_least_44() {
+        // Plain-stack overflow measured on 957cc34 (SIGABRT); same explicit
+        // 16MiB thread pattern as app.rs history_timestamp test.
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(frontend6_activity_library_touch_targets_at_least_44_inner)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    fn frontend6_activity_library_touch_targets_at_least_44_inner() {
         use crate::workspace::Section;
         // Inbox create-email (activity.rs), Library removal receipts and
         // Connectors provider/github input (library.rs): rendered h24/default
