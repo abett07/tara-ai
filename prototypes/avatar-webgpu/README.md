@@ -39,3 +39,17 @@ via `src/avatar_web.rs` and opened from the avatar studio card; the app
 page is `assets/avatar-web/index.html`. See `docs/Avatar Three.js GLB.md`.
 Checks: `node --check avatar-threejs.js`,
 `node --test avatar-materials.test.mjs avatar-wiring.test.mjs frame-budget.test.mjs`.
+
+## GPU tier classifier (2026-12-14)
+
+`gpu-tier.js` classifies the WebGPU adapter into Tier 0 Low / 1 Medium /
+2 High from vendor + architecture + limits, not the adapter name alone:
+the headed RTX 4050 proof reported `vendor=nvidia
+architecture=lovelace` with blank device/description, which a name-only
+classifier capped at Medium. Discrete-only archs at/above the RTX 4050
+floor (lovelace, blackwell, rdna-4) earn High with strong limits;
+archs spanning iGPU and discrete parts (rdna-2/3, Intel xe, Apple) and
+unknown identities cap at Medium. `avatar-threejs.js` reports the tier
+in its status line and returns `gpuTier`/`qualityConfig`; render-scale
+DRS wiring is not yet driven by it. Checks: `node --check gpu-tier.js`,
+`node --test gpu-tier.test.mjs`.

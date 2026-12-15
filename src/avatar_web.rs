@@ -47,6 +47,11 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../prototypes/avatar-webgpu/frame-budget.js"),
     },
     Asset {
+        path: "/prototypes/avatar-webgpu/gpu-tier.js",
+        content_type: JS,
+        bytes: include_bytes!("../prototypes/avatar-webgpu/gpu-tier.js"),
+    },
+    Asset {
         path: "/prototypes/avatar-webgpu/vendor/three/build/three.module.js",
         content_type: JS,
         bytes: include_bytes!("../prototypes/avatar-webgpu/vendor/three/build/three.module.js"),
@@ -284,6 +289,12 @@ mod tests {
         let renderer = String::from_utf8_lossy(renderer.bytes);
         assert!(renderer.contains("WebGPURenderer"));
         assert!(renderer.contains("applyAvatarMaterialsAndLighting"));
+        assert!(renderer.contains("detectGpuTier"));
+        let gpu_tier = asset_for_path("/prototypes/avatar-webgpu/gpu-tier.js").unwrap();
+        let gpu_tier = String::from_utf8_lossy(gpu_tier.bytes);
+        // Blank-name RTX adapters classify by vendor/architecture.
+        assert!(gpu_tier.contains("lovelace"));
+        assert!(gpu_tier.contains("classifyAdapter"));
         assert!(!renderer.contains("HemisphereLight"));
         assert!(!renderer.contains("DirectionalLight"));
         let materials = asset_for_path("/prototypes/avatar-webgpu/avatar-materials.js").unwrap();

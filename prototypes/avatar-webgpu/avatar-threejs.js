@@ -18,11 +18,19 @@
 // (Cloud pearl #F4F7FB, Bean sage #7FB069, gradient blush) and the contact
 // shadow. No second lighting/material spec lives in this file. Poses
 // idle/talking/happy/thinking crossfade GLB clip actions.
+//
+// GPU quality tier (gpu-tier.js): classified from adapter vendor +
+// architecture + limits, not the adapter name alone — the headed RTX
+// 4050 proof reported vendor=nvidia architecture=lovelace with a blank
+// device/description. The tier is reported in the status line and
+// returned as gpuTier/qualityConfig; it does not yet drive render
+// scale (DRS wiring is a later lane, needs headed re-proof).
 
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { decide, frameDue } from './frame-budget.js';
+import { detectGpuTier } from './gpu-tier.js';
 import {
   applyAvatarMaterialsAndLighting,
   classifyAvatarPart,
@@ -90,9 +98,11 @@ function fallback2d(canvas, getPose, onStatus, reason, setPoseState) {
 // Starts the Three.js avatar on `canvas`, loading `glbUrl` (default bundled
 // cloud.glb). Options: character, pose, forceWebGL, onStatus, onFrame.
 // Returns { path, backend, character, bodyColor, clips, morphMeshes,
-// setPose, stop } where path is 'three-webgpu' | 'three-webgl-fallback' |
-// 'fallback-2d' and backend is 'webgpu' | 'webgl' | '2d'. The label is
-// derived from the renderer's real backend, never assumed.
+// gpuTier, qualityConfig, setPose, stop } where path is 'three-webgpu' |
+// 'three-webgl-fallback' | 'fallback-2d' and backend is 'webgpu' |
+// 'webgl' | '2d'. The label is derived from the renderer's real
+// backend, never assumed. gpuTier is the detectGpuTier() result (null
+// when WebGL was forced); classification failure never blocks rendering.
 export async function startThreeAvatar(canvas, {
   glbUrl = DEFAULT_GLB_URL,
   character = null,
@@ -104,6 +114,18 @@ export async function startThreeAvatar(canvas, {
   const charName = CHARACTERS.includes(character) ? character : characterFromGlbUrl(glbUrl);
   let currentPose = POSES.includes(pose) ? pose : 'idle';
   const setPoseState = (p) => { currentPose = p; };
+
+  // Classify before renderer init so the status line can name the tier
+  // the adapter actually earns (blank-name RTX included). Observational
+  // only for now; a classification error must never block the avatar.
+  let gpuTier = null;
+  if (!forceWebGL) {
+    try {
+      gpuTier = await detectGpuTier();
+    } catch {
+      gpuTier = null;
+    }
+  }
 
   let renderer = null;
   let path = 'three-webgpu';
@@ -226,10 +248,13 @@ export async function startThreeAvatar(canvas, {
     if (onFrame) onFrame({ renderMs: performance.now() - renderStart, intervalMs: elapsed, pose: currentPose, path });
   };
   raf = requestAnimationFrame(frame);
+  const tierLabel = gpuTier
+    ? `gpuTier=${gpuTier.tier} ${gpuTier.config.name} (${gpuTier.identity}; ${gpuTier.source})`
+    : 'gpuTier=unclassified';
   onStatus(
     `${path} active; GLB ${glbUrl.split('/').pop()} clips=[${[...actions.keys()].join(',')}] ` +
     `morphMeshes=${morphMeshes} materials=${avatarLook.materials.total} ` +
-    `env=${avatarLook.environment.ok ? 'pmrem' : 'unavailable'}; ` +
+    `env=${avatarLook.environment.ok ? 'pmrem' : 'unavailable'}; ${tierLabel}; ` +
     `frame cap per A1 budget (83ms focused / 250ms unfocused)`);
 
   return {
@@ -238,6 +263,8 @@ export async function startThreeAvatar(canvas, {
     character: charName,
     bodyColor: paletteForCharacter(charName).body,
     avatarLook,
+    gpuTier,
+    qualityConfig: gpuTier?.config ?? null,
     clips: [...actions.keys()],
     morphMeshes,
     setPose(p) {
