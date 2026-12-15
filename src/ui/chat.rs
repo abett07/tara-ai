@@ -1,5 +1,5 @@
 use crate::widgets::{self, icon_action};
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, ScrollBar};
 
 use crate::{
@@ -28,7 +28,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .justify_end()
             .pt(0.0)
             .pb(24.0)
-            .gap(22.0)
+            .gap(16.0)
             .children(current.messages.iter().enumerate().map(|(index, entry)| {
                 let bubble = message(
                     format!("message-{index}"),
@@ -324,6 +324,29 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .child(composer(state, kit, &scroll_key)),
             ),
         )
+        .child(if current.messages.len() >= 4 {
+            let jump_key = scroll_key.clone();
+            row()
+                .key("jump-to-latest-row")
+                .justify_center()
+                .child(
+                    Button::new("Jump to latest")
+                        .variant(ButtonVariant::Outline)
+                        .press_on_return(true)
+                        .help("Scroll to the newest message")
+                        .on_press(move |_state: &mut State, tx: &mut Tx| {
+                            tx.scroll_to_bottom_instant(&jump_key);
+                        })
+                        .build(kit)
+                        .key("jump-to-latest")
+                        .h(crate::theme::TOUCH_TARGET)
+                        .px(16.0)
+                        .radius(999.0),
+                )
+                .pin(None, Some(0.0), Some(96.0), Some(0.0))
+        } else {
+            row().key("jump-to-latest-row")
+        })
         .child(floating)
         .child(if layout.handheld || !state.show_activity {
             row()

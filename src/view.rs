@@ -2531,6 +2531,24 @@ mod tests {
         assert!(r.find("streaming-status").is_some());
     }
     #[test]
+    fn jump_to_latest_pill_visible_in_long_thread() {
+        let mut r =
+            super::boxed_test_runtime(State::default(), view, (1440., 900.), Env::new(false, 1.));
+        r.frame(0.);
+        if r.state.current().messages.len() >= 4 {
+            let rect = r
+                .elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some("jump-to-latest") && !e.exiting)
+                .map(|e| e.rect)
+                .next()
+                .expect("jump pill");
+            assert!(rect[3] >= 44.0, "pill height {rect:?}");
+        } else {
+            assert!(r.find("jump-to-latest").is_none());
+        }
+    }
+    #[test]
     fn chat_routes_keyboard_and_button_submissions_to_the_selected_conversation() {
         let env = Env {
             system_dark: false,
