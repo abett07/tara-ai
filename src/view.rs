@@ -3102,10 +3102,31 @@ mod tests {
         key(&mut runtime, Key::Text("Hello".into()));
         key(&mut runtime, Key::Enter);
         assert_eq!(runtime.state.current().messages[0].body, "Hello");
-        runtime.state.open_shortcuts();
+        runtime.key(KeyEvent {
+            key: Key::Command('k'),
+            mods: Mods::CMD,
+        });
         runtime.frame(0.0);
+        assert!(runtime.find("global-search-input").is_some());
+        key(&mut runtime, Key::Escape);
+        runtime.key(KeyEvent {
+            key: Key::Command('/'),
+            mods: Mods::CMD,
+        });
+        runtime.frame(0.0);
+        assert!(runtime.find("shortcuts-panel").is_some());
+        assert!(runtime
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("shortcuts-close") && e.rect[3] >= 44.0));
         key(&mut runtime, Key::Escape);
         assert!(runtime.state.dialog == crate::app::Dialog::None);
+        runtime.key(KeyEvent {
+            key: Key::Command(','),
+            mods: Mods::CMD,
+        });
+        runtime.frame(0.0);
+        assert!(runtime.state.dialog == crate::app::Dialog::Settings);
     }
     #[test]
     fn bots_create_switch_computer_and_separate_chats() {

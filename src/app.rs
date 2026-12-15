@@ -1610,6 +1610,20 @@ impl State {
             self.cancel_reply();
             return true;
         }
+        if event.is_command('k') && self.dialog == Dialog::None {
+            self.open_section(Section::Search);
+            tx.focus_when_shown("global-search-input", true);
+            return true;
+        }
+        if event.is_command('/') && self.dialog == Dialog::None {
+            self.open_shortcuts();
+            tx.focus_when_shown("shortcuts-close", true);
+            return true;
+        }
+        if event.is_command(',') && self.dialog == Dialog::None {
+            self.open_settings();
+            return true;
+        }
         if event.is_command('n') && self.dialog == Dialog::None {
             self.new_conversation();
             tx.focus_when_shown("message-input", true);
