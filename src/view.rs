@@ -3947,10 +3947,10 @@ mod intelligence_native_tests {
         let mut r = super::boxed_test_runtime(s, view, (1440.0, 1050.0), Env::new(false, 1.0));
         r.frame(0.0);
         click(&mut r, "activity-tab-2");
-        for label in [
-            "Soul — edit identity and personality",
-            "Memory — review and remember",
-        ] {
+        // Parity100 lane B replaced the Soul/Memory link buttons with
+        // reference SOUL/MEMORY cards; the 44px intent now applies to
+        // their Open Soul / Open Memory buttons (both .h(44.0)).
+        for label in ["Open Soul", "Open Memory"] {
             assert!(
                 height_of(&r, label) >= 44.0,
                 "{label} {}",
