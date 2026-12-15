@@ -3288,6 +3288,40 @@ mod intelligence_tests {
     }
 
     #[test]
+    fn primary_star_upgrades_to_maya_without_changing_side_agent_star() {
+        use crate::avatar3d::Selection;
+        let path = std::env::temp_dir().join(format!(
+            "tara-primary-maya-{}.sqlite3", std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let star = Selection { shape: 3, color: 2 };
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(s.profile.character, Some(Selection::maya()));
+        s.open_avatar_studio();
+        s.avatar_studio.select_character(star);
+        s.save_avatar_studio();
+        s.start_bot();
+        s.bot_name.replace_text("Side fixture");
+        s.create_bot();
+        let side = s.active_bot_id();
+        s.open_avatar_studio();
+        s.avatar_studio.select_character(star);
+        s.save_avatar_studio();
+        s.choose_bot(0);
+        s.checkpoint();
+        drop(s);
+        let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+        s.choose_bot(0);
+        assert_eq!(s.profile.character, Some(Selection::maya()));
+        s.choose_bot(side);
+        assert_eq!(s.profile.character, Some(star));
+        s.choose_bot(0);
+        s.checkpoint();
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn avatar_ids_colors_and_legacy_images_are_agent_scoped_on_restart() {
         use crate::avatar3d::Selection;
         let path =

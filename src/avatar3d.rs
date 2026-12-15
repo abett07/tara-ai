@@ -2,10 +2,10 @@
 //! Not an arbitrary GLTF loader. All geometry is compiled-in; no filesystem or network IO.
 use serde_json::Value;
 use std::sync::OnceLock;
-pub const NAMES: [&str; 9] = [
-    "Pebble", "Cloud", "Bean", "Star", "Droplet", "Cube", "Triangle", "Frog", "Heart",
+pub const NAMES: [&str; 10] = [
+    "Pebble", "Cloud", "Bean", "Star", "Droplet", "Cube", "Triangle", "Frog", "Heart", "Maya",
 ];
-pub const IDS: [&str; 9] = [
+pub const IDS: [&str; 10] = [
     "char_pebble_01",
     "char_cloud_01",
     "char_bean_01",
@@ -15,8 +15,9 @@ pub const IDS: [&str; 9] = [
     "char_triangle_01",
     "char_frog_01",
     "char_heart_01",
+    "char_maya_01",
 ];
-const ASSETS: [&[u8]; 9] = [
+const ASSETS: [&[u8]; 10] = [
     include_bytes!("../assets/avatars/pebble.glb"),
     include_bytes!("../assets/avatars/cloud.glb"),
     include_bytes!("../assets/avatars/bean.glb"),
@@ -26,11 +27,13 @@ const ASSETS: [&[u8]; 9] = [
     include_bytes!("../assets/avatars/triangle.glb"),
     include_bytes!("../assets/avatars/frog.glb"),
     include_bytes!("../assets/avatars/heart.glb"),
+    include_bytes!("../assets/avatars/maya.glb"),
 ];
 /// Provisional v1 visible presets (owner art approval pending), in picker
-/// order: Cloud, Bean, Frog, Star. All nine IDs above stay valid; hidden
+/// order: Cloud, Bean, Frog, Star, Maya. Existing IDs stay valid; hidden
 /// legacy shapes keep rendering/restoring but are not newly selectable.
-pub const V1_PRESETS: [usize; 4] = [1, 2, 7, 3];
+pub const MAYA: usize = 9;
+pub const V1_PRESETS: [usize; 5] = [1, 2, 7, 3, MAYA];
 pub fn is_v1_preset(shape: usize) -> bool {
     V1_PRESETS.contains(&shape)
 }
@@ -52,6 +55,12 @@ impl Default for Selection {
     }
 }
 impl Selection {
+    pub const fn maya() -> Self {
+        Self {
+            shape: MAYA,
+            color: 6,
+        }
+    }
     pub fn from_id(id: &str, color: usize) -> Option<Self> {
         Some(Self {
             shape: IDS.iter().position(|s| *s == id)?,
@@ -69,7 +78,9 @@ impl Selection {
     /// solely when restored from a saved selection.
     pub fn default_for_agent(id: usize) -> Self {
         Self {
-            shape: V1_PRESETS[id % V1_PRESETS.len()],
+            // Preserve the pre-Maya assignment order for newly created side agents.
+            // Maya is opt-in for them, and the primary has its own default.
+            shape: [1, 2, 7, 3][id % 4],
             color: (id + 2) % crate::profile::COLORS.len(),
         }
     }
@@ -101,6 +112,7 @@ struct Part {
     morph: Vec<Vec<V>>,
     body: bool,
     color: V,
+    vertex_colors: Option<Vec<V>>,
 }
 struct Clip {
     times: Vec<f32>,
@@ -158,6 +170,14 @@ fn parse(data: &[u8]) -> Model {
             let p = &mesh["primitives"][0];
             let vertices = vecs(number(&p["attributes"]["POSITION"]));
             let normals = vecs(number(&p["attributes"]["NORMAL"]));
+            let vertex_colors = p["attributes"]["COLOR_0"]
+                .as_u64()
+                .map(|id| vecs(id as usize));
+            assert!(
+                vertex_colors
+                    .as_ref()
+                    .is_none_or(|c| c.len() == vertices.len())
+            );
             let (indices, _) = accessor(number(&p["indices"]), 5123);
             let indices: Vec<u16> = indices
                 .as_chunks::<2>()
@@ -190,6 +210,7 @@ fn parse(data: &[u8]) -> Model {
                 morph,
                 body: material["name"] == "body",
                 color,
+                vertex_colors,
             }
         })
         .collect();
@@ -285,9 +306,21 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                     dot(normal, [-0.23, 0.31, 0.92])
                         .max(0.)
                         .powi(if part.body { 28 } else { 45 })
-                        * if part.body { 0.13 } else { 0.40 };
-                let rgb = base
-                    .map(|c| ((c * (0.46 + 0.64 * diffuse + rim) + spec) * 255.).clamp(0., 255.));
+                        * if selection.shape == MAYA {
+                            0.08
+                        } else if part.body {
+                            0.13
+                        } else {
+                            0.40
+                        };
+                let tint = part
+                    .vertex_colors
+                    .as_ref()
+                    .map_or([1.0; 3], |colors| colors[i]);
+                let rgb = std::array::from_fn(|k| {
+                    ((base[k] * tint[k] * (0.46 + 0.64 * diffuse + rim) + spec) * 255.)
+                        .clamp(0., 255.)
+                });
                 Screen {
                     x: center + v[0] * scale,
                     y: center - (v[1] + bob) * scale,
@@ -324,6 +357,11 @@ pub fn render(selection: Selection, pose: Pose, time: f32, size: u32) -> Vec<u8>
                     }
                     let z = a.z * w0 + b.z * w1 + c.z * w2;
                     let index = y * size + x;
+                    if selection.shape == MAYA
+                        && ((px - center).powi(2) + (py - center).powi(2)) > center.powi(2)
+                    {
+                        continue;
+                    }
                     if z <= depth[index] {
                         continue;
                     }
@@ -382,12 +420,12 @@ mod tests {
             assert_eq!(a[3], 0);
             assert_eq!(Selection::from_id(s.id(), 2), Some(s));
         }
-        assert_eq!(thumbnails().len(), 9);
+        assert_eq!(thumbnails().len(), NAMES.len());
     }
     #[test]
-    fn v1_presets_are_cloud_bean_frog_star_and_legacy_ids_stay_valid() {
+    fn v1_presets_include_maya_and_legacy_ids_stay_valid() {
         let names: Vec<&str> = V1_PRESETS.iter().map(|shape| NAMES[*shape]).collect();
-        assert_eq!(names, ["Cloud", "Bean", "Frog", "Star"]);
+        assert_eq!(names, ["Cloud", "Bean", "Frog", "Star", "Maya"]);
         assert!(Selection::default().is_v1_preset());
         assert_eq!(NAMES[Selection::default().shape], "Cloud");
         // Every saved ID, including hidden legacy Heart, still resolves.
@@ -422,8 +460,8 @@ mod tests {
             assert!(selection.color < crate::profile::COLORS.len());
             seen.insert(selection.shape);
         }
-        // Defaults still vary across agents: all four presets are used.
-        assert_eq!(seen.len(), V1_PRESETS.len());
+        // Side-agent defaults retain their original four-character distribution.
+        assert_eq!(seen, [1, 2, 3, 7].into_iter().collect());
         // Restoring a saved legacy selection is unchanged by the default rule.
         let heart = Selection::from_id("char_heart_01", 2).unwrap();
         assert_eq!(heart.shape, 8);

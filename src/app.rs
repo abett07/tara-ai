@@ -1204,6 +1204,13 @@ impl State {
             if state.conversations.is_empty() {
                 state.new_conversation();
             }
+            // Upgrade only the primary agent's saved Star; preserve other agents and custom images.
+            if let Some(bot) = state.bots.iter_mut().find(|b| b.id == 0)
+                && bot.profile.character.is_some_and(|s| s.id() == "char_star_01")
+            {
+                bot.profile.set_character(crate::avatar3d::Selection::maya());
+                state.mark_dirty();
+            }
             state.load_active_bot_profile();
         }
         state.dispatch_pause = Some(store.dispatch_pause().map_err(|e| e.to_string())?);

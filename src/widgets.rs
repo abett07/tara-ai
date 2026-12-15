@@ -112,6 +112,20 @@ pub fn profile_avatar(state: &crate::app::State, size: f32, _kit: &Kit) -> El {
             .pixels_fit(pixels, rune::SurfaceFit::Fit)
             .a11y_hidden();
     }
+    if state
+        .profile
+        .character
+        .is_some_and(|s| s.shape == crate::avatar3d::MAYA)
+    {
+        return el()
+            .size(size, size)
+            .radius(size / 2.0)
+            .pixels_fit(
+                &crate::avatar3d::thumbnails()[crate::avatar3d::MAYA],
+                rune::SurfaceFit::Fit,
+            )
+            .a11y_hidden();
+    }
     if let Some(pixels) = &state.profile.pixels {
         return el()
             .size(size, size)

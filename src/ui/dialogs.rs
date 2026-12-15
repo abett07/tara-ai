@@ -1604,9 +1604,9 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .gap(10.0)
             .role("radiogroup")
             .label("Character presets");
-        for group in 0..2 {
+        for group in crate::avatar3d::V1_PRESETS.chunks(2) {
             let mut line = row().w_full().gap(10.0);
-            for &i in &crate::avatar3d::V1_PRESETS[group * 2..group * 2 + 2] {
+            for &i in group {
                 line = line.child(
                     col()
                         .grow(1.0)
@@ -1684,7 +1684,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
             .child(grid);
     } else if a.tab == 1 {
         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
-            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
+            .child(text("Cycle through the bundled Cloud, Bean, Frog, Star and Maya presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
             .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(42.0).radius(22.0));
     } else {
         card = card
@@ -1870,10 +1870,17 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                                     .shape
                                                     .min(crate::avatar3d::NAMES.len() - 1)]
                                             .to_lowercase();
-                                            match crate::avatar_web::open(
-                                                &character,
-                                                s.avatar_studio.pose.name(),
-                                            ) {
+                                            let result = if s.avatar_studio.shape == crate::avatar3d::MAYA {
+                                                let state = match s.avatar_studio.pose {
+                                                    crate::avatar3d::Pose::Talking => "talking",
+                                                    crate::avatar3d::Pose::Thinking => "thinking",
+                                                    _ => "connected",
+                                                };
+                                                crate::avatar_web::open_human("studio", state, "mid")
+                                            } else {
+                                                crate::avatar_web::open(&character, s.avatar_studio.pose.name())
+                                            };
+                                            match result {
                                                 Ok(()) => s.settings_error = None,
                                                 Err(error) => {
                                                     s.settings_error = Some(error)

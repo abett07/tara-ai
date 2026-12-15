@@ -8,7 +8,9 @@ pub struct Profile {
 }
 impl Default for Profile {
     fn default() -> Self {
-        Self::from_parts("T.A.R.A".into(), Vec::new())
+        let mut profile = Self::from_parts("T.A.R.A".into(), Vec::new());
+        profile.set_character(crate::avatar3d::Selection::maya());
+        profile
     }
 }
 impl Profile {
@@ -91,7 +93,7 @@ pub const COLORS: [[u8; 3]; 8] = [
     [171, 104, 211],
     [116, 112, 131],
 ];
-pub const SHAPES: [&str; 9] = crate::avatar3d::NAMES;
+pub const SHAPES: [&str; 10] = crate::avatar3d::NAMES;
 pub struct AvatarStudio {
     pub bytes: Vec<u8>,
     pub pixels: rune::Pixels,
@@ -180,7 +182,13 @@ impl Bot {
     pub fn new(id: i64, name: String, instructions: String) -> Self {
         Self {
             id,
-            profile: Profile::from_parts(name, Vec::new()),
+            profile: {
+                let mut profile = Profile::from_parts(name, Vec::new());
+                if id == 0 {
+                    profile.set_character(crate::avatar3d::Selection::maya());
+                }
+                profile
+            },
             instructions,
             notifications: false,
             routine: String::new(),
