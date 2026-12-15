@@ -1,0 +1,699 @@
+diff --git a/assets/avatar-web/index.html b/assets/avatar-web/index.html
+index 7f55587..7530969 100644
+--- a/assets/avatar-web/index.html
++++ b/assets/avatar-web/index.html
+@@ -58,7 +58,7 @@
+ <body>
+ <main class="card">
+   <header>
+-    <h1 id="title">Cloud</h1>
++    <h1 id="title">Avatar</h1>
+     <p class="sub">T.A.R.A. avatar · real-time 3D GLB · Three.js</p>
+   </header>
+   <div class="stage">
+@@ -87,6 +87,10 @@
+     ['cloud', 'Cloud'], ['bean', 'Bean'], ['frog', 'Frog'], ['star', 'Star'],
+   ];
+   const params = new URLSearchParams(location.search);
++  // Alternate-companion page only: Maya/missing/unknown go to MAYA.
++  if (!CHARACTERS.some(([id]) => id === params.get('character'))) {
++    location.replace('../avatar-human/index.html?mode=widget&state=connected&tier=low');
++  }
+   let character = CHARACTERS.some(([id]) => id === params.get('character'))
+     ? params.get('character') : 'cloud';
+   let pose = POSES.includes(params.get('pose')) ? params.get('pose') : 'idle';
+diff --git a/src/app.rs b/src/app.rs
+index a08cff5..7b44821 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1462,14 +1462,14 @@ impl State {
+         }
+         let studio = self.dialog == Dialog::AvatarStudio;
+         let selection = if studio {
+-            (!self.avatar_studio.custom && self.avatar_studio.animate)
++            (!self.avatar_studio.custom && !self.avatar_studio.maya && self.avatar_studio.animate)
+                 .then(|| self.avatar_studio.selection())
+         } else if matches!(self.dialog, Dialog::CallPreview | Dialog::BotDetails)
+             || (self.dialog == Dialog::None
+                 && self.section.is_none()
+                 && self.mobile_pane != MobilePane::History)
+         {
+-            self.profile.character
++            self.profile.character.and_then(|identity| identity.blob())
+         } else {
+             None
+         };
+@@ -1816,9 +1816,9 @@ impl State {
+     }
+     pub fn open_avatar_studio(&mut self) {
+         self.avatar_studio = crate::profile::AvatarStudio::default();
+-        if let Some(selection) = self.profile.character {
++        if let Some(selection) = self.profile.character.and_then(|i| i.blob()) {
+             self.avatar_studio.select_character(selection);
+-        } else if !self.profile.bytes.is_empty() {
++        } else if self.profile.character.is_none() && !self.profile.bytes.is_empty() {
+             self.avatar_studio.set_image(self.profile.bytes.clone());
+         }
+         self.settings_error = None;
+@@ -1827,6 +1827,8 @@ impl State {
+     pub fn save_avatar_studio(&mut self) {
+         if self.avatar_studio.custom {
+             self.profile.set_avatar(self.avatar_studio.bytes.clone());
++        } else if self.avatar_studio.maya {
++            self.profile.set_maya();
+         } else {
+             self.profile.set_character(self.avatar_studio.selection());
+         }
+@@ -2144,13 +2146,12 @@ impl State {
+         }
+         self.sync_bot_profile();
+         let id = self.bots.iter().map(|b| b.id).max().unwrap_or(0) + 1;
+-        let mut bot = crate::profile::Bot::new(
++        // New agents default to Maya; blob companions are alternate only.
++        let bot = crate::profile::Bot::new(
+             id,
+             name.clone(),
+             self.bot_instructions.text.trim().to_owned(),
+         );
+-        bot.profile
+-            .set_character(crate::avatar3d::Selection::default_for_agent(id as usize));
+         self.bots.push(bot);
+         let mut chat = Conversation::new(self.next_id, "Main chat", Vec::new());
+         chat.bot_id = id;
+@@ -11462,6 +11463,7 @@ mod provider_context_tests {
+         use crate::avatar3d::{Pose, Selection};
+         let mut s = State::default();
+         s.open_avatar_studio();
++        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
+         // Unknown visibility at startup is paused until the shell reports.
+         assert!(!s.poll_avatar());
+         s.set_window_visible(true);
+@@ -11495,6 +11497,7 @@ mod provider_context_tests {
+     fn avatar_frame_budget_uses_live_focus_and_reduced_motion() {
+         let mut s = State::default();
+         s.open_avatar_studio();
++        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
+         s.set_window_visible(true);
+         // Focus unknown at startup maps to visible-unfocused: 250ms budget.
+         assert!(s.poll_avatar());
+@@ -11526,6 +11529,7 @@ mod provider_context_tests {
+     fn avatar_host_visibility_pauses_and_restores_frame_budget() {
+         let mut s = State::default();
+         s.open_avatar_studio();
++        s.avatar_studio.select_character(crate::avatar3d::Selection::default());
+         s.set_window_visible(true);
+         assert!(s.poll_avatar());
+         // Simulate 2s of animation, then hide for a simulated 60s: the
+diff --git a/src/avatar3d.rs b/src/avatar3d.rs
+index 2e79cde..20519a6 100644
+--- a/src/avatar3d.rs
++++ b/src/avatar3d.rs
+@@ -64,9 +64,9 @@ impl Selection {
+     pub fn is_v1_preset(self) -> bool {
+         is_v1_preset(self.shape)
+     }
+-    /// Default character for a newly created agent. New agents only ever
+-    /// start on a visible v1 preset; hidden legacy shapes remain valid
+-    /// solely when restored from a saved selection.
++    /// Alternate-companion rotation only. New agents default to Maya
++    /// (see Identity); this never assigns a blob by default. Hidden
++    /// legacy shapes remain valid solely when restored from a save.
+     pub fn default_for_agent(id: usize) -> Self {
+         Self {
+             shape: V1_PRESETS[id % V1_PRESETS.len()],
+@@ -74,6 +74,50 @@ impl Selection {
+         }
+     }
+ }
++/// The companion identity. Maya (human bust) is the default for new,
++/// reset and unknown saves; blob companions are alternate only and a
++/// saved blob selection restores unchanged. Maya is deliberately not
++/// a Selection shape index and has no maya.glb.
++pub const MAYA_ID: &str = "char_maya_01";
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Identity {
++    Maya,
++    Blob(Selection),
++}
++impl Default for Identity {
++    fn default() -> Self {
++        Self::Maya
++    }
++}
++impl Identity {
++    pub fn id(self) -> &'static str {
++        match self {
++            Self::Maya => MAYA_ID,
++            Self::Blob(selection) => selection.id(),
++        }
++    }
++    pub fn color(self) -> usize {
++        match self {
++            Self::Maya => 0,
++            Self::Blob(selection) => selection.color,
++        }
++    }
++    pub fn blob(self) -> Option<Selection> {
++        match self {
++            Self::Maya => None,
++            Self::Blob(selection) => Some(selection),
++        }
++    }
++    /// Restore a saved avatar_id: Maya stays Maya, a known blob ID
++    /// restores exactly, and any unknown ID falls back to Maya.
++    pub fn from_saved_id(id: &str, color: usize) -> Self {
++        if id == MAYA_ID {
++            Self::Maya
++        } else {
++            Selection::from_id(id, color).map_or(Self::Maya, Self::Blob)
++        }
++    }
++}
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub enum Pose {
+     #[default]
+@@ -450,8 +494,30 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn new_agent_defaults_select_only_v1_presets_across_ids() {
+-        // New agents must never default to a hidden legacy shape, for any id.
++    fn maya_is_default_and_saved_blob_or_unknown_restores_safely() {
++        assert_eq!(Identity::default(), Identity::Maya);
++        assert_eq!(Identity::default().id(), "char_maya_01");
++        assert_eq!(Identity::from_saved_id("char_maya_01", 3), Identity::Maya);
++        // Saved blob selections restore unchanged, legacy included.
++        assert_eq!(
++            Identity::from_saved_id("char_cloud_01", 2),
++            Identity::Blob(Selection { shape: 1, color: 2 })
++        );
++        assert_eq!(
++            Identity::from_saved_id("char_heart_01", 2)
++                .blob()
++                .unwrap()
++                .shape,
++            8
++        );
++        // Unknown saved IDs fall back to Maya, never to Cloud.
++        assert_eq!(Identity::from_saved_id("char_nope_99", 0), Identity::Maya);
++        assert_eq!(Identity::from_saved_id("", 0), Identity::Maya);
++    }
++
++    #[test]
++    fn alternate_rotation_selects_only_v1_presets_across_ids() {
++        // Alternate rotation must never pick a hidden legacy shape.
+         let mut seen = std::collections::BTreeSet::new();
+         for id in 0..64usize {
+             let selection = Selection::default_for_agent(id);
+@@ -463,7 +529,7 @@ mod tests {
+             assert!(selection.color < crate::profile::COLORS.len());
+             seen.insert(selection.shape);
+         }
+-        // Defaults still vary across agents: all four presets are used.
++        // Alternates still vary: all four presets are used.
+         assert_eq!(seen.len(), V1_PRESETS.len());
+         // Restoring a saved legacy selection is unchanged by the default rule.
+         let heart = Selection::from_id("char_heart_01", 2).unwrap();
+diff --git a/src/avatar_web.rs b/src/avatar_web.rs
+index 51cd7a7..ac0c93a 100644
+--- a/src/avatar_web.rs
++++ b/src/avatar_web.rs
+@@ -287,14 +287,14 @@ fn asset_for_path(path: &str) -> Option<&'static Asset> {
+     ASSETS.iter().find(|asset| asset.path == path)
+ }
+ 
+-/// URL of the bundled avatar page for a character/pose. Unknown values fall
+-/// back to Cloud/idle, so studio state can never inject into the URL.
++/// URL of the bundled avatar page for a character/pose. Maya and any
++/// unknown value route to the MAYA human page (the default); an
++/// explicit blob character keeps its blob page. Caller state can
++/// never inject into the URL.
+ pub fn avatar_url(port: u16, character: &str, pose: &str) -> String {
+-    let character = if CHARACTERS.contains(&character) {
+-        character
+-    } else {
+-        "cloud"
+-    };
++    if !CHARACTERS.contains(&character) {
++        return human_url(port, "widget", "connected", "low");
++    }
+     let pose = if POSES.contains(&pose) { pose } else { "idle" };
+     format!(
+         "http://127.0.0.1:{port}/assets/avatar-web/index.html?character={character}&pose={pose}"
+@@ -551,8 +551,16 @@ mod tests {
+             avatar_url(1234, "bean", "happy"),
+             "http://127.0.0.1:1234/assets/avatar-web/index.html?character=bean&pose=happy"
+         );
++        // Unknown/Maya route to the MAYA human page, never to Cloud.
++        for character in ["bean&pose=evil", "maya", ""] {
++            assert_eq!(
++                avatar_url(1234, character, "../../etc"),
++                "http://127.0.0.1:1234/assets/avatar-human/index.html?mode=widget&state=connected&tier=low"
++            );
++        }
++        // Explicit saved blob characters keep their blob page.
+         assert_eq!(
+-            avatar_url(1234, "bean&pose=evil", "../../etc"),
++            avatar_url(1234, "cloud", "idle"),
+             "http://127.0.0.1:1234/assets/avatar-web/index.html?character=cloud&pose=idle"
+         );
+     }
+diff --git a/src/profile.rs b/src/profile.rs
+index bdcbf1c..28491b5 100644
+--- a/src/profile.rs
++++ b/src/profile.rs
+@@ -4,7 +4,7 @@ pub struct Profile {
+     pub name: String,
+     pub bytes: Vec<u8>,
+     pub pixels: Option<rune::Pixels>,
+-    pub character: Option<crate::avatar3d::Selection>,
++    pub character: Option<crate::avatar3d::Identity>,
+ }
+ impl Default for Profile {
+     fn default() -> Self {
+@@ -17,7 +17,7 @@ impl Profile {
+             name,
+             bytes: Vec::new(),
+             pixels: None,
+-            character: Some(crate::avatar3d::Selection::default()),
++            character: Some(crate::avatar3d::Identity::Maya),
+         };
+         if bytes.len() == AVATAR_BYTES {
+             p.set_avatar(bytes);
+@@ -34,18 +34,23 @@ impl Profile {
+     }
+     pub fn set_character(&mut self, selection: crate::avatar3d::Selection) {
+         self.set_avatar(crate::avatar3d::still(selection));
+-        self.character = Some(selection);
++        self.character = Some(crate::avatar3d::Identity::Blob(selection));
++    }
++    pub fn set_maya(&mut self) {
++        self.character = Some(crate::avatar3d::Identity::Maya);
++        self.bytes.clear();
++        self.pixels = None;
+     }
+     pub fn render_type(&self) -> &'static str {
+-        if self.character.is_some() {
+-            "3d_glb"
+-        } else {
+-            "2d_sprite"
++        match self.character {
++            Some(crate::avatar3d::Identity::Maya) => "3d_human",
++            Some(crate::avatar3d::Identity::Blob(_)) => "3d_glb",
++            None => "2d_sprite",
+         }
+     }
+     pub fn avatar_id(&self) -> String {
+-        if let Some(selection) = self.character {
+-            selection.id().into()
++        if let Some(identity) = self.character {
++            identity.id().into()
+         } else {
+             let digest = ring::digest::digest(&ring::digest::SHA256, &self.bytes);
+             let hex = digest
+@@ -57,9 +62,7 @@ impl Profile {
+         }
+     }
+     pub fn reset_avatar(&mut self) {
+-        self.character = Some(crate::avatar3d::Selection::default());
+-        self.bytes.clear();
+-        self.pixels = None;
++        self.set_maya();
+     }
+ }
+ pub fn read_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
+@@ -103,6 +106,7 @@ pub struct AvatarStudio {
+     pub color: usize,
+     pub tab: usize,
+     pub custom: bool,
++    pub maya: bool,
+     pub pose: crate::avatar3d::Pose,
+     pub animate: bool,
+ }
+@@ -116,6 +120,7 @@ impl Default for AvatarStudio {
+             color: 0,
+             tab: 0,
+             custom: false,
++            maya: true,
+             pose: crate::avatar3d::Pose::Idle,
+             animate: true,
+         }
+@@ -124,12 +129,18 @@ impl Default for AvatarStudio {
+ impl AvatarStudio {
+     pub fn set_image(&mut self, bytes: Vec<u8>) {
+         self.custom = true;
++        self.maya = false;
+         self.pixels = rune::Pixels::from_rgba(SIZE, SIZE, bytes.clone());
+         self.bytes = bytes;
+     }
+     pub fn update(&mut self) {
++        if self.maya {
++            self.custom = false;
++            return;
++        }
+         self.set_image(crate::avatar3d::still(self.selection()));
+         self.custom = false;
++        self.maya = false;
+     }
+     pub fn selection(&self) -> crate::avatar3d::Selection {
+         crate::avatar3d::Selection {
+@@ -138,6 +149,7 @@ impl AvatarStudio {
+         }
+     }
+     pub fn select_character(&mut self, selection: crate::avatar3d::Selection) {
++        self.maya = false;
+         self.shape = selection.shape;
+         self.color = selection.color;
+         self.update();
+@@ -146,6 +158,7 @@ impl AvatarStudio {
+         // Only v1 presets are newly selectable; a saved legacy character
+         // (restored via select_character) is kept until a preset is chosen.
+         if crate::avatar3d::is_v1_preset(i) {
++            self.maya = false;
+             self.shape = i;
+             self.update();
+         }
+@@ -157,6 +170,11 @@ impl AvatarStudio {
+     /// Honest local variation: cycle bundled v1 presets and palette only.
+     /// No generation, import, network or paid service.
+     pub fn next_variation(&mut self) {
++        if self.maya {
++            // Maya variation cycles accent color only, never blob shapes.
++            self.color = (self.color + 3) % COLORS.len();
++            return;
++        }
+         self.shape = crate::avatar3d::next_v1_preset(self.shape);
+         self.color = (self.color + 3) % COLORS.len();
+         self.update();
+@@ -216,15 +234,31 @@ mod tests {
+         assert_eq!(profile.pixels.as_ref().unwrap().size(), (256, 256));
+         profile.reset_avatar();
+         assert!(profile.pixels.is_none() && profile.bytes.is_empty());
++        assert_eq!(profile.avatar_id(), "char_maya_01");
++        assert_eq!(profile.render_type(), "3d_human");
++    }
++    #[test]
++    fn new_profile_and_bot_default_to_maya_custom_upload_unchanged() {
++        let profile = super::Profile::default();
++        assert_eq!(profile.avatar_id(), "char_maya_01");
++        let bot = super::Bot::new(7, "Fixture".into(), String::new());
++        assert_eq!(bot.profile.avatar_id(), "char_maya_01");
++        let mut custom = super::Profile::default();
++        custom.set_avatar(vec![9; super::AVATAR_BYTES]);
++        assert!(custom.character.is_none());
++        assert_eq!(custom.render_type(), "2d_sprite");
++        assert!(custom.avatar_id().starts_with("custom_"));
+     }
+     #[test]
+     fn studio_new_selections_stay_in_v1_presets_but_legacy_restore_is_kept() {
+         let mut studio = super::AvatarStudio::default();
+-        assert_eq!(super::SHAPES[studio.shape], "Cloud");
+-        // Heart (8) is a hidden legacy shape: not newly selectable.
++        assert!(studio.maya, "studio opens on Maya by default");
++        // Heart (8) is a hidden legacy shape: not newly selectable,
++        // and trying it does not leave Maya.
+         studio.choose_shape(8);
+-        assert_eq!(super::SHAPES[studio.shape], "Cloud");
++        assert!(studio.maya);
+         studio.choose_shape(7);
++        assert!(!studio.maya);
+         assert_eq!(super::SHAPES[studio.shape], "Frog");
+         // A saved legacy selection restores exactly and survives until a
+         // preset is explicitly chosen.
+diff --git a/src/storage.rs b/src/storage.rs
+index 3b2d077..5cd842e 100644
+--- a/src/storage.rs
++++ b/src/storage.rs
+@@ -2010,10 +2010,14 @@ impl Store {
+                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?)),
+                 )
+                 .optional()?;
+-            if let Some((id, color)) = selected
+-                && let Some(selection) = crate::avatar3d::Selection::from_id(&id, color)
+-            {
+-                bot.profile.character = Some(selection);
++            if let Some((id, color)) = selected {
++                // Saved Maya/blob restore exactly; unknown IDs -> Maya.
++                let identity = crate::avatar3d::Identity::from_saved_id(&id, color);
++                if identity == crate::avatar3d::Identity::Maya {
++                    bot.profile.bytes.clear();
++                    bot.profile.pixels = None;
++                }
++                bot.profile.character = Some(identity);
+             }
+         }
+         let (feed_prompt,feed_liked,feed_generation)=self.0.query_row("SELECT prompt,liked,generation FROM feed_preferences WHERE id=1",[],|r| {
+@@ -2160,10 +2164,10 @@ impl Store {
+         tx.execute("DELETE FROM bots", [])?;
+         for bot in bots {
+             tx.execute("INSERT INTO bots(id,name,avatar,instructions,notifications,routine,hidden) VALUES(?,?,?,?,?,?,?)",params![bot.id,bot.profile.name,bot.profile.bytes,bot.instructions,bot.notifications,bot.routine,bot.hidden])?;
+-            if let Some(selection) = bot.profile.character {
++            if let Some(identity) = bot.profile.character {
+                 tx.execute(
+                     "INSERT INTO avatar_selections(bot_id,avatar_id,color) VALUES(?,?,?)",
+-                    params![bot.id, selection.id(), selection.color],
++                    params![bot.id, identity.id(), identity.color()],
+                 )?;
+             }
+             if bot.id == 0 {
+@@ -3309,7 +3313,7 @@ mod intelligence_tests {
+ 
+     #[test]
+     fn avatar_ids_colors_and_legacy_images_are_agent_scoped_on_restart() {
+-        use crate::avatar3d::Selection;
++        use crate::avatar3d::{Identity, Selection};
+         let path =
+             std::env::temp_dir().join(format!("tara-avatar-3d-{}.sqlite3", std::process::id()));
+         let _ = std::fs::remove_file(&path);
+@@ -3328,15 +3332,15 @@ mod intelligence_tests {
+         s.avatar_studio.select_character(second);
+         s.save_avatar_studio();
+         s.choose_bot(0);
+-        assert_eq!(s.profile.character, Some(selected));
++        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
+         s.checkpoint();
+         drop(s);
+         let mut s = State::from_store(Store::open(&path).unwrap()).unwrap();
+         assert_eq!(s.profile.avatar_id(), selected.id());
+-        assert_eq!(s.profile.character, Some(selected));
++        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
+         s.choose_bot(bot);
+         assert_eq!(s.profile.avatar_id(), second.id());
+-        assert_eq!(s.profile.character, Some(second));
++        assert_eq!(s.profile.character, Some(Identity::Blob(second)));
+         let custom = vec![123; crate::profile::AVATAR_BYTES];
+         s.open_avatar_studio();
+         s.avatar_studio.set_image(custom.clone());
+@@ -3350,7 +3354,7 @@ mod intelligence_tests {
+         assert_eq!(s.profile.bytes, custom);
+         assert!(s.profile.character.is_none());
+         s.choose_bot(0);
+-        assert_eq!(s.profile.character, Some(selected));
++        assert_eq!(s.profile.character, Some(Identity::Blob(selected)));
+         drop(s);
+         std::fs::remove_file(path).unwrap();
+     }
+diff --git a/src/ui/dialogs.rs b/src/ui/dialogs.rs
+index d2753f5..d53206f 100644
+--- a/src/ui/dialogs.rs
++++ b/src/ui/dialogs.rs
+@@ -1626,13 +1626,13 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                         .min_w(0.0)
+                         .padding(10.0)
+                         .radius(22.0)
+-                        .fill(if !a.custom && a.shape == i {
++                        .fill(if !a.custom && !a.maya && a.shape == i {
+                             k.c.layer_01
+                         } else {
+                             k.c.layer_02
+                         })
+                         .shadow(
+-                            if !a.custom && a.shape == i { 4.0 } else { 0.0 },
++                            if !a.custom && !a.maya && a.shape == i { 4.0 } else { 0.0 },
+                             18.0,
+                             rune::Color {
+                                 a: 0.35,
+@@ -1645,16 +1645,16 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                         .label(format!(
+                             "{} character preset{}",
+                             crate::profile::SHAPES[i],
+-                            if !a.custom && a.shape == i {
++                            if !a.custom && !a.maya && a.shape == i {
+                                 ", selected"
+                             } else {
+                                 ""
+                             }
+                         ))
+-                        .checked(!a.custom && a.shape == i)
++                        .checked(!a.custom && !a.maya && a.shape == i)
+                         .focusable(true)
+                         .border(
+-                            if !a.custom && a.shape == i { 2.0 } else { 0.0 },
++                            if !a.custom && !a.maya && a.shape == i { 2.0 } else { 0.0 },
+                             k.c.bg_accent,
+                         )
+                         .on_press(move |s: &mut State| s.avatar_studio.choose_shape(i))
+@@ -1682,7 +1682,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                                 .font(k.ty.small)
+                                 .color(k.c.text_base),
+                         )
+-                        .child(if !a.custom && a.shape == i {
++                        .child(if !a.custom && !a.maya && a.shape == i {
+                             text("Selected").font(k.ty.small).color(k.c.text_base)
+                         } else {
+                             text("").font(k.ty.small)
+@@ -1691,7 +1691,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+             }
+             grid = grid.child(line);
+         }
+-        if !a.custom && !crate::avatar3d::is_v1_preset(a.shape) {
++        if !a.custom && !a.maya && !crate::avatar3d::is_v1_preset(a.shape) {
+             card = card.child(
+                 text(format!(
+                     "Saved legacy character {} is kept until you choose a preset.",
+@@ -1705,11 +1705,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+             );
+         }
+         card = card
+-            .child(text("Characters").font(k.ty.ui_medium).color(k.c.text_base))
++            .child(text("Alternate companions").font(k.ty.ui_medium).color(k.c.text_base))
+             .child(grid);
+     } else if a.tab == 1 {
+         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
+-            .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
++            .child(text("Maya stays selected and variation cycles accent color only. Choose an alternate companion to cycle the bundled Cloud, Bean, Frog and Star presets. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
+             .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(44.0).radius(22.0));
+     } else {
+         card = card
+@@ -1834,7 +1834,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                                         if width < 500.0 { 170.0 } else { 200.0 },
+                                     )
+                                     .pixels_fit(
+-                                        if !a.custom && a.animate {
++                                        if !a.custom && !a.maya && a.animate {
+                                             state.live_avatar(a.selection()).unwrap_or(&a.pixels)
+                                         } else {
+                                             &a.pixels
+@@ -1845,6 +1845,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                                     .role("img")
+                                     .label(if a.custom {
+                                         "Custom avatar image preview".to_string()
++                                    } else if a.maya {
++                                        "MAYA human avatar selected; native preview pending".to_string()
+                                     } else {
+                                         format!(
+                                             "{} character avatar preview, {} pose{}",
+@@ -1871,7 +1873,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                                 .gap(6.)
+                                 .items_center()
+                                 .child(
+-                                    text("Live 3D · GLB animation preview")
++                                    text(if a.maya { "MAYA · human bust (open 3D for live preview)" } else { "Live 3D · GLB animation preview" })
+                                         .font(k.ty.small)
+                                         .color(k.c.text_base),
+                                 )
+@@ -1952,18 +1954,23 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
+                                         .color(k.c.text_base),
+                                 )
+                                 .child(
+-                                    Button::new("Open 3D avatar (Three.js)")
++                                    Button::new(if a.maya { "Open MAYA (Three.js)" } else { "Open 3D avatar (Three.js)" })
+                                         .variant(ButtonVariant::Submit)
+                                         .on_press(|s: &mut State| {
+-                                            let character = crate::avatar3d::NAMES[s
+-                                                .avatar_studio
+-                                                .shape
+-                                                .min(crate::avatar3d::NAMES.len() - 1)]
+-                                            .to_lowercase();
+-                                            match crate::avatar_web::open(
+-                                                &character,
+-                                                s.avatar_studio.pose.name(),
+-                                            ) {
++                                            let opened = if s.avatar_studio.maya {
++                                                crate::avatar_web::open_human("widget", "connected", "low")
++                                            } else {
++                                                let character = crate::avatar3d::NAMES[s
++                                                    .avatar_studio
++                                                    .shape
++                                                    .min(crate::avatar3d::NAMES.len() - 1)]
++                                                .to_lowercase();
++                                                crate::avatar_web::open(
++                                                    &character,
++                                                    s.avatar_studio.pose.name(),
++                                                )
++                                            };
++                                            match opened {
+                                                 Ok(()) => s.settings_error = None,
+                                                 Err(error) => s.settings_error = Some(error),
+                                             }
+diff --git a/src/view.rs b/src/view.rs
+index 3f48e91..9c641ad 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -2810,7 +2810,7 @@ mod tests {
+                 .state
+                 .profile
+                 .character
+-                .is_some_and(|selection| selection.is_v1_preset())
++                .is_some_and(|identity| identity.blob().is_some_and(|s| s.is_v1_preset()))
+         );
+     }
+     #[test]
+@@ -2837,7 +2837,7 @@ mod tests {
+         // A saved legacy character is announced as kept, by name (fresh
+         // runtime, as after a restart with a legacy selection saved).
+         let mut legacy_state = State::default();
+-        legacy_state.profile.character = Some(crate::avatar3d::Selection { shape: 8, color: 0 });
++        legacy_state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 8, color: 0 }));
+         legacy_state.open_avatar_studio();
+         assert_eq!(legacy_state.avatar_studio.shape, 8);
+         let mut legacy =
+@@ -2904,7 +2904,7 @@ mod tests {
+         for width in [390.0, 1440.0] {
+             for done_key in [Key::Enter, Key::Text(" ".into())] {
+                 let mut state = State::default();
+-                state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
++                state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 }));
+                 state.open_profile();
+                 state.open_avatar_studio();
+                 let mut runtime =
+@@ -2926,7 +2926,7 @@ mod tests {
+                 );
+                 assert_eq!(
+                     runtime.state.profile.character,
+-                    Some(crate::avatar3d::Selection { shape: 7, color: 3 }),
++                    Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 7, color: 3 })),
+                     "Done must persist exactly the draft at width {width}"
+                 );
+                 assert_eq!(
+@@ -2937,7 +2937,7 @@ mod tests {
+             }
+             // Cancel: Enter closes without persisting, focus returns.
+             let mut state = State::default();
+-            state.profile.character = Some(crate::avatar3d::Selection { shape: 1, color: 0 });
++            state.profile.character = Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 }));
+             state.open_profile();
+             state.open_avatar_studio();
+             let mut runtime =
+@@ -2950,7 +2950,7 @@ mod tests {
+             assert!(runtime.state.dialog != crate::app::Dialog::AvatarStudio);
+             assert_eq!(
+                 runtime.state.profile.character,
+-                Some(crate::avatar3d::Selection { shape: 1, color: 0 }),
++                Some(crate::avatar3d::Identity::Blob(crate::avatar3d::Selection { shape: 1, color: 0 })),
+                 "Cancel must not persist at width {width}"
+             );
+             assert_eq!(focused_label(&runtime).as_deref(), Some("Edit avatar"));
+diff --git a/src/widgets.rs b/src/widgets.rs
+index a920938..672bf31 100644
+--- a/src/widgets.rs
++++ b/src/widgets.rs
+@@ -104,7 +104,7 @@ symbol!(
+ );
+ pub fn profile_avatar(state: &crate::app::State, size: f32, _kit: &Kit) -> El {
+     if state.dialog != crate::app::Dialog::AvatarStudio
+-        && let Some(selection) = state.profile.character
++        && let Some(selection) = state.profile.character.and_then(|i| i.blob())
+         && let Some(pixels) = state.live_avatar(selection)
+     {
+         return el()
