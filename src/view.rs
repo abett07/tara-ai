@@ -5126,7 +5126,16 @@ mod intelligence_native_tests {
 mod p0_computer_keyboard_tests {
     use super::*;
     use crate::app::Dialog;
+    use crate::storage::Store;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    fn click(r: &mut Runtime<State>, key: &str) {
+        let (x, y) = r.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        r.pointer_move(x, y);
+        r.frame(1.0 / 60.0);
+        r.pointer_down(x, y);
+        r.pointer_up(x, y);
+        r.frame(1.0 / 60.0);
+    }
     fn key(r: &mut Runtime<State>, k: Key) {
         r.key(KeyEvent {
             key: k,

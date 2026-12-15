@@ -1,5 +1,5 @@
 use rune::{El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Kit, TextInput, root};
+use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Kit, ScrollBar, TextInput, root};
 
 use crate::app::{Dialog, State};
 
