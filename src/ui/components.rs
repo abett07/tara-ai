@@ -133,7 +133,7 @@ pub fn composer(state: &State, kit: &Kit, scroll_key: &str) -> El {
         .child(
             TextInput::new(&state.current().draft)
                 .label("Message")
-                .placeholder("Message — Enter to send")
+                .placeholder("Message")
                 .plain()
                 .text_style(BODY)
                 .height(44.0)

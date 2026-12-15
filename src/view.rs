@@ -2592,6 +2592,9 @@ mod tests {
                 .next()
                 .expect("jump pill");
             assert!(rect[3] >= 44.0, "pill height {rect:?}");
+            // pin(left,top,right,bottom): pill sits above the composer,
+            // not stretched across the top behind Call/Invite.
+            assert!(rect[1] > 600.0, "pill above composer {rect:?}");
         } else {
             assert!(r.find("jump-to-latest").is_none());
         }
@@ -2684,7 +2687,12 @@ mod tests {
         assert!(runtime.find("history-search").is_some());
         assert!(runtime.find("message-input").is_none());
         assert!(runtime.find("show-chats").is_none());
-        click(&mut runtime, "history-scrim");
+        // Scrim is full-screen; its center sits under the 0.82-width
+        // drawer, so dismiss via the exposed right strip.
+        runtime.pointer_move(620.0, 450.0);
+        runtime.pointer_down(620.0, 450.0);
+        runtime.pointer_up(620.0, 450.0);
+        runtime.frame(1.0 / 60.0);
         click(&mut runtime, "mobile-profile");
         assert!(runtime.find("activity").is_some());
         click(&mut runtime, "show-chats");
@@ -2775,6 +2783,10 @@ mod tests {
         assert_eq!(runtime.state.current().title, "Main chat");
         click(&mut runtime, "channel-garden");
         assert_eq!(runtime.state.current().title, "Garden club");
+        // F11: external channel transcript is view-only, no live composer.
+        assert!(runtime.find("channel-view-only").is_some());
+        assert!(runtime.find("channel-composer-disabled").is_some());
+        assert!(runtime.find("message-input").is_none());
     }
     #[test]
     fn message_actions_and_attachment_draft_are_local_and_functional() {
