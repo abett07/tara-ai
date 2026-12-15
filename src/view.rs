@@ -2830,10 +2830,10 @@ mod tests {
         assert_eq!(runtime.state.avatar_studio.shape, 7);
         // Selected state is conveyed in the accessible name, not color alone.
         runtime.focus_by_role("radio", "Frog character preset, selected");
-        runtime.focus_by_role("radio", "Color 3");
+        runtime.focus_by_role("radio", "Coral color");
         key(&mut runtime, Key::Enter);
         assert_eq!(runtime.state.avatar_studio.color, 2);
-        runtime.focus_by_role("radio", "Color 3, selected");
+        runtime.focus_by_role("radio", "Coral color, selected");
         // A saved legacy character is announced as kept, by name (fresh
         // runtime, as after a restart with a legacy selection saved).
         let mut legacy_state = State::default();
@@ -2869,15 +2869,15 @@ mod tests {
                 .map(|(_, n)| n)
                 .filter(|n| n.role() == Role::RadioButton)
                 .collect();
-            assert_eq!(radios.len(), 12, "4 presets + 8 colors");
+            assert_eq!(radios.len(), 16, "4 presets + 8 colors + 4 poses");
             let checked: Vec<_> = radios
                 .iter()
                 .filter(|n| n.toggled() == Some(Toggled::True))
                 .collect();
             assert_eq!(
                 checked.len(),
-                2,
-                "one preset + one color checked: {radios:?}"
+                3,
+                "one preset + one color + one pose checked: {radios:?}"
             );
             for n in &radios {
                 let selected_name = n.label().is_some_and(|l| l.ends_with(", selected"));
@@ -2914,7 +2914,7 @@ mod tests {
                 runtime.focus_by_role("radio", "Frog character preset");
                 key(&mut runtime, Key::Enter);
                 assert_eq!(runtime.state.avatar_studio.shape, 7);
-                runtime.focus_by_role("radio", "Color 4");
+                runtime.focus_by_role("radio", "Orange color");
                 key(&mut runtime, Key::Enter);
                 assert_eq!(runtime.state.avatar_studio.color, 3);
                 assert_checked(&runtime);
@@ -2954,6 +2954,83 @@ mod tests {
                 "Cancel must not persist at width {width}"
             );
             assert_eq!(focused_label(&runtime).as_deref(), Some("Edit avatar"));
+        }
+    }
+    #[test]
+    fn avatar_studio_touch44_and_escape_focus_return() {
+        for width in [390.0, 1440.0] {
+            let mut state = State::default();
+            state.open_profile();
+            state.open_avatar_studio();
+            let mut runtime =
+                super::boxed_test_runtime(state, view, (width, 1600.0), Env::new(false, 1.0));
+            runtime.on_key = Some(State::on_key);
+            runtime.frame(0.0);
+            let assert44 = |runtime: &Runtime<State>, keys: &[&str]| {
+                for key in keys {
+                    let rect = runtime
+                        .elements()
+                        .iter()
+                        .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                        .map(|e| e.rect)
+                        .next()
+                        .unwrap_or_else(|| panic!("missing {key} at {width}"));
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{key} touch target at {width}: {rect:?}"
+                    );
+                }
+            };
+            assert44(
+                &runtime,
+                &[
+                    "avatar-tab-0",
+                    "avatar-tab-1",
+                    "avatar-tab-2",
+                    "studio-reset",
+                    "avatar-color-0",
+                    "avatar-color-7",
+                    "avatar-motion",
+                    "avatar-studio-cancel",
+                    "avatar-studio-done",
+                ],
+            );
+            for prefix in ["avatar-shape-", "avatar-pose-"] {
+                let rects: Vec<_> = runtime
+                    .elements()
+                    .iter()
+                    .filter(|e| {
+                        e.key.as_deref().is_some_and(|k| k.starts_with(prefix)) && !e.exiting
+                    })
+                    .map(|e| e.rect)
+                    .collect();
+                assert_eq!(rects.len(), 4, "{prefix} count at {width}");
+                for rect in rects {
+                    assert!(
+                        rect[2] >= 44.0 && rect[3] >= 44.0,
+                        "{prefix} touch target at {width}: {rect:?}"
+                    );
+                }
+            }
+            click(&mut runtime, "avatar-tab-1");
+            assert44(&runtime, &["avatar-variation"]);
+            click(&mut runtime, "avatar-tab-2");
+            assert44(&runtime, &["avatar-upload"]);
+            // Escape closes the studio and returns focus to the launcher,
+            // matching Done/Cancel (AT-measured gap: focus hit the frame).
+            runtime.focus_by_role("button", "Done");
+            key(&mut runtime, Key::Escape);
+            assert!(
+                runtime.state.dialog != crate::app::Dialog::AvatarStudio,
+                "Escape must close studio at {width}"
+            );
+            assert!(
+                runtime
+                    .elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("edit-avatar") && e.focused && !e.exiting),
+                "Escape must restore focus to Edit avatar at {width}"
+            );
         }
     }
     #[test]
@@ -3862,11 +3939,13 @@ mod intelligence_native_tests {
             state.agent_stop.review = Some(
                 serde_json::from_value(serde_json::json!({
                     "owner": state.active_bot_id(), "chat": state.current().id,
-                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "nonce": "geometry-only", "issued": crate::runs::unix_now(), "expires": crate::runs::unix_now() + 300,
                     "targets": [], "stream": null, "pause_revision": 0
                 }))
                 .unwrap(),
             );
+            state.agent_stop.owner = Some(state.active_bot_id());
+            state.agent_stop.chat = Some(state.current().id);
             state.show_activity = true;
             state.mobile_pane = crate::app::MobilePane::Activity;
             state.activity_tab = 1;
@@ -3961,11 +4040,13 @@ mod intelligence_native_tests {
             state.agent_stop.review = Some(
                 serde_json::from_value(serde_json::json!({
                     "owner": state.active_bot_id(), "chat": state.current().id,
-                    "nonce": "geometry-only", "issued": 1, "expires": 2,
+                    "nonce": "geometry-only", "issued": crate::runs::unix_now(), "expires": crate::runs::unix_now() + 300,
                     "targets": [], "stream": null, "pause_revision": 0
                 }))
                 .unwrap(),
             );
+            state.agent_stop.owner = Some(state.active_bot_id());
+            state.agent_stop.chat = Some(state.current().id);
             state.show_activity = true;
             state.mobile_pane = crate::app::MobilePane::Activity;
             state.activity_tab = 1;
@@ -3979,6 +4060,135 @@ mod intelligence_native_tests {
                 focused(&r, "agent-stop-review"),
                 "discard click restore at {width}"
             );
+            drop(r);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn agent_stop_focus_and_stale_reject_restore_focus() {
+        fn focused(r: &Runtime<State>, k: &str) -> bool {
+            r.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
+        }
+        for width in [390.0, 1440.0] {
+            let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "tara-g1-fix1510-{}-{}",
+                width as i64,
+                crate::native_session_auth::nonce().unwrap()
+            ));
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let db = dir.join("fixture.sqlite");
+            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
+            let bot = state.active_bot_id();
+            let chat = state.current().id;
+            let propose = |state: &mut State| {
+                state
+                    .store
+                    .as_mut()
+                    .unwrap()
+                    .intelligence_write(|tx| {
+                        crate::runs::insert_proposal(
+                            tx,
+                            bot,
+                            chat,
+                            crate::runs::Operation::DraftNote,
+                            "Synthetic reviewed work",
+                            None,
+                        )
+                    })
+                    .unwrap()
+            };
+            let queued = propose(&mut state);
+            state.show_activity = true;
+            state.mobile_pane = crate::app::MobilePane::Activity;
+            state.activity_tab = 1;
+            let mut r =
+                super::boxed_test_runtime(state, view, (width, 5500.0), Env::new(false, 1.0));
+            r.on_key = Some(State::on_key);
+            r.frame(0.0);
+            // Review moves keyboard/AT focus to the safe Discard action.
+            click(&mut r, "agent-stop-review");
+            assert!(r.state.agent_stop.review.is_some(), "review at {width}");
+            assert!(focused(&r, "agent-stop-discard"), "review focus at {width}");
+            // Confirm via keyboard; success restores focus to Review.
+            r.focus_by_role("button", "Confirm exact agent stop");
+            assert!(
+                focused(&r, "agent-stop-confirm"),
+                "confirm focus at {width}"
+            );
+            r.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.agent_stop.review.is_none(),
+                "confirm clears at {width}"
+            );
+            assert_eq!(
+                r.state
+                    .store
+                    .as_ref()
+                    .unwrap()
+                    .runs()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v.id == queued.id)
+                    .unwrap()
+                    .status,
+                crate::runs::Status::Cancelled,
+                "queued cancelled at {width}"
+            );
+            assert!(
+                focused(&r, "agent-stop-review"),
+                "confirm restore at {width}"
+            );
+            // Stale review: new own work after review -> confirm rejected,
+            // review cleared (not retryable), focus restored, work untouched.
+            let stale_target = propose(&mut r.state);
+            click(&mut r, "agent-stop-review");
+            assert!(
+                r.state.agent_stop.review.is_some(),
+                "stale review at {width}"
+            );
+            let _new_work = propose(&mut r.state);
+            r.focus_by_role("button", "Confirm exact agent stop");
+            r.key(KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            });
+            r.frame(0.1);
+            assert!(
+                r.state.agent_stop.review.is_none(),
+                "stale cleared at {width}"
+            );
+            assert!(
+                r.state
+                    .agent_stop
+                    .notice
+                    .as_deref()
+                    .is_some_and(|n| n.contains("rejected")),
+                "stale notice at {width}: {:?}",
+                r.state.agent_stop.notice
+            );
+            assert_eq!(
+                r.state
+                    .store
+                    .as_ref()
+                    .unwrap()
+                    .runs()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v.id == stale_target.id)
+                    .unwrap()
+                    .status,
+                crate::runs::Status::AwaitingApproval,
+                "stale target untouched at {width}"
+            );
+            assert!(focused(&r, "agent-stop-review"), "stale restore at {width}");
             drop(r);
             let _ = std::fs::remove_dir_all(&dir);
         }

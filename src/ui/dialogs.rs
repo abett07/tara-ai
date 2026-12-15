@@ -1513,6 +1513,8 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                 .w_full()
                 .center_y()
                 .gap(5.0)
+                .role("tablist")
+                .label("Avatar editor sections")
                 .children(
                     ["Characters", "Variation", "Custom"]
                         .into_iter()
@@ -1527,7 +1529,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .role("tab")
                                 .a11y_selected(a.tab == i)
                                 .grow(1.0)
-                                .h(38.0)
+                                .h(44.0)
                                 .radius(20.0)
                                 .fill(if a.tab == i {
                                     k.c.layer_02
@@ -1544,57 +1546,66 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                         })
                         .build(k)
                         .key("studio-reset")
-                        .h(38.0),
+                        .h(44.0),
                 ),
         );
     if a.tab == 0 {
-        let mut palette = row()
+        // 44pt touch targets: 8 across fits the wide card, narrow wraps
+        // to two rows of four instead of shrinking targets below 44.
+        let mut palette = col()
             .w_full()
-            .justify_between()
             .gap(4.0)
             .role("radiogroup")
             .label("Character color");
-        for (i, c) in crate::profile::COLORS.iter().enumerate() {
-            let size = if width < 500.0 { 29.0 } else { 42.0 };
-            palette = palette.child(
-                el().size(size, size)
-                    .radius(size / 2.0)
-                    .center()
-                    .key(format!("avatar-color-{i}"))
-                    .role("radio")
-                    .label(format!(
-                        "Color {}{}",
-                        i + 1,
-                        if !a.custom && a.color == i {
-                            ", selected"
-                        } else {
-                            ""
-                        }
-                    ))
-                    .checked(!a.custom && a.color == i)
-                    .focusable(true)
-                    .border(
-                        if !a.custom && a.color == i { 2.0 } else { 0.0 },
-                        k.c.text_base,
-                    )
-                    .on_press(move |s: &mut State| s.avatar_studio.choose_color(i))
-                    .on_key(
-                        move |s: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
-                            if ev.key == rune::Key::Enter || ev.key == rune::Key::Text(" ".into()) {
-                                s.avatar_studio.choose_color(i);
-                                true
+        let per_row = if width < 500.0 { 4 } else { 8 };
+        for chunk in (0..crate::profile::COLORS.len()).step_by(per_row) {
+            let mut line = row().w_full().justify_between().gap(4.0);
+            for i in chunk..(chunk + per_row).min(crate::profile::COLORS.len()) {
+                let c = &crate::profile::COLORS[i];
+                let size = if width < 500.0 { 29.0 } else { 42.0 };
+                line = line.child(
+                    el().size(44.0, 44.0)
+                        .radius(22.0)
+                        .center()
+                        .key(format!("avatar-color-{i}"))
+                        .role("radio")
+                        .label(format!(
+                            "{} color{}",
+                            crate::profile::COLOR_NAMES[i],
+                            if !a.custom && a.color == i {
+                                ", selected"
                             } else {
-                                false
+                                ""
                             }
-                        },
-                    )
-                    .child(
-                        el().size(size - 8.0, size - 8.0).radius(size / 2.0).fill(
-                            rune::color::hex(&format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
-                                .unwrap(),
+                        ))
+                        .checked(!a.custom && a.color == i)
+                        .focusable(true)
+                        .border(
+                            if !a.custom && a.color == i { 2.0 } else { 0.0 },
+                            k.c.text_base,
+                        )
+                        .on_press(move |s: &mut State| s.avatar_studio.choose_color(i))
+                        .on_key(
+                            move |s: &mut State, ev: &rune::KeyEvent, _tx: &mut rune::Tx| {
+                                if ev.key == rune::Key::Enter
+                                    || ev.key == rune::Key::Text(" ".into())
+                                {
+                                    s.avatar_studio.choose_color(i);
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                        )
+                        .child(
+                            el().size(size - 4.0, size - 4.0).radius(size / 2.0).fill(
+                                rune::color::hex(&format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
+                                    .unwrap(),
+                            ),
                         ),
-                    ),
-            );
+                );
+            }
+            palette = palette.child(line);
         }
         card = card
             .child(crate::widgets::horizontal_rule(k))
@@ -1685,7 +1696,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
     } else if a.tab == 1 {
         card=card.child(text("Local variation").font(rune::TextStyle::new(18.0,600.0)).color(k.c.text_base))
             .child(text("Cycle through the bundled Cloud, Bean, Frog and Star presets and palette on this device. No AI generation, import or paid service.").font(k.ty.body).color(k.c.text_base).wrap())
-            .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(42.0).radius(22.0));
+            .child(Button::new("Next local variation").variant(ButtonVariant::Submit).on_press(|s:&mut State|s.avatar_studio.next_variation()).build(k).key("avatar-variation").w_full().h(44.0).radius(22.0));
     } else {
         card = card
             .child(
@@ -1725,7 +1736,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                     .build(k)
                     .key("avatar-upload")
                     .w_full()
-                    .h(42.0)
+                    .h(44.0)
                     .radius(22.0),
             );
     }
@@ -1801,7 +1812,22 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 },
                                 rune::SurfaceFit::Fit,
                             )
-                            .key("avatar-live-viewport"),
+                            .key("avatar-live-viewport")
+                            .role("img")
+                            .label(if a.custom {
+                                "Custom avatar image preview".to_string()
+                            } else {
+                                format!(
+                                    "{} character avatar preview, {} pose{}",
+                                    crate::profile::SHAPES[a.shape.min(8)],
+                                    a.pose.name(),
+                                    if state.reduced_motion.get() || !a.animate {
+                                        ", held still"
+                                    } else {
+                                        ""
+                                    }
+                                )
+                            }),
                         )
                         .child(
                             text(&state.profile.name)
@@ -1819,25 +1845,44 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                         .font(k.ty.small)
                                         .color(k.c.text_base),
                                 )
-                                .child(row().w_full().gap(4.).children(
-                                    crate::avatar3d::Pose::ALL.into_iter().map(|pose| {
-                                        Button::new(pose.name())
-                                            .pressed(a.pose == pose)
-                                            .variant(ButtonVariant::Ghost)
-                                            .on_press(move |s: &mut State| {
-                                                s.avatar_studio.pose = pose
-                                            })
-                                            .build(k)
-                                            .key(format!("avatar-pose-{}", pose.name()))
-                                            .a11y_selected(a.pose == pose)
-                                            .grow(1.)
-                                            .h(38.)
-                                    }),
-                                ))
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(4.)
+                                        .role("radiogroup")
+                                        .label("Preview pose")
+                                        .children(crate::avatar3d::Pose::ALL.into_iter().map(
+                                            |pose| {
+                                                Button::new(pose.name())
+                                                    .pressed(a.pose == pose)
+                                                    .variant(ButtonVariant::Ghost)
+                                                    .on_press(move |s: &mut State| {
+                                                        s.avatar_studio.pose = pose
+                                                    })
+                                                    .build(k)
+                                                    .key(format!("avatar-pose-{}", pose.name()))
+                                                    .role("radio")
+                                                    .label(format!(
+                                                        "{} pose{}",
+                                                        pose.name(),
+                                                        if a.pose == pose {
+                                                            ", selected"
+                                                        } else {
+                                                            ""
+                                                        }
+                                                    ))
+                                                    .checked(a.pose == pose)
+                                                    .a11y_selected(a.pose == pose)
+                                                    .grow(1.)
+                                                    .h(44.)
+                                            },
+                                        )),
+                                )
                                 .child(if state.reduced_motion.get() {
                                     text("Reduced motion is on: preview is held still.")
                                         .font(k.ty.small)
                                         .color(k.c.text_base)
+                                        .role("status")
                                 } else {
                                     text("").font(k.ty.small)
                                 })
@@ -1851,8 +1896,11 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .on_press(|s: &mut State| {
                                         s.avatar_studio.animate = !s.avatar_studio.animate
                                     })
+                                    .pressed(!a.animate)
                                     .build(k)
-                                    .key("avatar-motion"),
+                                    .key("avatar-motion")
+                                    .h(44.0)
+                                    .a11y_selected(!a.animate),
                                 )
                         } else {
                             col().child(
