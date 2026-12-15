@@ -2274,7 +2274,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
             .variant(ButtonVariant::Ghost)
             .on_press(|s: &mut State| s.open_section(Section::Tasks))
             .build(k)
-            .key("open-local-tasks")
+            .key("open-local-tasks").h(crate::theme::TOUCH_TARGET)
             .justify_start()
             .pt(12.0),
     );
@@ -4479,7 +4479,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
                             .variant(ButtonVariant::Ghost)
                             .on_press(move |s: &mut State| s.open_artifact(title))
                             .build(k)
-                            .key(format!("artifact-{i}"))
+                            .key(format!("artifact-{i}")).h(crate::theme::TOUCH_TARGET)
                             .fill(if state.selected_spaces.iter().any(|s| s == title) {
                                 k.c.layer_02
                             } else {
@@ -5105,14 +5105,14 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
     {
         return page_frame("workspace-artifact",col().gap(18.0)
             .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
-            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back").h(crate::theme::TOUCH_TARGET)))
             .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
                 .child(sub("Your space is ready",k)).child(p("This is a local frontend preview. Documents and generated artifacts will be connected later.",k))),k);
     }
     if state.artifact_title == "A weekend project brief" {
         return page_frame("workspace-artifact",col().gap(18.0)
             .child(row().w_full().center_y().child(h(&state.artifact_title,k).grow(1.0))
-            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back")))
+            .child(Button::new("Back to Spaces").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.open_section(Section::Spaces)).build(k).key("artifact-back").h(crate::theme::TOUCH_TARGET)))
             .child(col().w_full().padding(24.0).radius(16.0).fill(k.c.layer_01).gap(12.0)
                 .child(sub("Weekend project",k)).child(p("Define one outcome, gather materials, set aside two focused sessions, and review what you built.",k))),k);
     }
@@ -5128,7 +5128,7 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
                         .variant(ButtonVariant::Ghost)
                         .on_press(|s: &mut State| s.open_section(Section::Spaces))
                         .build(k)
-                        .key("artifact-back"),
+                        .key("artifact-back").h(crate::theme::TOUCH_TARGET),
                 ),
         )
         .child(

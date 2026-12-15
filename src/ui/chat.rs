@@ -260,7 +260,7 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             .variant(ButtonVariant::Ghost)
             .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
             .build(kit)
-            .key(format!("thread-child-{id}")),
+            .key(format!("thread-child-{id}")).h(crate::theme::TOUCH_TARGET),
         );
     }
     // The five-link cap and archived children were silent; say what is hidden.

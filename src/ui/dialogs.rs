@@ -159,7 +159,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_profile_name)
                             .build(kit)
-                            .key("profile-name-save")
+                            .key("profile-name-save").h(crate::theme::TOUCH_TARGET)
                             .radius(20.0),
                     ),
                 );
@@ -725,7 +725,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                     tx.focus_when_shown("avatar-tab-0", true);
                 })
                 .build(kit)
-                .key("avatar-change")
+                .key("avatar-change").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -734,7 +734,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::edit_profile)
                 .build(kit)
-                .key("avatar-name")
+                .key("avatar-name").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -743,7 +743,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(|s: &mut State| s.dialog = Dialog::VoicePreview)
                 .build(kit)
-                .key("avatar-voice")
+                .key("avatar-voice").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         )
         .child(
@@ -791,7 +791,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 }
             })
             .build(kit)
-            .key("avatar-share")
+            .key("avatar-share").h(crate::theme::TOUCH_TARGET)
             .justify_start(),
         )
         .child(
@@ -800,7 +800,7 @@ pub fn profile_menu(state: &State, kit: &Kit) -> El {
                 .press_on_return(true)
                 .on_press(State::reset_avatar)
                 .build(kit)
-                .key("avatar-reset")
+                .key("avatar-reset").h(crate::theme::TOUCH_TARGET)
                 .justify_start(),
         );
     if let Some(err) = &state.settings_error {
