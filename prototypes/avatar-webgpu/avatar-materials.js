@@ -34,14 +34,14 @@
 // anchors; the rest are muted, non-orange/pink companions in the same
 // register. `sheen` is the fresnel rim tint, `blush` the cheek tint.
 export const AVATAR_PALETTES = Object.freeze({
-  cloud:    { body: '#F4F7FB', sheen: '#DCE9F7', blush: '#E3A6AD' },
-  bean:     { body: '#7FB069', sheen: '#CDE6BE', blush: '#DFA08E' },
+  cloud:    { body: '#F4F7FB', sheen: '#DCE9F7', blush: '#FFB3C7' },
+  bean:     { body: '#7FB069', sheen: '#B9D99A', blush: '#FF9E9E' },
   cube:     { body: '#7C8DB5', sheen: '#C3CFE8', blush: '#D9A0A8' },
   droplet:  { body: '#5FA8D3', sheen: '#BFE0F2', blush: '#DFA6B0' },
-  frog:     { body: '#5E9C59', sheen: '#BFE3B4', blush: '#E0A58F' },
+  frog:     { body: '#3FA97C', sheen: '#8FE0B4', blush: '#FFA8A8' },
   heart:    { body: '#A63D40', sheen: '#E0A3A0', blush: '#C97B7E' },
   pebble:   { body: '#9AA3AD', sheen: '#D5DBE1', blush: '#D9A6A6' },
-  star:     { body: '#E9C46A', sheen: '#F7E3AC', blush: '#E2A184' },
+  star:     { body: '#FFD166', sheen: '#FFE9AE', blush: '#FF9E7A' },
   triangle: { body: '#7D6BA8', sheen: '#CFC2E8', blush: '#D9A0B4' },
 });
 export const DEFAULT_CHARACTER = 'cloud';
@@ -294,11 +294,16 @@ function blushAlphaTexture(THREE) {
   return tex;
 }
 
-function physicalMaterial(THREE, role, palette, original, { anisotropy = 8, hasUv = true, blushTex = null } = {}) {
+function physicalMaterial(THREE, role, palette, original, { anisotropy = 8, hasUv = true, hasColor = false, blushTex = null } = {}) {
   const spec = { ...MATERIAL_SPEC[role] };
   if (role === 'body') {
-    spec.color = palette.body;
+    // Regen2 GLBs bake a 3-stop vertex gradient; white multiplier keeps it.
+    // Older flat GLBs (no COLOR_0) still get the forced palette colour.
+    if (hasColor) { spec.vertexColors = true; spec.color = '#FFFFFF'; }
+    else spec.color = palette.body;
     spec.sheenColor = palette.sheen;
+  } else if (role === 'eye' && hasColor) {
+    spec.vertexColors = true; delete spec.color;
   } else if (role === 'cheek') {
     spec.color = palette.blush;
     // Gradient blush needs UVs; without them fall back to flat translucent
@@ -334,13 +339,13 @@ export function upgradeAvatarMaterials(THREE, model, { character = DEFAULT_CHARA
   const cache = new Map();
   const disposed = new Set();
   let blushTex = null;
-  const replacement = (role, original, hasUv) => {
+  const replacement = (role, original, hasUv, hasColor) => {
     const key = role === 'other'
       ? `other:${original?.color?.getHexString?.() ?? original?.name ?? ''}`
-      : role;
+      : `${role}:${hasColor ? 'vc' : 'flat'}`;
     if (!cache.has(key)) {
       if (role === 'cheek' && hasUv && !blushTex) blushTex = blushAlphaTexture(THREE);
-      const mat = physicalMaterial(THREE, role, palette, original, { anisotropy, hasUv, blushTex });
+      const mat = physicalMaterial(THREE, role, palette, original, { anisotropy, hasUv, hasColor, blushTex });
       mat.userData.avatarRole = role;
       mat.userData.avatarCharacter = character;
       cache.set(key, mat);
@@ -350,13 +355,14 @@ export function upgradeAvatarMaterials(THREE, model, { character = DEFAULT_CHARA
   model.traverse((node) => {
     if (!node.isMesh || !node.material) return;
     const hasUv = Boolean(node.geometry?.attributes?.uv);
+    const hasColor = Boolean(node.geometry?.attributes?.color);
     const upgradeOne = (original) => {
       const role = classifyAvatarPart(node.name, original?.name);
       counts[role] += 1;
       counts.total += 1;
       if (original?.userData?.avatarCharacter === character
           && original?.userData?.avatarRole === role) return original;
-      const next = replacement(role, original, hasUv);
+      const next = replacement(role, original, hasUv, hasColor);
       if (original && original !== next && !disposed.has(original)) {
         disposed.add(original);
         original.dispose?.();

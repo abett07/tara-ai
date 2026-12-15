@@ -175,3 +175,15 @@ test('contact shadow blob gradient fades to zero at the edge', () => {
   assert.equal(group.children[0].material.transparent, true);
   assert.equal(group.children[1].receiveShadow, true);
 });
+
+test('regen2 vertex-gradient body keeps authored COLOR_0 gradient', () => {
+  const model = fakeModel();
+  model.meshes.find((m) => m.name === 'body').geometry.attributes = { uv: {}, color: {} };
+  model.meshes.find((m) => m.name === 'eye_left').geometry.attributes = { color: {} };
+  upgradeAvatarMaterials(THREE, model, { character: 'frog' });
+  const byName = Object.fromEntries(model.meshes.map((m) => [m.name, m]));
+  assert.equal(byName.body.material.vertexColors, true);
+  assert.equal(byName.body.material.color, '#FFFFFF');
+  assert.equal(byName.eye_left.material.vertexColors, true);
+  assert.equal(AVATAR_PALETTES.frog.body, '#3FA97C');
+});
