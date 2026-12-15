@@ -129,6 +129,66 @@ test('explicit names still win over vendor/arch', () => {
   }).tier, 1);
 });
 
+test('name floor: sub-4050-class discrete names are Medium, never High', () => {
+  // Verifier finding on 716e4fb: RTX 3050 Laptop and RX 6400 matched
+  // the broad High regexes despite the RTX 4050-class High floor.
+  // Strong limits must not promote them back.
+  for (const description of [
+    'NVIDIA GeForce RTX 3050 Laptop GPU',
+    'NVIDIA GeForce RTX 3050 Ti Laptop GPU',
+    'NVIDIA GeForce RTX 2050',
+    'NVIDIA GeForce RTX 2060',
+    'NVIDIA RTX A2000 Laptop GPU',
+    'AMD Radeon RX 6400',
+    'AMD Radeon RX 6500 XT',
+    'AMD Radeon RX 6300',
+    'AMD Radeon Pro W6400',
+  ]) {
+    const r = classifyAdapter({ description, limits: STRONG });
+    assert.equal(r.tier, 1, description);
+    assert.equal(r.source, 'name', description);
+  }
+});
+
+test('name floor: at/above-floor discrete names stay High', () => {
+  for (const description of [
+    'NVIDIA GeForce RTX 4050 Laptop GPU',
+    'NVIDIA GeForce RTX 3060',
+    'NVIDIA GeForce RTX 5050',
+    'AMD Radeon RX 6600',
+    'AMD Radeon RX 7600',
+    'AMD Radeon RX 9070 XT',
+  ]) {
+    const r = classifyAdapter({ description, limits: STRONG });
+    assert.equal(r.tier, 2, description);
+    assert.equal(r.source, 'name', description);
+  }
+});
+
+test('bare family name without a model never earns name-High', () => {
+  // "GeForce RTX" / "Radeon RX" alone say nothing about the floor:
+  // fall through to vendor/architecture or the capped limits verdict.
+  const bare = classifyAdapter({
+    description: 'NVIDIA GeForce RTX', limits: STRONG,
+  });
+  assert.equal(bare.tier, 1);
+  assert.equal(bare.source, 'limits');
+  assert.equal(classifyAdapter({
+    vendor: 'nvidia', architecture: 'ampere',
+    description: 'NVIDIA GeForce RTX', limits: STRONG,
+  }).tier, 1);
+  assert.equal(classifyAdapter({
+    description: 'AMD Radeon RX', limits: STRONG,
+  }).tier, 1);
+  // ...but a blank-model lovelace adapter still earns vendor-arch High.
+  const lovelace = classifyAdapter({
+    vendor: 'nvidia', architecture: 'lovelace',
+    description: 'NVIDIA GeForce RTX', limits: STRONG,
+  });
+  assert.equal(lovelace.tier, 2);
+  assert.equal(lovelace.source, 'vendor-arch');
+});
+
 test('unknown identity: strong limits cap at Medium, weak/absent Low', () => {
   const strong = classifyAdapter({ limits: STRONG });
   assert.equal(strong.tier, 1);
@@ -150,6 +210,52 @@ test('limits demote a name verdict, never promote it', () => {
     description: 'NVIDIA GeForce GTX 1650',
     limits: { maxTextureDimension2D: 2048, maxBufferSize: 2 ** 32 },
   }).tier, 0);
+});
+
+test('demotion review: below-guaranteed buffer/compute demote, caps do not', () => {
+  // Egregiously tiny present limits demote a High name even when the
+  // texture dimension is large (texture-only demotion missed this).
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: { ...STRONG, maxBufferSize: 128 * 1024 * 1024 },
+  }).tier, 1);
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: { ...STRONG, maxComputeWorkgroupSizeX: 192 },
+  }).tier, 1);
+  // Quarter-scale buffer/compute cascade straight to Low.
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: { ...STRONG, maxBufferSize: 1024 },
+  }).tier, 0);
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: { ...STRONG, maxComputeWorkgroupSizeX: 64 },
+  }).tier, 0);
+  // Quarter-scale limits cascade Medium->Low.
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: {
+      maxTextureDimension2D: 2048, maxBufferSize: 1024,
+      maxComputeWorkgroupSizeX: 64,
+    },
+  }).tier, 0);
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce GTX 1650',
+    limits: { ...STRONG, maxBufferSize: 32 * 1024 * 1024 },
+  }).tier, 0);
+  // Browser caps at/above WebGPU guaranteed minimums do not demote a
+  // named adapter, and absent limits never demote it either.
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+    limits: {
+      maxTextureDimension2D: 16384, maxBufferSize: 2 ** 30,
+      maxComputeWorkgroupSizeX: 512,
+    },
+  }).tier, 2);
+  assert.equal(classifyAdapter({
+    description: 'NVIDIA GeForce RTX 4090',
+  }).tier, 2);
 });
 
 test('vendor/arch normalization: case, spaces, underscores', () => {

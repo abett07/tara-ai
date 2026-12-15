@@ -49,13 +49,25 @@ export const QUALITY_CONFIGS = {
   },
 };
 
+// Name table obeys the same High floor as the architecture table
+// (RTX 4050 class): sub-floor discrete parts (RTX 2050/2060/3050,
+// RX 6300/6400/6500, workstation equivalents) are Medium even with
+// strong limits -- limits never promote. A bare family name with no
+// model number ("GeForce RTX", "Radeon RX") matches neither table and
+// falls through to vendor/architecture or the capped limits verdict.
 const HIGH_NAME = [
-  /rtx\s?[2-9]\d{3}/i, /rtx\s?a\d{4}/i, /geforce\s?rtx/i, /quadro\s?rtx/i,
-  /radeon\s?rx\s?[6-9]\d{3}/i, /radeon\s?pro\s?w/i,
+  /rtx\s?(20[7-9]\d|30[6-9]\d|40[5-9]\d|50[5-9]\d|[6-9]\d{3})(?!\d)/i,
+  /rtx\s?a[3-9]\d{3}(?!\d)/i, /quadro\s?rtx\s?[4-9]\d{3}(?!\d)/i,
+  /radeon\s?rx\s?(6[6-9]\d{2}|7[6-9]\d{2}|9\d{3})(?!\d)/i,
+  /radeon\s?pro\s?w(66|68|79|9\d)\d{2}(?!\d)/i,
   /apple\s?m[2-9]\s?(pro|max|ultra)/i, /apple\s?m[3-9]\b/i,
   /arc\s?[ab][5-9]\d{2}/i,
 ];
 const MID_NAME = [
+  /rtx\s?(20[5-6]\d|305\d)(?!\d)/i,
+  /rtx\s?a[12]\d{3}(?!\d)/i, /quadro\s?rtx\s?3\d{3}(?!\d)/i,
+  /radeon\s?rx\s?(6[3-5]\d{2}|7[0-5]\d{2})(?!\d)/i,
+  /radeon\s?pro\s?w(6[3-5]|75)\d{2}(?!\d)/i,
   /iris.*\bxe\b/i, /gtx\s?16\d{2}/i, /gtx\s?10[6-9]0/i,
   /apple\s?m1\b/i, /apple\s?m2\b/i,
   /radeon\s?(680m|780m|760m|660m|740m|840m|880m|890m)/i,
@@ -188,14 +200,33 @@ export function classifyAdapter(info = {}) {
   }
 
   // Limits can demote, never promote past the identity verdict.
+  // Demotion review (2026-12-14): texture dimension alone missed a
+  // High name reporting egregiously tiny buffer/compute limits, so
+  // present-but-below-WebGPU-guaranteed limits (texture <8192,
+  // buffer <256MiB, computeWorkgroupSizeX <256) demote High->Medium
+  // and quarter-scale limits demote Medium->Low (cascading). Absent
+  // limits (0) never demote a named adapter, and browser caps at or
+  // above the guaranteed minimums (e.g. a 1GiB maxBufferSize cap) do
+  // not demote either: identity wins over API caps. Blank-name High
+  // still requires the full strong limits above.
   const tex = info.limits?.maxTextureDimension2D ?? 0;
-  if (tier === 2 && tex > 0 && tex < 8192) {
+  const buf = info.limits?.maxBufferSize ?? 0;
+  const compute = info.limits?.maxComputeWorkgroupSizeX ?? 0;
+  if (tier === 2 && ((tex > 0 && tex < 8192)
+    || (buf > 0 && buf < 256 * 1024 * 1024)
+    || (compute > 0 && compute < 256))) {
     tier = 1;
-    reasons.push(`maxTextureDimension2D=${tex} demotes High->Medium`);
+    reasons.push(
+      `limits tex=${tex} buf=${buf} computeX=${compute}`
+      + ' below WebGPU guaranteed minimums demote High->Medium');
   }
-  if (tier === 1 && tex > 0 && tex < 4096) {
+  if (tier === 1 && ((tex > 0 && tex < 4096)
+    || (buf > 0 && buf < 64 * 1024 * 1024)
+    || (compute > 0 && compute < 128))) {
     tier = 0;
-    reasons.push(`maxTextureDimension2D=${tex} demotes Medium->Low`);
+    reasons.push(
+      `limits tex=${tex} buf=${buf} computeX=${compute}`
+      + ' quarter-scale demote Medium->Low');
   }
 
   return { tier, config: { ...QUALITY_CONFIGS[tier] }, reasons, identity, source };

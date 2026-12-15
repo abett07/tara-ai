@@ -49,7 +49,12 @@ architecture=lovelace` with blank device/description, which a name-only
 classifier capped at Medium. Discrete-only archs at/above the RTX 4050
 floor (lovelace, blackwell, rdna-4) earn High with strong limits;
 archs spanning iGPU and discrete parts (rdna-2/3, Intel xe, Apple) and
-unknown identities cap at Medium. `avatar-threejs.js` reports the tier
+unknown identities cap at Medium. The name table obeys the same floor:
+sub-floor discrete names (RTX 3050, RX 6400 class) are Medium even with
+strong limits, and a bare family name with no model number falls
+through to vendor/architecture. Present-but-below-WebGPU-guaranteed
+limits demote; absent limits and ordinary browser caps do not.
+`avatar-threejs.js` reports the tier
 in its status line and returns `gpuTier`/`qualityConfig`; render-scale
 DRS wiring is not yet driven by it. Checks: `node --check gpu-tier.js`,
 `node --test gpu-tier.test.mjs`.
