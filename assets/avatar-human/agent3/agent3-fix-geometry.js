@@ -162,7 +162,7 @@ export function createMergedHairGeometry(THREE, { cardTarget = 300 } = {}) {
       Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta));
     const flow = new THREE.Vector3(0.85, -0.18, 0.28).normalize(); // sweep right
     parts.push({ geometry: hairCard(THREE, scalpCenter, scalpRadii, dir, flow,
-      0.045 + rand() * 0.03, 0.019 + rand() * 0.011, 0.0025, 0.25) });
+      0.045 + rand() * 0.03, 0.019 + rand() * 0.011, 0.004, 0.25) });
   }
   // Crown sweep: front-top quadrant swept back to bun (face-opening rule
   // above starves this quadrant; reference is pulled-back, not bald).
@@ -173,7 +173,7 @@ export function createMergedHairGeometry(THREE, { cardTarget = 300 } = {}) {
       Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta));
     const flow = new THREE.Vector3(dir.x * 0.25, 0.55, -0.85).normalize();
     parts.push({ geometry: hairCard(THREE, scalpCenter, scalpRadii, dir, flow,
-      0.07 + rand() * 0.05, 0.020 + rand() * 0.014, 0.003, (rand() - 0.5) * 0.4) });
+      0.07 + rand() * 0.05, 0.020 + rand() * 0.014, 0.004, (rand() - 0.5) * 0.4) });
   }
   // Bun cluster: cards wrapping the bun sphere.
   for (let i = 0; i < 48; i += 1) {
@@ -340,18 +340,48 @@ export function createMergedBrowsGeometry(THREE) {
 }
 
 // Hair density shell: scalp cap + bun sphere under the merged cards.
-// Face opening preserved (front-low phi cut), dark matte underlay only.
+// Varying hairline (a tilted spherical cap cannot do this: enlarged enough
+// to clear the forehead it covers it to brow level; old cap was buried
+// 7-11mm inside the forehead, leaving bald front + black side slabs).
+// phiMax(theta): front 1.02 (hairline y~0.101), side 1.62 (y~0.043, above
+// ear), back 2.00 (nape y~0.006). Shell = scalp ellipsoid x1.015, under
+// cards (lift 0.0025+). Dark matte underlay only.
 export function createHairShellGeometry(THREE) {
   const { scalpCenter, scalpRadii, bunCenter, bunRadius } = ICT_ANCHORS;
-  const cap = new THREE.SphereGeometry(1, 48, 32, 0, Math.PI * 2, 0, Math.PI * 0.60);
-  // Tilt back: front hairline ~y0.045 (above brows), nape ~y-0.023.
-  const m1 = new THREE.Matrix4().makeRotationX(-0.12).multiply(
-    new THREE.Matrix4().makeScale(
-      scalpRadii[0] * 1.035, scalpRadii[1] * 1.035, scalpRadii[2] * 1.035));
-  m1.setPosition(scalpCenter[0], scalpCenter[1] + 0.004, scalpCenter[2] - 0.006);
+  const radial = 64, rings = 20, grow = 1.015;
+  const positions = [], normals = [], uvs = [], indices = [];
+  for (let j = 0; j <= rings; j += 1) {
+    for (let i = 0; i <= radial; i += 1) {
+      const theta = (i / radial) * Math.PI * 2; // 0 = +Z front
+      const c = Math.cos(theta);
+      const phiMax = c >= 0 ? 1.62 - 0.60 * c : 1.62 - 0.38 * c;
+      const phi = (j / rings) * phiMax;
+      const dir = [Math.sin(phi) * Math.sin(theta), Math.cos(phi),
+        Math.sin(phi) * Math.cos(theta)];
+      positions.push(
+        scalpCenter[0] + dir[0] * scalpRadii[0] * grow,
+        scalpCenter[1] + dir[1] * scalpRadii[1] * grow,
+        scalpCenter[2] + dir[2] * scalpRadii[2] * grow);
+      const n = [dir[0] / scalpRadii[0], dir[1] / scalpRadii[1],
+        dir[2] / scalpRadii[2]];
+      const nl = Math.hypot(...n) || 1;
+      normals.push(n[0] / nl, n[1] / nl, n[2] / nl);
+      uvs.push(i / radial, j / rings);
+    }
+  }
+  for (let j = 0; j < rings; j += 1) {
+    for (let i = 0; i < radial; i += 1) {
+      const a = j * (radial + 1) + i, b = a + radial + 1;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const cap = new THREE.BufferGeometry();
+  cap.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  cap.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  cap.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  cap.setIndex(indices);
   const bun = new THREE.SphereGeometry(bunRadius * 0.96, 32, 24);
   const m2 = new THREE.Matrix4().makeScale(1, 0.92, 1);
   m2.setPosition(bunCenter[0], bunCenter[1], bunCenter[2]);
-  return mergeGeometries(THREE, [
-    { geometry: cap, matrix: m1 }, { geometry: bun, matrix: m2 }]);
+  return mergeGeometries(THREE, [{ geometry: cap }, { geometry: bun, matrix: m2 }]);
 }

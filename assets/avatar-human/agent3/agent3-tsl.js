@@ -11,7 +11,10 @@ import { STUDIO_SH_L2, NEON_PURPLE_HDR } from './avatar-materials.js';
 export const ICT_ANCHORS = Object.freeze({
   eyeLeft: [0.0329, 0.0365, 0.0953], eyeRight: [-0.0329, 0.0365, 0.0953],
   eyeRadius: 0.0135,
-  scalpCenter: [0, 0.042, 0.002], scalpRadii: [0.088, 0.104, 0.098],
+  // Scalp fit vs lod0 front profile (zmax y0.08=0.103,y0.10=0.095,y0.12=0.080,
+  // top y=0.145): old radii [0.088,0.104,0.098]@y0.042 put shell/cards
+  // 7-11mm inside forehead. This ellipsoid clears skin by ~2-5mm.
+  scalpCenter: [0, 0.048, 0.008], scalpRadii: [0.092, 0.102, 0.104],
   bunCenter: [0, 0.163, -0.048], bunRadius: 0.041,
   earLeft: [0.090, 0.008, -0.002], earRight: [-0.090, 0.008, -0.002],
   neckRing: { y: -0.088, rx: 0.060, rz: 0.062, cz: 0.0 },
@@ -108,23 +111,26 @@ export function createIrisMaterialTSL(THREE, TSL, { radius = ICT_ANCHORS.eyeRadi
   // measured eye anchors before patterning (else r>>1 => all-white sclera).
   const p0 = vec2(abs(positionLocal.x).sub(ICT_ANCHORS.eyeLeft[0]),
     positionLocal.y - ICT_ANCHORS.eyeLeft[1]).div(float(radius));
-  const p = p0.sub(V.xy.mul(0.30).mul(float(1.0).sub(dot(p0, p0).mul(0.5))));
+  const p = p0.sub(V.xy.mul(0.12).mul(float(1.0).sub(dot(p0, p0).mul(0.5)))); // parallax < iris radius
   const r = length(p);
   const ang = atan(p.y, p.x);
   const fibres = sin(ang.mul(46.0).add(sin(r.mul(24.0)).mul(2.2))).mul(0.5).add(0.5);
-  let iris = mix(vec3(0.30, 0.14, 0.04), vec3(0.68, 0.38, 0.12), smoothstep(0.10, 0.62, r));
-  iris = iris.mul(fibres.mul(0.5).add(0.72));
-  iris = mix(iris, vec3(0.08, 0.05, 0.03), smoothstep(0.68, 0.88, r)); // limbal
-  iris = mix(vec3(0.01, 0.01, 0.01), iris, smoothstep(0.17, 0.26, r)); // pupil
+  // r in eyeball radii: pupil ~0.15, iris edge ~0.44, sclera beyond.
+  let iris = mix(vec3(0.42, 0.20, 0.05), vec3(0.85, 0.50, 0.16), smoothstep(0.14, 0.42, r));
+  iris = iris.mul(fibres.mul(0.5).add(0.78));
+  iris = mix(iris, vec3(0.10, 0.06, 0.03), smoothstep(0.38, 0.46, r)); // limbal
+  iris = mix(vec3(0.01, 0.01, 0.01), iris, smoothstep(0.10, 0.16, r)); // pupil
   const sclera = vec3(0.88, 0.85, 0.80)
     .mul(max(dot(N, keyDir), 0.0).mul(0.18).add(0.82));
-  mat.colorNode = mix(iris, sclera, smoothstep(0.88, 0.98, r));
+  mat.colorNode = mix(iris, sclera, smoothstep(0.46, 0.54, r));
   const H = normalize(keyDir.add(V));
   const ndh = max(dot(N, H), 0.0);
   const wet = pow(ndh, 260.0).mul(1.1).add(pow(ndh, 36.0).mul(0.16));
-  const tear = smoothstep(0.72, 0.97, p.y.negate())
-    .mul(smoothstep(1.05, 0.85, r)).mul(0.45);
-  mat.emissiveNode = vec3(wet).add(tear.mul(vec3(0.8, 0.85, 1.0)));
+  const tear = smoothstep(0.34, 0.50, p.y.negate())
+    .mul(smoothstep(0.62, 0.46, r)).mul(0.45);
+  // Small iris emissive so amber reads at widget size / in shadow.
+  mat.emissiveNode = vec3(wet).add(tear.mul(vec3(0.8, 0.85, 1.0)))
+    .add(iris.mul(0.20));
   return mat;
 }
 
@@ -150,7 +156,7 @@ export function createHairMaterialTSL(THREE, TSL, { strandTexture } = {}) {
   });
   const alpha = texture(strandTexture, uv()).a;
   mat.opacityNode = alpha;
-  mat.alphaTest = 0.25; // cutout; A2C washed cards to skin
+  mat.alphaTest = 0.18; // cutout; 0.25 ate card coverage (patchy)
   const keyDir = normalize(vec3(...KEY_DIR));
   const N = normalize(normalWorld);
   const T = normalize(attribute('aTangent', 'vec3'));
@@ -161,7 +167,7 @@ export function createHairMaterialTSL(THREE, TSL, { strandTexture } = {}) {
   const T2 = normalize(T.add(N.mul(0.35)));
   const th2 = dot(T2, H);
   const kk2 = pow(sqrt(max(float(0.0), float(1.0).sub(th2.mul(th2)))), 26.0);
-  const base = vec3(0.014, 0.009, 0.006); // dark brown (linear), not purple
+  const base = vec3(0.032, 0.020, 0.012); // dark brown (linear), readable vs black bg
   const diffuse = base; // albedo only; renderer lights apply (no double-light)
   const rim = pow(float(1.0).sub(abs(dot(N, V))), 2.5);
   mat.colorNode = diffuse;
