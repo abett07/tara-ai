@@ -2251,6 +2251,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             })
             .build(k)
             .key(format!("space-filter-{i}"))
+            .h(crate::theme::TOUCH_TARGET)
             .w_full()
             .h(crate::theme::TOUCH_TARGET)
             .justify_start()
