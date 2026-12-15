@@ -11635,6 +11635,20 @@ mod provider_context_tests {
     }
     #[test]
     fn history_timestamp_migrates_legacy_null_and_persists_observed_message_activity() {
+        // State is large and this test constructs it repeatedly by value;
+        // on the default test-thread stack it overflowed (plain-stack full
+        // exit101) while RUST_MIN_STACK=16777216 passed 1523/0/7. Run the
+        // body on an explicit 16MiB stack so plain-stack requal is honest.
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(
+                history_timestamp_migrates_legacy_null_and_persists_observed_message_activity_inner,
+            )
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+    fn history_timestamp_migrates_legacy_null_and_persists_observed_message_activity_inner() {
         let path = std::env::temp_dir().join(format!(
             "tara-history-{}.sqlite",
             crate::native_session_auth::nonce().unwrap()
