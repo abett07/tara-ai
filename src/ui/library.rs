@@ -241,7 +241,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 })
                 .build(k)
                 .key(format!("library-item-{id}"))
-                .justify_start(),
+                .justify_start()
+                .h(crate::theme::TOUCH_TARGET),
         );
         if open {
             let old = entry.name.clone();
@@ -250,7 +251,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.begin_library_rename(bot, id, &old))
                     .build(k)
-                    .key(format!("library-rename-{id}")),
+                    .key(format!("library-rename-{id}"))
+                    .h(crate::theme::TOUCH_TARGET),
             );
             if s.library_rename
                 .as_ref()
@@ -263,20 +265,23 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .width(None)
                             .on_edit(|s: &mut State| &mut s.library_rename_text)
                             .build(k)
-                            .key("library-rename-text"),
+                            .key("library-rename-text")
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Save name")
                             .variant(ButtonVariant::Submit)
                             .on_press(State::save_library_rename)
                             .build(k)
-                            .key("library-rename-save"),
+                            .key("library-rename-save")
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Discard rename")
                             .variant(ButtonVariant::Ghost)
                             .on_press(|s: &mut State| s.library_rename = None)
-                            .build(k),
+                            .build(k)
+                            .h(crate::theme::TOUCH_TARGET),
                     );
             }
 
@@ -312,8 +317,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                 })
             {
                 card=card.child(detail(&format!("Review exact local export: {} · {} bytes · SHA-256 {} → {}. New private file only; no overwrite, no upload, no source modification.",r.source.name,r.source.size,r.source.sha256,r.destination.path.display()),k))
-                    .child(Button::new("Confirm exact export").variant(ButtonVariant::Submit).on_press(State::confirm_reviewed_file_export).build(k).key("library-export-confirm"))
-                    .child(Button::new("Discard export review").on_press(|s:&mut State|s.file_export=Default::default()).build(k));
+                    .child(Button::new("Confirm exact export").variant(ButtonVariant::Submit).on_press(State::confirm_reviewed_file_export).build(k).key("library-export-confirm").h(crate::theme::TOUCH_TARGET))
+                    .child(Button::new("Discard export review").on_press(|s:&mut State|s.file_export=Default::default()).build(k).h(crate::theme::TOUCH_TARGET));
             }
             if let Some(value) = &entry.text {
                 let policy = s.store.as_ref().and_then(|store| {
@@ -337,14 +342,15 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             })
                             .on_press(move |s: &mut State| s.review_library_read_policy(id))
                             .build(k)
-                            .key(format!("library-policy-{id}")),
+                            .key(format!("library-policy-{id}"))
+                            .h(crate::theme::TOUCH_TARGET),
                         );
                     if let Some((chat, r, until)) = &s.library_read_policy_review {
                         if *chat == s.current().id && *r == p {
                             let token = *until;
                             card=card.child(detail(&format!("Exact file #{} · {} · SHA-256 {} · policy r{}. Both changes invalidate queued registered reads; manual attachment, export, and already completed results are unaffected.",p.id,p.name,p.sha256,p.revision),k))
-                                .child(Button::new("Confirm reviewed text-read restriction change").on_press(move|s:&mut State|s.confirm_library_read_policy(token)).build(k).key("library-policy-confirm"))
-                                .child(Button::new("Discard restriction review").on_press(|s:&mut State|s.library_read_policy_review=None).build(k));
+                                .child(Button::new("Confirm reviewed text-read restriction change").on_press(move|s:&mut State|s.confirm_library_read_policy(token)).build(k).key("library-policy-confirm").h(crate::theme::TOUCH_TARGET))
+                                .child(Button::new("Discard restriction review").on_press(|s:&mut State|s.library_read_policy_review=None).build(k).h(crate::theme::TOUCH_TARGET));
                         }
                     }
                 }
@@ -355,7 +361,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                         Button::new("Add text to draft")
                             .on_press(move |s: &mut State| s.attach_library(id))
                             .build(k)
-                            .key(format!("library-attach-{id}")),
+                            .key(format!("library-attach-{id}"))
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Prepare approved read")
@@ -366,7 +373,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .variant(ButtonVariant::Outline)
                             .on_press(move |s: &mut State| s.prepare_library_read(id))
                             .build(k)
-                            .key(format!("library-read-{id}")),
+                            .key(format!("library-read-{id}"))
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new(if entry.original.is_some() {
@@ -377,7 +385,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.select_job_resume(bot, id))
                         .build(k)
-                        .key(format!("job-resume-{id}")),
+                        .key(format!("job-resume-{id}"))
+                        .h(crate::theme::TOUCH_TARGET),
                     );
             } else {
                 card=card.child(detail("Local image preview (resized to 384 pixels maximum). Image sending is not implemented.",k));
@@ -407,14 +416,16 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                             .variant(ButtonVariant::Submit)
                             .on_press(move |s: &mut State| s.confirm_library_removal(id, &nonce))
                             .build(k)
-                            .key(format!("library-confirm-{id}")),
+                            .key(format!("library-confirm-{id}"))
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         Button::new("Cancel")
                             .variant(ButtonVariant::Ghost)
                             .on_press(|s: &mut State| s.library_remove_confirm = None)
                             .build(k)
-                            .key("library-cancel-remove"),
+                            .key("library-cancel-remove")
+                            .h(crate::theme::TOUCH_TARGET),
                     );
             } else {
                 let chat = s.current().id;
@@ -424,7 +435,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
                         .disabled(!s.live_allowed() || s.current().archived)
                         .on_press(move |s: &mut State| s.review_library_removal(bot, chat, id))
                         .build(k)
-                        .key(format!("library-remove-{id}")),
+                        .key(format!("library-remove-{id}"))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
         }
@@ -452,7 +464,8 @@ pub fn page(s: &State, k: &Kit, wide: bool) -> El {
             body = body.child(
                 Button::new("Close removal history")
                     .on_press(|s: &mut State| s.library_removal_history = None)
-                    .build(k),
+                    .build(k)
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
     }

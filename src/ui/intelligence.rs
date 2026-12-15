@@ -339,6 +339,32 @@ pub fn memories(s: &State, k: &Kit) -> El {
             body = body.child(text("Source is too large for bounded learning.").font(k.ty.small));
         }
     }
+    if s.intelligence.memories.is_empty() {
+        body = body.child(
+            col()
+                .w_full()
+                .padding(16.0)
+                .radius(12.0)
+                .fill(k.c.layer_01)
+                .gap(6.0)
+                .child(
+                    text(if s.intelligence.query.text.trim().is_empty() {
+                        "No memories yet in this scope."
+                    } else {
+                        "No memories match this search."
+                    })
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .key("memory-empty"),
+                )
+                .child(
+                    text("Remember a fact above, or suggest one from this chat for review.")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+        );
+    }
     for m in &s.intelligence.memories {
         let (id, rev) = (m.id, m.revision);
         let mut actions = col()

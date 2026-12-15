@@ -5475,4 +5475,93 @@ mod p0_computer_keyboard_tests {
             }
         }
     }
+    #[test]
+    fn swarm2_task4_populated_states_touch_targets_at_least_44() {
+        use crate::workspace::Section;
+        fn assert44(r: &Runtime<State>, key: &str) {
+            let rect = r
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect;
+            assert!(rect[2] >= 44.0 && rect[3] >= 44.0, "{key} size {rect:?}");
+        }
+        // Spaces tab nav, including Podcasts (filter 4).
+        let mut state = State::default();
+        state.open_section(Section::Spaces);
+        state.space_filter = 4;
+        let mut r = super::boxed_test_runtime(state, view, (1440.0, 9000.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for i in 0..6 {
+            assert44(&r, &format!("space-filter-{i}"));
+        }
+        // Library populated entry card (synthetic geometry fixture only).
+        let mut state = State::default();
+        state.open_section(Section::Library);
+        let bot = state.active_bot_id();
+        state.library_entries.push(crate::library::Entry {
+            id: 7,
+            bot,
+            name: "notes.txt".into(),
+            text: Some("synthetic".into()),
+            pixels: None,
+            original: None,
+        });
+        state.library_selected = Some(7);
+        let mut r = super::boxed_test_runtime(state, view, (1440.0, 9000.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for key in [
+            "library-item-7",
+            "library-rename-7",
+            "library-attach-7",
+            "library-read-7",
+            "job-resume-7",
+            "library-remove-7",
+            "library-removal-history",
+        ] {
+            assert44(&r, key);
+        }
+        // Run-detail export + mail/inbox populated actions need a live store.
+        let path = std::env::temp_dir().join(format!("tara-task4-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut state = State::from_store(Store::open(&path).unwrap()).unwrap();
+        let (bot, chat) = (state.active_bot_id(), state.current().id);
+        state.runs.push(crate::runs::Run {
+            id: 9201,
+            bot,
+            chat,
+            operation: crate::runs::Operation::Reason,
+            payload: "synthetic geometry fixture".into(),
+            status: crate::runs::Status::Completed,
+            result: Some("synthetic result".into()),
+            context: None,
+            error: None,
+            lease_until: None,
+        });
+        state.show_activity = true;
+        state.mobile_pane = crate::app::MobilePane::Activity;
+        state.activity_tab = 1;
+        let mut r = super::boxed_test_runtime(state, view, (1440.0, 9000.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        assert44(&r, "run-9201-export");
+        r.state.activity_tab = 3;
+        r.invalidate();
+        r.frame(0.0);
+        for key in ["scan-deadlines", "monitor-deadlines", "deadline-history"] {
+            assert44(&r, key);
+        }
+        // Identity card actions + Memory empty state.
+        r.state.activity_tab = 2;
+        r.invalidate();
+        r.frame(0.0);
+        assert!(r.find("identity-card").is_some());
+        for key in ["identity-soul", "identity-memory", "identity-context"] {
+            assert44(&r, key);
+        }
+        click(&mut r, "identity-memory");
+        assert!(r.find("memory-empty").is_some());
+        drop(r);
+        let _ = std::fs::remove_file(&path);
+    }
 }
