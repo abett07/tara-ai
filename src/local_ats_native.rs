@@ -615,6 +615,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                         .label(label)
                         .width(None)
                         .on_edit(move |s: &mut State| &mut s.local_ats.answers[i])
+                        .height(crate::theme::TOUCH_TARGET)
                         .build(k)
                         .key(format!("local-ats-answer-{i}")),
                 );

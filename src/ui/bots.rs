@@ -107,6 +107,7 @@ pub fn directory(s: &State, k: &Kit) -> El {
                 .width(None)
                 .leading_icon(k.glyph.search)
                 .on_edit(|s: &mut State| &mut s.bot_search)
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key("bot-search")
                 .h(crate::theme::TOUCH_TARGET),
@@ -438,6 +439,7 @@ pub fn details(s: &State, k: &Kit) -> El {
                 .label("Action text")
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.orbit_action.text)
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key("orbit-action-text"),
         );
@@ -960,7 +962,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .key("agent-builder-import").h(crate::theme::TOUCH_TARGET),
             )
             .child(title("AI-assisted draft (optional)",k))
-            .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).build(k).key("agent-builder-ai-objective"))
+            .child(TextInput::new(&s.agent_builder.ai_objective).label("Describe the agent you want").width(None).on_edit(|s:&mut State|&mut s.agent_builder.ai_objective).height(crate::theme::TOUCH_TARGET).build(k).key("agent-builder-ai-objective"))
             .child(p("Only this objective and fixed template instructions are sent after separate Reason approval. No private context. Existing unsaved builder fields are discarded if a proposal is created.",k))
             .child(Button::new("Prepare AI draft proposal").disabled(!s.live_allowed()).on_press(State::request_agent_builder_ai).build(k).key("agent-builder-ai-request").h(crate::theme::TOUCH_TARGET))
             .child(title("Name", k))
@@ -969,7 +971,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .label("Agent name")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.name)
-                    .build(k)
+                    .height(crate::theme::TOUCH_TARGET).build(k)
                     .key("agent-builder-name"),
             )
             .child(title("Objective", k))
@@ -997,7 +999,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .placeholder("draft_note, read_library")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.tools)
-                    .build(k)
+                    .height(crate::theme::TOUCH_TARGET).build(k)
                     .key("agent-builder-tools"),
             )
             .child(p(
@@ -1011,7 +1013,7 @@ pub fn builder(s: &State, k: &Kit, width: f32) -> El {
                     .placeholder("Weekly reviewed summary")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.agent_builder.schedule)
-                    .build(k)
+                    .height(crate::theme::TOUCH_TARGET).build(k)
                     .key("agent-builder-schedule"),
             )
             .child(

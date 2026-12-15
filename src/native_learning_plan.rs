@@ -352,7 +352,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     }
     if s.learning_plan.scope.as_ref() == Some(&scope) {
         c=c.child(rune::text("Supply goal, level, preferences, daily_minutes, horizon_days and lessons with stable IDs, prerequisites, planned minutes and explicit observed_status/progress. Unknown is null.").font(k.ty.small).color(k.c.text_base).wrap_anywhere())
- .child(TextInput::new(&s.learning_plan.key).label("Positive record ID").width(None).on_edit(|s:&mut State|&mut s.learning_plan.key).build(k).key("learning-plan-id"))
+ .child(TextInput::new(&s.learning_plan.key).label("Positive record ID").width(None).on_edit(|s:&mut State|&mut s.learning_plan.key).height(crate::theme::TOUCH_TARGET).build(k).key("learning-plan-id"))
  .child(TextInput::new(&s.learning_plan.input).label("Learning plan JSON").width(None).height(160.).on_edit(|s:&mut State|&mut s.learning_plan.input).build(k).key("learning-plan-input"))
  .child(Button::new("Review exact learning plan and schedule").on_press(State::review_learning_plan).build(k).key("learning-plan-review"))
  .child(Button::new("Discard learning_plan draft").on_press(|s:&mut State|s.learning_plan.clear()).build(k));

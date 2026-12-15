@@ -1309,8 +1309,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune_kit::{Button, ButtonVariant, TextInput};
     let mut out=col().gap(6.).child(text("Finite local output routines").font(k.ty.ui_medium).color(k.c.text_base))
         .child(text("Explicit standing permission for deterministic note/checklist snapshots only. Worker must be active. Max 10 scheduled slots / 7 days; missed slots coalesce. Per-routine hold skips elapsed slots; resume keeps only future slots. Workspace pause stops policies permanently. Max 64 reviewed hold/resume transitions per routine. No provider, tool or file action.").font(k.ty.small).color(k.c.text_base).wrap_anywhere())
-        .child(TextInput::new(&s.local_routines.raw).label("Seconds + note: or checklist:").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.raw}).build(k).key("local-routine-raw"))
-        .child(TextInput::new(&s.local_routines.count).label("Occurrence count (1–10)").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.count}).build(k).key("local-routine-count"))
+        .child(TextInput::new(&s.local_routines.raw).label("Seconds + note: or checklist:").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.raw}).height(crate::theme::TOUCH_TARGET).build(k).key("local-routine-raw"))
+        .child(TextInput::new(&s.local_routines.count).label("Occurrence count (1–10)").width(None).on_edit(|s:&mut State|{s.local_routines.preview=None;s.local_routines.replacement_review=None;&mut s.local_routines.count}).height(crate::theme::TOUCH_TARGET).build(k).key("local-routine-count"))
         .child(Button::new("Preview local routine").variant(ButtonVariant::Outline).on_press(State::preview_local_routine).build(k).key("local-routine-preview"))
         .child(text(&s.local_routines.notice).font(k.ty.small).color(k.c.text_base).wrap_anywhere());
     if let Some(p) = s

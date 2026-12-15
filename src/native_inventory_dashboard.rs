@@ -388,6 +388,7 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
                     .label("Dashboard key")
                     .width(None)
                     .on_edit(|s: &mut State| &mut s.inventory_dashboard.key)
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k)
                     .key("inventory-dashboard-key"),
             )

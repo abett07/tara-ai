@@ -430,8 +430,8 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
     use rune_kit::{Button, ButtonVariant, TextInput};
     let mut out=col().gap(6.).child(text("Google Calendar · reviewed read-only access").font(k.ty.ui_medium))
     .child(text("Separate Google Calendar API enablement and consent are required. No Gmail credential reuse. Prepare a primary-calendar read window (UTC, maximum 14 days, first 20 events).").font(k.ty.small).wrap_anywhere())
-    .child(TextInput::new(&s.calendar_read.from).label("UTC start date (YYYY-MM-DD)").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.from}).build(k).key("calendar-read-from"))
-    .child(TextInput::new(&s.calendar_read.until).label("UTC end date, exclusive").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.until}).build(k).key("calendar-read-until"))
+    .child(TextInput::new(&s.calendar_read.from).label("UTC start date (YYYY-MM-DD)").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.from}).height(crate::theme::TOUCH_TARGET).build(k).key("calendar-read-from"))
+    .child(TextInput::new(&s.calendar_read.until).label("UTC end date, exclusive").width(None).on_edit(|s:&mut State|{s.calendar_read.preview=None;s.calendar_read.connector.clear_page();&mut s.calendar_read.until}).height(crate::theme::TOUCH_TARGET).build(k).key("calendar-read-until"))
     .child(Button::new("Prepare read-only Calendar window").variant(ButtonVariant::Outline).on_press(State::review_calendar_read_window).build(k).key("calendar-read-preview"))
     .child(text(&s.calendar_read.notice).font(k.ty.small).wrap_anywhere());
     if let Some(p) = s

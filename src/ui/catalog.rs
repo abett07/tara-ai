@@ -80,6 +80,7 @@ pub fn marketplace(s: &State, k: &Kit) -> El {
                     s.catalog_page = 0;
                     &mut s.catalog_query
                 })
+                .height(crate::theme::TOUCH_TARGET)
                 .build(k)
                 .key("catalog-search")
                 .h(crate::theme::TOUCH_TARGET),

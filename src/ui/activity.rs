@@ -42,7 +42,9 @@ pub(crate) fn timeline_detail_lines(run: &crate::runs::Run) -> Vec<String> {
 /// Empty-state copy per Activity tab (0 timeline, 1 approvals, 3 inbox).
 pub(crate) fn activity_empty_copy(tab: u8) -> &'static str {
     match tab {
-        1 => "No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here.",
+        1 => {
+            "No recorded approvals. In chat, use /note, /checklist, /reason, /read-library, /open-web, /read-web, /open-app, /mcp-list, /mcp-call or /delegate. Review every proposed action here."
+        }
         3 => "No active deadline records.",
         _ => "No recorded runs for this agent.",
     }
@@ -557,7 +559,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries=entries.child(text("Calendar scheduling").font(kit.ty.ui_medium).color(kit.c.text_base))
                 .child(text("Explicit dates, finite batches or indefinite daily/weekly reviewed tasks or latest-only local briefings in named IANA zones. Choose DST fold/gap policies; no external calendar connection. Each task date creates a fresh approval proposal; briefings are local-only.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                 .child(TextInput::new(&state.calendar_dates).label("Dates YYYY-MM-DD HH:MM; optional second line daily 10, weekly 10, daily forever or weekly forever").width(None).height(95.).on_edit(|s:&mut State|&mut s.calendar_dates).build(kit).key("calendar-dates"))
-                .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).build(kit).key("calendar-offset"))
+                .child(TextInput::new(&state.calendar_offset).label("UTC offset minutes or America/Chicago;earlier;skip").width(None).on_edit(|s:&mut State|&mut s.calendar_offset).height(crate::theme::TOUCH_TARGET).build(kit).key("calendar-offset"))
                 .child(Button::new(if state.calendar_briefing{"Mode: local briefing"}else{"Mode: reviewed task"}).variant(ButtonVariant::Outline).on_press(|s:&mut State|{s.calendar_briefing=!s.calendar_briefing;s.calendar_preview=None;}).build(kit).key("calendar-mode"));
             if !state.calendar_briefing {
                 entries = entries.child(
@@ -758,6 +760,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     )
                                     .width(None)
                                     .on_edit(|s: &mut State| &mut s.schedule_edit_text)
+                                    .height(crate::theme::TOUCH_TARGET)
                                     .build(kit)
                                     .key(format!("schedule-{id}-edit-text")),
                             )
@@ -804,6 +807,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .label("Delay and proposal text")
                                     .width(None)
                                     .on_edit(|s: &mut State| &mut s.schedule_edit_text)
+                                    .height(crate::theme::TOUCH_TARGET)
                                     .build(kit)
                                     .key(format!("schedule-{id}-edit-text")),
                             )
@@ -1273,6 +1277,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .label("Skill name")
                                 .width(None)
                                 .on_edit(|s: &mut State| &mut s.skill_name)
+                                .height(crate::theme::TOUCH_TARGET)
                                 .build(kit),
                         )
                         .child(

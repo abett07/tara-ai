@@ -430,6 +430,7 @@ pub fn project_button(s: &State, k: &rune_kit::Kit, p: &ProjectRecord) -> rune::
                         s.project_sharing.review = None;
                         &mut s.project_sharing.target
                     })
+                    .height(crate::theme::TOUCH_TARGET)
                     .build(k),
             )
             .child(
