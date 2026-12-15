@@ -184,6 +184,38 @@ pub fn feed(state: &State, k: &Kit) -> El {
                     ),
             ),
     );
+    if state.is_demo() {
+        let mut chips = row().gap(8.0).child(
+            Button::new("All topics")
+                .pressed(state.feed_topic.is_none())
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.feed_topic = None)
+                .build(k)
+                .key("feed-topic-all")
+                .h(crate::theme::TOUCH_TARGET)
+                .radius(20.0),
+        );
+        for topic in FEED.iter().map(|item| item.2) {
+            let selected = state.feed_topic.as_deref() == Some(topic);
+            chips = chips.child(
+                Button::new(topic)
+                    .pressed(selected)
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State| {
+                        s.feed_topic = if selected {
+                            None
+                        } else {
+                            Some(topic.to_owned())
+                        }
+                    })
+                    .build(k)
+                    .key(format!("feed-topic-{topic}"))
+                    .h(crate::theme::TOUCH_TARGET)
+                    .radius(20.0),
+            );
+        }
+        body = body.child(chips);
+    }
     if !state.is_demo() {
         body = body.child(
             col()
@@ -206,6 +238,13 @@ pub fn feed(state: &State, k: &Kit) -> El {
     for offset in 0..if state.is_demo() { FEED.len() } else { 0 } {
         let i = (offset + state.feed_generation as usize) % FEED.len();
         let (title, description, topic, color) = FEED[i];
+        if state
+            .feed_topic
+            .as_deref()
+            .is_some_and(|selected| selected != topic)
+        {
+            continue;
+        }
         body = body.child(
             row()
                 .w_full()
@@ -2299,6 +2338,58 @@ fn document_preview(_k: &Kit, blue: bool) -> El {
         c = c.child(el().w_frac(w).h(4.0).radius(2.0).fill(ink));
     }
     c
+}
+/// Honest empty state for Spaces media categories (Images/Videos/Podcasts/
+/// System files): status card with the real next step, never a bare line.
+/// Audio/video import+playback and system-file browsing have no backend yet.
+pub(crate) fn spaces_media_empty_copy(filter: usize) -> (&'static str, &'static str) {
+    match filter {
+        2 => (
+            "No images here yet",
+            "Images you import in Library Media appear there. Open Library to import a PNG, JPEG or WebP preview.",
+        ),
+        3 => (
+            "No videos yet",
+            "Video import and playback are not available yet. Nothing is stored or streamed for this category today.",
+        ),
+        4 => (
+            "No podcasts yet",
+            "Podcast import and playback are not available yet. Nothing is stored or streamed for this category today.",
+        ),
+        _ => (
+            "System files are not browsable here",
+            "This app only shows files you import into Library or save in Spaces. It does not browse your system folders.",
+        ),
+    }
+}
+fn spaces_media_empty(filter: usize, k: &Kit) -> El {
+    let (title, copy) = spaces_media_empty_copy(filter);
+    col()
+        .key(format!("spaces-media-empty-{filter}"))
+        .w_full()
+        .padding(18.0)
+        .gap(8.0)
+        .radius(16.0)
+        .fill(k.c.layer_01)
+        .child(sub(title, k))
+        .child(
+            text(copy)
+                .role("status")
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(
+            Button::new("Open Library")
+                .variant(ButtonVariant::Outline)
+                .on_press(|s: &mut State| {
+                    s.library_media = true;
+                    s.open_section(Section::Library);
+                })
+                .build(k)
+                .key("spaces-open-library")
+                .h(crate::theme::TOUCH_TARGET),
+        )
 }
 pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
     let nav = |label: &'static str, i: usize| {
@@ -4513,7 +4604,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
             body = body.child(p(&item.body, k));
         }
     } else {
-        body = body.child(p("No local files in this category yet.", k));
+        body = body.child(spaces_media_empty(state.space_filter, k));
     }
     row()
         .key("workspace-spaces")
@@ -5170,13 +5261,20 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
 
 #[cfg(test)]
 mod gap_goals_feed_tests {
-    use super::{feed_empty_copy, feed_media_label, goal_category_hint};
+    use super::{feed_empty_copy, feed_media_label, goal_category_hint, spaces_media_empty_copy};
 
     #[test]
     fn feed_media_label_names_topic_and_demo() {
         assert_eq!(feed_media_label("Learning"), "Demo preview \u{b7} Learning");
     }
 
+    #[test]
+    fn spaces_media_empty_copy_is_honest_per_category() {
+        assert!(spaces_media_empty_copy(2).1.contains("Library"));
+        assert!(spaces_media_empty_copy(3).1.contains("not available yet"));
+        assert!(spaces_media_empty_copy(4).1.contains("not available yet"));
+        assert!(spaces_media_empty_copy(5).1.contains("does not browse"));
+    }
     #[test]
     fn feed_empty_copy_gives_next_step_without_live_claim() {
         let copy = feed_empty_copy();

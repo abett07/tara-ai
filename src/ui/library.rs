@@ -91,8 +91,8 @@ pub(crate) const CONNECTOR_CATEGORIES: [&str; 3] =
 /// Library media kinds with honest empty states (gap: podcasts/videos absent).
 pub(crate) fn library_media_empty_copy(kind: &str) -> &'static str {
     match kind {
-        "podcasts" => "No podcasts yet. Import audio from Media to listen here.",
-        "videos" => "No videos yet. Import video from Media to watch here.",
+        "podcasts" => "No podcasts yet. Audio import and playback are not available yet; Media import currently accepts images only.",
+        "videos" => "No videos yet. Video import and playback are not available yet; Media import currently accepts images only.",
         _ => "Nothing here yet.",
     }
 }
