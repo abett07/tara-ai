@@ -273,7 +273,10 @@ pub fn run() {
                 s.start_side_chat(owner, parent);
                 let second = s.current().id;
                 s.open_thread_parent(owner, second, parent);
+                // Handheld renders show the grouped history, not chat pane.
+                s.mobile_pane = app::MobilePane::History;
             }),
+            ("streaming", |s: &mut State| s.preview_streaming()),
         ],
         ..AppSpec::new("T.A.R.A", theme::WINDOW_SIZE, State::start, view::view)
     });

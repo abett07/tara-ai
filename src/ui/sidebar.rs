@@ -29,16 +29,37 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
         }
         visible.push(index);
     }
-    let stamps: Vec<_> = visible
-        .iter()
-        .map(|&i| state.conversations[i].updated_at_ms)
-        .collect();
-    let groups = crate::ui::history_grouping::grouped_indices(
-        &stamps,
-        jiff::Timestamp::now().as_millisecond(),
-        0,
-    );
-    for (group, positions) in groups {
+    for (is_side, section_label, section_key) in [
+        (false, "Chats", "history-group-main"),
+        (true, "Side chats", "history-group-side"),
+    ] {
+        let section_visible: Vec<usize> = visible
+            .iter()
+            .copied()
+            .filter(|&i| state.conversations[i].parent_chat.is_some() == is_side)
+            .collect();
+        if section_visible.is_empty() {
+            continue;
+        }
+        history = history.child(
+            text(format!("{section_label} \u{b7} {}", section_visible.len()))
+                .key(section_key)
+                .role("heading")
+                .font(rune::TextStyle::new(12.0, 600.0))
+                .color(kit.c.text_muted)
+                .px(10.0)
+                .py(6.0),
+        );
+        let stamps: Vec<_> = section_visible
+            .iter()
+            .map(|&i| state.conversations[i].updated_at_ms)
+            .collect();
+        let groups = crate::ui::history_grouping::grouped_indices(
+            &stamps,
+            jiff::Timestamp::now().as_millisecond(),
+            0,
+        );
+        for (group, positions) in groups {
         if !state.is_demo() {
             let label = if group == crate::ui::history_grouping::HistoryGroup::Undated {
                 group.label().to_owned()
@@ -53,7 +74,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             );
         }
         for position in positions {
-            let index = visible[position];
+            let index = section_visible[position];
             let chat = &state.conversations[index];
             let owner = chat.bot_id;
             let chat_id = chat.id;
@@ -123,6 +144,7 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
                     ),
             );
+        }
         }
     }
     if visible.is_empty() {
@@ -314,24 +336,13 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     };
     let owner = state.active_bot_id();
     let parent = state.current().id;
-    // This list holds every chat, not only side chats; label it honestly
-    // and surface the side-chat count instead of implying a grouped list.
-    let side_count = state
-        .conversations
-        .iter()
-        .filter(|c| c.bot_id == owner && !c.archived && c.parent_chat.is_some())
-        .count();
-    let chats_heading = if side_count == 0 {
-        "Chats".to_owned()
-    } else {
-        format!("Chats \u{b7} {side_count} side")
-    };
+    // Grouped sections below carry their own Chats/Side-chats counts.
     let panel = panel
         .child(
             row()
                 .w_full()
                 .center_y()
-                .child(heading(&chats_heading).grow(1.0))
+                .child(heading("Conversations").grow(1.0))
                 .child(
                     Button::new("Link")
                         .help("Start linked side chat")
