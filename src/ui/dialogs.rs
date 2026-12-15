@@ -1841,7 +1841,7 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                 .gap(6.)
                                 .items_center()
                                 .child(
-                                    text("Live 3D · Animation preview")
+                                    text("Live 3D · GLB animation preview")
                                         .font(k.ty.small)
                                         .color(k.c.text_base),
                                 )
@@ -1901,6 +1901,37 @@ fn avatar_studio(state: &State, k: &Kit, width: f32) -> El {
                                     .key("avatar-motion")
                                     .h(44.0)
                                     .a11y_selected(!a.animate),
+                                )
+                                .child(
+                                    text(
+                                        "Three.js · WebGPU first, labelled WebGL/2D fallback",
+                                    )
+                                    .font(k.ty.small)
+                                    .color(k.c.text_base),
+                                )
+                                .child(
+                                    Button::new("Open 3D avatar (Three.js)")
+                                        .variant(ButtonVariant::Submit)
+                                        .on_press(|s: &mut State| {
+                                            let character = crate::avatar3d::NAMES
+                                                [s.avatar_studio
+                                                    .shape
+                                                    .min(crate::avatar3d::NAMES.len() - 1)]
+                                            .to_lowercase();
+                                            match crate::avatar_web::open(
+                                                &character,
+                                                s.avatar_studio.pose.name(),
+                                            ) {
+                                                Ok(()) => s.settings_error = None,
+                                                Err(error) => {
+                                                    s.settings_error = Some(error)
+                                                }
+                                            }
+                                        })
+                                        .build(k)
+                                        .key("avatar-threejs-open")
+                                        .h(44.0)
+                                        .radius(22.0),
                                 )
                         } else {
                             col().child(

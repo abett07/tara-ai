@@ -30,3 +30,11 @@ fallback and say so. No performance claim is made by this prototype.
 ## Lane D: Three.js + GLB (2026-12-13)
 
 Owner authorized vendoring Three.js and loading avatar GLB. avatar-threejs.js loads a bundled GLB (default cloud; character query bean/cloud/cube/droplet/frog/heart/pebble/star/triangle, or glb query override) via vendored three@0.187.0 GLTFLoader, WebGPURenderer first, labelled WebGL fallback, 2D last resort, A1 frame-budget caps. Serve from repo root so ../../assets/avatars/ resolves. See docs/Avatar Three.js GLB.md for vendor manifest/hashes. GPU render/perf unverified until device measurement; native CPU GLB renderer remains shipping path.
+
+## Integrated (2026-12-14)
+
+`avatar-threejs.js` + `avatar-style.js` (premium spec) are now embedded in
+the app via `src/avatar_web.rs` and opened from the avatar studio card;
+the app page is `assets/avatar-web/index.html`. See
+`docs/Avatar Three.js GLB.md`. Checks: `node --check avatar-threejs.js`,
+`node --test avatar-style.test.mjs frame-budget.test.mjs`.
