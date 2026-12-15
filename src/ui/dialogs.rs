@@ -207,8 +207,8 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                     "No payment method is connected and no card details are collected here. Purchases stay unavailable until a wallet provider is connected; nothing can be charged from this app today.",
                 ),
                 _ => (
-                    "Create an email",
-                    "Your companion does not have an email address yet. Connect an email service to enable inbox functionality.",
+                    "Your companion has mail",
+                    "Give your companion its own email: it will be able to send and receive using its own address once a mail service is connected.\n\nDelegate your emails: forward mail for context, or ask it to reach out and resolve an issue.\n\nYou are in control: you see the emails it sends in its inbox, and you can disconnect mail any time in Settings.\n\nNo address exists yet and nothing is sent today. Continue opens Connectors to connect a mail service.",
                 ),
             };
             KitDialog::new("integration-preview", title)
@@ -228,7 +228,7 @@ pub fn overlays(body: El, state: &State, kit: &Kit, width: f32) -> El {
                         .justify_end()
                         .child(cancel())
                         .child(if state.dialog == Dialog::EmailPreview {
-                            Button::new("Open Connectors")
+                            Button::new("Continue")
                                 .variant(ButtonVariant::Submit)
                                 .on_press(|s: &mut State| {
                                     s.dialog = Dialog::None;

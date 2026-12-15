@@ -149,9 +149,16 @@ pub fn feed(state: &State, k: &Kit) -> El {
             .radius(22.0)
             .fill(k.c.layer_02)
             .child(
-                text("YOUR FEED PROMPT")
+                text("Prompt instructions")
                     .font(TextStyle::new(11.0, 500.0))
                     .color(k.c.text_muted),
+            )
+            .child(
+                text("Your feed is powered by the instructions below. Any edits you make to this prompt will apply to future posts on the feed.")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .key("feed-prompt-help"),
             )
             .child(
                 text(&state.feed_prompt.text)
@@ -186,6 +193,15 @@ pub fn feed(state: &State, k: &Kit) -> El {
     );
     if state.is_demo() {
         let mut chips = row().gap(8.0).child(
+            Button::new(format!("Liked ({})", state.feed_liked.len()))
+                .pressed(state.feed_liked_only)
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.feed_liked_only = !s.feed_liked_only)
+                .build(k)
+                .key("feed-liked-only")
+                .h(crate::theme::TOUCH_TARGET)
+                .radius(20.0),
+        ).child(
             Button::new("All topics")
                 .pressed(state.feed_topic.is_none())
                 .variant(ButtonVariant::Ghost)
@@ -216,6 +232,25 @@ pub fn feed(state: &State, k: &Kit) -> El {
         }
         body = body.child(chips);
     }
+    if state.is_demo() && state.feed_liked_only && state.feed_liked.is_empty() {
+        body = body.child(
+            col()
+                .key("feed-liked-empty")
+                .w_full()
+                .padding(18.0)
+                .gap(8.0)
+                .radius(16.0)
+                .fill(k.c.layer_01)
+                .child(sub("No liked posts yet", k))
+                .child(
+                    text("Tap the heart on a post and it will collect here. Likes stay on this device.")
+                        .role("status")
+                        .font(k.ty.body)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+        );
+    }
     if !state.is_demo() {
         body = body.child(
             col()
@@ -243,6 +278,9 @@ pub fn feed(state: &State, k: &Kit) -> El {
             .as_deref()
             .is_some_and(|selected| selected != topic)
         {
+            continue;
+        }
+        if state.feed_liked_only && !state.feed_liked.contains(&i) {
             continue;
         }
         body = body.child(
@@ -2501,8 +2539,20 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                     String::new()
                 })
                 .font(k.ty.small)
-                .color(k.c.text_muted),
-            ),
+                .color(k.c.text_muted)
+                .key("space-selected-count"),
+            )
+            .child(if state.space_select && !state.selected_spaces.is_empty() {
+                Button::new("Clear selection")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.selected_spaces.clear())
+                    .build(k)
+                    .key("space-clear-selection")
+                    .radius(20.0)
+                    .h(crate::theme::TOUCH_TARGET)
+            } else {
+                col()
+            }),
     );
     if let Some(review) = crate::reviewed_file_export::generated_review(state, k) {
         body = body.child(review);
