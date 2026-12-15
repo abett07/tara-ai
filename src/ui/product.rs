@@ -2251,6 +2251,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
             .build(k)
             .key(format!("space-filter-{i}"))
             .w_full()
+            .h(crate::theme::TOUCH_TARGET)
             .justify_start()
     };
     let sidebar = col()
@@ -2264,7 +2265,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
                 .label("Search library")
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.search)
-                .build(k),
+                .build(k)
+                .key("spaces-search")
+                .h(crate::theme::TOUCH_TARGET),
         )
         .child(p("Files", k).pt(10.0))
         .child(nav("Spaces", 0))

@@ -893,7 +893,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 tx.copy(exact.clone())
                             })
                             .build(kit)
-                            .key(format!("run-{}-copy-payload", run.id)),
+                            .key(format!("run-{}-copy-payload", run.id))
+                            .h(crate::theme::TOUCH_TARGET),
                     )
                     .child(
                         text("Exact serialized payload and pinned tool definition:")
@@ -926,7 +927,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     s.review_resume_extraction(&snapshot)
                                 })
                                 .build(kit)
-                                .key(format!("run-{}-review-resume", run.id)),
+                                .key(format!("run-{}-review-resume", run.id))
+                                .h(crate::theme::TOUCH_TARGET),
                         );
                     }
                 }
@@ -997,7 +999,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.stop_run(id))
                         .build(kit)
-                        .key(format!("run-{id}-stop")),
+                        .key(format!("run-{id}-stop"))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             if run.operation == crate::runs::Operation::McpList
@@ -1006,7 +1009,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             {
                 let command = format!("/suggest-mcp {} * ", run.id);
                 card=card.child(Button::new("Suggest MCP actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
-                    .on_press(move|s:&mut State|s.prepare_tool(&command)).build(kit).key(format!("run-{}-suggest-mcp",run.id)))
+                    .on_press(move|s:&mut State|s.prepare_tool(&command)).build(kit).key(format!("run-{}-suggest-mcp",run.id)).h(crate::theme::TOUCH_TARGET))
                     .child(text("Append a task, or replace * with comma-separated tool names for a smaller catalog. Sending prepares a reasoning review, not a tool call.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
             }
             if let Some(link) = state
@@ -1034,8 +1037,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     let open = run.clone();
                     let discard = run.clone();
                     card=card.child(text("Suggestions are inert. Review or edit the ordered steps before creating a plan. Each step still requires separate approval.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
-                        .child(Button::new("Review proposed plan").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.begin_coordinator_review(&open)).build(kit).key(format!("run-{}-review-plan",run.id)))
-                        .child(Button::new("Dismiss suggestion").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.dismiss_coordinator_plan(&discard)).build(kit).key(format!("run-{}-dismiss-plan",run.id)));
+                        .child(Button::new("Review proposed plan").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.begin_coordinator_review(&open)).build(kit).key(format!("run-{}-review-plan",run.id)).h(crate::theme::TOUCH_TARGET))
+                        .child(Button::new("Dismiss suggestion").variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.dismiss_coordinator_plan(&discard)).build(kit).key(format!("run-{}-dismiss-plan",run.id)).h(crate::theme::TOUCH_TARGET));
                     if state.coordinator_edit.as_ref() == Some(run) {
                         card = card
                             .child(
@@ -1058,14 +1061,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .variant(ButtonVariant::Submit)
                                     .on_press(State::save_coordinator_plan)
                                     .build(kit)
-                                    .key("coordinator-save"),
+                                    .key("coordinator-save")
+                                    .h(crate::theme::TOUCH_TARGET),
                             )
                             .child(
                                 Button::new("Discard edit")
                                     .variant(ButtonVariant::Outline)
                                     .on_press(State::discard_coordinator_edit)
                                     .build(kit)
-                                    .key("coordinator-discard"),
+                                    .key("coordinator-discard")
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                     }
                 }
@@ -1088,7 +1093,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                         s.review_ai_agent_template(&snapshot)
                                     })
                                     .build(kit)
-                                    .key(format!("assist-agent-template-{}", run.id)),
+                                    .key(format!("assist-agent-template-{}", run.id))
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                         }
                         crate::team_ai::Input::Select { .. } => {
@@ -1099,7 +1105,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                         s.review_specialist_ai(&snapshot)
                                     })
                                     .build(kit)
-                                    .key(format!("assist-select-{}", run.id)),
+                                    .key(format!("assist-select-{}", run.id))
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                         }
                         crate::team_ai::Input::ExtractSkill { .. } => {
@@ -1110,7 +1117,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                         s.review_extracted_skill(&snapshot)
                                     })
                                     .build(kit)
-                                    .key(format!("assist-skill-{}", run.id)),
+                                    .key(format!("assist-skill-{}", run.id))
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                         }
                         crate::team_ai::Input::Plan { .. } => {
@@ -1119,7 +1127,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     .variant(ButtonVariant::Outline)
                                     .on_press(move |s: &mut State| s.review_team_plan(&snapshot))
                                     .build(kit)
-                                    .key(format!("assist-team-plan-{}", run.id)),
+                                    .key(format!("assist-team-plan-{}", run.id))
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                             if state.team_plan_edit.as_ref() == Some(run) {
                                 card = card.child(
@@ -1151,14 +1160,16 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                             )
                                             .on_press(State::save_team_plan)
                                             .build(kit)
-                                            .key("team-plan-review-save"),
+                                            .key("team-plan-review-save")
+                                            .h(crate::theme::TOUCH_TARGET),
                                     )
                                     .child(
                                         Button::new("Discard team draft")
                                             .variant(ButtonVariant::Outline)
                                             .on_press(State::discard_team_plan)
                                             .build(kit)
-                                            .key("team-plan-review-discard"),
+                                            .key("team-plan-review-discard")
+                                            .h(crate::theme::TOUCH_TARGET),
                                     );
                             }
                         }
@@ -1179,7 +1190,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.begin_run_learning(&learn))
                         .build(kit)
-                        .key(format!("learn-run-{}", run.id)),
+                        .key(format!("learn-run-{}", run.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
                 let source = run.id;
                 card = card.child(
@@ -1189,7 +1201,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             s.request_team_assist(crate::team_ai::Input::ExtractSkill { source })
                         })
                         .build(kit)
-                        .key(format!("extract-skill-{}", run.id)),
+                        .key(format!("extract-skill-{}", run.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
                 let snapshot = run.clone();
                 card = card.child(
@@ -1197,7 +1210,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.begin_skill(&snapshot))
                         .build(kit)
-                        .key(format!("skill-draft-{}", run.id)),
+                        .key(format!("skill-draft-{}", run.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
                 if state.skill_edit.as_ref() == Some(run) {
                     card = card
@@ -1220,7 +1234,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             Button::new("Save local skill")
                                 .variant(ButtonVariant::Submit)
                                 .on_press(State::save_skill)
-                                .build(kit),
+                                .build(kit)
+                                .h(crate::theme::TOUCH_TARGET),
                         );
                 }
                 if state.coordinator_handoffs.iter().any(|h| h.child == run.id)
@@ -1242,7 +1257,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                         s.inspect_share_withdrawal(bot, chat, parent)
                                     })
                                     .build(kit)
-                                    .key(format!("handoff-withdraw-inspect-{parent}")),
+                                    .key(format!("handoff-withdraw-inspect-{parent}"))
+                                    .h(crate::theme::TOUCH_TARGET),
                             );
                             if let Some(shared) = state
                                 .share_withdrawable
@@ -1263,7 +1279,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                                 s.review_share_withdrawal(bot, chat, &snap)
                                             })
                                             .build(kit)
-                                            .key(format!("handoff-withdraw-review-{parent}")),
+                                            .key(format!("handoff-withdraw-review-{parent}"))
+                                            .h(crate::theme::TOUCH_TARGET),
                                     );
                             }
                             if let Some((shared, r, _)) = &state.share_withdrawal {
@@ -1272,7 +1289,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                     && r.source_chat == chat
                                 {
                                     let nonce = r.nonce.clone();
-                                    card=card.child(text(crate::team_registry::WITHDRAWAL_SCOPE).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(&shared.body).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(format!("Parent run #{} · recipient agent #{} · SHA-256 {} · five-minute review",r.parent,r.lead_bot,r.digest)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm excerpt withdrawal").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_share_withdrawal(&nonce)).build(kit).key(format!("handoff-withdraw-confirm-{parent}"))).child(Button::new("Discard withdrawal review").on_press(State::clear_share_withdrawal).build(kit));
+                                    card=card.child(text(crate::team_registry::WITHDRAWAL_SCOPE).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(&shared.body).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(format!("Parent run #{} · recipient agent #{} · SHA-256 {} · five-minute review",r.parent,r.lead_bot,r.digest)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm excerpt withdrawal").variant(ButtonVariant::Submit).on_press(move|s:&mut State|s.confirm_share_withdrawal(&nonce)).build(kit).key(format!("handoff-withdraw-confirm-{parent}")).h(crate::theme::TOUCH_TARGET)).child(Button::new("Discard withdrawal review").on_press(State::clear_share_withdrawal).build(kit).h(crate::theme::TOUCH_TARGET));
                                 }
                             }
                             if let Some(r) = state.share_withdrawal_receipt.as_ref().filter(|r| {
@@ -1305,14 +1322,15 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             .variant(ButtonVariant::Outline)
                             .on_press(move |s: &mut State| s.begin_handoff_share(&snapshot))
                             .build(kit)
-                            .key(format!("share-handoff-{}", run.id)),
+                            .key(format!("share-handoff-{}", run.id))
+                            .h(crate::theme::TOUCH_TARGET),
                     );
                     if state.share_edit.as_ref() == Some(run) {
                         card=card.child(text("Only this exact selected text will be copied to the originating coordinator. Paste a contiguous excerpt from the result above (up to 2000 UTF-8 bytes).").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                             .child(TextInput::new(&state.share_text).label("Exact shared excerpt").width(None).height(110.).on_edit(|s:&mut State|&mut s.share_text).build(kit).key("handoff-share-text"))
                             .child(text(&state.share_text.text).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
-                            .child(Button::new("Share reviewed excerpt").variant(ButtonVariant::Submit).disabled(state.share_text.text.trim().is_empty()||state.share_text.text.len()>2000).on_press(State::save_handoff_share).build(kit).key("handoff-share-save"))
-                            .child(Button::new("Discard share").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.share_edit=None).build(kit));
+                            .child(Button::new("Share reviewed excerpt").variant(ButtonVariant::Submit).disabled(state.share_text.text.trim().is_empty()||state.share_text.text.len()>2000).on_press(State::save_handoff_share).build(kit).key("handoff-share-save").h(crate::theme::TOUCH_TARGET))
+                            .child(Button::new("Discard share").variant(ButtonVariant::Ghost).on_press(|s:&mut State|s.share_edit=None).build(kit).h(crate::theme::TOUCH_TARGET));
                     }
                 }
             }
@@ -1322,7 +1340,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 let snapshot = run.clone();
                 card=card.child(text("Model-suggested actions are untrusted. Create separate review proposals only; each requires your approval.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
                     .child(Button::new("Review suggested actions").disabled(!state.live_allowed()).variant(ButtonVariant::Outline)
-                        .on_press(move|s:&mut State|s.review_suggestions(&snapshot)).build(kit).key(format!("run-{}-review-suggestions",run.id)));
+                        .on_press(move|s:&mut State|s.review_suggestions(&snapshot)).build(kit).key(format!("run-{}-review-suggestions",run.id)).h(crate::theme::TOUCH_TARGET));
             }
             if run.operation == crate::runs::Operation::FetchWebsite
                 && run.status == crate::runs::Status::Completed
@@ -1369,7 +1387,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                             );
                         })
                         .build(kit)
-                        .key(format!("run-{}-export", run.id)),
+                        .key(format!("run-{}-export", run.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             if let Some(repo) = crate::github_public::summary(run) {
@@ -1453,7 +1472,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                                 .disabled(!state.live_allowed() || run.chat != state.current().id)
                                 .on_press(move |s: &mut State| s.prepare_tool(&command))
                                 .build(kit)
-                                .key(format!("search-board-{}-{i}", run.id)),
+                                .key(format!("search-board-{}-{i}", run.id))
+                                .h(crate::theme::TOUCH_TARGET),
                         );
                     }
                     card = card.child(item.key(format!("search-result-{}-{i}", run.id)));
@@ -1475,7 +1495,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             {
                 let snap = run.clone();
                 card=card.child(text("Required local preflight: exact registered payload shape, current owner/chat, restrictions and pause state. Does not verify external destination or substitute for approval. Valid for five minutes; run again if expired.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
-                    .child(Button::new("Run local security preflight").disabled(run.chat!=state.current().id||!state.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.check_tool_preflight(&snap)).build(kit).key(format!("run-{}-preflight",run.id)));
+                    .child(Button::new("Run local security preflight").disabled(run.chat!=state.current().id||!state.live_allowed()).variant(ButtonVariant::Outline).on_press(move|s:&mut State|s.check_tool_preflight(&snap)).build(kit).key(format!("run-{}-preflight",run.id)).h(crate::theme::TOUCH_TARGET));
             }
             let actions = match run.status {
                 crate::runs::Status::AwaitingApproval => vec![
@@ -1492,6 +1512,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.decide_run(&snapshot, decision))
                         .build(kit)
+                        .h(crate::theme::TOUCH_TARGET)
                         .key(format!("run-{}-{}", run.id, label.to_lowercase()))
                         .h(crate::theme::TOUCH_TARGET),
                 );
@@ -1558,9 +1579,25 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     } else if state.activity_tab == 2 {
         entries = entries
             .child(
-                text(&state.profile.name)
-                    .font(kit.ty.body_medium)
-                    .color(kit.c.text_base),
+                col()
+                    .w_full()
+                    .padding(crate::theme::SPACE_MD)
+                    .gap(crate::theme::SPACE_XS)
+                    .radius(crate::theme::RADIUS_MD)
+                    .fill(kit.c.layer_01)
+                    .key("identity-card")
+                    .child(
+                        text(&state.profile.name)
+                            .font(kit.ty.body_medium)
+                            .color(kit.c.text_base)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        text("Identity, Soul and Memory for this agent.")
+                            .font(kit.ty.small)
+                            .color(kit.c.text_muted)
+                            .wrap(),
+                    ),
             )
             .child(
                 Button::new("Soul — edit identity and personality")
@@ -1586,8 +1623,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
     } else if state.live_allowed() {
         entries=entries.child(text("Local deadline inbox").font(kit.ty.ui_medium).color(kit.c.text_base))
             .child(text("Recorded overdue project, milestone and responsibility snapshots. Monitoring is optional and agent-specific. Generic desktop alerts are separately enabled; no email or external delivery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
-            .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines"))
-            .child(Button::new(if state.deadline_monitor.is_some_and(|m|m.bot==state.active_bot_id()&&m.enabled){"Disable persistent deadline monitoring"}else{"Enable persistent deadline monitoring"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines"));
+            .child(Button::new("Scan local deadlines now").variant(ButtonVariant::Outline).on_press(State::scan_deadlines).build(kit).key("scan-deadlines").h(crate::theme::TOUCH_TARGET))
+            .child(Button::new(if state.deadline_monitor.is_some_and(|m|m.bot==state.active_bot_id()&&m.enabled){"Disable persistent deadline monitoring"}else{"Enable persistent deadline monitoring"}).variant(ButtonVariant::Outline).on_press(State::toggle_deadline_monitor).build(kit).key("monitor-deadlines").h(crate::theme::TOUCH_TARGET));
         if let Some(m) = state
             .deadline_monitor
             .filter(|m| m.bot == state.active_bot_id())
@@ -1607,19 +1644,20 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .wrap_anywhere(),
             );
         }
-        entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Review enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle"))
+        entries=entries.child(Button::new(if state.desktop_alert_policy.is_some_and(|p|p.enabled&&p.owner==state.active_bot_id()){"Disable generic desktop alerts"}else{"Review enable generic desktop alerts for future deadlines"}).variant(ButtonVariant::Outline).on_press(State::toggle_desktop_deadline_alert).build(kit).key("desktop-alert-toggle").h(crate::theme::TOUCH_TARGET))
         .child(text(format!("Desktop notification requests accepted: {} · unknown: {}. Generic message only; acceptance is not proof of display.",state.desktop_alert_counts.0,state.desktop_alert_counts.1)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere());
         if let Some((r, until)) = state.desktop_alert_review.as_ref().filter(|(r, _)| {
             r.evidence.owner == state.active_bot_id() && r.evidence.chat == state.current().id
         }) {
             let nonce = r.nonce.clone();
-            entries=entries.child(text("Exact future-only generic desktop alert policy. No private text or remote delivery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed local desktop alert enable").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_desktop_alert_enable(&nonce)).build(kit)).child(Button::new("Discard alert review").on_press(State::clear_desktop_alert_review).build(kit));
+            entries=entries.child(text("Exact future-only generic desktop alert policy. No private text or remote delivery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(text(serde_json::to_string_pretty(&r.evidence).unwrap_or_default()).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed local desktop alert enable").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_desktop_alert_enable(&nonce)).build(kit).h(crate::theme::TOUCH_TARGET)).child(Button::new("Discard alert review").on_press(State::clear_desktop_alert_review).build(kit).h(crate::theme::TOUCH_TARGET));
         }
         entries = entries.child(
             Button::new("Inspect desktop alert policy and delivery history")
                 .on_press(State::inspect_desktop_alert_history)
                 .build(kit)
-                .key("desktop-alert-history"),
+                .key("desktop-alert-history")
+                .h(crate::theme::TOUCH_TARGET),
         );
         if let Some((owner, chat, h)) = state
             .desktop_alert_history
@@ -1652,7 +1690,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(
                 Button::new("Close desktop alert history")
                     .on_press(State::clear_desktop_alert_review)
-                    .build(kit),
+                    .build(kit)
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         if let Some(note) = &state.deadline_notice {
@@ -1714,7 +1753,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.cancel_briefing(&snap))
                         .build(kit)
-                        .key(format!("briefing-cancel-{}", b.id)),
+                        .key(format!("briefing-cancel-{}", b.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             entries = entries.child(card.key(format!("scheduled-briefing-{}", b.id)));
@@ -1786,7 +1826,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut State| s.review_briefing_policy(&snap))
                     .build(kit)
-                    .key(format!("briefing-policy-{}", b.id)),
+                    .key(format!("briefing-policy-{}", b.id))
+                    .h(crate::theme::TOUCH_TARGET),
                 );
                 if let Some(r) = state
                     .briefing_policy_review
@@ -1794,8 +1835,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .filter(|r| r.briefing == *b)
                 {
                     card=card.child(text(match &r.resume{Some(o)=>format!("Resume exact policy r{} at {}. Skip missed dates; no external action.",b.revision,o.label),None=>format!("Pause exact policy r{}; retain latest content and receipts.",b.revision)}).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere())
-                        .child(Button::new("Confirm briefing policy change").variant(ButtonVariant::Submit).on_press(State::apply_briefing_policy).build(kit).key("briefing-policy-confirm"))
-                        .child(Button::new("Discard policy review").on_press(|s:&mut State|s.briefing_policy_review=None).build(kit));
+                        .child(Button::new("Confirm briefing policy change").variant(ButtonVariant::Submit).on_press(State::apply_briefing_policy).build(kit).key("briefing-policy-confirm").h(crate::theme::TOUCH_TARGET))
+                        .child(Button::new("Discard policy review").on_press(|s:&mut State|s.briefing_policy_review=None).build(kit).h(crate::theme::TOUCH_TARGET));
                 }
             }
             if b.status != "cancelled" {
@@ -1805,12 +1846,13 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.cancel_recurring_briefing(&snap))
                         .build(kit)
-                        .key(format!("recurring-briefing-cancel-{}", b.id)),
+                        .key(format!("recurring-briefing-cancel-{}", b.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             entries = entries.child(card.key(format!("recurring-briefing-{}", b.id)));
         }
-        entries=entries.child(text("200 active records; dismissed rows retain exact occurrence identity and desktop evidence. 4096 retained per agent, 65536 globally; no automatic pruning or reissue. Restart monitoring explicitly after active capacity recovery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Inspect reviewed inbox history").on_press(State::inspect_deadline_history).build(kit).key("deadline-history"));
+        entries=entries.child(text("200 active records; dismissed rows retain exact occurrence identity and desktop evidence. 4096 retained per agent, 65536 globally; no automatic pruning or reissue. Restart monitoring explicitly after active capacity recovery.").font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Inspect reviewed inbox history").on_press(State::inspect_deadline_history).build(kit).key("deadline-history").h(crate::theme::TOUCH_TARGET));
         if let Some((bot, chat, rows)) = state
             .deadline_history
             .as_ref()
@@ -1838,7 +1880,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
             entries = entries.child(
                 Button::new("Close inbox history")
                     .on_press(State::clear_deadline_review)
-                    .build(kit),
+                    .build(kit)
+                    .h(crate::theme::TOUCH_TARGET),
             );
         }
         let visible = state
@@ -1892,7 +1935,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                         .variant(ButtonVariant::Outline)
                         .on_press(move |s: &mut State| s.change_deadline(&read, false))
                         .build(kit)
-                        .key(format!("deadline-read-{}", item.id)),
+                        .key(format!("deadline-read-{}", item.id))
+                        .h(crate::theme::TOUCH_TARGET),
                 );
             }
             card = card.child(
@@ -1900,7 +1944,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                     .variant(ButtonVariant::Ghost)
                     .on_press(move |s: &mut State| s.change_deadline(&dismiss, true))
                     .build(kit)
-                    .key(format!("deadline-dismiss-{}", item.id)),
+                    .key(format!("deadline-dismiss-{}", item.id))
+                    .h(crate::theme::TOUCH_TARGET),
             );
             if let Some((r, until)) = state
                 .deadline_review
@@ -1908,7 +1953,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
                 .filter(|(r, _)| r.item == *item && r.evidence.chat == state.current().id)
             {
                 let nonce = r.nonce.clone();
-                card=card.child(text(format!("Exact local {} for item #{} · source r{} · UTC due {}. No delivery or recall claim.",r.evidence.action,item.id,item.revision,item.due)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed inbox change").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_deadline_change(&nonce)).build(kit)).child(Button::new("Discard review").on_press(State::clear_deadline_review).build(kit));
+                card=card.child(text(format!("Exact local {} for item #{} · source r{} · UTC due {}. No delivery or recall claim.",r.evidence.action,item.id,item.revision,item.due)).font(kit.ty.small).color(kit.c.text_base).wrap_anywhere()).child(Button::new("Confirm reviewed inbox change").disabled(std::time::Instant::now()>=*until).on_press(move|s:&mut State|s.confirm_deadline_change(&nonce)).build(kit).h(crate::theme::TOUCH_TARGET)).child(Button::new("Discard review").on_press(State::clear_deadline_review).build(kit).h(crate::theme::TOUCH_TARGET));
             }
             entries = entries.child(card.key(format!("deadline-{}", item.id)));
         }
