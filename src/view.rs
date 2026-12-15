@@ -3915,6 +3915,90 @@ mod intelligence_native_tests {
         }
     }
     #[test]
+    fn settings_honest_rows_52_column_720() {
+        fn rect_of_key(r: &Runtime<State>, key: &str) -> [f32; 4] {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect)
+                .next()
+                .unwrap_or([0.0; 4])
+        }
+        assert_eq!(crate::theme::SETTINGS_COLUMN, 720.0);
+        assert_eq!(crate::theme::SETTINGS_ROW, 52.0);
+        let mut s = State::default();
+        s.open_settings();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 2600.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for key in [
+            "settings-appearance",
+            "settings-connectors",
+            "settings-data-controls",
+            "settings-browser-permissions",
+            "settings-website-permissions",
+            "settings-wallet",
+            "settings-secure-store",
+            "settings-messaging-channels",
+            "settings-devices",
+            "settings-notifications",
+            "settings-help",
+            "settings-legal",
+        ] {
+            let rect = rect_of_key(&r, key);
+            assert!(rect[3] >= 52.0, "{key} height {}", rect[3]);
+            assert!(rect[2] <= 720.0, "{key} width {}", rect[2]);
+        }
+        let mut s = State::default();
+        s.open_data_controls();
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 1600.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        for key in [
+            "data-archived",
+            "data-import-memory",
+            "data-export-information",
+            "data-reset-agent",
+        ] {
+            assert!(
+                rect_of_key(&r, key)[3] >= 52.0,
+                "{key} height {}",
+                rect_of_key(&r, key)[3]
+            );
+        }
+        assert!(rect_of_key(&r, "settings-subpage-back")[3] >= 44.0);
+    }
+    #[test]
+    fn browser_permissions_surface_rows_52_fail_closed() {
+        fn height_of_key(r: &Runtime<State>, key: &str) -> f32 {
+            r.elements()
+                .iter()
+                .filter(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .map(|e| e.rect[3])
+                .fold(f32::NEG_INFINITY, f32::max)
+        }
+        let mut s = State::default();
+        s.dialog = crate::app::Dialog::BotComputer;
+        let mut r = super::boxed_test_runtime(s, view, (1440.0, 3200.0), Env::new(false, 1.0));
+        r.frame(0.0);
+        assert!(r.find("browser-permissions").is_some());
+        for key in [
+            "browser-extension",
+            "browser-perm-read",
+            "browser-perm-write",
+            "browser-background-sync",
+            "browser-clear-cookies",
+            "browser-websites",
+            "browser-protocol-ssh",
+            "browser-protocol-smtp",
+            "browser-protocol-tcp-udp",
+        ] {
+            assert!(
+                height_of_key(&r, key) >= 52.0,
+                "{key} height {}",
+                height_of_key(&r, key)
+            );
+        }
+    }
+    #[test]
     fn call_invite_touch_targets_at_least_44() {
         fn rect_of_key(r: &Runtime<State>, key: &str) -> [f32; 4] {
             r.elements()
