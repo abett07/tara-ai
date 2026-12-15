@@ -1,0 +1,2 @@
+# Batch10 independent QA — dispatched by lead, owner goal P120->110
+Read-only scope. Start D7 SR-204 evidence-first audit of 03d98a2 + current base; evaluate full original requirement, inspect retained native logs/artifacts, exact recipe revisions and scaling, report C/P with gaps. No coding or ledger change. Then D1/3/5/9 only when delivered, no self-certification. Prior SR-153 verdict remains separate reconciliation. Evidence under evidence/muse1-qa/batch10/; update own STATE section. Do not count unconfirmed P120 rows. No heavyweight build while Qwen loaded.

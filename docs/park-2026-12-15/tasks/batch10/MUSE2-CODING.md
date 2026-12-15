@@ -1,0 +1,2 @@
+# Batch10 coding — queued after SR-198 handoff
+D9 SR-207 fitness goal planning/tracking. Audit existing 0edc3eb and 7ed048a and original requirement, identify precise residual changed-source/reopen/delete/scope/Space linkage gaps. Claim exact disjoint files with lead before edit. Do not share goal or create inferred grants. Existing SR-198 branch remains separate, no P credit absent independent verdict. Own branch only, evidence and handoff. No shared files without lead release, merge/push/deploy or heavyweight tests while Qwen loaded.

@@ -1,0 +1,76 @@
+diff --git a/src/study_tracker_template.rs b/src/study_tracker_template.rs
+index a616878..66de567 100644
+--- a/src/study_tracker_template.rs
++++ b/src/study_tracker_template.rs
+@@ -1,9 +1,69 @@
+-//! Produce a native study-session draft; only reviewed lesson state and scores
+-//! should enter the separate study_progress helper.
++//! Legacy native study-session drafts and the editable SR-216 plan contract.
++//! Recorded minutes never imply completion, scores or mastery.
++
++// Keep the owned increment reachable without changing the shared module list.
++#[path = "learning_plan_personalized.rs"]
++pub mod learning_plan_personalized;
+ 
+ use crate::artifact_table::{ArtifactTable, MAX_ROWS};
+ use crate::study_progress::MAX_LESSONS;
+ 
++/// Native projection of explicit lesson planning and observations. The complete
++/// draft (goal, level, preferences, activity and horizon) must also be shown in
++/// the lead's review UI; this table alone is not the full save review.
++/// Artifact table size limits apply independently of the JSON plan contract.
++pub fn build_learning_plan_table(
++    draft: &learning_plan_personalized::Draft,
++) -> Result<ArtifactTable, String> {
++    use learning_plan_personalized::ObservedStatus;
++    let unknown = |value: Option<u32>| {
++        value
++            .map(|n| n.to_string())
++            .unwrap_or_else(|| "Unknown".into())
++    };
++    let rows = draft
++        .sequence()?
++        .into_iter()
++        .map(|lesson| {
++            vec![
++                lesson.id.clone(),
++                lesson.title.clone(),
++                if lesson.prerequisites.is_empty() {
++                    "None supplied".into()
++                } else {
++                    lesson.prerequisites.join(", ")
++                },
++                unknown(lesson.planned_minutes.map(u32::from)),
++                unknown(lesson.planned_completion_percent.map(u32::from)),
++                match lesson.observed_status {
++                    ObservedStatus::Unknown => "Unknown",
++                    ObservedStatus::NotStarted => "Not started",
++                    ObservedStatus::InProgress => "In progress",
++                    ObservedStatus::Completed => "Completed (user reported)",
++                }
++                .into(),
++                unknown(lesson.observed_completion_percent.map(u32::from)),
++                unknown(lesson.observed_minutes),
++            ]
++        })
++        .collect();
++    ArtifactTable::new(
++        [
++            "Lesson ID",
++            "Title",
++            "Prerequisites",
++            "Planned minutes",
++            "Planned completion %",
++            "Observed status",
++            "Observed completion %",
++            "Observed minutes",
++        ]
++        .map(String::from)
++        .to_vec(),
++        rows,
++    )
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct StudySession<'a> {
+     pub subject: &'a str,

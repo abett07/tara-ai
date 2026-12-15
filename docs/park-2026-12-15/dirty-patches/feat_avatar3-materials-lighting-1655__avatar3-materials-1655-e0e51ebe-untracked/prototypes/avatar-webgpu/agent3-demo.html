@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T.A.R.A. Avatar — Agent 3 Asset/Material Pass</title>
+<style>
+  body{margin:0;background:#0b0d14;color:#e8ecf4;font-family:system-ui,sans-serif;display:flex}
+  #stage{position:relative}
+  canvas{display:block}
+  #hud{width:340px;padding:16px;background:rgba(20,24,38,.92);border-left:1px solid #3a2a5e}
+  h1{font-size:17px;margin:0 0 4px} .sub{color:#a99fd0;font-size:12px;margin-bottom:12px}
+  button{background:#241a3d;color:#e8ecf4;border:1px solid #6d4fc2;border-radius:8px;padding:7px 12px;margin:2px;cursor:pointer}
+  button.on{background:#6d4fc2}
+  label{display:block;font-size:12px;color:#aab4c8;margin:10px 0 2px}
+  input[type=range]{width:100%}
+  #log{white-space:pre-wrap;font-family:monospace;font-size:11px;color:#9fe8c0;background:#0d1420;border-radius:8px;padding:10px;margin-top:12px;min-height:180px}
+  #viewlabel{position:absolute;left:14px;bottom:12px;font-weight:700;letter-spacing:.08em;text-shadow:0 2px 8px #000}
+</style></head>
+<body>
+<div id="stage"><canvas id="c" width="980" height="980"></canvas><div id="viewlabel"></div></div>
+<aside id="hud">
+  <h1>Agent 3 — Asset / Material Pass</h1>
+  <div class="sub">Maya GLB (Agent 2 topology) + dual-layer eyes, Kajiya-Kay hair cards,
+  HDR neon piping, skin LUT (Tier0/1), SH lighting, ACES + bloom. No shadow maps (contract Rule 4).</div>
+  <div>
+    <button data-tier="0">Low T0</button><button data-tier="1" class="on">Mid T1</button><button data-tier="2">High T2</button>
+  </div>
+  <label>Smile <span id="v-smile">0</span></label><input id="s-smile" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Talk <span id="v-talk">0</span></label><input id="s-talk" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Blink <span id="v-blink">0</span></label><input id="s-blink" type="range" min="0" max="1" step="0.01" value="0">
+  <div id="log">loading…</div>
+</aside>
+<img src="/slow" width="1" height="1" alt="">
+<script type="importmap">
+{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  CHARACTER_MATERIAL_SPEC, classifyCharacterPart, createGradientBackground,
+  AvatarBloomPass, STUDIO_SH_L2, SH_GLSL, NEON_PURPLE_HDR,
+} from './avatar-materials.js';
+
+const params = new URLSearchParams(location.search);
+const view = params.get('view') || 'front'; // before|front|34|wire|face
+const canvas = document.getElementById('c');
+const logEl = document.getElementById('log');
+document.getElementById('viewlabel').textContent =
+  { before:'BEFORE — authored materials, old rig', front:'AFTER — FRONT', '34':'AFTER — 3/4 VIEW',
+    wire:'WIREFRAME', face:'AFTER — FACE CLOSE-UP (eyes / hair / skin LUT)' }[view] || view;
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alphaToCoverage: true });
+renderer.setSize(980, 980, false);
+const gl = renderer.getContext();
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+const rendererName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+
+const lutTex = new THREE.TextureLoader().load('./agent3-assets/skin-lut.png');
+lutTex.colorSpace = THREE.NoColorSpace; lutTex.minFilter = THREE.LinearFilter; lutTex.generateMipmaps = false;
+
+const SH_UNIFORM = { value: STUDIO_SH_L2.map(c => new THREE.Vector3(...c)) };
+const KEY_DIR = new THREE.Vector3(0.45, 0.75, 0.65).normalize();
+
+// --- skin: pre-integrated LUT (1 fetch) + SH ambient + dual specular + freckles
+function skinMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uLut: { value: lutTex }, uSH: SH_UNIFORM,
+      uKeyDir: { value: KEY_DIR }, uKeyColor: { value: new THREE.Color('#FFE3C2').multiplyScalar(1.15) },
+      uSkin: { value: new THREE.Color('#D89A72') },
+      uCurvature: { value: 0.45 }, uCamPos: { value: camera.position },
+    },
+    vertexShader: `varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      void main(){ vN = normalize(mat3(modelMatrix) * normal); vL = position;
+        vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `precision highp float;
+      varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      uniform sampler2D uLut; uniform vec3 uSH[9]; uniform vec3 uKeyDir; uniform vec3 uKeyColor;
+      uniform vec3 uSkin; uniform float uCurvature; uniform vec3 uCamPos;
+      ${SH_GLSL}
+      float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
+      void main(){
+        vec3 N = normalize(vN);
+        // micro-normal: pore-scale perturbation (freckle/pore detail, Tier1)
+        vec3 micro = vec3(hash(floor(vL*220.0)), hash(floor(vL*220.0)+7.0), hash(floor(vL*220.0)+13.0)) - 0.5;
+        vec3 Nm = normalize(N + micro * 0.06);
+        float ndotl = dot(N, uKeyDir);
+        vec3 lut = texture2D(uLut, vec2(ndotl*0.5+0.5, uCurvature*0.5)).rgb; // 1 fetch
+        vec3 ambient = evalSHL2(N, uSH) * 0.55;
+        // freckles: clustered spots on front-facing skin
+        float spot = smoothstep(0.93, 0.995, hash(floor(vL*90.0))) * smoothstep(0.2,0.6,N.z);
+        vec3 albedo = mix(uSkin, uSkin*vec3(0.55,0.38,0.30), spot*0.8);
+        vec3 diffuse = albedo * (lut * uKeyColor + ambient);
+        vec3 V = normalize(uCamPos - vW);
+        vec3 H = normalize(uKeyDir + V);
+        float spec = pow(max(dot(Nm,H),0.0), 90.0)*0.35 + pow(max(dot(Nm,H),0.0), 18.0)*0.12; // dual lobe
+        float rim = pow(1.0 - max(dot(N,V),0.0), 3.0) * 0.25;
+        vec3 col = diffuse + spec * uKeyColor + rim * vec3(0.45,0.25,0.8);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// --- hair: Kajiya-Kay anisotropic + strand alpha-to-coverage (no clay blob)
+function hairMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uSH: SH_UNIFORM, uKeyDir: { value: KEY_DIR }, uCamPos: { value: camera.position },
+      uBase: { value: new THREE.Color('#2A1B12') } },
+    vertexShader: `varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      void main(){ vN = normalize(mat3(modelMatrix) * normal); vL = position;
+        vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `precision highp float;
+      varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      uniform vec3 uSH[9]; uniform vec3 uKeyDir; uniform vec3 uCamPos; uniform vec3 uBase;
+      ${SH_GLSL}
+      float hash(float p){ return fract(sin(p*127.1)*43758.5453); }
+      void main(){
+        vec3 N = normalize(vN);
+        vec3 down = vec3(0.0,-1.0,0.0);
+        vec3 T = normalize(down - N * dot(N, down) + vec3(0.001)); // strand dir
+        vec3 V = normalize(uCamPos - vW);
+        vec3 H = normalize(uKeyDir + V);
+        float th = dot(T, H);
+        float kk1 = pow(sqrt(max(0.0, 1.0 - th*th)), 90.0);        // primary band
+        vec3 T2 = normalize(T + N * 0.35);
+        float th2 = dot(T2, H);
+        float kk2 = pow(sqrt(max(0.0, 1.0 - th2*th2)), 28.0);      // secondary (purple-tinted)
+        float strand = 0.75 + 0.25 * sin(vL.x*260.0 + hash(floor(vL.x*90.0))*6.28);
+        vec3 col = uBase * (evalSHL2(N, uSH)*0.8 + max(dot(N,uKeyDir),0.0)*0.7) * strand
+          + kk1 * vec3(1.0,0.9,0.8) * 0.55 + kk2 * vec3(0.55,0.3,0.95) * 0.5;
+        float rim = pow(1.0 - max(dot(N,V),0.0), 2.5);
+        col += rim * vec3(0.4,0.18,0.75) * 0.6;
+        // strand alpha: alpha-to-coverage breaks the solid silhouette
+        float alpha = 0.82 + 0.18 * sin(vL.x*340.0 + vL.y*40.0);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+// --- eyes: parallax iris + wet cornea specular + tearline
+function irisMaterial(center, radius) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uCamPos: { value: camera.position }, uKeyDir: { value: KEY_DIR },
+      uCenter: { value: center }, uRadius: { value: radius } },
+    vertexShader: `varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      void main(){ vN = normalize(mat3(modelMatrix) * normal); vL = (modelMatrix * vec4(position,1.0)).xyz;
+        vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `precision highp float;
+      varying vec3 vN; varying vec3 vW; varying vec3 vL;
+      uniform vec3 uCamPos; uniform vec3 uKeyDir; uniform vec3 uCenter; uniform float uRadius;
+      void main(){
+        vec3 N = normalize(vN);
+        vec3 V = normalize(uCamPos - vW);
+        // parallax: iris pattern sits behind cornea surface (depth 0.35)
+        vec2 p = (vL.xy - uCenter.xy) / uRadius;
+        p -= V.xy * 0.35 * (1.0 - dot(p,p)*0.5);
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+        float fibres = 0.5 + 0.5*sin(ang*42.0 + sin(r*22.0)*2.0);
+        vec3 iris = mix(vec3(0.16,0.07,0.02), vec3(0.62,0.34,0.10), smoothstep(0.15,0.75,r));
+        iris *= 0.75 + 0.45*fibres;
+        iris = mix(iris, vec3(0.05,0.03,0.02), smoothstep(0.82,0.98,r)); // limbal ring
+        iris = mix(vec3(0.01), iris, smoothstep(0.30,0.38,r));           // pupil
+        // wet cornea specular (sharp) + soft sheen
+        vec3 H = normalize(uKeyDir + V);
+        float wet = pow(max(dot(N,H),0.0), 240.0)*1.6 + pow(max(dot(N,H),0.0), 36.0)*0.18;
+        // tearline: bright meniscus band at lower rim
+        float tear = smoothstep(0.75,0.98,-p.y) * smoothstep(1.0,0.85,r) * 0.5;
+        vec3 col = iris + wet + tear*vec3(0.8,0.85,1.0);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+function physical(spec) {
+  const s = { ...spec };
+  if (s.emissiveIntensity >= 4) { s.emissive = new THREE.Color(...NEON_PURPLE_HDR); }
+  return new THREE.MeshPhysicalMaterial(s);
+}
+
+const gltf = await new GLTFLoader().loadAsync('./agent3-assets/maya.glb');
+const model = gltf.scene;
+scene.add(model);
+const box = new THREE.Box3().setFromObject(model);
+const size = box.getSize(new THREE.Vector3());
+const center = box.getCenter(new THREE.Vector3());
+const headBox = new THREE.Box3();
+const partCounts = {};
+let morphMeshes = 0, uvMeshes = 0, triCount = 0;
+
+model.traverse(node => {
+  if (!node.isMesh) return;
+  if (node.morphTargetInfluences?.length) morphMeshes += 1;
+  if (node.geometry?.attributes?.uv) uvMeshes += 1;
+  const idx = node.geometry?.index;
+  triCount += (idx ? idx.count : node.geometry.attributes.position.count) / 3;
+  if (node.name === 'head') headBox.setFromObject(node);
+});
+
+if (view === 'before') {
+  renderer.toneMapping = THREE.NoToneMapping;
+  scene.background = new THREE.Color(0x14171f);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x33415c, 1.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 3, 4); scene.add(key);
+} else {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene.add(createGradientBackground(THREE));
+  // PMREM room env for metal/cloth IBL (baked studio, no shadow maps)
+  const { applyAvatarEnvironment, addAvatarLighting } = await import('./avatar-materials.js');
+  applyAvatarEnvironment(THREE, renderer, scene);
+  const lights = addAvatarLighting(THREE, scene);
+  lights.key.castShadow = false; // contract: no heavy shadow maps Tier0/1
+  const skin = skinMaterial(); const hair = hairMaterial();
+  model.traverse(node => {
+    if (!node.isMesh) return;
+    const name = node.name;
+    const role = classifyCharacterPart(name, node.material?.name);
+    partCounts[role] = (partCounts[role] || 0) + 1;
+    if (view === 'wire') { node.material = new THREE.MeshBasicMaterial({ wireframe: true, color: 0x8a6bc9 }); return; }
+    if (['head','neck','hands','torso_skin','nose'].includes(name)) node.material = skin;
+    else if (name.startsWith('hair') || name === 'lashes_brows') node.material = hair;
+    else if (name === 'iris' || name === 'pupils') {
+      const b = new THREE.Box3().setFromObject(node);
+      const c = b.getCenter(new THREE.Vector3());
+      const s = b.getSize(new THREE.Vector3());
+      node.material = irisMaterial(c, Math.max(s.x, s.y) * 0.5);
+    }
+    else if (name === 'eye_whites') node.material = physical({ color:'#F2EDE6', roughness:0.15, clearcoat:1, clearcoatRoughness:0.08, envMapIntensity:0.9 });
+    else if (name === 'eye_glints') node.material = physical({ color:'#FFFFFF', emissive:'#FFFFFF', emissiveIntensity:1.2, roughness:0.1 });
+    else if (name === 'lips' || name === 'mouth_line') node.material = physical({ color:'#9A5560', roughness:0.35, clearcoat:0.5, envMapIntensity:0.6 });
+    else if (name === 'freckles' || name === 'blush') node.material = new THREE.MeshBasicMaterial({ color:0x8A5A40, transparent:true, opacity:0.35, depthWrite:false });
+    else if (role === 'emissiveNeon' || name.includes('neon') || name.includes('led')) node.material = physical(CHARACTER_MATERIAL_SPEC.emissiveNeon);
+    else if (role === 'metal' || name === 'buckles' || name === 'pendant' || name === 'choker') node.material = physical(CHARACTER_MATERIAL_SPEC.metal);
+    else if (role === 'fabric' || ['cropped_hoodie','hood','hoodie_sleeves','cargo_pants','crop_top','backpack','sneakers','fingerless_gloves'].includes(name))
+      node.material = physical(CHARACTER_MATERIAL_SPEC.fabric);
+    else node.material = physical(CHARACTER_MATERIAL_SPEC.fabric);
+  });
+}
+
+// camera framing
+const dist = size.y * 1.55;
+if (view === 'face') {
+  const hc = headBox.getCenter(new THREE.Vector3());
+  const hs = headBox.getSize(new THREE.Vector3());
+  camera.position.set(hc.x + hs.x * 0.35, hc.y + hs.y * 0.08, hc.z + hs.y * 2.1);
+  camera.lookAt(hc.x, hc.y, hc.z);
+} else if (view === '34') {
+  camera.position.set(center.x + dist * 0.55, center.y + size.y * 0.08, center.z + dist * 0.85);
+  camera.lookAt(center.x, center.y, center.z);
+} else {
+  camera.position.set(center.x, center.y + size.y * 0.02, center.z + dist);
+  camera.lookAt(center.x, center.y, center.z);
+}
+
+const bloom = (view !== 'before' && view !== 'wire')
+  ? new AvatarBloomPass(THREE, renderer, 980, 980) : null;
+
+// tier switch + sliders (morphs: Agent 4 contract; GLB currently has none)
+let tier = 1;
+document.querySelectorAll('[data-tier]').forEach(btn => btn.onclick = () => {
+  tier = Number(btn.dataset.tier);
+  document.querySelectorAll('[data-tier]').forEach(b => b.classList.toggle('on', b === btn));
+  log(`tier -> ${tier} (${['Low: LUT+SH, no bloom','Mid: LUT+SH+bloom','High: SSS spec + bloom'][tier]})`);
+});
+for (const k of ['smile','talk','blink']) {
+  const el = document.getElementById('s-' + k);
+  el.oninput = () => { document.getElementById('v-' + k).textContent = el.value; };
+}
+const lines = [];
+function log(s) { lines.push(s); logEl.textContent = lines.slice(-14).join('\n'); }
+log(`view=${view} renderer=${rendererName}`);
+log(`webgpu=${'gpu' in navigator} path=WebGL2 (material proof; WebGPU cascade = Agent1)`);
+log(`tris=${Math.round(triCount)} morphMeshes=${morphMeshes} uvMeshes=${uvMeshes}`);
+log(`parts=${JSON.stringify(partCounts)}`);
+log(morphMeshes === 0 ? 'sliders: no morph targets in GLB yet (Agent4 contract pending) — wired, inert' : 'sliders: morphs live');
+
+// FPS measure: 30 warmup + 240 frames, slight camera sway so nothing is cached-static
+let frames = 0; const times = []; let last = performance.now();
+const baseX = camera.position.x;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = now - last; last = now;
+  camera.position.x = baseX + Math.sin(now * 0.0004) * size.y * 0.01;
+  camera.lookAt(center.x, view === 'face' ? headBox.getCenter(new THREE.Vector3()).y : center.y, center.z);
+  if (bloom && tier > 0) bloom.render(scene, camera); else renderer.render(scene, camera);
+  frames += 1;
+  if (frames > 30 && times.length < 240) times.push(dt);
+  if (times.length === 240 && !frame.done) {
+    frame.done = true;
+    const sorted = [...times].sort((a, b) => a - b);
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    const result = {
+      view, renderer: rendererName, webgpu: 'gpu' in navigator,
+      fpsAvg: Math.round(1000 / avg * 10) / 10, frameMsAvg: Math.round(avg * 100) / 100,
+      frameMsP95: Math.round(sorted[Math.floor(sorted.length * 0.95)] * 100) / 100,
+      drawCalls: renderer.info.render.calls, tris: Math.round(triCount),
+      heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+      morphMeshes, uvMeshes, partCounts,
+    };
+    log(`FPS avg=${result.fpsAvg} frame=${result.frameMsAvg}ms p95=${result.frameMsP95}ms`);
+    log(`drawCalls=${result.drawCalls} heapMB=${result.heapMB}`);
+    window.__result = result;
+    fetch('/result', { method: 'POST', body: JSON.stringify(result) });
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

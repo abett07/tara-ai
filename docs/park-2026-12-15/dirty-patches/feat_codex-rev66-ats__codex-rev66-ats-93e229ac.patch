@@ -1,0 +1,515 @@
+diff --git a/src/local_ats.rs b/src/local_ats.rs
+index 77bb985..5d1787b 100644
+--- a/src/local_ats.rs
++++ b/src/local_ats.rs
+@@ -451,7 +451,8 @@ pub fn claim(
+ }
+ pub fn verify_transport(v: &Value, rid: &str, action: &str, owner: i64) -> Result<(), ()> {
+     let r = &v["receipt"];
+-    if r["request"] != rid
++    if !hex(rid, 32)
++        || r["request"] != rid
+         || r["action"] != action
+         || r["agent"] != owner
+         || r["fixture_only"] != true
+@@ -462,6 +463,37 @@ pub fn verify_transport(v: &Value, rid: &str, action: &str, owner: i64) -> Resul
+     }
+     Ok(())
+ }
++fn review_proof<'a>(m: &Manifest, result: &'a Value) -> rusqlite::Result<&'a str> {
++    if result["manifest"] != m.digest()
++        || result.get("_local_reconciliation").is_some()
++        || result["outbound_bytes_verified"] != true
++        || result["external_submission"] != false
++        || result["fields"] != json!(m.fields())
++        || result["original"]
++            != json!({"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256})
++    {
++        return Err(invalid());
++    }
++    result["review"]
++        .as_str()
++        .filter(|s| hex(s, 64))
++        .ok_or_else(invalid)
++}
++fn completed_review(c: &Connection, id: i64, m: &Manifest) -> rusqlite::Result<()> {
++    let (rid, raw, token): (String, String, String) = c.query_row(
++        "SELECT a.request,a.receipt,t.review FROM local_ats_actions a JOIN local_ats_transfers t ON t.id=a.transfer WHERE a.transfer=? AND a.action='review' AND a.status='completed' AND t.receipt=a.receipt",
++        [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
++    )?;
++    if raw.len() > 32768 {
++        return Err(invalid());
++    }
++    let v: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
++    verify_transport(&v, &rid, "review", m.owner).map_err(|_| invalid())?;
++    if review_proof(m, &v)? != token {
++        return Err(invalid());
++    }
++    Ok(())
++}
+ /// Caller records unknown on *any* I/O, parsing or proof error. It never schedules another attempt.
+ pub fn finish(
+     tx: &Transaction<'_>,
+@@ -472,31 +504,25 @@ pub fn finish(
+     result: &Value,
+ ) -> rusqlite::Result<()> {
+     verify_transport(result, rid, action, m.owner).map_err(|_| invalid())?;
+-    let (status, _) = record(tx, id, m)?;
+-    if result["manifest"] != m.digest() {
++    let (status, parent_review) = record(tx, id, m)?;
++    if result["manifest"] != m.digest() || result.get("_local_reconciliation").is_some() {
+         return Err(invalid());
+     }
+     let (next, review) = match (action, status.as_str()) {
+-        ("review", "review_claimed")
+-            if result["outbound_bytes_verified"] == true
+-                && result["external_submission"] == false
+-                && result["fields"] == json!(m.fields())
+-                && result["original"]
+-                    == json!({"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256}) =>
+-        {
+-            (
+-                "reviewed",
+-                Some(
+-                    result["review"]
+-                        .as_str()
+-                        .filter(|s| hex(s, 64))
+-                        .ok_or_else(invalid)?,
+-                ),
+-            )
++        ("review", "review_claimed") => {
++            let clean: bool = tx.query_row(
++                "SELECT receipt IS NULL AND NOT EXISTS(SELECT 1 FROM local_ats_actions WHERE transfer=? AND action='submit') FROM local_ats_transfers WHERE id=?",
++                params![id, id], |r| r.get(0),
++            )?;
++            if parent_review.is_some() || !clean {
++                return Err(invalid());
++            }
++            ("reviewed", Some(review_proof(m, result)?))
+         }
+         ("submit", "submit_claimed")
+             if result["fixture_only"] == true && result["submission_verified"] == true =>
+         {
++            completed_review(tx, id, m)?;
+             submission_proof(m, result)?;
+             ("submitted", None)
+         }
+@@ -506,7 +532,7 @@ pub fn finish(
+     if raw.len() > 32768 {
+         return Err(invalid());
+     }
+-    if tx.execute("UPDATE local_ats_actions SET status='completed',receipt=? WHERE transfer=? AND action=? AND request=? AND status='claimed'",params![raw,id,action,rid])?!=1{return Err(invalid());}
++    if tx.execute("UPDATE local_ats_actions SET status='completed',receipt=? WHERE transfer=? AND action=? AND request=? AND status='claimed' AND receipt IS NULL",params![raw,id,action,rid])?!=1{return Err(invalid());}
+     tx.execute(
+         "UPDATE local_ats_transfers SET status=?,review=coalesce(?,review),receipt=? WHERE id=?",
+         params![next, review, raw, id],
+@@ -552,7 +578,19 @@ pub fn reconcile(
+     if record(tx, id, m)?.0 != "unknown" {
+         return Err(invalid());
+     }
+-    let raw = serde_json::to_string(result).map_err(|_| invalid())?;
++    completed_review(tx, id, m)?;
++    let submit_request: String = tx.query_row(
++        "SELECT request FROM local_ats_actions WHERE transfer=? AND action='submit' AND status='unknown' AND receipt IS NULL",
++        [id], |r| r.get(0),
++    )?;
++    if !hex(&submit_request, 32) || result.get("_local_reconciliation").is_some() {
++        return Err(invalid());
++    }
++    // Local consistency metadata, not independent cryptographic authentication. Keep the
++    // original submit claim and the exact recovery request without changing the schema.
++    let mut retained = result.clone();
++    retained["_local_reconciliation"] = json!({"submit_request":submit_request,"request":rid});
++    let raw = serde_json::to_string(&retained).map_err(|_| invalid())?;
+     if raw.len() > 32768 {
+         return Err(invalid());
+     }
+@@ -852,8 +890,7 @@ mod tests {
+             .unwrap();
+         assert!(j::recovery(store.connection(), 0, &other).is_err());
+     }
+-    #[test]
+-    fn linked_evidence_validates_stored_proof_and_unknown() {
++    fn linked_evidence_setup() -> (Store, i64, job_store::Draft, Manifest, i64) {
+         use crate::{
+             job_store::{self as j, FieldAction as A},
+             runs::{self, Decision, Execution, Operation},
+@@ -940,6 +977,12 @@ mod tests {
+         assert!(j::preparation_evidence(store.connection(), 1, chat, &draft).is_err());
+         assert!(j::preparation_evidence(store.connection(), 0, chat + 1, &draft).is_err());
+ 
++        (store, chat, draft, m, id)
++    }
++    #[test]
++    fn linked_evidence_validates_stored_proof_and_unknown() {
++        use crate::job_store as j;
++        let (mut store, chat, draft, m, id) = linked_evidence_setup();
+         store
+             .intelligence_write(|tx| approve(tx, id, &m, "review", None))
+             .unwrap();
+@@ -979,6 +1022,302 @@ mod tests {
+         assert!(j::preparation_evidence(store.connection(), 0, chat, &draft).is_err());
+     }
+     #[test]
++    fn linked_successful_submit_integrity() {
++        linked_submission_integrity(false);
++    }
++    #[test]
++    fn linked_receipt_only_reconciliation_integrity() {
++        linked_submission_integrity(true);
++    }
++    fn linked_submission_integrity(recover: bool) {
++        // All evidence is synthetic local data. No HTTP, credentials or provider calls.
++        let (mut store, chat, draft, m, id) = linked_evidence_setup();
++        let session = "a".repeat(64);
++        let token = "b".repeat(64);
++        store
++            .intelligence_write(|tx| approve(tx, id, &m, "review", None))
++            .unwrap();
++        let (review_rid, _) = store
++            .intelligence_write(|tx| claim(tx, id, &m, &session, "review"))
++            .unwrap();
++        let reviewed = json!({"manifest":m.digest(),"outbound_bytes_verified":true,"external_submission":false,"fields":m.fields(),"original":{"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256},"review":token,"receipt":{"request":review_rid,"agent":0,"action":"review","fixture_only":true,"status":"completed","id":"c".repeat(32)}});
++        let mut bad_review = reviewed.clone();
++        bad_review["review"] = json!("malformed");
++        assert!(
++            store
++                .intelligence_write(|tx| finish(tx, id, &m, &review_rid, "review", &bad_review))
++                .is_err()
++        );
++        store
++            .intelligence_write(|tx| finish(tx, id, &m, &review_rid, "review", &reviewed))
++            .unwrap();
++        assert!(
++            store
++                .intelligence_write(|tx| claim(tx, id, &m, &session, "submit"))
++                .is_err()
++        );
++        store
++            .intelligence_write(|tx| approve(tx, id, &m, "submit", Some(&token)))
++            .unwrap();
++        let (submit_rid, body) = store
++            .intelligence_write(|tx| claim(tx, id, &m, &session, "submit"))
++            .unwrap();
++        assert_eq!(body["review"], token);
++        let recovery_rid = "d".repeat(32);
++        let rid = if recover { &recovery_rid } else { &submit_rid };
++        let action = if recover { "reconcile" } else { "submit" };
++        let proof = json!({"manifest":m.digest(),"fixture_only":true,"submission_verified":true,"site_receipt":{"receipt_id":"ATS-TEST-20261212010203-ABCDEF","job":"Senior Software Engineer (Test Job)","fields":m.fields(),"resume":{"filename":m.name,"bytes":m.original_size,"sha256":m.original_sha256}},"receipt":{"request":rid,"agent":0,"action":action,"fixture_only":true,"status":"completed","id":"e".repeat(32)}});
++        if recover {
++            assert!(
++                store
++                    .intelligence_write(|tx| reconcile(tx, id, &m, rid, &proof))
++                    .is_err()
++            );
++            store.intelligence_write(|tx| quarantine(tx, 0)).unwrap();
++            let ev = draft_evidence(store.connection(), 0, &draft)
++                .unwrap()
++                .0
++                .remove(0);
++            assert!(ev.review_verified && ev.unknown && !ev.submit_verified);
++            assert!(
++                store
++                    .intelligence_write(|tx| finish(tx, id, &m, &submit_rid, "submit", &proof))
++                    .is_err()
++            );
++        }
++        assert!(
++            store
++                .intelligence_write(|tx| claim(tx, id, &m, &session, "submit"))
++                .is_err()
++        );
++        assert!(
++            store
++                .intelligence_write(|tx| approve(tx, id, &m, "submit", Some(&token)))
++                .is_err()
++        );
++        let complete = |store: &mut Store, value: &Value| {
++            store.intelligence_write(|tx| {
++                if recover {
++                    reconcile(tx, id, &m, rid, value)
++                } else {
++                    finish(tx, id, &m, rid, "submit", value)
++                }
++            })
++        };
++        // Parent review must match the exact completed review, at completion too.
++        store
++            .connection()
++            .execute(
++                "UPDATE local_ats_transfers SET review=? WHERE id=?",
++                params!["f".repeat(64), id],
++            )
++            .unwrap();
++        assert!(complete(&mut store, &proof).is_err());
++        assert!(draft_evidence(store.connection(), 0, &draft).is_err());
++        store
++            .connection()
++            .execute(
++                "UPDATE local_ats_transfers SET review=? WHERE id=?",
++                params![token, id],
++            )
++            .unwrap();
++        for pointer in [
++            "/manifest",
++            "/site_receipt/receipt_id",
++            "/site_receipt/fields/email",
++            "/site_receipt/resume/sha256",
++            "/site_receipt/resume/bytes",
++            "/receipt/request",
++            "/receipt/action",
++            "/receipt/agent",
++            "/fixture_only",
++            "/submission_verified",
++        ] {
++            let mut bad = proof.clone();
++            *bad.pointer_mut(pointer).unwrap() = json!("tampered");
++            assert!(complete(&mut store, &bad).is_err(), "{pointer}");
++        }
++        let mut injected = proof.clone();
++        injected["_local_reconciliation"] = json!({"request":rid,"submit_request":submit_rid});
++        assert!(complete(&mut store, &injected).is_err());
++        complete(&mut store, &proof).unwrap();
++        let ev =
++            crate::job_store::preparation_evidence(store.connection(), 0, chat, &draft).unwrap();
++        assert!(
++            ev.fixtures[0].exact_current_inputs
++                && ev.fixtures[0].review_verified
++                && ev.fixtures[0].submit_verified
++                && !ev.fixtures[0].unknown
++        );
++        assert!(complete(&mut store, &proof).is_err());
++        assert!(
++            store
++                .intelligence_write(|tx| claim(tx, id, &m, &session, "submit"))
++                .is_err()
++        );
++        let count: i64 = store
++            .connection()
++            .query_row(
++                "SELECT count(*) FROM local_ats_actions WHERE transfer=?",
++                [id],
++                |r| r.get(0),
++            )
++            .unwrap();
++        assert_eq!(count, 2);
++        // A completed fixture exercise never marks the local preparation submitted.
++        assert_eq!(
++            crate::job_store::current_draft(store.connection(), 0, draft.id).unwrap(),
++            draft
++        );
++        let raw: String = store
++            .connection()
++            .query_row(
++                "SELECT receipt FROM local_ats_transfers WHERE id=?",
++                [id],
++                |r| r.get(0),
++            )
++            .unwrap();
++        let retained: Value = serde_json::from_str(&raw).unwrap();
++        if recover {
++            assert_eq!(
++                retained["_local_reconciliation"],
++                json!({"submit_request":submit_rid,"request":rid})
++            );
++        }
++        // Tamper both receipt copies so equality alone cannot mask malformed proof.
++        for pointer in [
++            "/site_receipt/resume/sha256",
++            "/receipt/request",
++            "/receipt/action",
++            "/manifest",
++        ] {
++            let mut bad = retained.clone();
++            *bad.pointer_mut(pointer).unwrap() = json!("tampered");
++            let bad = serde_json::to_string(&bad).unwrap();
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_actions SET receipt=? WHERE transfer=? AND action='submit'",
++                    params![bad, id],
++                )
++                .unwrap();
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_transfers SET receipt=? WHERE id=?",
++                    params![bad, id],
++                )
++                .unwrap();
++            assert!(
++                draft_evidence(store.connection(), 0, &draft).is_err(),
++                "{pointer}"
++            );
++        }
++        if recover {
++            for pointer in [
++                "/_local_reconciliation/submit_request",
++                "/_local_reconciliation/request",
++                "/receipt/request",
++            ] {
++                let mut bad = retained.clone();
++                *bad.pointer_mut(pointer).unwrap() = json!("f".repeat(32));
++                let bad = serde_json::to_string(&bad).unwrap();
++                store.connection().execute("UPDATE local_ats_actions SET receipt=? WHERE transfer=? AND action='submit'", params![bad,id]).unwrap();
++                store
++                    .connection()
++                    .execute(
++                        "UPDATE local_ats_transfers SET receipt=? WHERE id=?",
++                        params![bad, id],
++                    )
++                    .unwrap();
++                assert!(
++                    draft_evidence(store.connection(), 0, &draft).is_err(),
++                    "{pointer}"
++                );
++            }
++            // Legacy recovery receipts remain inspectable, but lack this binding.
++            let legacy = serde_json::to_string(&proof).unwrap();
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_actions SET receipt=? WHERE transfer=? AND action='submit'",
++                    params![legacy, id],
++                )
++                .unwrap();
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_transfers SET receipt=? WHERE id=?",
++                    params![legacy, id],
++                )
++                .unwrap();
++            assert!(draft_evidence(store.connection(), 0, &draft).unwrap().0[0].submit_verified);
++        }
++        store
++            .connection()
++            .execute(
++                "UPDATE local_ats_actions SET receipt=? WHERE transfer=? AND action='submit'",
++                params![raw, id],
++            )
++            .unwrap();
++        store
++            .connection()
++            .execute(
++                "UPDATE local_ats_transfers SET receipt=? WHERE id=?",
++                params![raw, id],
++            )
++            .unwrap();
++        for action in ["review", "submit"] {
++            for state in ["claimed", "unknown"] {
++                store
++                    .connection()
++                    .execute(
++                        "UPDATE local_ats_actions SET status=? WHERE transfer=? AND action=?",
++                        params![state, id, action],
++                    )
++                    .unwrap();
++                assert!(draft_evidence(store.connection(), 0, &draft).is_err());
++            }
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_actions SET status='completed' WHERE transfer=? AND action=?",
++                    params![id, action],
++                )
++                .unwrap();
++        }
++        for status in [
++            "proposed",
++            "review_approved",
++            "review_claimed",
++            "reviewed",
++            "submit_approved",
++            "submit_claimed",
++            "unknown",
++            "cancelled",
++        ] {
++            store
++                .connection()
++                .execute(
++                    "UPDATE local_ats_transfers SET status=? WHERE id=?",
++                    params![status, id],
++                )
++                .unwrap();
++            assert!(
++                draft_evidence(store.connection(), 0, &draft).is_err(),
++                "{status}"
++            );
++        }
++        store
++            .connection()
++            .execute(
++                "UPDATE local_ats_transfers SET status='submitted',review=NULL WHERE id=?",
++                [id],
++            )
++            .unwrap();
++        assert!(draft_evidence(store.connection(), 0, &draft).is_err());
++    }
++    #[test]
+     fn exact_approvals_claims_pause_and_unknown_are_durable_fences() {
+         let (mut store, chat) = setup();
+         let m = store
+@@ -1171,6 +1510,7 @@ pub fn draft_evidence(
+         let mut unknown = false;
+         let mut review_state = None;
+         let mut submit_state = None;
++        let mut review_token = None;
+         let mut latest = None;
+         for (action, rid, state, receipt) in &rows {
+             if !hex(rid, 32) {
+@@ -1199,15 +1539,7 @@ pub fn draft_evidence(
+                     }
+                     if action == "review" {
+                         verify_transport(&v, rid, "review", owner).map_err(|_| invalid())?;
+-                        if v["outbound_bytes_verified"] != true
+-                            || v["external_submission"] != false
+-                            || v["fields"] != json!(m.fields())
+-                            || v["original"]
+-                                != json!({"name":m.name,"bytes":m.original_size,"sha256":m.original_sha256})
+-                            || !v["review"].as_str().is_some_and(|s| hex(s, 64))
+-                        {
+-                            return Err(invalid());
+-                        }
++                        review_token = Some(review_proof(&m, &v)?.to_owned());
+                         reviewed = true;
+                     } else {
+                         if v["receipt"]["action"] == "reconcile" {
+@@ -1216,8 +1548,20 @@ pub fn draft_evidence(
+                                 .filter(|s| hex(s, 32))
+                                 .ok_or_else(invalid)?;
+                             verify_transport(&v, r, "reconcile", owner).map_err(|_| invalid())?;
++                            // Older receipts retained only the transport request itself;
++                            // they have no separately retained reconciliation binding.
++                            // New local metadata checks consistency, not authenticity of
++                            // a database that an attacker can rewrite in its entirety.
++                            if let Some(binding) = v.get("_local_reconciliation") {
++                                if *binding != json!({"submit_request":rid,"request":r}) {
++                                    return Err(invalid());
++                                }
++                            }
+                         } else {
+                             verify_transport(&v, rid, "submit", owner).map_err(|_| invalid())?;
++                            if v.get("_local_reconciliation").is_some() {
++                                return Err(invalid());
++                            }
+                         }
+                         submission_proof(&m, &v)?;
+                         submitted = true;
+@@ -1240,12 +1584,12 @@ pub fn draft_evidence(
+             "cancelled" => submit_state.is_none() && (review_state.is_none() || reviewed),
+             _ => false,
+         };
+-        let stored: Option<String> = c.query_row(
+-            "SELECT receipt FROM local_ats_transfers WHERE id=? AND owner=?",
++        let (stored, token): (Option<String>, Option<String>) = c.query_row(
++            "SELECT receipt,review FROM local_ats_transfers WHERE id=? AND owner=?",
+             params![id, owner],
+-            |r| r.get(0),
++            |r| Ok((r.get(0)?, r.get(1)?)),
+         )?;
+-        if !valid || stored != latest {
++        if !valid || stored != latest || token != review_token {
+             return Err(invalid());
+         }
+         out.push(DraftEvidence {

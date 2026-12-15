@@ -1,0 +1,4 @@
+copied:
+
+skipped:
+.codex-attachments/ (dir, listed only)

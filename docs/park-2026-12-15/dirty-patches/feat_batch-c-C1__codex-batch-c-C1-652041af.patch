@@ -1,0 +1,16 @@
+diff --git a/src/inventory_tracker_template.rs b/src/inventory_tracker_template.rs
+index 83dda05..91208a9 100644
+--- a/src/inventory_tracker_template.rs
++++ b/src/inventory_tracker_template.rs
+@@ -4,6 +4,11 @@
+ use crate::artifact_table::{ArtifactTable, MAX_ROWS};
+ use std::collections::BTreeSet;
+ 
++/// Reviewed current-source projections for the existing shared dashboard.
++/// Kept under this registered module so integration needs no second registration.
++#[path = "inventory_business_dashboard.rs"]
++pub mod dashboard;
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct InventoryItem<'a> {
+     pub sku: &'a str,

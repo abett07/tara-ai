@@ -1,0 +1,2 @@
+# P0 M4 — Muse scheduled tasks
+Reuse src/schedule.rs, scheduler_presence.rs, runs.rs and existing worker/Activity. Native one-shot/recurring create/edit/inspect/pause/resume/cancel, timezone and next due, durable unique occurrence, missed-slot coalescing, no duplicate dispatch on restart, explicit review for externally effectful operations. Verify headless worker with disposable workspace and UI lifecycle, no auto provider/tool execution or OS notifications unless implemented and authorized. Distinct schedule seam; coordinate G2 routines to avoid duplicate scheduler.

@@ -1,0 +1,2 @@
+# Independent QA ready lane
+Muse1 next audit VM SR140/SR154/SR178 intake and exact remaining acceptance gates while D9 remediation routed to VM. Review D9 revised delivery when present; distinguish source test pass from complete requirement. Dot acknowledge SR221/D6 prior verdict and run assigned independent QA once available; no self-certification. Return batch verdicts with precise evidence; lead applies deduplicated accepted credits. No laptop feature coding.

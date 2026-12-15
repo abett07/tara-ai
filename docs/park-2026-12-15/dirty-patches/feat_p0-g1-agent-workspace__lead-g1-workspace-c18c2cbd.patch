@@ -1,0 +1,311 @@
+diff --git a/src/app.rs b/src/app.rs
+index 669902b..7acca84 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -8275,6 +8275,7 @@ impl State {
+         let id = self.workspace_items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+         self.workspace_items.push(Item {
+             id,
++            bot: self.active_bot_id(),
+             section,
+             body,
+             done: false,
+@@ -8283,14 +8284,28 @@ impl State {
+     }
+ 
+     pub fn toggle_workspace_item(&mut self, id: i64) {
+-        if let Some(item) = self.workspace_items.iter_mut().find(|item| item.id == id) {
++        let bot = self.active_bot_id();
++        if let Some(item) = self
++            .workspace_items
++            .iter_mut()
++            .find(|item| item.id == id && item.bot == bot)
++        {
+             item.done = !item.done;
+             self.mark_dirty();
+         }
+     }
+ 
+     pub fn remove_workspace_item(&mut self, id: i64) {
+-        self.workspace_items.retain(|item| item.id != id);
++        let bot = self.active_bot_id();
++        if !self
++            .workspace_items
++            .iter()
++            .any(|item| item.id == id && item.bot == bot)
++        {
++            return;
++        }
++        self.workspace_items
++            .retain(|item| !(item.id == id && item.bot == bot));
+         self.mark_dirty();
+     }
+ 
+diff --git a/src/storage.rs b/src/storage.rs
+index c259d04..617dbeb 100644
+--- a/src/storage.rs
++++ b/src/storage.rs
+@@ -320,6 +320,18 @@ impl Store {
+         if !visibility_ready {
+             tx.execute_batch("ALTER TABLE bots ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN(0,1));")?;
+         }
++        let workspace_scoped: bool = tx.query_row(
++            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspace_items') WHERE name='bot_id')",
++            [],
++            |r| r.get(0),
++        )?;
++        if !workspace_scoped {
++            // Existing local items belong to the primary agent; the default is
++            // part of the migration so upgrades never reassign them.
++            tx.execute_batch(
++                "ALTER TABLE workspace_items ADD COLUMN bot_id INTEGER NOT NULL DEFAULT 0;",
++            )?;
++        }
+         crate::runs::migrate_receipts(&tx)?;
+         crate::library::migrate(&tx)?;
+         tx.execute_batch("CREATE TABLE IF NOT EXISTS avatar_selections(bot_id INTEGER PRIMARY KEY,avatar_id TEXT NOT NULL,color INTEGER NOT NULL CHECK(color>=0 AND color<8));")?;
+@@ -1774,13 +1786,14 @@ impl Store {
+         }
+         let mut workspace = self
+             .0
+-            .prepare("SELECT id,section,body,done FROM workspace_items ORDER BY id")?;
++            .prepare("SELECT id,section,body,done,bot_id FROM workspace_items ORDER BY id")?;
+         let items = workspace
+             .query_map([], |row| {
+                 let section = Section::from_key(&row.get::<_, String>(1)?)
+                     .ok_or(rusqlite::Error::InvalidQuery)?;
+                 Ok(Item {
+                     id: row.get(0)?,
++                    bot: row.get(4)?,
+                     section,
+                     body: row.get(2)?,
+                     done: row.get(3)?,
+@@ -1930,10 +1943,17 @@ impl Store {
+         }
+         tx.execute("DELETE FROM workspace_items", [])?;
+         {
+-            let mut insert =
+-                tx.prepare("INSERT INTO workspace_items(id,section,body,done) VALUES (?,?,?,?)")?;
++            let mut insert = tx.prepare(
++                "INSERT INTO workspace_items(id,section,body,done,bot_id) VALUES (?,?,?,?,?)",
++            )?;
+             for item in items {
+-                insert.execute(params![item.id, item.section.key(), item.body, item.done])?;
++                insert.execute(params![
++                    item.id,
++                    item.section.key(),
++                    item.body,
++                    item.done,
++                    item.bot
++                ])?;
+             }
+         }
+         tx.execute(
+diff --git a/src/ui/product.rs b/src/ui/product.rs
+index a48e793..47b3ded 100644
+--- a/src/ui/product.rs
++++ b/src/ui/product.rs
+@@ -397,13 +397,13 @@ pub fn ideas(state: &State, k: &Kit) -> El {
+     if state
+         .workspace_items
+         .iter()
+-        .any(|i| i.section == Section::Ideas)
++        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
+     {
+         body = body.child(sub("Saved ideas", k));
+         for item in state
+             .workspace_items
+             .iter()
+-            .filter(|i| i.section == Section::Ideas)
++            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Ideas)
+         {
+             let id = item.id;
+             body = body.child(
+@@ -476,13 +476,13 @@ pub fn goals(state: &State, k: &Kit) -> El {
+     if state
+         .workspace_items
+         .iter()
+-        .any(|i| i.section == Section::Goals)
++        .any(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
+     {
+         body = body.child(sub("Your goals", k).pt(16.0));
+         for item in state
+             .workspace_items
+             .iter()
+-            .filter(|i| i.section == Section::Goals)
++            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Goals)
+         {
+             let id = item.id;
+             body = body.child(
+@@ -4387,7 +4387,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
+         for item in state
+             .workspace_items
+             .iter()
+-            .filter(|i| i.section == Section::Spaces)
++            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Spaces)
+         {
+             if !item
+                 .body
+@@ -4417,7 +4417,7 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
+         for item in state
+             .workspace_items
+             .iter()
+-            .filter(|i| i.section == Section::Collections)
++            .filter(|i| i.bot == state.active_bot_id() && i.section == Section::Collections)
+         {
+             body = body.child(p(&item.body, k));
+         }
+diff --git a/src/ui/workspace.rs b/src/ui/workspace.rs
+index f82af41..ac0be56 100644
+--- a/src/ui/workspace.rs
++++ b/src/ui/workspace.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     app::State,
+     widgets::{self, icon_action},
+-    workspace::Section,
++    workspace::{Scope, Section},
+ };
+ use rune::{El, ScrollSpec, col, row, text};
+ use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, TextInput};
+@@ -119,13 +119,38 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
+                         .key("workspace-add"),
+                 ),
+         );
+-        let mut count = 0;
+-        for item in state
+-            .workspace_items
++        let scope = Scope::new(state.active_bot_id(), &state.workspace_items);
++        let agent = state
++            .bots
+             .iter()
+-            .rev()
+-            .filter(|i| i.section == section)
+-        {
++            .find(|bot| bot.id == scope.bot)
++            .map_or("Unknown agent", |bot| bot.profile.name.as_str());
++        content = content.child(
++            col()
++                .w_full()
++                .gap(2.0)
++                .padding(12.0)
++                .radius(12.0)
++                .fill(kit.c.layer_01)
++                .child(
++                    text(format!("Agent workspace · {agent}"))
++                        .font(kit.ty.ui_medium)
++                        .color(kit.c.text_base),
++                )
++                .child(
++                    text(scope.summary())
++                        .font(kit.ty.small)
++                        .color(kit.c.text_muted),
++                )
++                .child(
++                    text("Items are stored per agent. Switching agents shows a different workspace; nothing is shared or merged.")
++                        .font(kit.ty.small)
++                        .color(kit.c.text_muted)
++                        .wrap(),
++                ),
++        );
++        let mut count = 0;
++        for item in scope.section(section).collect::<Vec<_>>().into_iter().rev() {
+             count += 1;
+             let id = item.id;
+             let mut line = row()
+@@ -164,10 +189,13 @@ pub fn page(state: &State, kit: &Kit, section: Section) -> El {
+         }
+         if count == 0 {
+             content = content.child(
+-                text("Nothing here yet. Add your first item above.")
+-                    .font(kit.ty.body)
+-                    .color(kit.c.text_muted)
+-                    .wrap(),
++                text(format!(
++                    "No {} items for this agent yet. Add one above; other agents stay unaffected.",
++                    section.title()
++                ))
++                .font(kit.ty.body)
++                .color(kit.c.text_muted)
++                .wrap(),
+             );
+         }
+     }
+diff --git a/src/workspace.rs b/src/workspace.rs
+index b05f7c4..e31760f 100644
+--- a/src/workspace.rs
++++ b/src/workspace.rs
+@@ -77,7 +77,73 @@ impl Section {
+ }
+ pub struct Item {
+     pub id: i64,
++    pub bot: i64,
+     pub section: Section,
+     pub body: String,
+     pub done: bool,
+ }
++
++/// Per-agent workspace view. Items are filtered by owning agent before any
++/// layout or count is derived, so one agent can never see another's notes.
++pub struct Scope<'a> {
++    pub bot: i64,
++    pub items: Vec<&'a Item>,
++}
++
++impl<'a> Scope<'a> {
++    pub fn new(bot: i64, items: &'a [Item]) -> Self {
++        Self {
++            bot,
++            items: items.iter().filter(|item| item.bot == bot).collect(),
++        }
++    }
++
++    pub fn section(&self, section: Section) -> impl Iterator<Item = &&'a Item> {
++        self.items
++            .iter()
++            .filter(move |item| item.section == section)
++    }
++
++    pub fn count(&self, section: Section) -> usize {
++        self.section(section).count()
++    }
++
++    pub fn open_tasks(&self) -> usize {
++        self.section(Section::Tasks)
++            .filter(|item| !item.done)
++            .count()
++    }
++
++    pub fn total(&self) -> usize {
++        self.items.len()
++    }
++
++    /// Bounded, deterministic summary used by the agent header card.
++    pub fn summary(&self) -> String {
++        format!(
++            "{} item(s) · {} section(s) · {} open task(s)",
++            self.total(),
++            Section::ALL
++                .iter()
++                .filter(|section| self.count(**section) > 0)
++                .count(),
++            self.open_tasks()
++        )
++    }
++}
++
++impl Section {
++    pub const ALL: [Section; 11] = [
++        Section::Search,
++        Section::Feed,
++        Section::Goals,
++        Section::Spaces,
++        Section::Artifact,
++        Section::Notes,
++        Section::Ideas,
++        Section::Tasks,
++        Section::Collections,
++        Section::Library,
++        Section::Connectors,
++    ];
++}

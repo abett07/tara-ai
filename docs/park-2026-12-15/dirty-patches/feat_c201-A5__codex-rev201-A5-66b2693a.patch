@@ -1,0 +1,506 @@
+diff --git a/src/browser_action_receipt.rs b/src/browser_action_receipt.rs
+index 55385ab..e909a6d 100644
+--- a/src/browser_action_receipt.rs
++++ b/src/browser_action_receipt.rs
+@@ -28,6 +28,114 @@ pub fn action_receipt(
+     classify_receipt(recorded.action_id, receipt.evidence)
+ }
+ 
++/// Worker-observed result for the exact immutable proposal. Populate only from
++/// authenticated fixture transport and independently checked post-action DOM;
++/// a matching digest or repeated action description alone is not authenticity.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ReviewedResult<'a> {
++    pub id: crate::browser_reviewed_actions::ProposalId<'a>,
++    pub scope: crate::browser_reviewed_actions::FixtureScope<'a>,
++    pub action: crate::browser_input_event::FixtureAction,
++    pub receipt_id: &'a str,
++    pub success: bool,
++    pub after: ObservationRef<'a>,
++    pub document_revision: u64,
++    pub url: &'a str,
++    pub result_sha256: &'a str,
++    /// Exact field values read back after typing/filling, empty for click/scroll.
++    pub fields: Vec<crate::browser_input_event::FixtureField>,
++}
++
++/// Reconcile only an unresolved, consumed claim. Recheck the live claim authority
++/// before accepting post-action evidence; stale/foreign/late evidence leaves the
++/// action unknown and consumed. Store the full result immutably, never retry.
++/// `current` must be a fresh authoritative post-action snapshot, not an echo of
++/// the request. Only its observation digest/document revision may advance; all
++/// other authority and the bounded static fixture manifest remain unchanged.
++pub fn reviewed_action_receipt<'a>(
++    owner: i64,
++    action: &mut crate::browser_reviewed_actions::ReviewedAction<'a>,
++    current: crate::browser_reviewed_actions::FixtureSession<'_>,
++    result: ReviewedResult<'a>,
++    now: u64,
++) -> Result<(), &'static str> {
++    use crate::browser_input_event::{FixtureAction, FixtureField};
++    use crate::browser_observation_revision::is_sha256;
++    use crate::browser_reviewed_actions::ActionState;
++    if action.state() != ActionState::DispatchedUnknown {
++        return Err("result lacks an unresolved consumed claim");
++    }
++    let before = action.scope().observation;
++    validate_observation(owner, current.scope.observation, result.after)?;
++    if current.scope.document_revision != result.document_revision {
++        return Err("result differs from authoritative post-action document");
++    }
++    action.revalidate(
++        owner,
++        crate::browser_reviewed_actions::FixtureSession {
++            scope: crate::browser_reviewed_actions::FixtureScope {
++                observation: before,
++                document_revision: action.scope().document_revision,
++                ..current.scope
++            },
++            ..current
++        },
++        now,
++    )?;
++    if result.id != action.id()
++        || result.scope != action.scope()
++        || &result.action != action.action()
++        || result.url != "about:blank"
++        || result.after.owner_agent != before.owner_agent
++        || result.after.session_id != before.session_id
++        || result.after.page_id != before.page_id
++        || result.after.navigation_sequence != before.navigation_sequence
++        || !is_sha256(result.after.observation_sha256)
++        || !is_sha256(result.result_sha256)
++        || result.document_revision < action.scope().document_revision
++    {
++        return Err("result changed reviewed action, document or origin");
++    }
++    let receipt = crate::browser_receipt_state::Receipt {
++        action_id: result.id.action_id,
++        receipt_id: result.receipt_id,
++    };
++    classify_receipt(
++        result.id.action_id,
++        if result.success {
++            Observation::VerifiedSuccess(receipt)
++        } else {
++            Observation::VerifiedFailure(receipt)
++        },
++    )?;
++    // A verified success must include exact semantic field readback. Failure
++    // preserves actual partial observations without asserting the requested edit.
++    if result.success {
++        let expected = match action.action() {
++            FixtureAction::Type { target, value } => vec![FixtureField {
++                target: *target,
++                value: *value,
++            }],
++            FixtureAction::FillForm { fields } => fields.clone(),
++            _ => vec![],
++        };
++        if result.fields != expected {
++            return Err("fixture field readback differs from review");
++        }
++    }
++    // Bound even failed partial readback and reject duplicated/unsupported fields.
++    if !result.fields.is_empty() {
++        crate::browser_input_event::validate_fixture_action(
++            current.viewport,
++            current.elements,
++            &FixtureAction::FillForm {
++                fields: result.fields.clone(),
++            },
++        )?;
++    }
++    action.record_verified(result)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -97,3 +205,207 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod reviewed_tests {
++    use super::*;
++    use crate::browser_input_event::{FixtureAction, FixtureField, FixtureTarget, FixtureValue};
++    use crate::browser_reviewed_actions::tests::{HASH, SESSION, proposal};
++    use crate::browser_reviewed_actions::{ActionState, FixtureSession, ReviewedAction};
++
++    fn evidence(p: &ReviewedAction<'static>) -> ReviewedResult<'static> {
++        ReviewedResult {
++            id: p.id(),
++            scope: p.scope(),
++            action: p.action().clone(),
++            receipt_id: "synthetic-receipt-1",
++            success: true,
++            after: p.scope().observation,
++            document_revision: p.scope().document_revision,
++            url: "about:blank",
++            result_sha256: HASH,
++            fields: vec![],
++        }
++    }
++    fn claimed() -> ReviewedAction<'static> {
++        let mut p = proposal();
++        p.approve(0, SESSION, 111).unwrap();
++        p.claim(0, SESSION, 112).unwrap();
++        p
++    }
++
++    #[test]
++    fn records_exact_immutable_result_once_and_keeps_failure_terminal() {
++        for success in [false, true] {
++            let mut p = claimed();
++            let r = ReviewedResult {
++                success,
++                ..evidence(&p)
++            };
++            reviewed_action_receipt(0, &mut p, SESSION, r.clone(), 113).unwrap();
++            assert_eq!(p.result(), Some(&r));
++            assert_eq!(
++                p.state(),
++                if success {
++                    ActionState::VerifiedSuccess
++                } else {
++                    ActionState::VerifiedFailure
++                }
++            );
++            assert!(reviewed_action_receipt(0, &mut p, SESSION, r, 114).is_err());
++            assert!(p.claim(0, SESSION, 114).is_err());
++        }
++        let mut p = proposal();
++        let r = evidence(&p);
++        assert!(reviewed_action_receipt(0, &mut p, SESSION, r, 113).is_err());
++        assert_eq!(p.state(), ActionState::PendingReview);
++    }
++
++    #[test]
++    fn rejects_foreign_mutated_navigation_and_missing_result_evidence() {
++        for change in 0..17 {
++            let mut p = claimed();
++            let mut r = evidence(&p);
++            match change {
++                0 => r.id.action_id += 1,
++                1 => r.id.request_id = "ffffffffffffffffffffffffffffffff",
++                2 => r.scope.lease_id += 1,
++                3 => r.scope.document_revision += 1,
++                4 => {
++                    r.action = FixtureAction::Scroll {
++                        target: FixtureTarget::ScrollArea,
++                        delta_y: 1,
++                    }
++                }
++                5 => r.after.owner_agent += 1,
++                6 => r.after.session_id += 1,
++                7 => r.after.page_id += 1,
++                8 => r.after.navigation_sequence += 1,
++                9 => r.after.observation_sha256 = "bad",
++                10 => r.document_revision -= 1,
++                11 => r.url = "https://example.com",
++                12 => r.result_sha256 = "bad",
++                13 => r.receipt_id = "",
++                15 => {
++                    r.after.observation_sha256 =
++                        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
++                }
++                16 => r.document_revision += 1,
++                _ => r.fields.push(FixtureField {
++                    target: FixtureTarget::Name,
++                    value: FixtureValue::SyntheticName,
++                }),
++            }
++            assert!(
++                reviewed_action_receipt(0, &mut p, SESSION, r, 113).is_err(),
++                "mutation {change}"
++            );
++            assert_eq!(p.state(), ActionState::DispatchedUnknown);
++            assert!(p.result().is_none());
++        }
++    }
++
++    #[test]
++    fn late_expired_takeover_paused_or_foreign_results_stay_unknown() {
++        for current in [
++            FixtureSession {
++                monotonic_live: false,
++                ..SESSION
++            },
++            FixtureSession {
++                agent_control: false,
++                ..SESSION
++            },
++            FixtureSession {
++                paused: true,
++                ..SESSION
++            },
++            FixtureSession {
++                scope: crate::browser_reviewed_actions::FixtureScope {
++                    control_revision: 2,
++                    ..SESSION.scope
++                },
++                ..SESSION
++            },
++            FixtureSession {
++                scope: crate::browser_reviewed_actions::FixtureScope {
++                    pause_revision: 2,
++                    ..SESSION.scope
++                },
++                ..SESSION
++            },
++            FixtureSession {
++                scope: crate::browser_reviewed_actions::FixtureScope {
++                    generation: 2,
++                    ..SESSION.scope
++                },
++                ..SESSION
++            },
++        ] {
++            let mut p = claimed();
++            let r = evidence(&p);
++            assert!(reviewed_action_receipt(0, &mut p, current, r, 113).is_err());
++            assert_eq!(p.state(), ActionState::DispatchedUnknown);
++        }
++        for (owner, now) in [(1, 113), (0, 160), (0, 109), (0, 111)] {
++            let mut p = claimed();
++            let r = evidence(&p);
++            assert!(reviewed_action_receipt(owner, &mut p, SESSION, r, now).is_err());
++            assert_eq!(p.state(), ActionState::DispatchedUnknown);
++        }
++    }
++
++    #[test]
++    fn typing_and_form_success_require_exact_field_readback() {
++        let fields = vec![
++            FixtureField {
++                target: FixtureTarget::Name,
++                value: FixtureValue::SyntheticName,
++            },
++            FixtureField {
++                target: FixtureTarget::Experience,
++                value: FixtureValue::ThreeYears,
++            },
++            FixtureField {
++                target: FixtureTarget::Reviewed,
++                value: FixtureValue::Checked(true),
++            },
++        ];
++        for (action, expected) in [
++            (
++                FixtureAction::Type {
++                    target: FixtureTarget::Name,
++                    value: FixtureValue::SyntheticName,
++                },
++                fields[..1].to_vec(),
++            ),
++            (
++                FixtureAction::FillForm {
++                    fields: fields.clone(),
++                },
++                fields,
++            ),
++        ] {
++            let mut p = ReviewedAction::propose(0, proposal().id(), SESSION, action, 110).unwrap();
++            p.approve(0, SESSION, 111).unwrap();
++            p.claim(0, SESSION, 112).unwrap();
++            let mut r = evidence(&p);
++            assert!(reviewed_action_receipt(0, &mut p, SESSION, r.clone(), 113).is_err());
++            r.fields = expected;
++            r.document_revision += 1;
++            r.after.observation_sha256 =
++                "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
++            let after = FixtureSession {
++                scope: crate::browser_reviewed_actions::FixtureScope {
++                    observation: r.after,
++                    document_revision: r.document_revision,
++                    ..SESSION.scope
++                },
++                ..SESSION
++            };
++            assert!(reviewed_action_receipt(0, &mut p, SESSION, r.clone(), 114).is_err());
++            reviewed_action_receipt(0, &mut p, after, r.clone(), 114).unwrap();
++            assert_eq!(p.result(), Some(&r));
++        }
++    }
++}
+diff --git a/src/browser_input_event.rs b/src/browser_input_event.rs
+index 3088092..7e6246f 100644
+--- a/src/browser_input_event.rs
++++ b/src/browser_input_event.rs
+@@ -34,6 +34,8 @@ pub enum InputEvent {
+ 
+ /// Points are viewport-relative and half-open. Scroll is vertical, ±600 units
+ /// per descriptor, excluding zero. Arbitrary keys and text are not representable.
++/// This legacy geometry check is NOT an agent action approval. Automated input
++/// must use the semantic fixture contract in `browser_reviewed_actions`.
+ pub fn validate_input(viewport: Viewport, event: InputEvent) -> Result<(), &'static str> {
+     if !(1..=1920).contains(&viewport.width) || !(1..=1080).contains(&viewport.height) {
+         return Err("viewport dimensions outside bounds");
+@@ -59,6 +61,165 @@ pub fn validate_input(viewport: Viewport, event: InputEvent) -> Result<(), &'sta
+     Ok(())
+ }
+ 
++/// Stable IDs in an independently verified synthetic document manifest. These
++/// are not CSS selectors, arbitrary DOM IDs, URLs or model-supplied coordinates.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum FixtureTarget {
++    Name,
++    Experience,
++    Reviewed,
++    ValidateButton,
++    InertButton,
++    ScrollArea,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct TargetBounds {
++    pub x: u32,
++    pub y: u32,
++    pub width: u32,
++    pub height: u32,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FixtureElement {
++    pub target: FixtureTarget,
++    pub bounds: TargetBounds,
++    pub visible: bool,
++    pub enabled: bool,
++}
++
++/// Deliberately closed synthetic values. Raw user text, passwords, payment
++/// details, submit/navigation keys and external destinations cannot be encoded.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum FixtureValue {
++    SyntheticName,
++    ThreeYears,
++    Checked(bool),
++}
++
++impl FixtureValue {
++    pub fn text(self) -> Option<&'static str> {
++        match self {
++            Self::SyntheticName => Some("Synthetic Candidate"),
++            Self::ThreeYears => Some("three"),
++            Self::Checked(_) => None,
++        }
++    }
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct FixtureField {
++    pub target: FixtureTarget,
++    pub value: FixtureValue,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum FixtureAction {
++    Click {
++        target: FixtureTarget,
++    },
++    Type {
++        target: FixtureTarget,
++        value: FixtureValue,
++    },
++    Scroll {
++        target: FixtureTarget,
++        delta_y: i32,
++    },
++    /// Sets fields only: no submit, implicit click, script or navigation.
++    FillForm {
++        fields: Vec<FixtureField>,
++    },
++}
++
++/// Validate the complete authoritative target manifest, then resolve every
++/// reviewed semantic target exactly once. Caller must verify the fixture schema
++/// (including field kinds, no links/submits, CSP and form-action denial) against
++/// the actual document; a declared enum is not evidence of its DOM semantics.
++pub fn validate_fixture_action(
++    viewport: Viewport,
++    elements: &[FixtureElement],
++    action: &FixtureAction,
++) -> Result<(), &'static str> {
++    validate_input(viewport, InputEvent::Key(NavigationKey::Escape))?;
++    if elements.is_empty() || elements.len() > 6 {
++        return Err("invalid fixture manifest size");
++    }
++    for (i, element) in elements.iter().enumerate() {
++        let b = element.bounds;
++        if elements[..i].iter().any(|e| e.target == element.target)
++            || b.width == 0
++            || b.height == 0
++            || b.x.checked_add(b.width).is_none_or(|v| v > viewport.width)
++            || b.y
++                .checked_add(b.height)
++                .is_none_or(|v| v > viewport.height)
++        {
++            return Err("ambiguous or unbounded fixture target");
++        }
++    }
++    let resolve = |target| {
++        if elements
++            .iter()
++            .any(|e| e.target == target && e.visible && e.enabled)
++        {
++            Ok(())
++        } else {
++            Err("target absent, hidden or disabled")
++        }
++    };
++    let field = |target, value| {
++        if !matches!(
++            (target, value),
++            (FixtureTarget::Name, FixtureValue::SyntheticName)
++                | (FixtureTarget::Experience, FixtureValue::ThreeYears)
++                | (FixtureTarget::Reviewed, FixtureValue::Checked(_))
++        ) {
++            return Err("unsupported fixture field/value");
++        }
++        resolve(target)
++    };
++    match action {
++        FixtureAction::Click { target } => {
++            if !matches!(
++                target,
++                FixtureTarget::ValidateButton | FixtureTarget::InertButton
++            ) {
++                return Err("only inert fixture buttons may be clicked");
++            }
++            resolve(*target)
++        }
++        FixtureAction::Type { target, value } => {
++            if *target != FixtureTarget::Name {
++                return Err("typing requires synthetic name textbox");
++            }
++            field(*target, *value)
++        }
++        FixtureAction::Scroll { target, delta_y } => {
++            if *target != FixtureTarget::ScrollArea
++                || *delta_y == 0
++                || !(-600..=600).contains(delta_y)
++            {
++                return Err("invalid bounded fixture scroll");
++            }
++            resolve(*target)
++        }
++        FixtureAction::FillForm { fields } => {
++            if fields.is_empty() || fields.len() > 3 {
++                return Err("invalid fixture field count");
++            }
++            for (i, f) in fields.iter().enumerate() {
++                if fields[..i].iter().any(|prior| prior.target == f.target) {
++                    return Err("duplicate fixture field");
++                }
++                field(f.target, f.value)?;
++            }
++            Ok(())
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

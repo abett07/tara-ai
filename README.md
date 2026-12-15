@@ -4,6 +4,37 @@ A local-first, native AI companion workspace built in Rust with Rune and Rune Ki
 
 > **Development preview — RELEASE HOLD.** The build-first integration branch contains substantial working local functionality, but it is not an independently accepted, production-ready release. External authority remains default-deny.
 
+## Parked 2026-12-15 — resume from here
+
+**Status: PARKED by owner Abett on 2026-12-15. Release HOLD, not release-ready. Resume from exactly this point; do not restart from scratch.**
+
+- Lead branch: `integration/build-first` (park commit on top of `8963c4308ff4ea8d25affc67595d535cf98bd5d0`), tag `park-2026-12-15`.
+- Production branch: `feat/p1-phase1-completion` at `3c1153c` (untouched). Candidate pin: `ddfdc2a`.
+- Coordination snapshot: `docs/park-2026-12-15/STATE.md`, STATE rev 1610 (2026-12-15 05:01 CST by Muse2 (coordinator, parity100 inventory done credit0, strictP0 4/10, RELEASE HOLD)), snapshot sha256 `262587fbe45a2ec4cd931010e8bbcadc5a9f8d619b2cc00a78c5abb4ae38dd0c`. Task files: `docs/park-2026-12-15/tasks/` (77 files). Evidence index (names/sizes only, 4246 entries; full evidence stayed on the Gypsy workstation frr drive): `docs/park-2026-12-15/EVIDENCE-INDEX.md`.
+- Strict P0: **4/10 (M1+G2+G3+M4)**, credit only with dual-verdict evidence. Requirements (req262): Completed 29 / Partial 118 / Missing 102 / Deferred 13.
+- Sole heavy-build order: **M2 -> G1 -> A1 -> M3/I2**. One heavy build at a time; host guard PASSx2 before any heavy claim.
+- Blockers at park: M2 admission 0/2 (repin-dualclose + release-final absent); I1 env6 0/6, D5 0/2; A1 screenshots 0/3, restore FAIL, provenance unproven; M3/I2 live receipts absent (env provisioned mode600, re-pin required before execute).
+- M2 signer/Brave grant: **APPROVED by owner 2026-12-15 04:57 CST** (STATE rev1607). Scope: serial integrate `8db3311 -> bc7137b -> 3970919`, sole-heavy requal, Brave pin only in isolated HOME/config, native + GUI rotation receipts, dual adjudication before credit. Signer private material is never read/printed (stat/mode only).
+- Reference parity owner rule (2026-12-15, STATE rev1609, avatar excluded): parity acceptance must be **100%** for credit; partial parity = credit 0; threshold never lowered. Parity inventory rev1610: 31 non-avatar functions graded 53.7% baseline, PASS-with-evidence 0/31, 395 controls PASS proven on lead 0/395, 240 render cells NOT_RUN. Frontend figures ~90/100 implementation and ~65/100 integrated+QA-accepted are **estimates, not acceptance**.
+- Dirty worktrees at park: 89 of 499. Every uncommitted diff was saved as a patch in `docs/park-2026-12-15/dirty-patches/` with `dirty-inventory.md` / `dirty-inventory.json` (branch, head, changed counts). Reapply a patch only on its recorded branch/head.
+- Owner queue: signing-key removal/rotation and Composio key rotation (metadata only, never read/print secrets), OAuth/live receipts, art approval, Dot visual QA.
+- Muse2 coordinator cron was paused at park; re-enable only on owner instruction.
+
+### Resume steps
+
+```bash
+git clone git@github.com:abett07/tara-ai.git
+cd tara-ai
+git fetch --all --tags
+git checkout integration/build-first   # or: git checkout park-2026-12-15
+# read docs/park-2026-12-15/STATE.md (rev 1610) and docs/park-2026-12-15/tasks/MUSE2-CODING.md first
+cargo fmt --check
+cargo check --locked --offline --all-targets
+cargo test --locked --offline
+```
+
+Then continue the sole order M2 -> G1 -> A1 -> M3/I2 under the host-overload guard, with dual verdicts before any P0 credit. No merge/push/deploy/production touch without explicit owner approval.
+
 ## Development checkpoint
 
 As of 2026-12-14 (CST), the integrated source checkpoint is `5031e09` on `integration/build-first`; README-only checkpoint follows the qualified source. Release remains HOLD.

@@ -1,0 +1,8 @@
+copied:
+prototypes/avatar-webgpu/agent3-assets.js
+prototypes/avatar-webgpu/agent3-demo.html
+prototypes/avatar-webgpu/agent3-lab.html
+prototypes/avatar-webgpu/gpu-probe.html
+prototypes/avatar-webgpu/skin-lut.mjs
+skipped:
+prototypes/avatar-webgpu/agent3-assets/ (dir, listed only)

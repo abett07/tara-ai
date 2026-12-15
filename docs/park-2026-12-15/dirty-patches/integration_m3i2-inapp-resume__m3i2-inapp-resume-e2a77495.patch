@@ -1,0 +1,86 @@
+diff --git a/src/app.rs b/src/app.rs
+index 0659014..92b898b 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -134,6 +134,7 @@ struct Pending {
+     scope: StreamScope,
+     stream: Stream,
+     text: String,
++    deltas: u64,
+ }
+ 
+ struct PendingRun {
+@@ -1369,6 +1370,7 @@ impl State {
+                 match pending.stream.events.try_recv() {
+                     Ok(Event::Delta(part)) => {
+                         pending.text.push_str(&part);
++                        pending.deltas += 1;
+                         changed = true;
+                     }
+                     Ok(Event::Done(result)) => {
+@@ -9358,6 +9360,13 @@ impl State {
+             .map(|pending| pending.text.as_str())
+     }
+ 
++    pub fn streaming_status(&self) -> Option<(usize, u64)> {
++        self.pending
++            .as_ref()
++            .filter(|pending| pending.chat == self.current().id)
++            .map(|pending| (pending.text.len(), pending.deltas))
++    }
++
+     pub fn notice(&self) -> Option<&str> {
+         self.notice
+             .as_ref()
+@@ -11160,6 +11169,7 @@ impl State {
+                     scope,
+                     stream,
+                     text: String::new(),
++                    deltas: 0,
+                 })
+             }
+             Err(error) => {
+@@ -11791,10 +11801,23 @@ mod p0_stream_scope_tests {
+             scope: s.stream_scope(id).unwrap(),
+             stream: crate::services::provider::fixture_stream(vec![]),
+             text: "Synthetic answer".into(),
++            deltas: 1,
+         });
+         (id, len)
+     }
+     #[test]
++    fn streaming_status_reports_bytes_and_deltas() {
++        let mut s = State::default();
++        assert_eq!(s.streaming_status(), None);
++        let _ = pending(&mut s);
++        assert_eq!(s.streaming_status(), Some((16, 1)));
++        // Byte count, not char count: multi-byte text must report UTF-8 bytes.
++        let p = s.pending.as_mut().unwrap();
++        p.text = "h\u{e9}".into();
++        p.deltas = 2;
++        assert_eq!(s.streaming_status(), Some((3, 2)));
++    }
++    #[test]
+     fn changed_authoritative_context_rejects_completion() {
+         for change in 0..4 {
+             let mut s = State::default();
+diff --git a/src/ui/chat.rs b/src/ui/chat.rs
+index dd21050..fed6504 100644
+--- a/src/ui/chat.rs
++++ b/src/ui/chat.rs
+@@ -83,6 +83,15 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+                     bubble
+                 }
+             }));
++        if let Some((len, deltas)) = state.streaming_status() {
++            history = history.child(
++                text(format!("Streaming… {len} bytes in {deltas} deltas"))
++                    .key("provider-stream-status")
++                    .role("status")
++                    .font(kit.ty.small)
++                    .color(kit.c.text_muted),
++            );
++        }
+         if let Some(part) = state.streaming_text() {
+             history = history.child(if part.is_empty() {
+                 text("Waiting for the provider…")

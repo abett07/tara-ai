@@ -1,0 +1,253 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index b336dd8..80cf95b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -5,9 +5,9 @@ mod app;
+ #[allow(dead_code)]
+ mod ats_backend;
+ mod avatar3d;
+-mod avatar_web;
+ #[allow(dead_code)]
+ mod avatar_frame_budget;
++mod avatar_web;
+ mod backend_worker;
+ #[allow(dead_code)]
+ mod benchmark_store;
+@@ -222,7 +222,10 @@ pub fn run() {
+             ("avatar-studio", |s: &mut State| s.open_avatar_studio()),
+             ("settings", |s: &mut State| s.open_settings()),
+             ("library", |s: &mut State| s.open_library()),
+-            ("library-split", |s: &mut State| { s.open_library(); s.library_split = true; }),
++            ("library-split", |s: &mut State| {
++                s.open_library();
++                s.library_split = true;
++            }),
+             ("mic", |s: &mut State| s.dialog = app::Dialog::VoicePreview),
+             ("connectors", |s: &mut State| s.open_connectors()),
+             ("appearance-settings", |s: &mut State| {
+diff --git a/src/ui/chat.rs b/src/ui/chat.rs
+index 9b90a10..3fb4cf8 100644
+--- a/src/ui/chat.rs
++++ b/src/ui/chat.rs
+@@ -260,7 +260,8 @@ pub fn chat(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+             .variant(ButtonVariant::Ghost)
+             .on_press(move |s: &mut State| s.open_owned_chat(owner, id))
+             .build(kit)
+-            .key(format!("thread-child-{id}")).h(crate::theme::TOUCH_TARGET),
++            .key(format!("thread-child-{id}"))
++            .h(crate::theme::TOUCH_TARGET),
+         );
+     }
+     // The five-link cap and archived children were silent; say what is hidden.
+diff --git a/src/ui/product.rs b/src/ui/product.rs
+index 11040b6..c063638 100644
+--- a/src/ui/product.rs
++++ b/src/ui/product.rs
+@@ -2313,7 +2313,8 @@ pub fn goals(state: &State, k: &Kit) -> El {
+             .variant(ButtonVariant::Ghost)
+             .on_press(|s: &mut State| s.open_section(Section::Tasks))
+             .build(k)
+-            .key("open-local-tasks").h(crate::theme::TOUCH_TARGET)
++            .key("open-local-tasks")
++            .h(crate::theme::TOUCH_TARGET)
+             .justify_start()
+             .pt(12.0),
+     );
+@@ -4570,7 +4571,8 @@ Identities: {:?}",layout.rects,r.selected().layout.rects,r.selected().identities
+                             .variant(ButtonVariant::Ghost)
+                             .on_press(move |s: &mut State| s.open_artifact(title))
+                             .build(k)
+-                            .key(format!("artifact-{i}")).h(crate::theme::TOUCH_TARGET)
++                            .key(format!("artifact-{i}"))
++                            .h(crate::theme::TOUCH_TARGET)
+                             .fill(if state.selected_spaces.iter().any(|s| s == title) {
+                                 k.c.layer_02
+                             } else {
+@@ -5219,7 +5221,8 @@ pub fn artifact(state: &State, k: &Kit, handheld: bool) -> El {
+                         .variant(ButtonVariant::Ghost)
+                         .on_press(|s: &mut State| s.open_section(Section::Spaces))
+                         .build(k)
+-                        .key("artifact-back").h(crate::theme::TOUCH_TARGET),
++                        .key("artifact-back")
++                        .h(crate::theme::TOUCH_TARGET),
+                 ),
+         )
+         .child(
+diff --git a/src/ui/sidebar.rs b/src/ui/sidebar.rs
+index 8382639..8f09307 100644
+--- a/src/ui/sidebar.rs
++++ b/src/ui/sidebar.rs
+@@ -60,91 +60,91 @@ pub fn sidebar(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+             0,
+         );
+         for (group, positions) in groups {
+-        if !state.is_demo() {
+-            let label = if group == crate::ui::history_grouping::HistoryGroup::Undated {
+-                group.label().to_owned()
+-            } else {
+-                format!("{} (UTC)", group.label())
+-            };
+-            history = history.child(
+-                text(&label)
+-                    .font(rune::TextStyle::new(11.0, 400.0))
+-                    .color(kit.c.text_muted)
+-                    .px(10.0),
+-            );
+-        }
+-        for position in positions {
+-            let index = section_visible[position];
+-            let chat = &state.conversations[index];
+-            let owner = chat.bot_id;
+-            let chat_id = chat.id;
+-            history = history.child(
+-                row()
+-                    .key(format!("history-row-{chat_id}"))
+-                    .w_full()
+-                    .radius(crate::theme::RADIUS_MD)
+-                    .fill(if index == state.active {
+-                        kit.c.layer_01
+-                    } else {
+-                        kit.c.page
+-                    })
+-                    .a11y_selected(index == state.active)
+-                    .h(crate::theme::TOUCH_TARGET)
+-                    .center_y()
+-                    .gap(2.0)
+-                    .child(
+-                        Button::new(&chat.title)
+-                            .label_with({
+-                                let title = if chat.parent_chat.is_some() {
+-                                    format!("↳ {}", chat.title)
+-                                } else {
+-                                    chat.title.clone()
+-                                };
+-                                move |_, ink| {
+-                                    text(&title)
+-                                        .font(rune::TextStyle::new(13.0, 400.0))
+-                                        .color(ink)
+-                                        .truncate()
+-                                }
+-                            })
+-                            .variant(ButtonVariant::Ghost)
+-                            .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
+-                            .build(kit)
+-                            .key(format!("conversation-{index}"))
+-                            .h(crate::theme::TOUCH_TARGET)
+-                            .grow(1.0)
+-                            .min_w(0.0)
+-                            .justify_start(),
+-                    )
+-                    .child(
+-                        text(if !state.is_demo() {
+-                            ""
+-                        } else if index == state.active {
+-                            "12h"
++            if !state.is_demo() {
++                let label = if group == crate::ui::history_grouping::HistoryGroup::Undated {
++                    group.label().to_owned()
++                } else {
++                    format!("{} (UTC)", group.label())
++                };
++                history = history.child(
++                    text(&label)
++                        .font(rune::TextStyle::new(11.0, 400.0))
++                        .color(kit.c.text_muted)
++                        .px(10.0),
++                );
++            }
++            for position in positions {
++                let index = section_visible[position];
++                let chat = &state.conversations[index];
++                let owner = chat.bot_id;
++                let chat_id = chat.id;
++                history = history.child(
++                    row()
++                        .key(format!("history-row-{chat_id}"))
++                        .w_full()
++                        .radius(crate::theme::RADIUS_MD)
++                        .fill(if index == state.active {
++                            kit.c.layer_01
+                         } else {
+-                            "Nov 28"
++                            kit.c.page
+                         })
+-                        .font(rune::TextStyle::new(11.0, 400.0))
+-                        .color(kit.c.text_muted),
+-                    )
+-                    .child(
+-                        icon_action(&widgets::MORE, "Conversation menu")
+-                            .on_press(move |s: &mut State| {
+-                                s.open_owned_chat(owner, chat_id);
+-                                if s.current().id != chat_id || s.active_bot_id() != owner {
+-                                    return;
+-                                }
+-                                if handheld {
+-                                    s.mobile_pane = MobilePane::History;
+-                                }
+-                                s.history_menu = !s.history_menu;
++                        .a11y_selected(index == state.active)
++                        .h(crate::theme::TOUCH_TARGET)
++                        .center_y()
++                        .gap(2.0)
++                        .child(
++                            Button::new(&chat.title)
++                                .label_with({
++                                    let title = if chat.parent_chat.is_some() {
++                                        format!("↳ {}", chat.title)
++                                    } else {
++                                        chat.title.clone()
++                                    };
++                                    move |_, ink| {
++                                        text(&title)
++                                            .font(rune::TextStyle::new(13.0, 400.0))
++                                            .color(ink)
++                                            .truncate()
++                                    }
++                                })
++                                .variant(ButtonVariant::Ghost)
++                                .on_press(move |s: &mut State| s.open_owned_chat(owner, chat_id))
++                                .build(kit)
++                                .key(format!("conversation-{index}"))
++                                .h(crate::theme::TOUCH_TARGET)
++                                .grow(1.0)
++                                .min_w(0.0)
++                                .justify_start(),
++                        )
++                        .child(
++                            text(if !state.is_demo() {
++                                ""
++                            } else if index == state.active {
++                                "12h"
++                            } else {
++                                "Nov 28"
+                             })
+-                            .build(kit)
+-                            .key(format!("conversation-menu-{index}"))
+-                            .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
+-                    ),
+-            );
+-        }
++                            .font(rune::TextStyle::new(11.0, 400.0))
++                            .color(kit.c.text_muted),
++                        )
++                        .child(
++                            icon_action(&widgets::MORE, "Conversation menu")
++                                .on_press(move |s: &mut State| {
++                                    s.open_owned_chat(owner, chat_id);
++                                    if s.current().id != chat_id || s.active_bot_id() != owner {
++                                        return;
++                                    }
++                                    if handheld {
++                                        s.mobile_pane = MobilePane::History;
++                                    }
++                                    s.history_menu = !s.history_menu;
++                                })
++                                .build(kit)
++                                .key(format!("conversation-menu-{index}"))
++                                .size(crate::theme::TOUCH_TARGET, crate::theme::TOUCH_TARGET),
++                        ),
++                );
++            }
+         }
+     }
+     if visible.is_empty() {

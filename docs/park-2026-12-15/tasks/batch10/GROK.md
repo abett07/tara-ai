@@ -1,0 +1,2 @@
+# Batch10 coding support — queued after SR-217 Drive/connectors handoff
+On release, take D6 SR-138 evidence/gap audit, then D7 SR-204 as needed; do not duplicate lead or QA. First report exact proposed disjoint owned files and gap vs original requirement to lead, then wait for ownership claim before editing. Do not read credentials or connect live services. Preserve active SR-217 task. No shared app/lib/storage/UI/docs edits, commit only own authorized branch, no merge/push/deploy. Evidence path + STATE. No heavyweight build while Qwen loaded.

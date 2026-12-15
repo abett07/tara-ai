@@ -1,0 +1,4 @@
+copied:
+tools/calendar-offline/native_admission.rs
+skipped:
+

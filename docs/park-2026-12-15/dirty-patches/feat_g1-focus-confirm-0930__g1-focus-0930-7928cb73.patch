@@ -1,0 +1,95 @@
+diff --git a/src/view.rs b/src/view.rs
+index c801583..5681dd5 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -3930,6 +3930,90 @@ mod intelligence_native_tests {
+         }
+     }
+     #[test]
++    fn agent_stop_confirm_success_restores_focus() {
++        fn focused(r: &Runtime<State>, k: &str) -> bool {
++            r.elements()
++                .iter()
++                .any(|e| e.key.as_deref() == Some(k) && e.focused && !e.exiting)
++        }
++        for width in [390.0, 1440.0] {
++            let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
++                "tara-stop-confirm-focus-{}-{}",
++                width as i64,
++                crate::native_session_auth::nonce().unwrap()
++            ));
++            use std::os::unix::fs::DirBuilderExt;
++            std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
++            let db = dir.join("fixture.sqlite");
++            let mut state = State::from_store(Store::open(&db).unwrap()).unwrap();
++            let bot = state.active_bot_id();
++            let chat = state.current().id;
++            let queued = state
++                .store
++                .as_mut()
++                .unwrap()
++                .intelligence_write(|tx| {
++                    crate::runs::insert_proposal(
++                        tx,
++                        bot,
++                        chat,
++                        crate::runs::Operation::DraftNote,
++                        "Synthetic reviewed work",
++                        None,
++                    )
++                })
++                .unwrap();
++            state.show_activity = true;
++            state.mobile_pane = crate::app::MobilePane::Activity;
++            state.activity_tab = 1;
++            let mut r =
++                super::boxed_test_runtime(state, view, (width, 5500.0), Env::new(false, 1.0));
++            r.on_key = Some(State::on_key);
++            r.frame(0.0);
++            click(&mut r, "agent-stop-review");
++            assert!(
++                r.state.agent_stop.review.is_some(),
++                "review at {width}: {:?}",
++                r.state.agent_stop.notice
++            );
++            r.focus_by_role("button", "Confirm exact agent stop");
++            assert!(
++                focused(&r, "agent-stop-confirm"),
++                "confirm keyboard focus at {width}"
++            );
++            r.key(KeyEvent {
++                key: Key::Enter,
++                mods: Mods::default(),
++            });
++            r.frame(0.1);
++            assert!(
++                r.state.agent_stop.review.is_none(),
++                "confirm clears review at {width}: {:?}",
++                r.state.agent_stop.notice
++            );
++            assert_eq!(
++                r.state
++                    .store
++                    .as_ref()
++                    .unwrap()
++                    .runs()
++                    .unwrap()
++                    .iter()
++                    .find(|v| v.id == queued.id)
++                    .unwrap()
++                    .status,
++                crate::runs::Status::Cancelled,
++                "selected queued work cancelled at {width}"
++            );
++            assert!(
++                focused(&r, "agent-stop-review"),
++                "confirm success restore focus at {width}"
++            );
++            drop(r);
++            let _ = std::fs::remove_dir_all(&dir);
++        }
++    }
++    #[test]
+     fn close_delete_touch_targets_at_least_44() {
+         fn extent_of_key(r: &Runtime<State>, key: &str, width: bool) -> f32 {
+             r.elements()

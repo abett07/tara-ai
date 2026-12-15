@@ -1,0 +1,130 @@
+diff --git a/src/browser_dispatch.rs b/src/browser_dispatch.rs
+index 14048ac..44752e6 100644
+--- a/src/browser_dispatch.rs
++++ b/src/browser_dispatch.rs
+@@ -702,3 +702,125 @@ mod broker_dispatch_tests {
+         assert!(ledger.ingest_result(&stale).is_err());
+     }
+ }
++
++#[cfg(test)]
++mod native_receipt_tests {
++    use super::*;
++
++    /// Native enforcing receipt, env-gated on provisioned settings
++    /// (TARA_NATIVE_SETTINGS=<browser-worker.json>): cold-restore
++    /// quarantine of a stale claim, loopback fixture dispatch,
++    /// allowlisted live dispatch when configured, and revoke
++    /// fail-closed ingest. Early-returns without the env var so the
++    /// default suite never touches the provisioned signer/settings.
++    #[test]
++    fn browser_dispatch_native_enforcing_receipt() {
++        let Ok(settings_path) = std::env::var("TARA_NATIVE_SETTINGS") else {
++            return;
++        };
++        let settings = load_browser_settings(std::path::Path::new(&settings_path)).unwrap();
++        let stamp = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map(|d| d.as_secs())
++            .unwrap_or(0);
++        let uniq = format!("{}-{stamp}", std::process::id());
++        // Seed a live-looking stale claim from a crashed incarnation.
++        let stale = {
++            if let Some(parent) = settings.config.ledger_path.parent() {
++                std::fs::create_dir_all(parent).unwrap();
++            }
++            let mut ledger = CustodyLedger::open(&settings.config.ledger_path).unwrap();
++            ledger
++                .claim(&crate::browser_custody_ledger::ClaimRequest {
++                    owner: "owner-native",
++                    agent: "agent-native",
++                    session: &format!("native-stale-{uniq}"),
++                    profile: &format!("native-stale-{uniq}"),
++                    origin: &settings.fixture_origin,
++                    manifest_sha256: &settings.config.worker.expected_manifest_sha256,
++                    expected_manifest_sha256: &settings
++                        .config
++                        .worker
++                        .expected_manifest_sha256,
++                })
++                .unwrap()
++        };
++        // Fixture dispatch: cold fence quarantines the stale claim.
++        let action = BrowserDispatchAction {
++            owner: "owner-native".into(),
++            agent: "agent-native".into(),
++            session: format!("native-fixture-{uniq}"),
++            profile: format!("native-fixture-{uniq}"),
++            origin: settings.fixture_origin.clone(),
++            url: settings.fixture_url.clone(),
++            marker: settings.fixture_marker.clone(),
++        };
++        let status = dispatch_browser_action(&settings.config, &action).unwrap();
++        println!(
++            "NATIVE_DISPATCH state={} generation={} exit={:?} marker_found={} msg={}",
++            status.state, status.generation, status.exit_code, status.marker_found,
++            status.ui_message
++        );
++        assert_eq!(status.state, "completed");
++        assert!(status.marker_found);
++        assert_eq!(status.exit_code, Some(0));
++        {
++            let mut ledger = CustodyLedger::open(&settings.config.ledger_path).unwrap();
++            assert!(ledger.authorize_dispatch(&stale).is_err(), "stale quarantined");
++            assert!(ledger.ingest_result(&stale).is_err(), "stale cannot ingest");
++            println!("NATIVE_COLD_RESTORE stale_generation={} quarantined=true", stale.generation);
++        }
++        // Allowlisted live dispatch when the provisioned settings
++        // carry the example.com review window.
++        if settings.allowed_origins.iter().any(|o| o == "https://example.com") {
++            let live = BrowserDispatchAction {
++                owner: "owner-native".into(),
++                agent: "agent-native".into(),
++                session: format!("native-live-{uniq}"),
++                profile: format!("native-live-{uniq}"),
++                origin: "https://example.com".into(),
++                url: "https://example.com/".into(),
++                marker: "Example Domain".into(),
++            };
++            let live_status = dispatch_browser_action(&settings.config, &live).unwrap();
++            println!(
++                "NATIVE_LIVE state={} generation={} exit={:?} marker_found={} msg={}",
++                live_status.state, live_status.generation, live_status.exit_code,
++                live_status.marker_found, live_status.ui_message
++            );
++            assert!(live_status.marker_found);
++            assert_eq!(live_status.exit_code, Some(0));
++        }
++        // Revoke fail-closed: spawn under the provisioned config,
++        // revoke, ingest and authorize must both fail.
++        let mut ledger = CustodyLedger::open(&settings.config.ledger_path).unwrap();
++        crate::browser_worker::cold_restore_pause(&mut ledger).unwrap();
++        let mut worker_cfg = settings.config.worker.clone();
++        worker_cfg.allowed_origins = settings.allowed_origins.clone();
++        let session = format!("native-revoke-{uniq}");
++        let profile = format!("native-revoke-{uniq}");
++        let mut running = crate::browser_worker::spawn_worker(
++            &mut ledger,
++            &worker_cfg,
++            &crate::browser_worker::WorkerRequest {
++                owner: "owner-native",
++                agent: "agent-native",
++                session: &session,
++                profile: &profile,
++                origin: &settings.fixture_origin,
++                url: &settings.fixture_url,
++            },
++        )
++        .unwrap();
++        let revoked = running.revoke_and_kill(&mut ledger).unwrap();
++        let ingest = running.wait_ingest(&mut ledger, &settings.fixture_marker);
++        println!(
++            "NATIVE_REVOKE generation={} ingest_denied={}",
++            revoked.generation,
++            ingest.is_err()
++        );
++        assert!(ingest.is_err(), "revoked generation cannot ingest");
++        assert!(ledger.authorize_dispatch(&revoked).is_err());
++        let _ = running.cleanup_profile();
++    }
++}

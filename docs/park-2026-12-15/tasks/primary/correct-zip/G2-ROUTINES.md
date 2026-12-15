@@ -1,0 +1,2 @@
+# P0 G2 — Grok-style routines
+Reuse local_routine.rs, routine_deployment_preview.rs, routine_deployment_review.rs, routine_run_history.rs, schedule.rs and existing durable worker. Native routine builder, deterministic preview/test dry-run, reviewed deployment, trigger/hold/resume/replace/stop, occurrence/attempt history, restart dedup and failure handling. No side effects in tests, no automatic retry unknown outcome, external execution requires exact approvals. Existing finite local routines evidence not full parity. Coordinate shared schedule with M4.

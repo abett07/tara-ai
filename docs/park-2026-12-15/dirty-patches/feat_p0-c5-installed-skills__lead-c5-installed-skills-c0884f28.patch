@@ -1,0 +1,412 @@
+diff --git a/docs/Home.md b/docs/Home.md
+index 55cae7d..ad772ae 100644
+--- a/docs/Home.md
++++ b/docs/Home.md
+@@ -446,3 +446,5 @@ This directory is the canonical Git-tracked knowledge base. Open it as a vault i
+ - [[SR-236 Independent Review Evidence]] — independent-review requirement and denial fence
+ 
+ - [[SR-029 Specialist Execution Evidence]] — exact shared specialist claims and receipts
++
++- [[SR-055 Installed Skill Evidence]] — reviewed local inventory inspection and unavailable-runner gate
+diff --git a/src/app.rs b/src/app.rs
+index 4bbecb5..2069933 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -545,6 +545,7 @@ pub struct State {
+     pub calendar_events: crate::native_calendar_event::Panel,
+     pub custom_safety: crate::native_custom_safety::Panel,
+     pub independent_review: crate::native_independent_review::Panel,
++    pub installed_skills: crate::native_installed_skills::Panel,
+     pub calendar_notice: Option<String>,
+     pub schedule_edit_text: TextEdit,
+     pub schedule_edit_recurring: bool,
+@@ -917,6 +918,7 @@ impl Default for State {
+             calendar_events: Default::default(),
+             custom_safety: Default::default(),
+             independent_review: Default::default(),
++            installed_skills: Default::default(),
+             schedule_edit_text: TextEdit::default(),
+             schedule_edit_recurring: false,
+             unreadable_schedules: Vec::new(),
+@@ -1810,6 +1812,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_calculator_review();
+         self.calculator_input = None;
+         self.clear_pitch_brief();
+@@ -3134,6 +3137,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.layout_history = None;
+         self.layout_restore = None;
+     }
+@@ -3482,6 +3486,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_calculator_review();
+         self.calculator_input = None;
+         self.table_history.clear();
+@@ -7859,6 +7864,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_calculator_review();
+         self.calculator_input = None;
+         self.clear_pitch_brief();
+@@ -7986,6 +7992,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_calculator_review();
+         self.calculator_input = None;
+         self.clear_pitch_brief();
+@@ -8243,6 +8250,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_calculator_review();
+         self.calculator_input = None;
+         self.clear_pitch_brief();
+@@ -8322,6 +8330,7 @@ impl State {
+         self.calendar_events.clear();
+         self.custom_safety.clear();
+         self.independent_review.clear();
++        self.installed_skills.clear();
+         self.clear_share_retirement();
+         self.clear_desktop_alert_review();
+         self.clear_deadline_review();
+diff --git a/src/lib.rs b/src/lib.rs
+index 694fb30..eca7624 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -315,6 +315,7 @@ mod native_dashboard_report;
+ mod native_fitness_goal;
+ mod native_grocery_cart;
+ mod native_independent_review;
++mod native_installed_skills;
+ mod native_inventory_dashboard;
+ mod native_itinerary;
+ mod native_learning_plan;
+diff --git a/src/skill_metadata.rs b/src/skill_metadata.rs
+index 7e82633..799119f 100644
+--- a/src/skill_metadata.rs
++++ b/src/skill_metadata.rs
+@@ -79,6 +79,164 @@ pub fn validate_skill(skill: &SkillMetadata<'_>) -> Result<(), SkillError> {
+     Ok(())
+ }
+ 
++/// Explicit local inventory registration. Version/source attribution is supplied by the
++/// reviewed inventory, never inferred from instructions or a directory name.
++#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct InstalledRegistration {
++    pub id: String,
++    pub version: String,
++    pub directory: String,
++    pub source: String,
++    pub owner: i64,
++    pub sha256: String,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct InstalledIdentity {
++    pub id: String,
++    pub version: String,
++    /// Exact absolute SKILL.md location, separate from asserted source attribution.
++    pub path: String,
++    pub source: String,
++    pub owner: i64,
++    pub sha256: String,
++}
++
++/// A bounded, hash-verified snapshot; discovery grants no execution authority.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct InstalledSkill {
++    identity: InstalledIdentity,
++    instructions: String,
++}
++impl InstalledSkill {
++    pub fn identity(&self) -> &InstalledIdentity {
++        &self.identity
++    }
++    pub fn instructions(&self) -> &str {
++        &self.instructions
++    }
++}
++
++pub const MAX_INSTALLED_SKILLS: usize = 128;
++pub const MAX_INSTALLED_SKILL_BYTES: usize = 64 * 1024;
++pub const MAX_INSTALLED_INVENTORY_BYTES: usize = 1024 * 1024;
++
++fn label(s: &str, max: usize) -> bool {
++    !s.is_empty() && s.trim() == s && s.len() <= max && !s.chars().any(char::is_control)
++}
++
++/// Read only the explicitly registered immediate children of one authorized local
++/// root. No recursive scan, install, frontmatter evaluation, activation or calls.
++/// Reject the whole inventory on stale hashes, duplicates or excess bounds; never
++/// silently truncate. Caller must refresh before approval, claim and completion.
++#[cfg(unix)]
++pub fn discover_installed(
++    root: &std::path::Path,
++    registrations: &[InstalledRegistration],
++) -> Result<Vec<InstalledSkill>, &'static str> {
++    use rustix::fs::{self, Mode, OFlags};
++    use std::io::Read;
++    let raw = root.to_str().ok_or("non-UTF8 skill root")?;
++    if !raw.starts_with('/') || !label(raw, 4096) || registrations.len() > MAX_INSTALLED_SKILLS {
++        return Err("invalid skill inventory bounds");
++    }
++    let parts: Vec<_> = raw[1..].split('/').collect();
++    if parts.len() > 64
++        || parts
++            .iter()
++            .any(|p| !label(p, 255) || matches!(*p, "." | ".."))
++    {
++        return Err("invalid skill root components");
++    }
++    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
++    let mut fd = fs::open("/", flags, Mode::empty()).map_err(|_| "skill root unavailable")?;
++    for part in parts {
++        fd = fs::openat(&fd, part, flags, Mode::empty()).map_err(|_| "unsafe skill root")?;
++    }
++    let mut ids = BTreeSet::new();
++    let mut paths = BTreeSet::new();
++    let mut total = 0;
++    let mut out = Vec::new();
++    for r in registrations {
++        if !label(&r.id, 128)
++            || !label(&r.version, 128)
++            || !label(&r.source, 512)
++            || r.owner < 0
++            || !label(&r.directory, 128)
++            || r.directory.contains('/')
++            || matches!(r.directory.as_str(), "." | "..")
++            || r.sha256.len() != 64
++            || !r
++                .sha256
++                .bytes()
++                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++            || !ids.insert(&r.id)
++            || !paths.insert(&r.directory)
++        {
++            return Err("invalid or duplicate installed registration");
++        }
++        let dir = fs::openat(&fd, r.directory.as_str(), flags, Mode::empty())
++            .map_err(|_| "installed skill directory unavailable")?;
++        let file = fs::openat(
++            &dir,
++            "SKILL.md",
++            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
++            Mode::empty(),
++        )
++        .map_err(|_| "installed skill file unavailable")?;
++        let file = std::fs::File::from(file);
++        let meta = file
++            .metadata()
++            .map_err(|_| "installed skill metadata unavailable")?;
++        if !meta.is_file() || meta.len() > MAX_INSTALLED_SKILL_BYTES as u64 {
++            return Err("installed skill file bounds");
++        }
++        let mut bytes = Vec::new();
++        file.take((MAX_INSTALLED_SKILL_BYTES + 1) as u64)
++            .read_to_end(&mut bytes)
++            .map_err(|_| "installed skill read failed")?;
++        total += bytes.len();
++        if bytes.is_empty()
++            || bytes.len() > MAX_INSTALLED_SKILL_BYTES
++            || total > MAX_INSTALLED_INVENTORY_BYTES
++            || crate::benchmark_store::sha(&bytes) != r.sha256
++        {
++            return Err("installed skill changed or exceeded budget");
++        }
++        let instructions = String::from_utf8(bytes).map_err(|_| "installed skill must be UTF8")?;
++        if instructions.trim().is_empty()
++            || instructions
++                .chars()
++                .any(|c| c.is_control() && c != '\n' && c != '\t' && c != '\r')
++        {
++            return Err("invalid installed skill text");
++        }
++        out.push(InstalledSkill {
++            identity: InstalledIdentity {
++                id: r.id.clone(),
++                version: r.version.clone(),
++                source: r.source.clone(),
++                owner: r.owner,
++                sha256: r.sha256.clone(),
++                path: format!("{raw}/{}/SKILL.md", r.directory),
++            },
++            instructions,
++        });
++    }
++    out.sort_by(|a, b| a.identity.id.cmp(&b.identity.id));
++    Ok(out)
++}
++
++#[cfg(not(unix))]
++pub fn discover_installed(
++    _: &std::path::Path,
++    _: &[InstalledRegistration],
++) -> Result<Vec<InstalledSkill>, &'static str> {
++    Err("safe installed skill discovery unavailable on this platform")
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/skill_selection.rs b/src/skill_selection.rs
+index e990343..ddfc0c7 100644
+--- a/src/skill_selection.rs
++++ b/src/skill_selection.rs
+@@ -1,4 +1,92 @@
+ //! Explicit, auditable preferred skill revision selection. Never executes a skill.
++// Nested here so this owned slice is compiled without editing the shared module registry.
++#[path = "installed_skill_invocation.rs"]
++pub mod installed_skill_invocation;
++
++/// An exact reviewed inventory choice, not procedure promotion or tool authority.
++#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
++pub struct InstalledSelection {
++    identity: crate::skill_metadata::InstalledIdentity,
++    runner: LocalSkillRunner,
++    authority_revision: u64,
++    pause_revision: u64,
++}
++impl InstalledSelection {
++    pub fn identity(&self) -> &crate::skill_metadata::InstalledIdentity {
++        &self.identity
++    }
++    pub fn runner(&self) -> &LocalSkillRunner {
++        &self.runner
++    }
++}
++
++/// The host registers compiled, bounded, local-only implementations. These fields
++/// are provenance supplied by that trusted registry, not instructions to load code.
++#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
++pub struct LocalSkillRunner {
++    pub id: String,
++    pub version: String,
++    pub implementation_sha256: String,
++}
++
++/// Trusted host registration of one exact installed snapshot to one implementation.
++/// Supporting a runner alone must never authorize every discovered skill.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct InstalledSupport {
++    pub skill: crate::skill_metadata::InstalledIdentity,
++    pub runner: LocalSkillRunner,
++}
++
++/// `None` is the default when paused, revoked, unsupported or not selected. The
++/// host must increment authority_revision on every revoke/regrant and selection
++/// change, including A -> B -> A, and re-read it at every invocation boundary.
++/// An empty supported registry deliberately makes every installed skill inert.
++pub fn select_installed(
++    inventory: &[crate::skill_metadata::InstalledSkill],
++    exact: &crate::skill_metadata::InstalledIdentity,
++    owner: i64,
++    runner: &LocalSkillRunner,
++    supported: &[InstalledSupport],
++    authority_revision: u64,
++    pause_revision: u64,
++) -> Result<InstalledSelection, &'static str> {
++    let text = |s: &str| {
++        !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
++    };
++    if owner < 0
++        || exact.owner != owner
++        || authority_revision == 0
++        || inventory.len() > crate::skill_metadata::MAX_INSTALLED_SKILLS
++        || supported.len() > 32
++        || supported
++            .iter()
++            .filter(|binding| &binding.skill == exact && &binding.runner == runner)
++            .count()
++            != 1
++        || inventory
++            .iter()
++            .filter(|s| s.identity().id == exact.id)
++            .count()
++            != 1
++        || !text(&runner.id)
++        || !text(&runner.version)
++        || runner.implementation_sha256.len() != 64
++        || !runner
++            .implementation_sha256
++            .bytes()
++            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++        || inventory.iter().filter(|s| s.identity() == exact).count() != 1
++    {
++        return Err("installed selection is unavailable or unsupported");
++    }
++    Ok(InstalledSelection {
++        identity: exact.clone(),
++        runner: runner.clone(),
++        authority_revision,
++        pause_revision,
++    })
++}
++
+ use crate::{
+     skill_promotion_check::{self, EvaluationEvidence, EvidenceThresholds},
+     team_registry::{self, Procedure},
+diff --git a/src/ui/product.rs b/src/ui/product.rs
+index 2737a5b..1d71775 100644
+--- a/src/ui/product.rs
++++ b/src/ui/product.rs
+@@ -1637,6 +1637,7 @@ pub fn goals(state: &State, k: &Kit) -> El {
+         }
+         body = body.child(crate::team_batches::card(state, k));
+         body=body.child(sub("Reusable procedures",k)).child(p("Local, owner-reviewed workflow and skill references. Reuse copies text to chat; it does not execute or grant tools.",k));
++        body = body.child(crate::native_installed_skills::card(state, k));
+         for proc in state
+             .procedures
+             .iter()
+diff --git a/src/view.rs b/src/view.rs
+index 1e36202..970dda1 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -2309,6 +2309,31 @@ mod tests {
+         drop(r);std::fs::remove_dir_all(dir).unwrap();
+         }).unwrap().join().unwrap();
+     }
++    #[cfg(unix)]
++    #[test]
++    fn sr055_native_installed_inventory_exact_read_no_runner() {
++        std::thread::Builder::new().stack_size(8*1024*1024).spawn(||{
++        use rune::accesskit::Action;
++        use crate::{workspace::Section,storage::Store};
++        let activate=|r:&mut Runtime<State>,key:&str|{assert!(r.accessibility_action(key,Action::Click,None),"native action {key}");r.frame(0.0);};
++        let dir=std::env::temp_dir().canonicalize().unwrap().join(format!("tara-sr055-{}",crate::native_session_auth::nonce().unwrap()));
++        std::fs::create_dir(&dir).unwrap();let root=dir.join("skills");let package=root.join("synthetic");std::fs::create_dir_all(&package).unwrap();
++        let text="# Synthetic installed skill fixture\nNo real runner registered.\n";let file=package.join("SKILL.md");std::fs::write(&file,text).unwrap();
++        let db=dir.join("fixture.sqlite");let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();let bot=state.active_bot_id();state.open_section(Section::Goals);
++        let raw=serde_json::json!({"root":root.to_str().unwrap(),"registrations":[{"id":"fixture-skill","version":"1","directory":"synthetic","source":"Synthetic fixture only","owner":bot,"sha256":crate::benchmark_store::sha(text.as_bytes())}]}).to_string();
++        let mut r=Runtime::new(state,view,(1440.,9000.),Env::new(false,1.));r.frame(0.);
++        activate(&mut r,"installed-skills-new");r.state.installed_skills.input.replace_text(&raw);r.invalidate();r.frame(0.);
++        activate(&mut r,"installed-skills-review");assert!(r.state.installed_skills.identities.is_empty());
++        activate(&mut r,"installed-skills-inspect");assert_eq!(r.state.installed_skills.identities.len(),1,"{:?}",r.state.installed_skills.notice);
++        let id=&r.state.installed_skills.identities[0];assert_eq!(id.id,"fixture-skill");assert_eq!(id.sha256,crate::benchmark_store::sha(text.as_bytes()));assert!(r.find("installed-skills-blocked").is_some());
++        assert!(r.state.runs.is_empty());
++        // An edited installed file cannot pass the previously reviewed hash.
++        std::fs::write(&file,"Changed fixture").unwrap();
++        activate(&mut r,"installed-skills-review");activate(&mut r,"installed-skills-inspect");assert!(r.state.installed_skills.identities.is_empty());assert!(r.state.runs.is_empty());
++        drop(r);let mut state=State::from_store(Store::open(&db).unwrap()).unwrap();state.open_section(Section::Goals);assert!(state.installed_skills.identities.is_empty());assert!(state.runs.is_empty());drop(state);
++        std::fs::remove_dir_all(dir).unwrap();
++        }).unwrap().join().unwrap();
++    }
+     #[test]
+     fn linked_threads_native_navigation() {
+         let mut r = Runtime::new(State::default(), view, (1440., 900.), Env::new(false, 1.));

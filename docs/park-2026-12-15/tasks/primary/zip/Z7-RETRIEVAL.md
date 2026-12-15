@@ -1,0 +1,4 @@
+> WITHDRAWN by owner correction rev274. Historical only; see STOP.md. Do not execute.
+
+# Z7 adaptive retrieval and citations — VM evidence specialist
+Reuse search.rs, intelligence retrieval, context_access, public_research_evidence.rs, source_identity.rs, reviewed evidence brief receipts. Adaptive query plan/local lexical or verified semantic retrieval, bounded top-k and budgets, rank permitted results, revision-pinned citation ID/source title/location/quoted excerpt, freshness/unknowns, distinguish retrieved evidence vs inference. Never fabricate citations, cross-agent leakage or unauthorized external fetch; deny stale/revoked/deleted, untrusted retrieval cannot invoke tools. Return citations with response and drill-down exact local source. Fixtures for relevance, conflicting/stale/missing sources, prompt injection, citation linkage and persistence; measure retrieval quality. No new embedding/model download on laptop.

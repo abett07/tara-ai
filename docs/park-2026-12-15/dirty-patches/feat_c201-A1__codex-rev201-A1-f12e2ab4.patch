@@ -1,0 +1,191 @@
+diff --git a/src/dashboard_refresh.rs b/src/dashboard_refresh.rs
+index a844162..3a69b56 100644
+--- a/src/dashboard_refresh.rs
++++ b/src/dashboard_refresh.rs
+@@ -85,7 +85,13 @@ pub fn review(
+         dashboard_store::source(w, &tables)
+     }
+     .cloned();
+-    if !stop && source.is_none() {
++    if !stop
++        && source.as_ref().is_none_or(|t| {
++            dashboard_store::interactive_report::selection(c, w)
++                .and_then(|s| dashboard_store::interactive_report::compatible(&s, t))
++                .is_err()
++        })
++    {
+         return Err(invalid());
+     }
+     Ok(Review {
+@@ -344,6 +350,10 @@ pub fn configure(
+     }
+     let tables = table_store::list(tx, bot)?;
+     let t = dashboard_store::source(w, &tables).ok_or_else(invalid)?;
++    dashboard_store::interactive_report::compatible(
++        &dashboard_store::interactive_report::selection(tx, w)?,
++        t,
++    )?;
+     let due = now.checked_add(interval).ok_or_else(invalid)?;
+     tx.execute("INSERT INTO local_dashboard_refresh VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(widget_id) DO UPDATE SET bot_id=excluded.bot_id,chat_id=excluded.chat_id,widget_revision=excluded.widget_revision,source_id=excluded.source_id,column_name=excluded.column_name,interval_secs=excluded.interval_secs,next_due=excluded.next_due,active=1",params![w.id,bot,chat,w.revision,w.source,t.data.columns[w.config.column],interval,due])?;
+     tx.execute(
+@@ -367,6 +377,19 @@ pub fn has_due(c: &Connection, bot: i64, now: i64) -> rusqlite::Result<bool> {
+         && list(c, bot)?.iter().any(|p| p.active && p.next_due <= now))
+ }
+ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
++    tx.execute_batch("SAVEPOINT dashboard_refresh_tick")?;
++    match tick_inner(tx, bot, now) {
++        Ok(changed) => {
++            tx.execute_batch("RELEASE dashboard_refresh_tick")?;
++            Ok(changed)
++        }
++        Err(e) => {
++            tx.execute_batch("ROLLBACK TO dashboard_refresh_tick; RELEASE dashboard_refresh_tick")?;
++            Err(e)
++        }
++    }
++}
++fn tick_inner(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool> {
+     if crate::dispatch_pause::get(tx)?.paused {
+         return Ok(false);
+     }
+@@ -384,10 +407,16 @@ pub fn tick(tx: &Transaction<'_>, bot: i64, now: i64) -> rusqlite::Result<bool>
+         .iter()
+         .find(|w| w.id == p.widget && w.revision == p.widget_revision && w.source == p.source);
+     let t = tables.iter().find(|t| t.id == p.source);
++    let selected = w
++        .map(|w| dashboard_store::interactive_report::selection(tx, w))
++        .transpose()?;
+     let pair = w.zip(t).filter(|(w, t)| {
+         t.data.columns.get(w.config.column) == Some(&p.column_name)
+             && t.revision >= w.source_revision
+             && dashboard_store::columns_match(&w.config, t)
++            && selected
++                .as_ref()
++                .is_some_and(|s| dashboard_store::interactive_report::compatible(s, t).is_ok())
+     });
+     if !owner(tx, bot, p.chat)? {
+         receipt(
+diff --git a/src/dashboard_store.rs b/src/dashboard_store.rs
+index e34c1a6..a6ef504 100644
+--- a/src/dashboard_store.rs
++++ b/src/dashboard_store.rs
+@@ -5,6 +5,9 @@ use crate::{
+ };
+ use rusqlite::{Connection, Transaction, params};
+ use serde::{Deserialize, Serialize};
++
++#[path = "dashboard_interactive_report.rs"]
++pub mod interactive_report;
+ fn invalid() -> rusqlite::Error {
+     rusqlite::Error::InvalidQuery
+ }
+@@ -98,7 +101,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+     id INTEGER PRIMARY KEY AUTOINCREMENT,bot_id INTEGER NOT NULL,
+     revision INTEGER NOT NULL CHECK(revision>0),source_id INTEGER NOT NULL REFERENCES local_table_artifacts(id),
+     source_revision INTEGER NOT NULL CHECK(source_revision>0),config TEXT NOT NULL CHECK(length(config)<=2048));")?;
+-        migrate_versions(tx)
++        migrate_versions(tx)?;
++        interactive_report::migrate(tx)
+     })
+ }
+ // Lead integration: readiness must include these three tables and seven triggers.
+@@ -323,6 +327,8 @@ pub struct RestoreReview {
+     current: Widget,
+     selected: Version,
+     source: Table,
++    current_report: interactive_report::Selection,
++    selected_report: interactive_report::Selection,
+     nonce: String,
+     until: std::time::Instant,
+     epoch: i64,
+@@ -338,6 +344,9 @@ impl RestoreReview {
+     pub fn selected(&self) -> &Version {
+         &self.selected
+     }
++    pub fn selected_report(&self) -> &interactive_report::Selection {
++        &self.selected_report
++    }
+ }
+ fn review_epoch(c: &Connection) -> rusqlite::Result<i64> {
+     // Existing refresh epoch also observes archive/restore cycles and policy edits.
+@@ -385,7 +394,12 @@ pub fn preview_restore(
+     let source = source(&selected.widget, &tables)
+         .ok_or_else(invalid)?
+         .clone();
++    let current_report = interactive_report::selection(c, current)?;
++    let selected_report = interactive_report::selection(c, &selected.widget)?;
++    interactive_report::compatible(&selected_report, &source)?;
+     Ok(RestoreReview {
++        current_report,
++        selected_report,
+         chat,
+         current: current.clone(),
+         selected,
+@@ -423,17 +437,22 @@ pub fn restore(
+         &review.selected.digest,
+         nonce,
+     )?;
+-    if fresh.selected != review.selected || fresh.source != review.source {
++    if fresh.selected != review.selected
++        || fresh.source != review.source
++        || fresh.current_report != review.current_report
++        || fresh.selected_report != review.selected_report
++    {
+         return Err(invalid());
+     }
+     atomic(tx, "dashboard_restore", || {
+-        save_inner(
++        save_with_selection_inner(
+             tx,
+             bot,
+             chat,
+             Some(&review.current),
+             &review.source,
+             &review.selected.widget.config,
++            Some(&review.selected_report),
+         )?;
+         tx.execute(
+             "INSERT INTO local_dashboard_restores VALUES(?,?,?,?,?,?,?)",
+@@ -545,8 +564,24 @@ fn save_inner(
+     expected: Option<&Widget>,
+     source: &Table,
+     config: &Config,
++) -> rusqlite::Result<()> {
++    save_with_selection_inner(tx, bot, chat, expected, source, config, None)
++}
++fn save_with_selection_inner(
++    tx: &Transaction<'_>,
++    bot: i64,
++    chat: i64,
++    expected: Option<&Widget>,
++    source: &Table,
++    config: &Config,
++    selection: Option<&interactive_report::Selection>,
+ ) -> rusqlite::Result<()> {
+     if !crate::runs::owner_exists(tx, bot, chat)?
++        || tx.query_row(
++            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
++            [chat],
++            |r| r.get::<_, bool>(0),
++        )?
+         || source.bot != bot
+         || !table_store::list(tx, bot)?.contains(source)
+         || !columns_match(config, source)
+@@ -613,6 +648,7 @@ fn save_inner(
+         .find(|w| w.id == id)
+         .ok_or_else(invalid)?;
+     capture(tx, &current, expected.is_none(), false)?;
++    interactive_report::advance(tx, expected, &current, source, selection)?;
+     Ok(())
+ }
+ pub fn duplicate(
+@@ -644,7 +680,8 @@ fn duplicate_inner(
+         end -= 1;
+     }
+     config.title = format!("{} copy", config.title[..end].trim_end());
+-    save(tx, bot, chat, None, source, &config)?;
++    let selection = interactive_report::selection(tx, expected)?;
++    save_with_selection_inner(tx, bot, chat, None, source, &config, Some(&selection))?;
+     let id = list(tx, bot)?
+         .iter()
+         .find(|w| !widgets.iter().any(|old| old.id == w.id))

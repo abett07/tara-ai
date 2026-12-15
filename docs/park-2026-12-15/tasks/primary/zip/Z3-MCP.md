@@ -1,0 +1,4 @@
+> WITHDRAWN by owner correction rev274. Historical only; see STOP.md. Do not execute.
+
+# Z3 MCP tool router — VM connector specialist (Dot/Grok coordinated)
+Reuse tools.rs, typed rmcp models, connector_policy.rs, mcp_schema_revision.rs, installed_skill_invocation.rs and approved run transport; no alternate execution bypass. Registry and capability-aware routing by exact tool identity/schema hash/endpoint + per-agent grant; distinguish discovery, read and write; unknown capability deny, exact approval, cancellation/uncertain receipts, no hidden retry. Mock MCP servers for negotiation, changed schemas, revoked grants, hostile tool results, unauthenticated endpoints, bad arguments and duplicate dispatch. Own router adapter only after claim; security gateway remains authoritative. No new live grants/remote calls.

@@ -1,0 +1,4 @@
+# First three deliveries: VM fix, laptop verify
+M1 original 10/10: no new parallel ChatStore or email identity; reuse native scoped chat. Reject late terminal overwrite and concurrent stream for same thread, durable revision/parent/ownership/cancel semantics.
+I1 original 12/12: strict validated loopback URL no userinfo/query/fragment, no proxy/redirect, bounded real JSON/SSE parsing, no blind retry after ambiguous dispatch, authoritative tokenizer/budget and identity injection. Verify actual runtime model catalog. No key disclosure.
+I2 original 9/9: model name suffix or auto label does not prove free; verified catalog/route policy and no paid fallback, strict loopback parsing, reject userinfo/query/fragment, require explicit privacy opt-in, redacted errors. VM CVE/version assertion unverified; do not claim it as fact until verified. No live traffic. See retained lead harness logs.

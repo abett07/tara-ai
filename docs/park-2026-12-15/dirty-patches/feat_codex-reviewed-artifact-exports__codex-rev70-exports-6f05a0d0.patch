@@ -1,0 +1,1103 @@
+diff --git a/src/app.rs b/src/app.rs
+index 7310ba4..3296d22 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1850,6 +1850,7 @@ impl State {
+         }
+     }
+     pub fn begin_structured(&mut self, deck: bool, old: Option<&crate::structured_store::Record>) {
++        self.file_export = Default::default();
+         self.job_shortlist.removal_review = None;
+         let bot = self.active_bot_id();
+         if !self.live_allowed()
+@@ -2056,52 +2057,12 @@ impl State {
+             Err(e) => self.table_notice = Some(e),
+         }
+     }
+-    pub fn export_structured(
+-        &mut self,
+-        r: &crate::structured_store::Record,
+-        format: &str,
+-        path: &std::path::Path,
+-    ) {
+-        use crate::structured_store::Content;
+-        if !self.live_allowed()
+-            || self.section != Some(Section::Spaces)
+-            || r.bot != self.active_bot_id()
+-        {
+-            return;
+-        }
+-        if !self
+-            .store
+-            .as_ref()
+-            .unwrap()
+-            .structured_artifacts(r.bot)
+-            .is_ok_and(|v| v.contains(r))
+-        {
+-            self.table_notice = Some("Artifact changed; reopen before export.".into());
+-            return;
+-        }
+-        let bytes = match (format, &r.content) {
+-            ("docx", Content::Document(d)) => crate::office_export::docx(d),
+-            ("pptx", Content::Presentation(d)) => crate::office_export::pptx(d),
+-            ("pdf", c) => crate::local_pdf::render(c),
+-            ("basic-pdf", c) => crate::artifact_pdf::render(c),
+-            ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
+-            ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
+-                .map(String::into_bytes)
+-                .map_err(str::to_owned),
+-            _ => Err("Unsupported export format.".into()),
+-        };
+-        self.table_notice = Some(
+-            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
+-                Ok(()) => format!("Exported new {format} file."),
+-                Err(e) => e,
+-            },
+-        );
+-    }
+     pub fn begin_document(
+         &mut self,
+         kind: crate::document_store::Kind,
+         old: Option<&crate::document_store::Document>,
+     ) {
++        self.file_export = Default::default();
+         let bot = self.active_bot_id();
+         if !self.live_allowed()
+             || self.section != Some(Section::Spaces)
+@@ -2221,6 +2182,7 @@ impl State {
+         source: &crate::table_store::Table,
+         old: Option<&crate::dashboard_store::Widget>,
+     ) {
++        self.file_export = Default::default();
+         use crate::dashboard_store::{Kind, Size};
+         if !self.live_allowed()
+             || source.bot != self.active_bot_id()
+@@ -2660,6 +2622,7 @@ impl State {
+         }
+     }
+     pub fn begin_table(&mut self, table: Option<&crate::table_store::Table>) {
++        self.file_export = Default::default();
+         self.cleaning_review = None;
+         self.budget_report_review = None;
+         self.formula_preview = None;
+@@ -3094,58 +3057,6 @@ impl State {
+                 Some("Table changed, is invalid or exceeds the workspace limit.".into());
+         }
+     }
+-    pub fn export_office_table(
+-        &mut self,
+-        snapshot: &crate::table_store::Table,
+-        format: &str,
+-        path: &std::path::Path,
+-    ) {
+-        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
+-            return;
+-        }
+-        if !self
+-            .store
+-            .as_ref()
+-            .unwrap()
+-            .tables(snapshot.bot)
+-            .is_ok_and(|v| v.contains(snapshot))
+-        {
+-            self.table_notice = Some("Table changed; reopen before export.".into());
+-            return;
+-        }
+-        let bytes = match format {
+-            "xlsx" => crate::office_export::xlsx(snapshot),
+-            "docx" => crate::office_export::table_report(snapshot),
+-            "pdf" => crate::local_pdf::table(snapshot),
+-            _ => Err("Unsupported export.".into()),
+-        };
+-        self.table_notice = Some(
+-            match bytes.and_then(|b| crate::tools::export_bytes_new(path, &b)) {
+-                Ok(()) => format!("New {format} file exported."),
+-                Err(e) => e,
+-            },
+-        );
+-    }
+-    pub fn export_table(&mut self, snapshot: &crate::table_store::Table, path: &std::path::Path) {
+-        if !self.live_allowed() || snapshot.bot != self.active_bot_id() {
+-            return;
+-        }
+-        let current = self.store.as_ref().unwrap().tables(snapshot.bot);
+-        if !current.is_ok_and(|v| v.contains(snapshot)) {
+-            self.table_notice = Some("Table changed; reopen before export.".into());
+-            return;
+-        }
+-        self.table_notice = Some(
+-            match snapshot
+-                .data
+-                .to_csv()
+-                .and_then(|s| crate::tools::export_new(path, &s))
+-            {
+-                Ok(()) => "CSV exported as a new local file. Formula-like text is escaped.".into(),
+-                Err(e) => e,
+-            },
+-        );
+-    }
+     pub fn open_artifact(&mut self, title: &str) {
+         self.table_edit = None;
+         if self.space_select {
+@@ -3160,6 +3071,7 @@ impl State {
+         }
+     }
+     pub fn toggle_space_select(&mut self) {
++        self.file_export = Default::default();
+         self.space_select = !self.space_select;
+         self.selected_spaces.clear();
+     }
+diff --git a/src/reviewed_file_export.rs b/src/reviewed_file_export.rs
+index 119a5ba..2736006 100644
+--- a/src/reviewed_file_export.rs
++++ b/src/reviewed_file_export.rs
+@@ -1,4 +1,4 @@
+-//! Explicit local Library export. No filesystem browsing, shell or model tool.
++//! Explicit local Library and generated Spaces export. No filesystem browsing, shell or model tool.
+ //! Exact source bytes and destination directory identity are rechecked at save.
+ use crate::{app::State, library, workspace::Section};
+ use rusqlite::{Connection, params};
+@@ -185,6 +185,8 @@ pub struct Review {
+ pub struct Panel {
+     pending: Option<(String, Source, i64, Instant)>,
+     pub review: Option<Review>,
++    generated_pending: Option<GeneratedPending>,
++    generated_review: Option<GeneratedReview>,
+ }
+ impl State {
+     fn export_scope(&self, source: &Source, chat: i64) -> bool {
+@@ -314,6 +316,307 @@ pub fn button(source: Source, k: &rune_kit::Kit) -> rune::El {
+     })
+ }
+ 
++/// Saved source identity includes the full revision, content and table formulas.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum GeneratedSource {
++    Structured(crate::structured_store::Record),
++    Table(crate::table_store::Table),
++}
++impl GeneratedSource {
++    fn bot(&self) -> i64 {
++        match self {
++            Self::Structured(r) => r.bot,
++            Self::Table(t) => t.bot,
++        }
++    }
++    fn title(&self) -> &str {
++        match self {
++            Self::Structured(r) => r.content.title(),
++            Self::Table(t) => &t.title,
++        }
++    }
++    fn description(&self) -> String {
++        match self {
++            Self::Structured(r) => format!(
++                "{} #{} · revision {} · {}",
++                match &r.content {
++                    crate::structured_store::Content::Document(_) => "Document",
++                    crate::structured_store::Content::Presentation(_) => "Presentation",
++                },
++                r.id,
++                r.revision,
++                self.title()
++            ),
++            Self::Table(t) => format!("Table #{} · revision {} · {}", t.id, t.revision, t.title()),
++        }
++    }
++    fn check(&self, c: &Connection) -> Result<(), String> {
++        // Read the complete bounded inventory; any malformed row denies export.
++        let matches = match self {
++            Self::Structured(r) => crate::structured_store::list(c, r.bot).map(|v| v.contains(r)),
++            Self::Table(t) => crate::table_store::list(c, t.bot).map(|v| v.contains(t)),
++        };
++        if matches.unwrap_or(false) {
++            Ok(())
++        } else {
++            Err("Source revision changed or inventory unavailable; review again.".into())
++        }
++    }
++    fn serialize(&self, format: &str) -> Result<Vec<u8>, String> {
++        use crate::structured_store::Content;
++        let bytes = match (self, format) {
++            (Self::Structured(r), f) => match (f, &r.content) {
++                ("docx", Content::Document(d)) => crate::office_export::docx(d),
++                ("pptx", Content::Presentation(d)) => crate::office_export::pptx(d),
++                ("pdf", c) => crate::local_pdf::render(c),
++                ("basic-pdf", c) => crate::artifact_pdf::render(c),
++                ("odp", Content::Presentation(d)) => crate::presentation_export::render(d),
++                ("txt", Content::Document(d)) => crate::document_plain_export::render_plain_text(d)
++                    .map(String::into_bytes)
++                    .map_err(str::to_owned),
++                _ => Err("Unsupported export format.".into()),
++            },
++            (Self::Table(t), "csv") => t.data.to_csv().map(String::into_bytes),
++            (Self::Table(t), "xlsx") => crate::office_export::xlsx(t),
++            (Self::Table(t), "docx") => crate::office_export::table_report(t),
++            (Self::Table(t), "pdf") => crate::local_pdf::table(t),
++            _ => Err("Unsupported export format.".into()),
++        }?;
++        bounded_generated(&bytes)?;
++        Ok(bytes)
++    }
++    fn filename(&self, format: &str) -> String {
++        let extension = if format == "basic-pdf" { "pdf" } else { format };
++        crate::artifact_export_name::suggest_export_name(self.title(), extension).unwrap_or_else(
++            |_| {
++                format!(
++                    "{}.{}",
++                    match self {
++                        Self::Structured(_) => "artifact",
++                        Self::Table(_) => "table",
++                    },
++                    extension
++                )
++            },
++        )
++    }
++}
++const MAX_GENERATED: usize = 2 * 1024 * 1024;
++fn bounded_generated(bytes: &[u8]) -> Result<(), String> {
++    if bytes.is_empty() || bytes.len() > MAX_GENERATED {
++        Err("Export must contain bytes and fit the local 2 MiB limit.".into())
++    } else {
++        Ok(())
++    }
++}
++struct GeneratedPending {
++    token: String,
++    source: GeneratedSource,
++    format: String,
++    bytes: Vec<u8>,
++    sha256: String,
++    size: usize,
++    chat: i64,
++    filter: usize,
++    until: Instant,
++}
++impl GeneratedPending {
++    fn check(&self, s: &State) -> Result<(), String> {
++        if Instant::now() >= self.until
++            || !s.generated_export_scope(&self.source, self.chat, self.filter)
++        {
++            return Err("Export expired or scope changed; review again.".into());
++        }
++        self.source.check(
++            s.store
++                .as_ref()
++                .ok_or("Saved workspace unavailable.")?
++                .connection(),
++        )?;
++        bounded_generated(&self.bytes)?;
++        if self.bytes.len() != self.size || library::digest(&self.bytes) != self.sha256 {
++            return Err("Serialized snapshot changed; review again.".into());
++        }
++        Ok(())
++    }
++}
++struct GeneratedReview {
++    snapshot: GeneratedPending,
++    destination: Destination,
++}
++impl State {
++    fn generated_export_scope(&self, source: &GeneratedSource, chat: i64, filter: usize) -> bool {
++        self.live_allowed()
++            && self.section == Some(Section::Spaces)
++            && self.active_bot_id() == source.bot()
++            && self.current().id == chat
++            && !self.current().archived
++            && self.space_filter == filter
++            && filter < 2
++            && !self.space_select
++            && self.table_edit.is_none()
++            && self.structured_edit.is_none()
++            && self.document_edit.is_none()
++            && self.dashboard_edit.is_none()
++    }
++    pub fn begin_generated_export(
++        &mut self,
++        source: GeneratedSource,
++        format: &str,
++    ) -> Option<String> {
++        self.file_export = Panel::default();
++        let result = (|| {
++            let chat = self.current().id;
++            let filter = self.space_filter;
++            if !self.generated_export_scope(&source, chat, filter) {
++                return Err("Open saved Spaces content outside an editor to review export.".into());
++            }
++            source.check(
++                self.store
++                    .as_ref()
++                    .ok_or("Saved workspace unavailable.")?
++                    .connection(),
++            )?;
++            let bytes = source.serialize(format)?;
++            let token =
++                crate::native_session_auth::nonce().map_err(|_| "Export nonce unavailable.")?;
++            let pending = GeneratedPending {
++                token: token.clone(),
++                source,
++                format: format.into(),
++                sha256: library::digest(&bytes),
++                size: bytes.len(),
++                bytes,
++                chat,
++                filter,
++                until: Instant::now() + Duration::from_secs(300),
++            };
++            pending.check(self)?;
++            Ok::<_, String>(pending)
++        })();
++        match result {
++            Ok(pending) => {
++                let token = pending.token.clone();
++                self.file_export.generated_pending = Some(pending);
++                self.table_notice = None;
++                Some(token)
++            }
++            Err(e) => {
++                self.table_notice = Some(e);
++                None
++            }
++        }
++    }
++    fn cancel_generated_picker(&mut self, token: &str) -> bool {
++        if self
++            .file_export
++            .generated_pending
++            .as_ref()
++            .is_some_and(|p| p.token == token)
++        {
++            self.file_export.generated_pending = None;
++            true
++        } else {
++            false
++        }
++    }
++    pub fn review_generated_destination(&mut self, token: &str, path: &Path) {
++        if !self
++            .file_export
++            .generated_pending
++            .as_ref()
++            .is_some_and(|p| p.token == token)
++        {
++            return;
++        }
++        let mut snapshot = self.file_export.generated_pending.take().unwrap();
++        match snapshot.check(self).and_then(|_| preview_destination(path)) {
++            Ok(destination) => {
++                snapshot.until = Instant::now() + Duration::from_secs(300);
++                self.file_export.generated_review = Some(GeneratedReview {
++                    snapshot,
++                    destination,
++                });
++                self.table_notice = None;
++            }
++            Err(e) => self.table_notice = Some(e),
++        }
++    }
++    pub fn confirm_generated_export(&mut self, token: &str) {
++        if !self
++            .file_export
++            .generated_review
++            .as_ref()
++            .is_some_and(|r| r.snapshot.token == token)
++        {
++            return;
++        }
++        // Consume before any I/O, including failures; never automatically replay.
++        let r = self.file_export.generated_review.take().unwrap();
++        if let Err(e) = r.snapshot.check(self) {
++            self.table_notice = Some(e);
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let result = r
++            .snapshot
++            .check(self)
++            .and_then(|_| create_new(&r.destination, &r.snapshot.bytes));
++        self.table_notice = Some(match result {
++            Ok(()) => "Exact reviewed bytes exported as a new private local file.".into(),
++            Err(e) => e,
++        });
++    }
++    pub fn pick_generated_export(
++        &mut self,
++        source: GeneratedSource,
++        format: &str,
++        tx: &mut rune::Tx,
++    ) {
++        let name = source.filename(format);
++        let Some(token) = self.begin_generated_export(source, format) else {
++            return;
++        };
++        tx.save_file(
++            rune::file_dialog::FileDialogOptions {
++                title: "Choose new local export destination for review".into(),
++                file_name: Some(name),
++                ..Default::default()
++            },
++            move |s: &mut State, result, _| match result {
++                Ok(Some(path)) => s.review_generated_destination(&token, &path),
++                Ok(None) => {
++                    s.cancel_generated_picker(&token);
++                }
++                Err(_) => {
++                    if s.cancel_generated_picker(&token) {
++                        s.table_notice = Some("Save dialog unavailable.".into());
++                    }
++                }
++            },
++        );
++    }
++}
++pub fn generated_review(s: &State, k: &rune_kit::Kit) -> Option<rune::El> {
++    use rune_kit::{Button, ButtonVariant};
++    let r = s.file_export.generated_review.as_ref()?;
++    if !s.generated_export_scope(&r.snapshot.source, r.snapshot.chat, r.snapshot.filter) {
++        return None;
++    }
++    let p = &r.snapshot;
++    let token = p.token.clone();
++    Some(rune::col().w_full().gap(8.0)
++        .child(rune::text(format!("Review exact local export: {} · agent #{} · chat #{} · format {} · filename {} · {} bytes · SHA-256 {} → {}. Confirmation expires in five minutes. New private file only; no overwrite or upload.", p.source.description(), p.source.bot(), p.chat, p.format, p.source.filename(&p.format), p.size, p.sha256, r.destination.path.display()))
++            .font(k.ty.small).color(k.c.text_base).wrap_anywhere())
++        .child(Button::new("Confirm exact Spaces export").variant(ButtonVariant::Submit)
++            .on_press(move |s: &mut State| s.confirm_generated_export(&token)).build(k).key("spaces-export-confirm"))
++        .child(Button::new("Discard export review").on_press(|s: &mut State| s.file_export = Panel::default())
++            .build(k).key("spaces-export-discard")))
++}
++
+ #[cfg(all(test, unix))]
+ mod tests {
+     use super::*;
+@@ -327,6 +630,461 @@ mod tests {
+         std::fs::DirBuilder::new().mode(0o700).create(&p).unwrap();
+         p
+     }
++    fn generated_fixture() -> (PathBuf, State, Vec<GeneratedSource>) {
++        let p = root();
++        let mut s = State::from_store(Store::open(&p.join("fixture.sqlite")).unwrap()).unwrap();
++        s.checkpoint();
++        let bot = s.active_bot_id();
++        let chat = s.current().id;
++        for deck in [false, true] {
++            s.store
++                .as_mut()
++                .unwrap()
++                .save_structured(
++                    bot,
++                    chat,
++                    None,
++                    &crate::structured_store::Content::starter(deck),
++                )
++                .unwrap();
++        }
++        let data = crate::artifact_table::ArtifactTable::new(
++            vec!["Synthetic".into()],
++            vec![vec!["=1+1".into()], vec!["ordinary".into()]],
++        )
++        .unwrap();
++        s.store
++            .as_mut()
++            .unwrap()
++            .save_table(bot, chat, None, "Synthetic table", &data, None)
++            .unwrap();
++        let mut sources = s
++            .store
++            .as_ref()
++            .unwrap()
++            .structured_artifacts(bot)
++            .unwrap()
++            .into_iter()
++            .map(GeneratedSource::Structured)
++            .collect::<Vec<_>>();
++        sources.extend(
++            s.store
++                .as_ref()
++                .unwrap()
++                .tables(bot)
++                .unwrap()
++                .into_iter()
++                .map(GeneratedSource::Table),
++        );
++        s.open_section(Section::Spaces);
++        (p, s, sources)
++    }
++    fn reviewed(s: &mut State, source: &GeneratedSource, path: &Path) -> String {
++        let format = match source {
++            GeneratedSource::Structured(_) => "txt",
++            GeneratedSource::Table(_) => "csv",
++        };
++        let token = s.begin_generated_export(source.clone(), format).unwrap();
++        s.review_generated_destination(&token, path);
++        assert!(s.file_export.generated_review.is_some());
++        assert!(!path.exists());
++        token
++    }
++    #[test]
++    fn generated_formats_write_only_exact_reviewed_snapshot_once() {
++        let (p, mut s, sources) = generated_fixture();
++        for source in &sources {
++            let formats = match source {
++                GeneratedSource::Structured(r) => match &r.content {
++                    crate::structured_store::Content::Document(_) => {
++                        &["txt", "docx", "basic-pdf"][..]
++                    }
++                    crate::structured_store::Content::Presentation(_) => {
++                        &["odp", "pptx", "basic-pdf"][..]
++                    }
++                },
++                GeneratedSource::Table(_) => &["csv", "xlsx", "docx"][..],
++            };
++            for format in formats {
++                let token = s.begin_generated_export(source.clone(), format).unwrap();
++                let pending = s.file_export.generated_pending.as_ref().unwrap();
++                let exact = pending.bytes.clone();
++                assert_eq!(pending.sha256, library::digest(&exact));
++                assert_eq!(pending.size, exact.len());
++                assert_eq!(pending.source, *source);
++                assert_eq!(pending.format, *format);
++                if *format == "csv" {
++                    assert_eq!(exact, b"Synthetic\r\n'=1+1\r\nordinary\r\n");
++                }
++                let path = p.join(format!(
++                    "{}-{}",
++                    match source {
++                        GeneratedSource::Structured(r) => r.id,
++                        GeneratedSource::Table(t) => t.id + 100,
++                    },
++                    format
++                ));
++                s.review_generated_destination(&token, &path);
++                assert!(!path.exists());
++                s.confirm_generated_export("wrong token");
++                assert!(!path.exists());
++                s.confirm_generated_export(&token);
++                assert_eq!(std::fs::read(&path).unwrap(), exact);
++                assert_eq!(
++                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
++                    0o600
++                );
++                assert!(s.file_export.generated_review.is_none());
++                s.confirm_generated_export(&token);
++                assert_eq!(std::fs::read(&path).unwrap(), exact);
++            }
++            assert!(
++                s.begin_generated_export(source.clone(), "unsupported")
++                    .is_none()
++            );
++        }
++        assert!(bounded_generated(b"").is_err());
++        assert!(bounded_generated(&vec![0; MAX_GENERATED + 1]).is_err());
++        assert!(bounded_generated(&vec![0; MAX_GENERATED]).is_ok());
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_picker_cancellation_supersession_expiry_and_scope() {
++        let (p, mut s, sources) = generated_fixture();
++        let source = sources
++            .iter()
++            .find(|v| matches!(v, GeneratedSource::Table(_)))
++            .unwrap();
++        let path = p.join("cancelled.csv");
++        let first = s.begin_generated_export(source.clone(), "csv").unwrap();
++        let second = s.begin_generated_export(source.clone(), "csv").unwrap();
++        assert_ne!(first, second);
++        assert!(!s.cancel_generated_picker(&first));
++        s.review_generated_destination(&first, &path);
++        assert!(s.file_export.generated_review.is_none());
++        assert!(s.cancel_generated_picker(&second));
++        s.review_generated_destination(&second, &path);
++        assert!(s.file_export.generated_review.is_none());
++        let token = s.begin_generated_export(source.clone(), "csv").unwrap();
++        s.file_export.generated_pending.as_mut().unwrap().until = Instant::now();
++        s.review_generated_destination(&token, &path);
++        assert!(s.file_export.generated_review.is_none());
++        let old_review = reviewed(&mut s, source, &path);
++        let new_review = reviewed(&mut s, source, &path);
++        s.confirm_generated_export(&old_review);
++        assert!(!path.exists());
++        assert_eq!(
++            s.file_export
++                .generated_review
++                .as_ref()
++                .unwrap()
++                .snapshot
++                .token,
++            new_review
++        );
++        s.file_export = Panel::default(); // Explicit discard writes nothing.
++        s.confirm_generated_export(&new_review);
++        assert!(!path.exists());
++        for scope in 0..7 {
++            s.open_section(Section::Spaces);
++            let token = reviewed(&mut s, source, &path);
++            match scope {
++                0 => {
++                    s.file_export
++                        .generated_review
++                        .as_mut()
++                        .unwrap()
++                        .snapshot
++                        .until = Instant::now()
++                }
++                1 => s.conversations[s.active].archived = true,
++                2 => s.space_filter = 2,
++                3 => s.section = Some(Section::Library),
++                4 => {
++                    s.file_export
++                        .generated_review
++                        .as_mut()
++                        .unwrap()
++                        .snapshot
++                        .chat += 1
++                }
++                5 => {
++                    s.file_export
++                        .generated_review
++                        .as_mut()
++                        .unwrap()
++                        .snapshot
++                        .source = {
++                        let GeneratedSource::Table(t) = source else {
++                            unreachable!()
++                        };
++                        let mut t = t.clone();
++                        t.bot += 1;
++                        GeneratedSource::Table(t)
++                    }
++                }
++                _ => s.space_select = true,
++            }
++            s.confirm_generated_export(&token);
++            assert!(!path.exists());
++            assert!(s.file_export.generated_review.is_none());
++            s.conversations[s.active].archived = false;
++            s.space_select = false;
++        }
++        s.open_section(Section::Spaces);
++        let token = s.begin_generated_export(source.clone(), "csv").unwrap();
++        s.show_chat();
++        s.open_section(Section::Spaces);
++        s.review_generated_destination(&token, &path);
++        assert!(s.file_export.generated_review.is_none());
++        let token = reviewed(&mut s, source, &path);
++        let GeneratedSource::Table(t) = source else {
++            unreachable!()
++        };
++        s.begin_table(Some(t));
++        s.table_edit = None; // Closing an editor must not revive its old review.
++        s.confirm_generated_export(&token);
++        assert!(!path.exists());
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_source_snapshot_inventory_and_revision_fail_closed() {
++        let (p, mut s, sources) = generated_fixture();
++        let source = sources
++            .iter()
++            .find(|v| matches!(v, GeneratedSource::Table(_)))
++            .unwrap();
++        let path = p.join("stale.csv");
++        let GeneratedSource::Table(t) = source else {
++            unreachable!()
++        };
++        // Exact content is checked even if an illicit writer leaves revision unchanged.
++        let token = reviewed(&mut s, source, &path);
++        s.store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| {
++                tx.execute(
++                    "UPDATE local_table_artifacts SET title='Changed' WHERE id=?",
++                    [t.id],
++                )?;
++                Ok(())
++            })
++            .unwrap();
++        s.confirm_generated_export(&token);
++        assert!(!path.exists());
++        s.store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| {
++                tx.execute(
++                    "UPDATE local_table_artifacts SET title=?, revision=revision+1 WHERE id=?",
++                    params![t.title, t.id],
++                )?;
++                Ok(())
++            })
++            .unwrap();
++        assert!(s.begin_generated_export(source.clone(), "csv").is_none());
++        let current =
++            GeneratedSource::Table(s.store.as_ref().unwrap().tables(t.bot).unwrap().remove(0));
++        let token = reviewed(&mut s, &current, &path);
++        s.file_export
++            .generated_review
++            .as_mut()
++            .unwrap()
++            .snapshot
++            .bytes
++            .push(0);
++        s.confirm_generated_export(&token);
++        assert!(!path.exists());
++        let token = reviewed(&mut s, &current, &path);
++        s.store.as_mut().unwrap().intelligence_write(|tx| {
++            tx.execute("INSERT INTO local_table_artifacts(bot_id,revision,title,data) VALUES(?,1,'Malformed','{}')", [t.bot])?; Ok(())
++        }).unwrap();
++        s.confirm_generated_export(&token);
++        assert!(!path.exists());
++        assert!(s.begin_generated_export(current, "csv").is_none());
++        // Unsupported source/format combinations never obtain a picker token.
++        for v in sources
++            .iter()
++            .filter(|v| matches!(v, GeneratedSource::Structured(_)))
++        {
++            let bad = match v {
++                GeneratedSource::Structured(r)
++                    if matches!(&r.content, crate::structured_store::Content::Document(_)) =>
++                {
++                    "pptx"
++                }
++                _ => "txt",
++            };
++            assert!(s.begin_generated_export(v.clone(), bad).is_none());
++        }
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_picker_rechecks_structured_revision_and_snapshot_bounds() {
++        let (p, mut s, sources) = generated_fixture();
++        let source = sources
++            .iter()
++            .find(|v| {
++                matches!(v, GeneratedSource::Structured(r)
++            if matches!(&r.content, crate::structured_store::Content::Document(_)))
++            })
++            .unwrap();
++        let GeneratedSource::Structured(r) = source else {
++            unreachable!()
++        };
++        let path = p.join("changed.txt");
++        let token = s.begin_generated_export(source.clone(), "txt").unwrap();
++        s.store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| {
++                tx.execute(
++                    "UPDATE local_structured_artifacts SET revision=revision+1 WHERE id=?",
++                    [r.id],
++                )?;
++                Ok(())
++            })
++            .unwrap();
++        s.review_generated_destination(&token, &path);
++        assert!(s.file_export.generated_review.is_none());
++        let current = GeneratedSource::Structured(
++            s.store
++                .as_ref()
++                .unwrap()
++                .structured_artifacts(r.bot)
++                .unwrap()
++                .into_iter()
++                .find(|v| v.id == r.id)
++                .unwrap(),
++        );
++        for bytes in [vec![], vec![0; MAX_GENERATED + 1]] {
++            let token = reviewed(&mut s, &current, &path);
++            let snapshot = &mut s.file_export.generated_review.as_mut().unwrap().snapshot;
++            snapshot.size = bytes.len();
++            snapshot.sha256 = library::digest(&bytes);
++            snapshot.bytes = bytes;
++            s.confirm_generated_export(&token);
++            assert!(!path.exists());
++        }
++        let token = reviewed(&mut s, &current, &path);
++        let GeneratedSource::Structured(current) = &current else {
++            unreachable!()
++        };
++        s.begin_structured(false, Some(current));
++        s.structured_edit = None;
++        s.confirm_generated_export(&token);
++        assert!(!path.exists());
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_and_library_reviews_do_not_authorize_each_other() {
++        let (p, mut s, sources) = generated_fixture();
++        let source = sources
++            .iter()
++            .find(|v| matches!(v, GeneratedSource::Table(_)))
++            .unwrap();
++        let spaces_path = p.join("spaces.csv");
++        let spaces_token = reviewed(&mut s, source, &spaces_path);
++        let input = p.join("input.txt");
++        std::fs::write(&input, b"Synthetic Library bytes").unwrap();
++        s.open_library();
++        let bot = s.active_bot_id();
++        s.import_library(bot, &input, false);
++        let library = source_for_entry(&s.library_entries[0], Format::Text).unwrap();
++        s.library_selected = Some(library.id);
++        let library_token = s.begin_reviewed_file_export(&library).unwrap();
++        let library_path = p.join("library.txt");
++        s.review_export_destination(&library_token, &library_path);
++        s.confirm_generated_export(&spaces_token);
++        assert!(!spaces_path.exists() && !library_path.exists());
++        assert!(s.file_export.review.is_some());
++        s.confirm_reviewed_file_export();
++        assert_eq!(
++            std::fs::read(&library_path).unwrap(),
++            b"Synthetic Library bytes"
++        );
++        s.open_section(Section::Spaces);
++        let spaces_token = reviewed(&mut s, source, &spaces_path);
++        s.review_export_destination(&library_token, &p.join("late.txt"));
++        s.confirm_reviewed_file_export();
++        assert!(!spaces_path.exists() && !p.join("late.txt").exists());
++        s.confirm_generated_export(&spaces_token);
++        assert!(spaces_path.exists());
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_pdf_snapshot_is_retained_without_rerender_at_confirmation() {
++        let (p, mut s, sources) = generated_fixture();
++        for (i, source) in sources.iter().enumerate() {
++            let format = match source {
++                GeneratedSource::Structured(r)
++                    if matches!(&r.content, crate::structured_store::Content::Document(_)) =>
++                {
++                    "txt"
++                }
++                GeneratedSource::Structured(_) => "odp",
++                GeneratedSource::Table(_) => "csv",
++            };
++            let token = s.begin_generated_export(source.clone(), format).unwrap();
++            // Synthetic renderer result: no subprocess or installed PDF dependencies.
++            // A rerender at confirmation could never reproduce these exact bytes.
++            let exact = format!("%PDF-1.7\nsynthetic serialization {i}\n%%EOF\n").into_bytes();
++            let pending = s.file_export.generated_pending.as_mut().unwrap();
++            pending.format = "pdf".into();
++            pending.size = exact.len();
++            pending.sha256 = library::digest(&exact);
++            pending.bytes = exact.clone();
++            let path = p.join(format!("snapshot-{i}.pdf"));
++            s.review_generated_destination(&token, &path);
++            assert!(!path.exists());
++            s.confirm_generated_export(&token);
++            assert_eq!(std::fs::read(&path).unwrap(), exact);
++        }
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
++    #[test]
++    fn generated_confirmation_denies_replaced_directory_collision_and_symlink() {
++        let (p, mut s, sources) = generated_fixture();
++        let source = sources
++            .iter()
++            .find(|v| matches!(v, GeneratedSource::Table(_)))
++            .unwrap();
++        let folder = p.join("folder");
++        std::fs::DirBuilder::new()
++            .mode(0o700)
++            .create(&folder)
++            .unwrap();
++        let path = folder.join("new.csv");
++        let token = reviewed(&mut s, source, &path);
++        let old = p.join("old");
++        std::fs::rename(&folder, &old).unwrap();
++        std::fs::DirBuilder::new()
++            .mode(0o700)
++            .create(&folder)
++            .unwrap();
++        s.confirm_generated_export(&token);
++        assert!(!path.exists() && !old.join("new.csv").exists());
++        let token = reviewed(&mut s, source, &path);
++        std::fs::write(&path, b"collision").unwrap();
++        s.confirm_generated_export(&token);
++        assert_eq!(std::fs::read(&path).unwrap(), b"collision");
++        let link = folder.join("link.csv");
++        let token = reviewed(&mut s, source, &link);
++        symlink(&path, &link).unwrap();
++        s.confirm_generated_export(&token);
++        assert_eq!(std::fs::read(&path).unwrap(), b"collision");
++        assert!(s.file_export.generated_review.is_none());
++        drop(s);
++        std::fs::remove_dir_all(p).unwrap();
++    }
+     #[test]
+     fn reviewed_export_destination_collision_symlink_and_parent_replacement() {
+         let p = root();
+diff --git a/src/ui/product.rs b/src/ui/product.rs
+index 3bf38f0..5bdd326 100644
+--- a/src/ui/product.rs
++++ b/src/ui/product.rs
+@@ -1902,7 +1902,10 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+         Button::new(label)
+             .variant(ButtonVariant::Ghost)
+             .pressed(state.space_filter == i)
+-            .on_press(move |s: &mut State| s.space_filter = i)
++            .on_press(move |s: &mut State| {
++                s.file_export = Default::default();
++                s.space_filter = i;
++            })
+             .build(k)
+             .key(format!("space-filter-{i}"))
+             .w_full()
+@@ -1980,6 +1983,9 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+                 .color(k.c.text_muted),
+             ),
+     );
++    if let Some(review) = crate::reviewed_file_export::generated_review(state, k) {
++        body = body.child(review);
++    }
+     if state.space_filter < 2 && state.live_allowed() {
+         body = body.child(
+             Button::new("Create local table")
+@@ -2555,51 +2561,27 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+                     &["pdf", "basic-pdf", "txt", "docx"][..]
+                 } {
+                     let snap = r.clone();
+-                    body =
+-                        body.child(
+-                            Button::new(if format == "basic-pdf" {
+-                                "Export basic Latin-1 PDF".to_owned()
+-                            } else if format == "pptx" {
+-                                "Export PPTX (slides only)".to_owned()
+-                            } else {
+-                                format!("Export {}", format.to_uppercase())
+-                            })
+-                            .variant(ButtonVariant::Outline)
+-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+-                                let snap = snap.clone();
+-                                tx.save_file(
+-                                    rune::file_dialog::FileDialogOptions {
+-                                        title: format!("Export new {format} file"),
+-                                        file_name: Some(
+-                                            crate::artifact_export_name::suggest_export_name(
+-                                                snap.content.title(),
+-                                                if format == "basic-pdf" { "pdf" } else { format },
+-                                            )
+-                                            .unwrap_or_else(|_| {
+-                                                format!(
+-                                                    "artifact.{}",
+-                                                    if format == "basic-pdf" {
+-                                                        "pdf"
+-                                                    } else {
+-                                                        format
+-                                                    }
+-                                                )
+-                                            }),
+-                                        ),
+-                                        ..Default::default()
+-                                    },
+-                                    move |s: &mut State, result, _| match result {
+-                                        Ok(Some(path)) => s.export_structured(&snap, format, &path),
+-                                        Ok(None) => {}
+-                                        Err(_) => {
+-                                            s.table_notice = Some("Save dialog unavailable.".into())
+-                                        }
+-                                    },
+-                                );
+-                            })
+-                            .build(k)
+-                            .key(format!("structured-export-{}-{format}", r.id)),
+-                        );
++                    body = body.child(
++                        Button::new(if format == "basic-pdf" {
++                            "Export basic Latin-1 PDF".to_owned()
++                        } else if format == "pptx" {
++                            "Export PPTX (slides only)".to_owned()
++                        } else {
++                            format!("Export {}", format.to_uppercase())
++                        })
++                        .variant(ButtonVariant::Outline)
++                        .on_press(move |s: &mut State, tx: &mut rune::Tx| {
++                            s.pick_generated_export(
++                                crate::reviewed_file_export::GeneratedSource::Structured(
++                                    snap.clone(),
++                                ),
++                                format,
++                                tx,
++                            );
++                        })
++                        .build(k)
++                        .key(format!("structured-export-{}-{format}", r.id)),
++                    );
+                 }
+             }
+             body=body.child(sub("Local text artifacts",k)).child(p("Editable documents, report drafts and presentation outlines. Export plain UTF-8 text; no PDF, DOCX or PPTX rendering yet.",k));
+@@ -3589,25 +3571,11 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+                         }
+                     })
+                     .variant(ButtonVariant::Outline)
+-                    .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+-                        let snap = snap.clone();
+-                        tx.save_file(
+-                            rune::file_dialog::FileDialogOptions {
+-                                title: format!("Export new {format} file"),
+-                                file_name: Some(
+-                                    crate::artifact_export_name::suggest_export_name(
+-                                        &snap.title,
+-                                        format,
+-                                    )
+-                                    .unwrap_or_else(|_| format!("table.{format}")),
+-                                ),
+-                                ..Default::default()
+-                            },
+-                            move |s: &mut State, result, _| match result {
+-                                Ok(Some(path)) => s.export_office_table(&snap, format, &path),
+-                                Ok(None) => {}
+-                                Err(_) => s.table_notice = Some("Save dialog unavailable.".into()),
+-                            },
++                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
++                        s.pick_generated_export(
++                            crate::reviewed_file_export::GeneratedSource::Table(snap.clone()),
++                            format,
++                            tx,
+                         );
+                     })
+                     .build(k)
+@@ -3657,27 +3625,13 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+                     .child(
+                         Button::new("Export CSV")
+                             .variant(ButtonVariant::Outline)
+-                            .on_press(move |_: &mut State, tx: &mut rune::Tx| {
+-                                let snapshot = export.clone();
+-                                tx.save_file(
+-                                    rune::file_dialog::FileDialogOptions {
+-                                        title: "Export table as a new CSV file".into(),
+-                                        file_name: Some(
+-                                            crate::artifact_export_name::suggest_export_name(
+-                                                &snapshot.title,
+-                                                "csv",
+-                                            )
+-                                            .unwrap_or_else(|_| "table.csv".into()),
+-                                        ),
+-                                        ..Default::default()
+-                                    },
+-                                    move |s: &mut State, result, _| match result {
+-                                        Ok(Some(path)) => s.export_table(&snapshot, &path),
+-                                        Ok(None) => {}
+-                                        Err(_) => {
+-                                            s.table_notice = Some("Save dialog unavailable.".into())
+-                                        }
+-                                    },
++                            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
++                                s.pick_generated_export(
++                                    crate::reviewed_file_export::GeneratedSource::Table(
++                                        export.clone(),
++                                    ),
++                                    "csv",
++                                    tx,
+                                 );
+                             })
+                             .build(k)

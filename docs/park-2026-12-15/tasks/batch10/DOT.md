@@ -1,0 +1,2 @@
+# Batch10 independent QA — queued after SR-221 Notion handoff
+Do not abandon active SR-221 or edit shared files. On release, audit D6 SR-138 existing 3f14418 + current base (exact original wording, ODP/PPTX content/visual/picker acceptance as required). Then independently review D2/4/8/10 once delivered. Record per-ID C/P with evidence, missing acceptance and P120 eligibility; no self-certification, no external access or deployment. Evidence under evidence/dot-qa/batch10/. No heavyweight build while Qwen loaded.

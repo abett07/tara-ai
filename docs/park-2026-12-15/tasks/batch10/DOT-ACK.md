@@ -1,0 +1,2 @@
+# ACK requested by owner — Dot
+Confirm receipt of tasks/DOT.md and tasks/batch10/DOT.md in your own STATE dot-qa section. Report ACK timestamp, current SR-221 claim/base/worktree or blocker, actual work/test results and next D6 QA handoff. Do not claim progress without evidence. If SR-221 already complete or blocked, begin D6 read-only retained evidence audit immediately (no heavyweight build while Qwen loaded) and report exact SR-138 C/P verdict. Existing scope and no self-certification preserved.

@@ -1,0 +1,253 @@
+diff --git a/src/app.rs b/src/app.rs
+index ebb9036..e8bbe03 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -119,6 +119,7 @@ struct StreamScope {
+ }
+ 
+ struct Pending {
++    generation: String,
+     chat: i64,
+     scope: StreamScope,
+     stream: Stream,
+@@ -584,6 +585,8 @@ pub struct State {
+     notice: Option<(i64, String)>,
+     pub storage_error: Option<String>,
+     pub settings_error: Option<String>,
++    pub notion_fixture: crate::notion_fixture::Panel,
++    pub agent_stop: crate::agent_stop::Panel,
+     pending: Option<Pending>,
+     pending_runs: Vec<PendingRun>,
+     pub(crate) wake: Option<Waker>,
+@@ -968,6 +971,8 @@ impl Default for State {
+             notice: None,
+             storage_error: None,
+             settings_error: None,
++            notion_fixture: Default::default(),
++            agent_stop: Default::default(),
+             pending: None,
+             pending_runs: Vec::new(),
+             wake: None,
+@@ -10260,6 +10265,89 @@ impl State {
+         self.run_error=Some(if self.store.as_mut().unwrap().reconcile_worker(q.owner,&q,true,self.worker_stop_evidence.text.trim()).is_ok(){self.worker_reconcile_review=None;"Capacity released after owner-confirmed stop. Original outcome remains unknown; no retry."}else{"Reconciliation rejected: changed evidence or missing confirmation."}.into());
+         self.refresh_runs();
+     }
++    fn agent_stream_binding(&self, owner: i64) -> Option<String> {
++        self.pending
++            .as_ref()
++            .filter(|p| p.scope.owner == owner)
++            .map(|p| {
++                crate::library::digest(
++                    serde_json::to_string(&(p.chat, &p.generation, owner))
++                        .unwrap()
++                        .as_bytes(),
++                )
++            })
++    }
++    pub fn review_agent_stop(&mut self) {
++        self.agent_stop = Default::default();
++        if !self.live_allowed() || self.current().archived {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let owner = self.active_bot_id();
++        let chat = self.current().id;
++        let stream = self.agent_stream_binding(owner);
++        match self.store.as_mut().unwrap().intelligence_write(|tx| {
++            crate::agent_stop::prepare(tx, owner, chat, stream, crate::runs::unix_now())
++        }) {
++            Ok(r) => self.agent_stop.review = Some(r),
++            Err(_) => {
++                self.agent_stop.notice =
++                    Some("No current work, or exact stop review unavailable.".into())
++            }
++        }
++        self.agent_stop.history =
++            crate::agent_stop::history(self.store.as_ref().unwrap().connection(), owner)
++                .unwrap_or_default();
++    }
++    pub fn confirm_agent_stop(&mut self, nonce: &str) {
++        let Some(r) = self.agent_stop.review.clone().filter(|r| r.nonce == nonce) else {
++            return;
++        };
++        if !self.live_allowed()
++            || self.current().archived
++            || self.active_bot_id() != r.owner
++            || self.current().id != r.chat
++        {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let stream = self.agent_stream_binding(r.owner);
++        match self.store.as_mut().unwrap().intelligence_write(|tx| {
++            crate::agent_stop::confirm(
++                tx,
++                r.owner,
++                r.chat,
++                &r,
++                nonce,
++                stream,
++                crate::runs::unix_now(),
++            )
++        }) {
++            Ok(_) => {
++                if r.stream.is_some() {
++                    self.pending.take();
++                }
++                self.pending_runs
++                    .retain(|p| !r.targets.iter().any(|t| t.id == p.id));
++                self.agent_stop.review = None;
++                self.agent_stop.notice=Some("Exact selected-agent work cancelled or stop requested. Running outcomes remain unknown; no automatic replay. Other agents and future policies remain unchanged.".into());
++                self.refresh_runs();
++                self.agent_stop.history =
++                    crate::agent_stop::history(self.store.as_ref().unwrap().connection(), r.owner)
++                        .unwrap_or_default();
++            }
++            Err(_) => {
++                self.agent_stop.notice =
++                    Some("Stop rejected: scope, work or review changed. Review again.".into())
++            }
++        }
++    }
+     pub fn can_stop_run(&self, id: i64) -> bool {
+         self.pending_runs
+             .iter()
+@@ -10691,6 +10779,13 @@ impl State {
+         let Some(scope) = self.stream_scope(id) else {
+             return;
+         };
++        let Ok(generation) = crate::native_session_auth::nonce() else {
++            self.notice = Some((
++                id,
++                "Stream identity unavailable; request not dispatched.".into(),
++            ));
++            return;
++        };
+         match provider.start(&scoped_history, &context.instructions, self.wake.clone()) {
+             Ok(Completion::Immediate(message)) => {
+                 self.conversations[self.active].messages.push(message);
+@@ -10698,6 +10793,7 @@ impl State {
+             }
+             Ok(Completion::Streaming(stream)) => {
+                 self.pending = Some(Pending {
++                    generation,
+                     chat: id,
+                     scope,
+                     stream,
+@@ -11183,6 +11279,7 @@ mod p0_stream_scope_tests {
+             .push(Message::new(Role::User, "Synthetic request"));
+         let len = s.current().messages.len();
+         s.pending = Some(Pending {
++            generation: crate::native_session_auth::nonce().unwrap(),
+             chat: id,
+             scope: s.stream_scope(id).unwrap(),
+             stream: crate::services::provider::fixture_stream(vec![]),
+diff --git a/src/backend_worker.rs b/src/backend_worker.rs
+index 6eb2608..1fce8d4 100644
+--- a/src/backend_worker.rs
++++ b/src/backend_worker.rs
+@@ -136,8 +136,18 @@ pub fn request_cancel(
+     owner: i64,
+     now: i64,
+ ) -> rusqlite::Result<bool> {
+-    time(now)?;
+     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
++    let changed = request_cancel_in(&tx, run, owner, now)?;
++    tx.commit()?;
++    Ok(changed)
++}
++pub(crate) fn request_cancel_in(
++    tx: &rusqlite::Transaction<'_>,
++    run: i64,
++    owner: i64,
++    now: i64,
++) -> rusqlite::Result<bool> {
++    time(now)?;
+     let n = tx.execute(
+         "UPDATE backend_worker_leases SET status='cancel_requested',last_at=?
+         WHERE run_id=? AND status='running' AND last_at<=?
+@@ -160,7 +170,6 @@ pub fn request_cancel(
+             params![run, now],
+         )?;
+     }
+-    tx.commit()?;
+     Ok(n == 1)
+ }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 1c15991..b20b96c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,12 +1,12 @@
+ #![forbid(unsafe_code)]
+ 
++mod agent_stop;
+ mod app;
+ #[allow(dead_code)]
+ mod ats_backend;
+ mod avatar3d;
+ #[allow(dead_code)]
+ mod avatar_frame_budget;
+-#[allow(dead_code)]
+ mod backend_worker;
+ #[allow(dead_code)]
+ mod benchmark_store;
+@@ -17,6 +17,8 @@ mod composio_adapter;
+ mod connector_backend;
+ #[allow(dead_code)]
+ mod local_ats;
++#[allow(dead_code)]
++mod notion_fixture;
+ 
+ #[allow(dead_code)]
+ mod connector_oauth;
+diff --git a/src/storage.rs b/src/storage.rs
+index c2ffea3..9069093 100644
+--- a/src/storage.rs
++++ b/src/storage.rs
+@@ -208,6 +208,7 @@ impl Store {
+             |r| r.get(0),
+         )?;
+         if version == 11
++            && crate::agent_stop::ready(&self.0)?
+             && workspace_owner_ready
+             && specialist_ready
+             && custom_safety_ready
+@@ -368,6 +369,7 @@ impl Store {
+         crate::deadline_inbox::migrate_monitor(&tx)?;
+         crate::desktop_deadline_alert::migrate(&tx)?;
+         crate::plans::migrate(&tx)?;
++        crate::agent_stop::migrate(&tx)?;
+         if version < 11 {
+             crate::runs::migrate_tools(&tx)?;
+             // The legacy step-table replacement drops its attached stop guards.
+diff --git a/src/ui/activity.rs b/src/ui/activity.rs
+index 0dd652b..a236ad2 100644
+--- a/src/ui/activity.rs
++++ b/src/ui/activity.rs
+@@ -199,6 +199,7 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+             );
+             entries=entries.child(text(worker_status).font(kit.ty.small).wrap_anywhere())
+                 .child(text("Supervisor status: systemctl --user status tara-proposal-worker.service. Stop or start the installed local proposal service with systemctl --user. No external operations execute headlessly.").font(kit.ty.small).wrap_anywhere());
++            entries = entries.child(crate::agent_stop::card(state, kit));
+             entries=entries.child(text("Workspace dispatch control · applies to local reviewed runs, scheduled proposals and this app's streams. Already dispatched external effects cannot be guaranteed cancelled.").font(kit.ty.small).wrap_anywhere());
+             entries = entries.child(
+                 Button::new(if state.dispatch_pause.is_some_and(|p| p.paused) {
+diff --git a/src/ui/library.rs b/src/ui/library.rs
+index 271197d..2964d87 100644
+--- a/src/ui/library.rs
++++ b/src/ui/library.rs
+@@ -1608,6 +1608,7 @@ pub fn connectors(s: &State, k: &Kit) -> El {
+         body=body.child(detail("Selected-agent registered tool proposal restrictions. Restoring eligibility is not permission to execute. Does not revoke OAuth, stop already dispatched effects, or control unregistered/direct UI actions.",k));
+         body = body.child(crate::native_custom_safety::card(s, k));
+         body = body.child(crate::native_independent_review::card(s, k));
++        body = body.child(crate::notion_fixture::card(s, k));
+         let mut composio = col().key("composio-fixture-catalog").w_full().gap(8.);
+         composio = composio.child(detail("Composio · synthetic direct-tool catalog", k));
+         match crate::composio_adapter::fixture_catalog() {

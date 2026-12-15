@@ -1,0 +1,13 @@
+diff --git a/src/calendar_plan.rs b/src/calendar_plan.rs
+index fadf155..53a4b39 100644
+--- a/src/calendar_plan.rs
++++ b/src/calendar_plan.rs
+@@ -1,4 +1,8 @@
+ //! Owner-reviewed absolute fixed-offset dates and local scheduled briefing snapshots.
++// Event plans are separate from reminder/briefing execution and provider writes.
++#[path = "calendar_event_review.rs"]
++pub mod event_review;
++
+ use crate::{
+     local_time_offset::{LocalTime, from_epoch_seconds, to_epoch_seconds},
+     schedule_calendar_review::{CalendarProposal, review_calendar},

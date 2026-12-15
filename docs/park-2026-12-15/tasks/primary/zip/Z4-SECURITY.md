@@ -1,0 +1,4 @@
+> WITHDRAWN by owner correction rev274. Historical only; see STOP.md. Do not execute.
+
+# Z4 security gateway — VM security specialist
+Reuse security_preflight.rs, context_access.rs, connector_policy.rs, durable runs, local MCP restrictions and existing browser boundary. Make single authoritative check at proposal, approval, claim and final dispatch for exact user/agent/chat, action args, source revision, grant revocation, expiry/nonce and endpoint/cost/privacy. Prompt/tool results are untrusted data; cannot issue grants, rewrite policies or execute instructions. Fail closed on malformed/unknown/expired/stale/foreign or missing evidence; audit redacted denial/receipt, no secrets. Test all graph/router/provider paths, TOCTOU, replay, cancellation, credential destination, no escalation. Existing browser/AppArmor and live service gates not waived. Own new gateway integration seam after lead claim, no weakening policy.

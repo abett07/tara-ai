@@ -1,0 +1,2 @@
+# Batch10 lead
+D10 SR-206 repair export-confirm fixture and check scope, genuine native member/task plan lifecycle; retain initial failure. D6/7 evidence-first audit, D8 Qwen candidate validation and native integration, D9 Muse2 handoff. D1–5 Codex retry at reported 09:51 CST, not before, verify no duplicate and fresh base. Serial native gates and independent QA; no count before exact P120 membership and independent C. No heavyweight builds while model loaded; use coordinator resource handoff. No deployment/live permission.

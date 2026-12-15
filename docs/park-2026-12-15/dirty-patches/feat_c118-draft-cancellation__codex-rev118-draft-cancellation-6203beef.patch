@@ -1,0 +1,881 @@
+diff --git a/src/job_store.rs b/src/job_store.rs
+index 2899db8..b968bbc 100644
+--- a/src/job_store.rs
++++ b/src/job_store.rs
+@@ -77,7 +77,8 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+             run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+             resume_version INTEGER NOT NULL REFERENCES job_resume_versions(id)
+          );",
+-    )
++    )?;
++    cancellation::migrate(tx)
+ }
+ 
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -303,24 +304,11 @@ pub fn prepare(
+         params![bot,record.id,record.run,candidate_id,resume_id,record.board,record.title,record.url])?;
+     Ok(())
+ }
+-pub fn cancel(tx: &Transaction<'_>, bot: i64, snapshot: &Draft) -> rusqlite::Result<()> {
+-    let current = current_draft(tx, bot, snapshot.id)?;
+-    if current != *snapshot || current.status != jobs::Status::Queued {
+-        return Err(invalid());
+-    }
+-    let mut lifecycle = jobs::Application::new(
+-        &current.board,
+-        &current.title,
+-        &current.destination,
+-        &current.resume_version.to_string(),
+-    )
+-    .map_err(|_| invalid())?;
+-    lifecycle.cancel().map_err(|_| invalid())?;
+-    if lifecycle.status() != jobs::Status::Cancelled {
+-        return Err(invalid());
+-    }
+-    if tx.execute("UPDATE job_application_drafts SET status='cancelled' WHERE bot_id=? AND id=? AND status='queued'",params![bot,current.id])? != 1 { return Err(invalid()); }
+-    Ok(())
++/// The old snapshot-only entry point cannot establish reviewed owner/chat authority.
++/// Lead must replace Store/State callers with `cancellation::preview` and `confirm`.
++/// Fail closed until those native hooks are integrated; never mint review on confirm.
++pub fn cancel(_tx: &Transaction<'_>, _bot: i64, _snapshot: &Draft) -> rusqlite::Result<()> {
++    Err(invalid())
+ }
+ 
+ /// Derived local preparation status, never evidence of external submission.
+@@ -2041,3 +2029,836 @@ mod resume_history_tests {
+         std::fs::remove_dir(dir).unwrap();
+     }
+ }
++
++/// Reviewed local cancellation service and lead integration contract (C118-E/#90).
++///
++/// State: replace `job_cancel_confirm: Option<i64>` with `Option<cancellation::Review>`.
++/// In Library's existing draft card call `preview` with active owner/current chat
++/// and exact Draft, guarded by job_write_ready, !library_media and !current().archived.
++/// Display `Review::evidence()`, nonce, LOCAL_ONLY and retained-evidence counts;
++/// confirm with the submitted nonce and CURRENT owner/chat using intelligence_write.
++/// Clear review on navigation, scope/selection/edit/refresh, success and failure.
++/// Never reconstruct a review in the confirmation handler. Reload draft and history
++/// after success; history errors mean unavailable, not empty/success. Show legacy
++/// unknown explicitly. A receipt is historical even after reset or data removal.
++///
++/// Migration: `job_store::migrate` installs the additive tables/triggers. Lead must
++/// AND `cancellation::ready` into Store's migration readiness predicate so existing
++/// workspaces upgrade (core snapshot schema and Rune pins do not change).
++/// The old Store::cancel_job entry point fails closed pending this integration.
++/// Run matching app/worker versions; cancellation adds no external authority.
++pub mod cancellation {
++    use super::*;
++    use serde::{Deserialize, Serialize};
++    use std::time::{Duration, Instant};
++
++    pub const LOCAL_ONLY: &str = "Cancel this local preparation only. No employer contact, submission or withdrawal of an actual application. Source, candidate/resume, answers and ATS evidence remain; unknown/submitted external work is unchanged.";
++    pub const MAX_RECEIPTS: usize = 256;
++    const MAX_TOTAL: i64 = 10_000;
++    const MAX_EVIDENCE: usize = 1024;
++    const MAX_ROW: usize = 262_144;
++
++    pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
++        // No foreign keys: retained metadata must not block existing explicit
++        // cancelled-draft/candidate/resume data rights or snapshot owner deletion.
++        tx.execute_batch("CREATE TABLE IF NOT EXISTS job_draft_cancellations(
++            nonce TEXT PRIMARY KEY CHECK(length(nonce)=32),
++            owner INTEGER NOT NULL, chat INTEGER NOT NULL, draft INTEGER NOT NULL,
++            field_revision INTEGER NOT NULL CHECK(field_revision>=0),
++            metadata TEXT NOT NULL CHECK(length(CAST(metadata AS BLOB))<=8192),
++            recorded_at INTEGER NOT NULL, digest TEXT NOT NULL CHECK(length(digest)=64),
++            UNIQUE(owner,draft,field_revision));
++            CREATE TRIGGER IF NOT EXISTS job_cancellation_no_update BEFORE UPDATE ON job_draft_cancellations BEGIN SELECT RAISE(ABORT,'immutable local cancellation receipt'); END;
++            CREATE TRIGGER IF NOT EXISTS job_cancellation_no_delete BEFORE DELETE ON job_draft_cancellations BEGIN SELECT RAISE(ABORT,'immutable local cancellation receipt'); END;")
++    }
++    pub fn ready(c: &Connection) -> rusqlite::Result<bool> {
++        let n: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='job_draft_cancellations') OR (type='trigger' AND name IN ('job_cancellation_no_update','job_cancellation_no_delete'))", [], |r| r.get(0))?;
++        Ok(n == 3 && c.prepare("SELECT nonce,owner,chat,draft,field_revision,metadata,recorded_at,digest FROM job_draft_cancellations LIMIT 0").is_ok())
++    }
++    fn hash<T: Serialize>(value: &T) -> rusqlite::Result<String> {
++        Ok(crate::library::digest(
++            &serde_json::to_vec(value).map_err(|_| invalid())?,
++        ))
++    }
++    fn hex(s: &str, n: usize) -> bool {
++        s.len() == n
++            && s.bytes()
++                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
++    }
++    // Every query returns exactly one canonical JSON column. Bound rows AND
++    // returned byte length before retaining content. Keep only hashes in memory.
++    fn rows(
++        c: &Connection,
++        sql: &str,
++        args: &[&dyn rusqlite::ToSql],
++    ) -> rusqlite::Result<Vec<String>> {
++        let mut q = c.prepare(&format!(
++            "SELECT substr(e,1,{}) FROM ({sql}) LIMIT {}",
++            MAX_ROW + 1,
++            MAX_EVIDENCE + 1
++        ))?;
++        let result = q
++            .query_map(args, |r| {
++                let raw: String = r.get(0)?;
++                if raw.len() > MAX_ROW {
++                    return Err(invalid());
++                }
++                Ok(crate::library::digest(raw.as_bytes()))
++            })?
++            .collect::<rusqlite::Result<Vec<_>>>()?;
++        if result.len() > MAX_EVIDENCE {
++            return Err(invalid());
++        }
++        Ok(result)
++    }
++
++    /// Exact IDs and opaque digests only. No name, contact, answers, URL, file
++    /// paths, original resume bytes, manifest or raw receipt is copied here.
++    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++    #[serde(deny_unknown_fields)]
++    pub struct Evidence {
++        pub owner: i64,
++        pub chat: i64,
++        pub draft: i64,
++        pub source_record: i64,
++        pub source_run: i64,
++        pub candidate: i64,
++        pub resume: i64,
++        pub field_revision: i64,
++        pub reviewed: bool,
++        pub fields: usize,
++        pub field_digest: String,
++        pub preparation_digest: String,
++        pub source_digest: String,
++        pub candidate_digest: String,
++        pub resume_digest: String,
++        pub ats_digest: String,
++        pub retained_transfers: usize,
++        pub retained_actions: usize,
++        pub retained_manifests: usize,
++        pub retained_external_reviews: usize,
++    }
++    fn evidence(c: &Connection, owner: i64, chat: i64, d: &Draft) -> rusqlite::Result<Evidence> {
++        candidate_scope(c, owner, chat)?;
++        if d.bot != owner
++            || d.status != jobs::Status::Queued
++            || current_draft(c, owner, d.id)? != *d
++        {
++            return Err(invalid());
++        }
++        // Include exact raw preparation identity, field-review presence and reset
++        // lineage, not just field answer digest/revision or a derived status label.
++        let preparation = rows(
++            c,
++            "SELECT json_array(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status,created_at) e FROM job_application_drafts WHERE id=?1 AND bot_id=?2",
++            &[&d.id, &owner],
++        )?;
++        let fields = rows(
++            c,
++            "SELECT json_array(draft_id,revision,fields,reviewed) e FROM job_field_reviews WHERE draft_id=?1",
++            &[&d.id],
++        )?;
++        let resets = rows(
++            c,
++            "SELECT json_array(draft_id,field_revision,old_candidate,old_resume,old_source,old_status,new_candidate,new_resume,new_source) e FROM job_preparation_revisions WHERE draft_id=?1 ORDER BY field_revision",
++            &[&d.id],
++        )?;
++        // All observations for this listing include both the pin and any new
++        // latest observation. Same-run source/digest/description edits invalidate.
++        let source = rows(
++            c,
++            "SELECT json_array(r.id,r.bot_id,r.kind,r.adapter,r.board,r.external_id,o.id,o.run_id,o.title,o.location,o.url,o.raw_sha256,b.run_id,b.bot_id,b.adapter,b.board,b.source_url,b.body_sha256,b.completed_seq,b.fetched_at,b.saved_at,b.record_count,x.body,x.excerpt) e FROM source_records r JOIN source_observations o ON o.record_id=r.id JOIN source_batches b ON b.run_id=o.run_id LEFT JOIN source_job_descriptions x ON x.record_id=o.record_id AND x.run_id=o.run_id WHERE r.id=?1 AND r.bot_id=?2 ORDER BY b.completed_seq,o.id",
++            &[&d.record_id, &owner],
++        )?;
++        if source.is_empty() {
++            return Err(invalid());
++        }
++        let visibility = rows(
++            c,
++            "SELECT json_array(record_id,bot_id,hidden,revision) e FROM job_saved_visibility WHERE record_id=?1",
++            &[&d.record_id],
++        )?;
++        let candidates = rows(
++            c,
++            "SELECT json_array(id,facts,created_at) e FROM job_candidate_versions WHERE id=?1 OR id=(SELECT max(id) FROM job_candidate_versions) ORDER BY id",
++            &[&d.candidate_version],
++        )?;
++        let extraction = rows(
++            c,
++            "SELECT json_array(candidate_version,run_id,resume_version) e FROM job_candidate_extractions WHERE candidate_version=?1 OR candidate_version=(SELECT max(id) FROM job_candidate_versions) ORDER BY candidate_version",
++            &[&d.candidate_version],
++        )?;
++        let restores = rows(
++            c,
++            "SELECT json_array(candidate_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest,created_at) e FROM job_candidate_restores WHERE candidate_version=?1 OR candidate_version=(SELECT max(id) FROM job_candidate_versions) ORDER BY candidate_version",
++            &[&d.candidate_version],
++        )?;
++        let resumes = rows(
++            c,
++            "SELECT json_array(id,bot_id,library_id,name,sha256,created_at) e FROM job_resume_versions WHERE bot_id=?1 AND (id=?2 OR id=(SELECT max(id) FROM job_resume_versions WHERE bot_id=?1)) ORDER BY id",
++            &[&owner, &d.resume_version],
++        )?;
++        let resume_restores = rows(
++            c,
++            "SELECT json_array(resume_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest,created_at) e FROM job_resume_restores WHERE resume_version=?1 OR resume_version=(SELECT max(id) FROM job_resume_versions WHERE bot_id=?2) ORDER BY resume_version",
++            &[&d.resume_version, &owner],
++        )?;
++        let mut q = c.prepare("SELECT DISTINCT library_id FROM job_resume_versions WHERE bot_id=?1 AND (id=?2 OR id=(SELECT max(id) FROM job_resume_versions WHERE bot_id=?1)) ORDER BY library_id")?;
++        let libraries = q
++            .query_map(params![owner, d.resume_version], |r| r.get::<_, i64>(0))?
++            .collect::<rusqlite::Result<Vec<_>>>()?;
++        let mut files = Vec::new();
++        for id in libraries {
++            // Missing Library copies remain cancellable; availability changes
++            // during review invalidate. Original-byte hash verifies present data.
++            let text = library_text(c, owner, id)?
++                .map(|(name, body)| (name, crate::library::digest(&body)));
++            let original = crate::library::original(c, owner, id)?
++                .map(|(info, body)| (info.name, info.sha256, crate::library::digest(&body)));
++            files.push(hash(&(id, text, original))?);
++        }
++        // Retain and bind ALL owner transfer/action evidence conservatively,
++        // including unlinked legacy/corrupt/unknown/submitted manifests. This
++        // local stop never interprets those records as external cancellation.
++        let transfers = rows(
++            c,
++            "SELECT json_array(id,owner,digest,intent,manifest,status,review,receipt) e FROM local_ats_transfers WHERE owner=?1 ORDER BY id",
++            &[&owner],
++        )?;
++        let actions = rows(
++            c,
++            "SELECT json_array(a.transfer,a.action,a.request,a.status,a.receipt) e FROM local_ats_actions a JOIN local_ats_transfers t ON t.id=a.transfer WHERE t.owner=?1 ORDER BY a.transfer,a.action",
++            &[&owner],
++        )?;
++        let manifests = rows(
++            c,
++            "SELECT json_array(id,bot_id,draft_id,digest,manifest,status,action) e FROM ats_reviewed_manifests WHERE bot_id=?1 AND draft_id=?2 ORDER BY id",
++            &[&owner, &d.id],
++        )?;
++        let external = rows(
++            c,
++            "SELECT json_array(id,owner,draft_id,employer,digest,reviewed_at) e FROM external_job_reviews WHERE owner=?1 AND draft_id=?2 ORDER BY id",
++            &[&owner, &d.id],
++        )?;
++        Ok(Evidence {
++            owner,
++            chat,
++            draft: d.id,
++            source_record: d.record_id,
++            source_run: d.source_run,
++            candidate: d.candidate_version,
++            resume: d.resume_version,
++            field_revision: d.field_review.revision,
++            reviewed: d.field_review.reviewed,
++            fields: d.field_review.fields.len(),
++            field_digest: field_digest(d),
++            preparation_digest: hash(&(preparation, fields, resets))?,
++            source_digest: hash(&(source, visibility))?,
++            candidate_digest: hash(&(candidates, extraction, restores))?,
++            resume_digest: hash(&(resumes, resume_restores, files))?,
++            ats_digest: hash(&(&transfers, &actions, &manifests, &external))?,
++            retained_transfers: transfers.len(),
++            retained_actions: actions.len(),
++            retained_manifests: manifests.len(),
++            retained_external_reviews: external.len(),
++        })
++    }
++
++    /// Private review state prevents caller-supplied evidence/nonce/expiry forgery.
++    /// Ephemeral: reopening requires a new preview; receipts survive reopening.
++    #[derive(Clone, Debug)]
++    pub struct Review {
++        evidence: Evidence,
++        nonce: String,
++        issued: Instant,
++    }
++    impl Review {
++        pub fn evidence(&self) -> &Evidence {
++            &self.evidence
++        }
++        pub fn nonce(&self) -> &str {
++            &self.nonce
++        }
++        pub fn expired(&self) -> bool {
++            self.issued.elapsed() >= Duration::from_secs(300)
++        }
++    }
++    pub fn preview(c: &Connection, owner: i64, chat: i64, d: &Draft) -> rusqlite::Result<Review> {
++        // The inspection is one database snapshot even outside an outer write.
++        let tx = c.unchecked_transaction()?;
++        let evidence = evidence(&tx, owner, chat, d)?;
++        let history = history(&tx, owner, chat)?;
++        capacity(&tx, history.receipts.len())?;
++        let review = Review {
++            evidence,
++            nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
++            issued: Instant::now(),
++        };
++        tx.commit()?;
++        Ok(review)
++    }
++    fn capacity(c: &Connection, owned: usize) -> rusqlite::Result<()> {
++        let total: i64 = c.query_row("SELECT count(*) FROM job_draft_cancellations", [], |r| {
++            r.get(0)
++        })?;
++        if owned >= MAX_RECEIPTS || total >= MAX_TOTAL {
++            return Err(invalid());
++        }
++        Ok(())
++    }
++    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++    #[serde(deny_unknown_fields)]
++    pub struct Receipt {
++        pub evidence: Evidence,
++        pub nonce: String,
++        pub recorded_at: i64,
++        pub previous_digest: String,
++        pub digest: String,
++    }
++    impl Receipt {
++        fn digest(&self) -> rusqlite::Result<String> {
++            hash(&(
++                "TARA_LOCAL_DRAFT_CANCELLATION_V1",
++                &self.evidence,
++                &self.nonce,
++                self.recorded_at,
++                &self.previous_digest,
++            ))
++        }
++    }
++    pub struct History {
++        /// Complete bounded inventory; never a silently truncated latest window.
++        pub receipts: Vec<Receipt>,
++        /// Absence of a receipt is not proof that a legacy cancellation occurred.
++        /// No synthetic receipt/backfill is created for old cancelled drafts.
++        /// Always true: this additive service cannot attest to pre-feature work.
++        pub prior_history_unknown: bool,
++    }
++    impl History {
++        /// A recovered/reopened preparation needs its own receipt. Older receipts
++        /// remain historical, and a legacy cancelled state alone proves no review.
++        pub fn receipt_for(&self, d: &Draft) -> Option<&Receipt> {
++            (d.status == jobs::Status::Cancelled)
++                .then(|| {
++                    self.receipts.iter().find(|r| {
++                        r.evidence.owner == d.bot
++                            && r.evidence.draft == d.id
++                            && r.evidence.field_revision == d.field_review.revision
++                            && r.evidence.source_record == d.record_id
++                            && r.evidence.source_run == d.source_run
++                            && r.evidence.fields == d.field_review.fields.len()
++                            && r.evidence.candidate == d.candidate_version
++                            && r.evidence.resume == d.resume_version
++                            && r.evidence.field_digest == field_digest(d)
++                            && r.evidence.reviewed == d.field_review.reviewed
++                    })
++                })
++                .flatten()
++        }
++    }
++    pub fn history(c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<History> {
++        candidate_scope(c, owner, chat)?;
++        let mut q = c.prepare("SELECT nonce,owner,chat,draft,field_revision,substr(metadata,1,8193),recorded_at,digest FROM job_draft_cancellations WHERE owner=? ORDER BY rowid LIMIT 257")?;
++        let mut receipts = Vec::new();
++        let mut previous = String::new();
++        let mut rows = q.query([owner])?;
++        while let Some(row) = rows.next()? {
++            if receipts.len() >= MAX_RECEIPTS {
++                return Err(invalid());
++            }
++            let raw: String = row.get(5)?;
++            if raw.len() > 8192 {
++                return Err(invalid());
++            }
++            let receipt: Receipt = serde_json::from_str(&raw).map_err(|_| invalid())?;
++            let e = &receipt.evidence;
++            if receipt.nonce != row.get::<_, String>(0)?
++                || e.owner != row.get::<_, i64>(1)?
++                || e.owner != owner
++                || e.chat != row.get::<_, i64>(2)?
++                || e.draft != row.get::<_, i64>(3)?
++                || e.field_revision != row.get::<_, i64>(4)?
++                || receipt.recorded_at != row.get::<_, i64>(6)?
++                || receipt.digest != row.get::<_, String>(7)?
++                || receipt.previous_digest != previous
++                || receipt.digest()? != receipt.digest
++                || !hex(&receipt.nonce, 32)
++                || e.field_revision < 0
++                || e.fields > MAX_FIELDS
++                || [
++                    e.draft,
++                    e.source_record,
++                    e.source_run,
++                    e.candidate,
++                    e.resume,
++                    e.chat,
++                ]
++                .iter()
++                .any(|id| *id <= 0)
++                || [
++                    &e.field_digest,
++                    &e.preparation_digest,
++                    &e.source_digest,
++                    &e.candidate_digest,
++                    &e.resume_digest,
++                    &e.ats_digest,
++                ]
++                .iter()
++                .any(|d| !hex(d, 64))
++                || [
++                    e.retained_transfers,
++                    e.retained_actions,
++                    e.retained_manifests,
++                    e.retained_external_reviews,
++                ]
++                .iter()
++                .any(|n| *n > MAX_EVIDENCE)
++            {
++                return Err(invalid());
++            }
++            previous = receipt.digest.clone();
++            receipts.push(receipt);
++        }
++        Ok(History {
++            receipts,
++            prior_history_unknown: true,
++        })
++    }
++    pub fn confirm(
++        tx: &Transaction<'_>,
++        owner: i64,
++        chat: i64,
++        review: &Review,
++        nonce: &str,
++    ) -> rusqlite::Result<Receipt> {
++        if review.expired()
++            || nonce != review.nonce
++            || !hex(nonce, 32)
++            || review.evidence.owner != owner
++            || review.evidence.chat != chat
++        {
++            return Err(invalid());
++        }
++        // Scope is supplied by CURRENT native selection, never by the review.
++        let d = current_draft(tx, owner, review.evidence.draft)?;
++        if evidence(tx, owner, chat, &d)? != review.evidence {
++            return Err(invalid());
++        }
++        let history = history(tx, owner, chat)?;
++        capacity(tx, history.receipts.len())?;
++        let mut receipt = Receipt {
++            evidence: review.evidence.clone(),
++            nonce: nonce.into(),
++            recorded_at: i64::try_from(crate::runs::unix_now()).map_err(|_| invalid())?,
++            previous_digest: history
++                .receipts
++                .last()
++                .map(|r| r.digest.clone())
++                .unwrap_or_default(),
++            digest: String::new(),
++        };
++        receipt.digest = receipt.digest()?;
++        let raw = serde_json::to_string(&receipt).map_err(|_| invalid())?;
++        tx.execute_batch("SAVEPOINT reviewed_draft_cancellation")?;
++        let result = (|| {
++            if tx.execute("UPDATE job_application_drafts SET status='cancelled' WHERE bot_id=? AND id=? AND status='queued'", params![owner,d.id])? != 1 { return Err(invalid()); }
++            tx.execute("INSERT INTO job_draft_cancellations(nonce,owner,chat,draft,field_revision,metadata,recorded_at,digest) VALUES(?,?,?,?,?,?,?,?)",params![nonce,owner,chat,d.id,d.field_review.revision,raw,receipt.recorded_at,receipt.digest])?;
++            // Re-read validates the chain/metadata and catches trigger interference.
++            if history_after(tx, owner, chat)?.as_ref() != Some(&receipt) {
++                return Err(invalid());
++            }
++            let mut terminal = d.clone();
++            terminal.status = jobs::Status::Cancelled;
++            if current_draft(tx, owner, d.id)? != terminal {
++                return Err(invalid());
++            }
++            Ok(())
++        })();
++        match result {
++            Ok(()) => {
++                tx.execute_batch("RELEASE reviewed_draft_cancellation")?;
++                Ok(receipt)
++            }
++            Err(e) => {
++                tx.execute_batch(
++                    "ROLLBACK TO reviewed_draft_cancellation; RELEASE reviewed_draft_cancellation",
++                )?;
++                Err(e)
++            }
++        }
++    }
++    fn history_after(c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<Option<Receipt>> {
++        Ok(history(c, owner, chat)?.receipts.pop())
++    }
++
++    #[cfg(test)]
++    mod cancellation_tests {
++        use super::*;
++
++        fn fixture() -> Connection {
++            let mut c = Connection::open_in_memory().unwrap();
++            c.execute_batch("PRAGMA foreign_keys=ON;
++            CREATE TABLE bots(id INTEGER PRIMARY KEY); INSERT INTO bots VALUES(0),(2);
++            CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);
++            INSERT INTO chats VALUES(10,0),(11,0),(20,2);
++            CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);
++            CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,bot_id INTEGER,payload TEXT,status TEXT);
++            INSERT INTO agent_runs VALUES(1,0,'synthetic','completed'),(2,0,'synthetic','completed');
++            CREATE TABLE agent_run_events(seq INTEGER PRIMARY KEY); INSERT INTO agent_run_events VALUES(1),(2);
++            CREATE TABLE local_job_shortlist_receipts(id INTEGER PRIMARY KEY);").unwrap();
++            let tx = c.transaction().unwrap();
++            records::migrate(&tx).unwrap();
++            crate::library::migrate(&tx).unwrap();
++            crate::job_store::migrate(&tx).unwrap();
++            crate::job_saved::migrate(&tx).unwrap();
++            crate::external_job_review::migrate(&tx).unwrap();
++            tx.commit().unwrap();
++            crate::local_ats::migrate(&c).unwrap();
++            crate::ats_backend::migrate(&c).unwrap();
++            c.execute_batch("INSERT INTO source_batches(run_id,bot_id,adapter,board,source_url,body_sha256,completed_seq,fetched_at,record_count)
++            VALUES(1,0,'lever','synthetic','https://example.invalid/jobs',printf('%064d',0),1,'synthetic',2);
++            INSERT INTO source_records VALUES(1,0,'job','lever','synthetic','one'),(2,0,'job','lever','synthetic','two');
++            INSERT INTO source_observations VALUES(1,1,1,'Synthetic one','Here','https://example.invalid/one',printf('%064d',0)),(2,2,1,'Synthetic two','Here','https://example.invalid/two',printf('%064d',0));
++            INSERT INTO job_candidate_versions(facts) VALUES('[\"Private Synthetic Name\",\"private@example.invalid\",\"Rust\",\"\",\"\",\"\",\"\",\"\"]');
++            INSERT INTO local_library(id,bot_id,name,kind,body,width,height) VALUES(1,0,'Private resume.txt','text',X'5072697661746520726573756d65206279746573',0,0);").unwrap();
++            let tx = c.transaction().unwrap();
++            select_resume(&tx, 0, 1).unwrap();
++            for r in records::list(&tx, 0).unwrap() {
++                prepare(&tx, 0, &r, 1, 1).unwrap();
++            }
++            tx.commit().unwrap();
++            c
++        }
++        fn draft(c: &Connection) -> Draft {
++            drafts(c, 0)
++                .unwrap()
++                .into_iter()
++                .find(|d| d.record_id == 1)
++                .unwrap()
++        }
++        fn inspect(c: &Connection) -> Review {
++            preview(c, 0, 10, &draft(c)).unwrap()
++        }
++        fn apply(c: &mut Connection, r: &Review) -> rusqlite::Result<Receipt> {
++            let tx = c.transaction()?;
++            let receipt = confirm(&tx, 0, 10, r, r.nonce())?;
++            tx.commit()?;
++            Ok(receipt)
++        }
++        fn retained(c: &Connection) -> Vec<String> {
++            ["SELECT json_array(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status) FROM job_application_drafts WHERE record_id=2",
++            "SELECT json_array(id,facts) FROM job_candidate_versions",
++            "SELECT json_array(id,bot_id,library_id,name,sha256) FROM job_resume_versions",
++            "SELECT json_array(id,record_id,run_id,title,location,url,raw_sha256) FROM source_observations",
++            "SELECT json_array(id,owner,digest,intent,manifest,status,review,receipt) FROM local_ats_transfers",
++            "SELECT json_array(transfer,action,request,status,receipt) FROM local_ats_actions",
++            "SELECT json_array(id,bot_id,draft_id,digest,manifest,status,action) FROM ats_reviewed_manifests",
++            "SELECT json_array(id,owner,draft_id,employer,digest,reviewed_at) FROM external_job_reviews",
++            "SELECT json_array(id,bot_id,name,kind,hex(body)) FROM local_library",
++            "SELECT json_array(draft_id,revision,fields,reviewed) FROM job_field_reviews"]
++            .into_iter().flat_map(|sql|c.prepare(sql).unwrap().query_map([],|r|r.get::<_,String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()).collect()
++        }
++        #[test]
++        fn exact_review_is_terminal_metadata_only_retains_external_and_other_evidence() {
++            let mut c = fixture();
++            let d = draft(&c);
++            c.execute(
++                "INSERT INTO job_field_reviews VALUES(?,1,?,1)",
++                params![
++                    d.id,
++                    encode(&[jobs::Field {
++                        key: "name".into(),
++                        required: true,
++                        answer: Some("Private Synthetic Name".into()),
++                        confirmed: true,
++                        origin: jobs::Origin::User
++                    }])
++                ],
++            )
++            .unwrap();
++            // Deliberately opaque legacy manifests: retain them and their uncertain
++            // outcomes without manufacturing a successful external reconciliation.
++            c.execute_batch("INSERT INTO local_ats_transfers VALUES(1,0,'legacy-digest','legacy-intent','legacy unknown manifest','unknown',NULL,NULL);
++            INSERT INTO local_ats_actions VALUES(1,'submit','legacy-request','unknown',NULL);
++            INSERT INTO local_ats_transfers VALUES(2,0,'legacy-submitted','other-intent','legacy submitted manifest','submitted','private review','private external receipt');").unwrap();
++            c.execute("INSERT INTO ats_reviewed_manifests VALUES(1,0,?,'old-digest','private manifest','fixture_validated','historical-action')",[d.id]).unwrap();
++            c.execute("INSERT INTO external_job_reviews(owner,draft_id,employer,digest,reviewed_at) VALUES(0,?,'private employer',?,1)",params![d.id,"a".repeat(64)]).unwrap();
++            let before = retained(&c);
++            let r = inspect(&c);
++            assert_eq!(r.evidence().retained_transfers, 2);
++            assert_eq!(r.evidence().retained_actions, 1);
++            assert_eq!(r.evidence().retained_manifests, 1);
++            assert_eq!(r.evidence().retained_external_reviews, 1);
++            let receipt = apply(&mut c, &r).unwrap();
++            assert_eq!(draft(&c).status, jobs::Status::Cancelled);
++            assert_eq!(retained(&c), before);
++            assert!(apply(&mut c, &r).is_err());
++            let h = history(&c, 0, 11).unwrap();
++            assert_eq!(h.receipts, vec![receipt.clone()]);
++            assert_eq!(h.receipt_for(&draft(&c)), Some(&receipt));
++            let other = drafts(&c, 0)
++                .unwrap()
++                .into_iter()
++                .find(|d| d.record_id == 2)
++                .unwrap();
++            let mut scoped_replay = preview(&c, 0, 10, &other).unwrap();
++            scoped_replay.nonce = r.nonce().into();
++            let tx = c.transaction().unwrap();
++            assert!(confirm(&tx, 0, 10, &scoped_replay, scoped_replay.nonce()).is_err());
++            tx.commit().unwrap();
++            assert_eq!(current_draft(&c, 0, other.id).unwrap(), other);
++            let raw: String = c
++                .query_row("SELECT metadata FROM job_draft_cancellations", [], |r| {
++                    r.get(0)
++                })
++                .unwrap();
++            for secret in [
++                "Private Synthetic Name",
++                "private@example.invalid",
++                "Private resume",
++                "Private resume bytes",
++                "private manifest",
++                "private employer",
++                "private external receipt",
++                "example.invalid",
++            ] {
++                assert!(!raw.contains(secret));
++            }
++            assert!(
++                c.execute("UPDATE job_draft_cancellations SET chat=11", [])
++                    .is_err()
++            );
++            assert!(
++                c.execute("DELETE FROM job_draft_cancellations", [])
++                    .is_err()
++            );
++            assert!(removal(&c, 0, RemovalKind::CancelledDraft(d.id)).is_err());
++            assert!(recovery(&c, 0, &draft(&c)).is_err()); // Legacy unknown stays blocked.
++        }
++        #[test]
++        fn every_preparation_identity_and_source_change_invalidates_review() {
++            let changes = [
++                "UPDATE job_candidate_versions SET facts='[\"Changed\",\"\",\"\",\"\",\"\",\"\",\"\",\"\"]'",
++                "INSERT INTO job_candidate_versions(facts) SELECT facts FROM job_candidate_versions",
++                "UPDATE job_resume_versions SET name='Changed'",
++                "INSERT INTO job_resume_versions(bot_id,library_id,name,sha256) SELECT bot_id,library_id,name,sha256 FROM job_resume_versions",
++                "UPDATE local_library SET body=X'4368616e676564' WHERE id=1",
++                "UPDATE source_observations SET raw_sha256=printf('%064d',1) WHERE record_id=1",
++                "UPDATE source_observations SET title='Changed' WHERE record_id=1",
++                "INSERT INTO source_job_descriptions VALUES(1,1,'Changed description',0)",
++                "UPDATE source_batches SET body_sha256=printf('%064d',1)",
++                "INSERT INTO job_saved_visibility VALUES(1,0,1,1)",
++                "INSERT INTO job_field_reviews VALUES(1,1,'[]',0)",
++                "INSERT INTO job_preparation_revisions VALUES(1,1,1,1,1,'queued',1,1,1)",
++                "INSERT INTO local_ats_transfers VALUES(1,0,'new-digest','new-intent','legacy','unknown',NULL,NULL)",
++            ];
++            for sql in changes {
++                let mut c = fixture();
++                // Draft IDs follow record ordering; use the actual selected ID in
++                // field/lineage changes instead of assuming insertion order.
++                let d = draft(&c);
++                let sql = sql
++                    .replace("VALUES(1,1,'[]'", &format!("VALUES({},1,'[]'", d.id))
++                    .replace(
++                        "VALUES(1,1,1,1,1,'queued'",
++                        &format!("VALUES({},1,1,1,1,'queued'", d.id),
++                    );
++                let r = inspect(&c);
++                c.execute_batch(&sql).unwrap();
++                assert!(apply(&mut c, &r).is_err(), "{sql}");
++                assert_eq!(draft(&c).status, jobs::Status::Queued, "{sql}");
++                assert!(history(&c, 0, 10).unwrap().receipts.is_empty());
++            }
++            let mut c = fixture();
++            let r = inspect(&c);
++            c.execute_batch("INSERT INTO source_batches(run_id,bot_id,adapter,board,source_url,body_sha256,completed_seq,fetched_at,record_count) VALUES(2,0,'lever','synthetic','https://example.invalid/jobs',printf('%064d',0),2,'later',1);
++            INSERT INTO source_observations VALUES(3,1,2,'Synthetic one','Here','https://example.invalid/one',printf('%064d',0));").unwrap();
++            assert!(apply(&mut c, &r).is_err());
++            // Already-stale preparations can be deliberately cancelled after a new
++            // review; cancellation never silently refreshes their historical pins.
++            let fresh = inspect(&c);
++            apply(&mut c, &fresh).unwrap();
++            assert_eq!(draft(&c).source_run, 1);
++        }
++        #[test]
++        fn changed_action_or_retained_receipt_invalidates_preview() {
++            for sql in [
++                "UPDATE local_ats_transfers SET receipt='changed'",
++                "UPDATE local_ats_actions SET request='changed'",
++                "UPDATE local_ats_transfers SET status='submitted'",
++                "UPDATE local_ats_transfers SET manifest='changed'",
++            ] {
++                let mut c = fixture();
++                c.execute_batch("INSERT INTO local_ats_transfers VALUES(1,0,'legacy','intent','legacy','unknown',NULL,NULL); INSERT INTO local_ats_actions VALUES(1,'submit','legacy-request','unknown',NULL);").unwrap();
++                let r = inspect(&c);
++                c.execute_batch(sql).unwrap();
++                assert!(apply(&mut c, &r).is_err(), "{sql}");
++            }
++        }
++        #[test]
++        fn owner_chat_nonce_expiry_archive_and_forgery_are_rejected() {
++            let mut c = fixture();
++            let r = inspect(&c);
++            for (owner, chat, nonce) in [(2, 20, r.nonce()), (0, 11, r.nonce()), (0, 10, "forged")]
++            {
++                let tx = c.transaction().unwrap();
++                assert!(confirm(&tx, owner, chat, &r, nonce).is_err());
++                tx.commit().unwrap();
++            }
++            let mut expired = r.clone();
++            expired.issued = Instant::now() - Duration::from_secs(300);
++            assert!(apply(&mut c, &expired).is_err());
++            let mut forged = r.clone();
++            forged.evidence.field_digest = "a".repeat(64);
++            assert!(apply(&mut c, &forged).is_err());
++            c.execute("INSERT INTO archived_conversations VALUES(10)", [])
++                .unwrap();
++            assert!(apply(&mut c, &r).is_err());
++            c.execute("DELETE FROM archived_conversations", []).unwrap();
++            assert!(history(&c, 2, 10).is_err());
++            let snapshot = draft(&c);
++            assert!(crate::job_store::cancel(&c.transaction().unwrap(), 0, &snapshot).is_err());
++            assert!(history(&c, 0, 10).unwrap().receipts.is_empty());
++            apply(&mut c, &r).unwrap();
++        }
++        #[test]
++        fn failed_receipt_insert_rolls_back_even_when_caller_commits_then_reopens() {
++            let mut c = fixture();
++            let r = inspect(&c);
++            c.execute_batch("CREATE TRIGGER synthetic_cancel_failure BEFORE INSERT ON job_draft_cancellations BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;").unwrap();
++            let tx = c.transaction().unwrap();
++            assert!(confirm(&tx, 0, 10, &r, r.nonce()).is_err());
++            tx.commit().unwrap();
++            assert_eq!(draft(&c).status, jobs::Status::Queued);
++            assert!(history(&c, 0, 10).unwrap().receipts.is_empty());
++            c.execute_batch("DROP TRIGGER synthetic_cancel_failure")
++                .unwrap();
++            let receipt = apply(&mut c, &r).unwrap();
++            let dir = std::env::temp_dir().join(format!(
++                "tara-c118-cancel-{}",
++                crate::native_session_auth::nonce().unwrap()
++            ));
++            std::fs::create_dir(&dir).unwrap();
++            let path = dir.join("synthetic.sqlite3");
++            c.execute("VACUUM INTO ?", [path.to_str().unwrap()])
++                .unwrap();
++            drop(c);
++            let mut c = Connection::open(&path).unwrap();
++            c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
++            let tx = c.transaction().unwrap();
++            crate::job_store::migrate(&tx).unwrap();
++            tx.commit().unwrap();
++            assert!(ready(&c).unwrap());
++            assert_eq!(history(&c, 0, 10).unwrap().receipts, vec![receipt]);
++            assert!(apply(&mut c, &r).is_err());
++            drop(c);
++            std::fs::remove_file(path).unwrap();
++            std::fs::remove_dir(dir).unwrap();
++        }
++        #[test]
++        fn legacy_unknown_recovery_and_data_rights_do_not_depend_on_receipt_foreign_keys() {
++            let mut c = fixture();
++            let r = inspect(&c);
++            let first = apply(&mut c, &r).unwrap();
++            let cancelled = draft(&c);
++            let reset = recovery(&c, 0, &cancelled).unwrap();
++            let tx = c.transaction().unwrap();
++            recover(&tx, 0, &reset).unwrap();
++            tx.commit().unwrap();
++            // Replay is denied even when local recovery reopens the same draft.
++            assert!(apply(&mut c, &r).is_err());
++            let fresh = inspect(&c);
++            let mut replay = fresh.clone();
++            replay.nonce = r.nonce().into();
++            let tx = c.transaction().unwrap();
++            assert!(confirm(&tx, 0, 10, &replay, replay.nonce()).is_err());
++            tx.commit().unwrap();
++            assert_eq!(draft(&c).status, jobs::Status::Queued);
++            let second = apply(&mut c, &fresh).unwrap();
++            assert_eq!(second.previous_digest, first.digest);
++            let selected = draft(&c);
++            let removal = removal(&c, 0, RemovalKind::CancelledDraft(selected.id)).unwrap();
++            let tx = c.transaction().unwrap();
++            remove_reviewed(&tx, 0, &removal).unwrap();
++            tx.commit().unwrap();
++            assert!(current_draft(&c, 0, selected.id).is_err());
++            assert_eq!(history(&c, 0, 10).unwrap().receipts.len(), 2);
++            // Legacy rows are not assigned fabricated historical approvals.
++            let other = drafts(&c, 0).unwrap().pop().unwrap();
++            c.execute(
++                "UPDATE job_application_drafts SET status='cancelled' WHERE id=?",
++                [other.id],
++            )
++            .unwrap();
++            let tx = c.transaction().unwrap();
++            crate::job_store::migrate(&tx).unwrap();
++            tx.commit().unwrap();
++            let h = history(&c, 0, 10).unwrap();
++            assert!(h.prior_history_unknown);
++            assert!(h.receipts.iter().all(|r| r.evidence.draft != other.id));
++            assert!(
++                h.receipt_for(&current_draft(&c, 0, other.id).unwrap())
++                    .is_none()
++            );
++            assert!(preview(&c, 0, 10, &current_draft(&c, 0, other.id).unwrap()).is_err());
++        }
++        #[test]
++        fn bounded_inventory_refuses_overflow_without_pruning_evidence() {
++            let mut c = fixture();
++            // Oversized opaque legacy evidence fails closed, retaining every byte.
++            c.execute("INSERT INTO local_ats_transfers VALUES(1,0,'legacy','intent',?,'unknown',NULL,NULL)",["x".repeat(262145)]).unwrap();
++            assert!(preview(&c, 0, 10, &draft(&c)).is_err());
++            assert_eq!(
++                c.query_row(
++                    "SELECT length(manifest) FROM local_ats_transfers",
++                    [],
++                    |r| r.get::<_, usize>(0)
++                )
++                .unwrap(),
++                262145
++            );
++            c.execute("DELETE FROM local_ats_transfers", []).unwrap();
++            c.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1025)
++                INSERT INTO local_ats_transfers SELECT x,0,'digest-'||x,'intent-'||x,'legacy opaque','unknown',NULL,NULL FROM n;").unwrap();
++            assert!(preview(&c, 0, 10, &draft(&c)).is_err());
++            assert_eq!(
++                c.query_row("SELECT count(*) FROM local_ats_transfers", [], |r| r
++                    .get::<_, usize>(0))
++                    .unwrap(),
++                1025
++            );
++            c.execute("DELETE FROM local_ats_transfers", []).unwrap();
++            let original = inspect(&c);
++            // Repeated exact local recoveries use new field revisions; a finite
++            // receipt inventory stops before mutation and keeps the complete chain.
++            for n in 0..MAX_RECEIPTS {
++                let r = inspect(&c);
++                if n > 0 {
++                    assert_ne!(r.nonce(), original.nonce());
++                }
++                // Keep synthetic fixture setup independent of recover's separate
++                // 20-reset policy; this exercises the cancellation storage boundary.
++                let tx = c.transaction().unwrap();
++                confirm(&tx, 0, 10, &r, r.nonce()).unwrap();
++                tx.commit().unwrap();
++                if n + 1 < MAX_RECEIPTS {
++                    c.execute(
++                        "UPDATE job_application_drafts SET status='queued' WHERE record_id=1",
++                        [],
++                    )
++                    .unwrap();
++                    c.execute("INSERT INTO job_field_reviews VALUES(?,?,'[]',0) ON CONFLICT(draft_id) DO UPDATE SET revision=excluded.revision",params![draft(&c).id,n as i64+1]).unwrap();
++                }
++            }
++            assert_eq!(history(&c, 0, 10).unwrap().receipts.len(), MAX_RECEIPTS);
++            c.execute(
++                "UPDATE job_application_drafts SET status='queued' WHERE record_id=1",
++                [],
++            )
++            .unwrap();
++            assert!(preview(&c, 0, 10, &draft(&c)).is_err());
++            assert_eq!(draft(&c).status, jobs::Status::Queued);
++            assert_eq!(history(&c, 0, 10).unwrap().receipts.len(), MAX_RECEIPTS);
++        }
++    }
++}

@@ -1,0 +1,243 @@
+diff --git a/src/app.rs b/src/app.rs
+index 88d2311..f51ab8a 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -411,6 +411,7 @@ pub struct State {
+     pub interactive_report: crate::native_dashboard_report::Panel,
+     pub itinerary: crate::native_itinerary::Panel,
+     pub learning_plan: crate::native_learning_plan::Panel,
++    pub household: Box<crate::native_household::Panel>,
+     pub living_report: crate::native_living_report::Panel,
+     pub arrangement: crate::native_dashboard_arrangement::Panel,
+     pub inventory_dashboard: crate::native_inventory_dashboard::Panel,
+@@ -804,6 +805,7 @@ impl Default for State {
+             interactive_report: Default::default(),
+             itinerary: Default::default(),
+             learning_plan: Default::default(),
++            household: Default::default(),
+             living_report: Default::default(),
+             arrangement: Default::default(),
+             inventory_dashboard: Default::default(),
+@@ -1807,6 +1809,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+@@ -2224,6 +2227,7 @@ impl State {
+         self.refresh_recipe_plan();
+         self.refresh_itinerary();
+         self.refresh_learning_plan();
++        self.refresh_household();
+         self.refresh_living_report();
+         self.clear_layout_history();
+         self.clear_document_history();
+@@ -3482,6 +3486,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+@@ -7861,6 +7866,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+@@ -7990,6 +7996,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+@@ -8248,6 +8255,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+@@ -8328,6 +8336,7 @@ impl State {
+         self.interactive_report.clear();
+         self.itinerary.clear();
+         self.learning_plan.clear();
++        self.household.clear();
+         self.living_report.clear();
+         self.arrangement.clear();
+         self.inventory_dashboard.clear();
+diff --git a/src/domain_revision_store.rs b/src/domain_revision_store.rs
+index cd68fe6..062cd61 100644
+--- a/src/domain_revision_store.rs
++++ b/src/domain_revision_store.rs
+@@ -25,6 +25,7 @@ fn kind_ok(kind: &str) -> bool {
+             | "inventory_dashboard"
+             | "travel_research"
+             | "travel_request"
++            | "household"
+     )
+ }
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -38,12 +39,12 @@ pub struct Record {
+     pub digest: String,
+ }
+ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+-    let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'travel_request')=0)",[],|r|r.get(0))?;
++    let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'household')=0)",[],|r|r.get(0))?;
+     if old {
+         tx.execute_batch("DROP TRIGGER IF EXISTS local_domain_revision_immutable; DROP TRIGGER IF EXISTS local_domain_revision_no_delete; ALTER TABLE local_domain_revisions RENAME TO local_domain_revisions_legacy;")?;
+     }
+ 
+-    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal','itinerary','learning','living_report','inventory_dashboard','travel_research','travel_request')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
++    tx.execute_batch("CREATE TABLE IF NOT EXISTS local_domain_revisions(kind TEXT NOT NULL CHECK(kind IN ('grocery','recipe','meal','itinerary','learning','living_report','inventory_dashboard','travel_research','travel_request','household')),bot_id INTEGER NOT NULL CHECK(bot_id>=0),chat_id INTEGER NOT NULL CHECK(chat_id>=0),record_key TEXT NOT NULL CHECK(length(record_key) BETWEEN 1 AND 64),revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 32),body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 524288),digest TEXT NOT NULL CHECK(length(digest)=64),PRIMARY KEY(kind,bot_id,chat_id,record_key,revision)) WITHOUT ROWID;
+     CREATE TRIGGER IF NOT EXISTS local_domain_revision_immutable BEFORE UPDATE ON local_domain_revisions BEGIN SELECT RAISE(ABORT,'immutable domain revision'); END;
+     CREATE TRIGGER IF NOT EXISTS local_domain_revision_no_delete BEFORE DELETE ON local_domain_revisions WHEN EXISTS(SELECT 1 FROM chats JOIN bots ON chats.bot_id=bots.id WHERE chats.id=OLD.chat_id AND bots.id=OLD.bot_id) BEGIN SELECT RAISE(ABORT,'retained domain revision'); END;")?;
+     if old {
+diff --git a/src/lib.rs b/src/lib.rs
+index b963f34..82bb34f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -314,6 +314,7 @@ mod native_dashboard_arrangement;
+ mod native_dashboard_report;
+ mod native_fitness_goal;
+ mod native_grocery_cart;
++mod native_household;
+ mod native_independent_review;
+ mod native_installed_skills;
+ mod native_inventory_dashboard;
+diff --git a/src/reviewed_file_export.rs b/src/reviewed_file_export.rs
+index a239dc0..5d8292f 100644
+--- a/src/reviewed_file_export.rs
++++ b/src/reviewed_file_export.rs
+@@ -327,6 +327,7 @@ pub enum GeneratedSource {
+     DashboardReport(crate::native_dashboard_report::Saved),
+     Itinerary(crate::native_itinerary::Saved),
+     LearningPlan(crate::native_learning_plan::Saved),
++    Household(crate::native_household::Saved),
+     LivingReport(crate::native_living_report::Saved),
+     Arrangement(crate::native_dashboard_arrangement::Saved),
+     InventoryDashboard(crate::native_inventory_dashboard::Saved),
+@@ -343,6 +344,7 @@ impl GeneratedSource {
+             Self::DashboardReport(r) => r.bot,
+             Self::Itinerary(r) => r.record.bot,
+             Self::LearningPlan(r) => r.record.bot,
++            Self::Household(r) => r.record.bot,
+             Self::LivingReport(r) => r.record.bot,
+             Self::Arrangement(r) => r.bot,
+             Self::InventoryDashboard(r) => r.record.bot,
+@@ -359,6 +361,7 @@ impl GeneratedSource {
+             Self::DashboardReport(r) => &r.projection.widget.config.title,
+             Self::Itinerary(r) => &r.title,
+             Self::LearningPlan(r) => &r.title,
++            Self::Household(r) => &r.title,
+             Self::LivingReport(r) => &r.opened.inspection.page.draft.title,
+             Self::Arrangement(_) => "Personalized dashboard",
+             Self::InventoryDashboard(r) => &r.record.key,
+@@ -392,6 +395,10 @@ impl GeneratedSource {
+                 "Inventory dashboard {} r{}",
+                 r.record.key, r.record.revision
+             ),
++            Self::Household(r) => format!(
++                "Local household plan #{} r{}",
++                r.record.key, r.record.revision
++            ),
+             Self::LearningPlan(r) => format!(
+                 "Local learning plan #{} r{}",
+                 r.record.key, r.record.revision
+@@ -425,6 +432,7 @@ impl GeneratedSource {
+             Self::DashboardReport(r) => Ok(crate::native_dashboard_report::exact_saved(c, r)),
+             Self::Itinerary(r) => Ok(crate::native_itinerary::exact_saved(c, r)),
+             Self::LearningPlan(r) => Ok(crate::native_learning_plan::exact_saved(c, r)),
++            Self::Household(r) => Ok(crate::native_household::exact_saved(c, r)),
+             Self::LivingReport(r) => Ok(crate::native_living_report::exact_saved(c, r)),
+             Self::Arrangement(r) => Ok(crate::native_dashboard_arrangement::exact_saved(c, r)),
+             Self::InventoryDashboard(r) => Ok(crate::native_inventory_dashboard::exact_saved(c, r)),
+@@ -457,6 +465,7 @@ impl GeneratedSource {
+             (Self::DashboardReport(r), "json") => Ok(r.bytes.clone()),
+             (Self::Itinerary(r), "json") => Ok(r.export.as_bytes().to_vec()),
+             (Self::LearningPlan(r), "json") => Ok(r.export.as_bytes().to_vec()),
++            (Self::Household(r), "json") => Ok(r.export.as_bytes().to_vec()),
+             (Self::LivingReport(r), "json") => Ok(r.bytes.clone()),
+             (Self::Arrangement(r), "json") => Ok(r.bytes.clone()),
+             (Self::InventoryDashboard(r), "json") => Ok(r.bytes.clone()),
+@@ -484,6 +493,7 @@ impl GeneratedSource {
+                         Self::DashboardReport(_) => "dashboard-report",
+                         Self::Itinerary(_) => "itinerary",
+                         Self::LearningPlan(_) => "learning-plan",
++                        Self::Household(_) => "household-plan",
+                         Self::LivingReport(_) => "living-report",
+                         Self::Arrangement(_) => "dashboard-arrangement",
+                         Self::InventoryDashboard(_) => "inventory-dashboard",
+@@ -560,6 +570,7 @@ impl State {
+             && !matches!(source,GeneratedSource::DashboardReport(r) if r.chat!=chat)
+             && !matches!(source,GeneratedSource::Itinerary(r) if r.record.chat!=chat)
+             && !matches!(source,GeneratedSource::LearningPlan(r) if r.record.chat!=chat)
++            && !matches!(source,GeneratedSource::Household(r) if r.record.chat!=chat)
+             && !matches!(source,GeneratedSource::LivingReport(r) if r.record.chat!=chat)
+             && !matches!(source,GeneratedSource::Arrangement(r) if r.chat!=chat)
+             && !matches!(source,GeneratedSource::InventoryDashboard(r) if r.record.chat!=chat)
+@@ -803,6 +814,7 @@ mod tests {
+             | GeneratedSource::DashboardReport(_)
+             | GeneratedSource::Itinerary(_)
+             | GeneratedSource::LearningPlan(_)
++            | GeneratedSource::Household(_)
+             | GeneratedSource::LivingReport(_)
+             | GeneratedSource::Arrangement(_)
+             | GeneratedSource::InventoryDashboard(_)
+@@ -833,6 +845,7 @@ mod tests {
+                 | GeneratedSource::DashboardReport(_)
+                 | GeneratedSource::Itinerary(_)
+                 | GeneratedSource::LearningPlan(_)
++                | GeneratedSource::Household(_)
+                 | GeneratedSource::LivingReport(_)
+                 | GeneratedSource::Arrangement(_)
+                 | GeneratedSource::InventoryDashboard(_)
+@@ -861,6 +874,7 @@ mod tests {
+                         GeneratedSource::DashboardReport(r) => r.projection.widget.revision + 500,
+                         GeneratedSource::Itinerary(r) => r.record.revision + 600,
+                         GeneratedSource::LearningPlan(r) => r.record.revision + 700,
++                        GeneratedSource::Household(r) => r.record.revision + 1200,
+                         GeneratedSource::LivingReport(r) => r.record.revision + 800,
+                         GeneratedSource::Arrangement(r) => r.layout.revision + 900,
+                         GeneratedSource::InventoryDashboard(r) => r.record.revision + 1000,
+@@ -1181,6 +1195,7 @@ mod tests {
+                 | GeneratedSource::DashboardReport(_)
+                 | GeneratedSource::Itinerary(_)
+                 | GeneratedSource::LearningPlan(_)
++                | GeneratedSource::Household(_)
+                 | GeneratedSource::LivingReport(_)
+                 | GeneratedSource::Arrangement(_)
+                 | GeneratedSource::InventoryDashboard(_)
+diff --git a/src/storage.rs b/src/storage.rs
+index d59b25d..cabc0cd 100644
+--- a/src/storage.rs
++++ b/src/storage.rs
+@@ -197,7 +197,7 @@ impl Store {
+         let deadline_lifecycle_ready = crate::deadline_inbox::lifecycle_ready(&self.0)?;
+         let desktop_history_ready = crate::desktop_deadline_alert::history_ready(&self.0)?;
+         let share_retirement_ready = crate::agent_template_library::retirement_ready(&self.0)?;
+-        let domain_v2_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'itinerary')>0 AND instr(sql,'learning')>0 AND instr(sql,'living_report')>0 AND instr(sql,'inventory_dashboard')>0 AND instr(sql,'travel_research')>0 AND instr(sql,'travel_request')>0)",[],|r|r.get(0))?;
++        let domain_v2_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='local_domain_revisions' AND type='table' AND instr(sql,'itinerary')>0 AND instr(sql,'learning')>0 AND instr(sql,'living_report')>0 AND instr(sql,'inventory_dashboard')>0 AND instr(sql,'travel_research')>0 AND instr(sql,'travel_request')>0 AND instr(sql,'household')>0)",[],|r|r.get(0))?;
+         let custom_safety_ready = crate::custom_safety_rule_store::ready(&self.0)?;
+         let independent_review_ready =
+             crate::security_preflight::independent_action_review::ready(&self.0)?;
+diff --git a/src/ui/product.rs b/src/ui/product.rs
+index a48e793..102a53d 100644
+--- a/src/ui/product.rs
++++ b/src/ui/product.rs
+@@ -3199,6 +3199,7 @@ pub fn spaces(state: &State, k: &Kit, handheld: bool) -> El {
+             body = body.child(crate::native_recipe_plan::card(state, k));
+             body = body.child(crate::native_itinerary::card(state, k));
+             body = body.child(crate::native_learning_plan::card(state, k));
++            body = body.child(crate::native_household::card(state, k));
+             body = body.child(crate::native_inventory_dashboard::card(state, k));
+             body = body.child(crate::native_travel_research::card(state, k));
+             body = body.child(crate::native_living_report::card(state, k));

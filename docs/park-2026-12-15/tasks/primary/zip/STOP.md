@@ -1,0 +1,2 @@
+# WITHDRAWN — owner correction rev274
+All Z1–Z8 architecture feature packets and VM-DISPATCH in this directory are historical only. Wrong ZIP; do not start, continue or integrate work based on these packets. If already executing, checkpoint safely and report exact state to Muse; preserve changes/evidence, no destructive reset. Follow tasks/primary/MUSE.md and AVATAR.md, STRATA.md, OMNIROUTE.md exclusively for primary work. This withdrawal does not remove existing TARA safety/privacy/approval infrastructure.

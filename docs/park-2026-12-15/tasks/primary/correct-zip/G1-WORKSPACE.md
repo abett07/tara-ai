@@ -1,0 +1,2 @@
+# P0 G1 — Grok-style agent workspace
+Reuse workspace.rs, ui/workspace.rs, agent/profile, projects, runs and durable context boundaries. Native per-agent workspace, independent chat/identity, tasks/artifacts/activity, visible agent status, reviewed handoff, pause/resume, ownership and restart persistence. Exact revision/agent fences, no implicit memory or permission inheritance. Validate native multi-agent navigation, stale/foreign scope, restart and safe stop; coordinate avatar/profile and chat UI edits through disjoint ownership.

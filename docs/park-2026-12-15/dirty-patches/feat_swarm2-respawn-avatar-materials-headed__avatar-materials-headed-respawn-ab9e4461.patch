@@ -1,0 +1,34 @@
+diff --git a/evidence/swarm2-respawn-avatar-materials-headed/brave.log b/evidence/swarm2-respawn-avatar-materials-headed/brave.log
+index dd2ef2f..fb65e21 100644
+--- a/evidence/swarm2-respawn-avatar-materials-headed/brave.log
++++ b/evidence/swarm2-respawn-avatar-materials-headed/brave.log
+@@ -168,3 +168,29 @@ DevTools listening on ws://127.0.0.1:9477/devtools/browser/64fe4dd6-cde3-48b6-be
+ [197756:197756:1214/182620.284271:ERROR:gpu/command_buffer/service/gl_utils.cc:427] [.WebGL-0x3b440225ea00] GL_INVALID_FRAMEBUFFER_OPERATION: glClearBufferfv: Framebuffer is incomplete: No attachments and default size is zero.
+ [197756:197756:1214/182620.284315:ERROR:gpu/command_buffer/service/gl_utils.cc:427] [.WebGL-0x3b440225ea00] GL_INVALID_FRAMEBUFFER_OPERATION: glClearBufferfi: Framebuffer is incomplete: No attachments and default size is zero.
+ [197756:197756:1214/182620.284356:ERROR:gpu/command_buffer/service/gl_utils.cc:427] [.WebGL-0x3b440225ea00] GL_INVALID_FRAMEBUFFER_OPERATION: glDrawElements: Framebuffer is incomplete: No attachments and default size is zero.
++[197710:197710:1214/182902.352663:ERROR:services/on_device_model/public/cpp/service_client.cc:37] Unexpected on_device_model service disconnect; reason: 1, description: Error loading backend.
++[197756:197979:1214/183051.959947:ERROR:gpu/command_buffer/service/gpu_persistent_cache.cc:141] Persistent cache error: 2
++[197710:197710:1214/183234.019388:ERROR:content/browser/gpu/gpu_process_host.cc:1036] GPU process exited unexpectedly: exit_code=133
++[229883:229883:1214/183238.518940:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183238.558112:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183238.773022:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183239.015759:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183239.273408:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183239.521997:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183239.763815:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183240.019375:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229883:1214/183240.270027:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[229883:229972:1214/183240.315022:ERROR:gpu/command_buffer/service/gpu_persistent_cache.cc:141] Persistent cache error: 2
++[197710:197710:1214/183303.879839:ERROR:content/browser/gpu/gpu_process_host.cc:1036] GPU process exited unexpectedly: exit_code=133
++[231811:231811:1214/183307.558022:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183307.577423:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183307.774816:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183308.037147:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183308.285224:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183308.532158:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183308.774612:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183309.034838:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231811:1214/183309.316031:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:260] SharedImageManager::ProduceSkia: Trying to Produce a Skia representation from a non-existent mailbox.
++[231811:231985:1214/183309.325991:ERROR:gpu/command_buffer/service/gpu_persistent_cache.cc:141] Persistent cache error: 2
++[197710:197710:1214/183310.033164:ERROR:content/browser/gpu/gpu_process_host.cc:1036] GPU process exited unexpectedly: exit_code=133
++[232207:232207:1214/183312.122866:ERROR:ui/gl/gl_surface_egl.cc:370] No suitable EGL configs found for initialization.

@@ -1,0 +1,574 @@
+diff --git a/src/app.rs b/src/app.rs
+index 669902b..3c96577 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -535,6 +535,7 @@ pub struct State {
+     pub dispatch_history: Option<Vec<crate::dispatch_pause::Receipt>>,
+     pub pending_suggestions: Vec<i64>,
+     pub schedules: Vec<crate::schedule::Schedule>,
++    pub schedule_cron_labels: Vec<(i64, String)>,
+     pub schedule_inspection: Option<crate::schedule::Inspection>,
+     pub schedule_lifecycle: crate::schedule::LifecycleUi,
+     pub local_routines: crate::local_routine::Panel,
+@@ -916,6 +917,7 @@ impl Default for State {
+             dispatch_history: None,
+             pending_suggestions: Vec::new(),
+             schedules: Vec::new(),
++            schedule_cron_labels: Vec::new(),
+             schedule_inspection: None,
+             schedule_lifecycle: Default::default(),
+             local_routines: Default::default(),
+@@ -9116,6 +9118,9 @@ impl State {
+         if let Some(raw) = prompt.strip_prefix("/every ") {
+             return self.schedule_run(raw, &prompt, true);
+         }
++        if let Some(raw) = prompt.strip_prefix("/cron ") {
++            return self.schedule_cron_run(raw, &prompt);
++        }
+         for (prefix, operation) in [
+             ("/checklist ", crate::runs::Operation::DraftChecklist),
+             ("/note ", crate::runs::Operation::DraftNote),
+@@ -9196,6 +9201,11 @@ impl State {
+             if let Ok(ids) = store.pending_suggestions() {
+                 self.pending_suggestions = ids;
+             }
++            if let Ok(labels) = store.schedule_cron_labels(bot) {
++                self.schedule_cron_labels = labels;
++            } else {
++                self.schedule_cron_labels.clear();
++            }
+             if let Ok(schedules) = store.schedules() {
+                 self.schedules = schedules.valid;
+                 if self
+@@ -9262,6 +9272,34 @@ impl State {
+         self.refresh_runs();
+         result.is_ok()
+     }
++    fn schedule_cron_run(&mut self, raw: &str, command: &str) -> bool {
++        if !self.live_allowed() {
++            return false;
++        }
++        self.mark_dirty();
++        self.checkpoint();
++        if self.dirty || self.storage_blocked {
++            return false;
++        }
++        let bot = self.active_bot_id();
++        let chat = self.current().id;
++        let result = self
++            .store
++            .as_mut()
++            .unwrap()
++            .schedule_cron(bot, chat, raw, command);
++        if result.is_ok() {
++            self.conversations[self.active].draft.replace_text("");
++        }
++        self.show_activity = true;
++        self.activity_tab = 1;
++        self.mobile_pane = MobilePane::Activity;
++        self.run_error = result.as_ref().err().map(|_| {
++            "Cron requires: <5 fields> | <IANA zone> | earlier|later | note:|checklist:|reason: text. No names, seconds or macros.".into()
++        });
++        self.refresh_runs();
++        result.is_ok()
++    }
+     pub fn refresh_calendar(&mut self) {
+         self.refresh_calendar_events();
+         let bot = self.active_bot_id();
+diff --git a/src/lib.rs b/src/lib.rs
+index 95a12c7..243b6c0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -51,6 +51,7 @@ mod resume_review;
+ mod reviewed_file_export;
+ mod runs;
+ mod schedule;
++mod schedule_cron;
+ mod search;
+ mod services;
+ #[allow(dead_code)]
+diff --git a/src/schedule.rs b/src/schedule.rs
+index d934580..0982684 100644
+--- a/src/schedule.rs
++++ b/src/schedule.rs
+@@ -48,6 +48,7 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+         reason TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+     );")?;
+     crate::zoned_calendar::migrate(tx)?;
++    tx.execute_batch("CREATE TABLE IF NOT EXISTS schedule_cron_rules(schedule_id INTEGER PRIMARY KEY REFERENCES scheduled_proposals(id),rule TEXT NOT NULL CHECK(length(rule)<=512));")?;
+     migrate_lifecycle(tx)
+ }
+ fn invalid() -> rusqlite::Error {
+@@ -126,6 +127,84 @@ pub fn create(
+     tx.execute("INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,?,?,?,'pending')",params![bot,chat,proposed.due,proposed.interval,proposed.operation.key(),proposed.payload])?;
+     Ok(())
+ }
++/// Read the exact reviewed five-field cron rule, if any.
++pub fn cron_rule(c: &Connection, id: i64) -> rusqlite::Result<Option<crate::schedule_cron::Rule>> {
++    use rusqlite::OptionalExtension;
++    let raw: Option<String> = c
++        .query_row(
++            "SELECT rule FROM schedule_cron_rules WHERE schedule_id=?",
++            [id],
++            |r| r.get(0),
++        )
++        .optional()?;
++    raw.map(|value| {
++        serde_json::from_str::<crate::schedule_cron::Rule>(&value)
++            .map_err(|_| rusqlite::Error::InvalidQuery)
++    })
++    .transpose()
++}
++/// Parse `/cron` input: expression | IANA zone | earlier/later | operation: payload.
++pub fn parse_cron(raw: &str) -> rusqlite::Result<(crate::schedule_cron::Rule, Operation, String)> {
++    let parts = raw.split('|').map(str::trim).collect::<Vec<_>>();
++    if parts.len() != 4 {
++        return Err(invalid());
++    }
++    let rule =
++        crate::schedule_cron::Rule::parse(parts[0], parts[1], parts[2]).map_err(|_| invalid())?;
++    let (op, payload) = parts[3].split_once(':').ok_or_else(invalid)?;
++    let operation = match op.trim() {
++        "note" => Operation::DraftNote,
++        "checklist" => Operation::DraftChecklist,
++        "reason" => Operation::Reason,
++        _ => return Err(invalid()),
++    };
++    let payload = payload.trim();
++    if !operation.valid_payload(payload) {
++        return Err(invalid());
++    }
++    Ok((rule, operation, payload.to_owned()))
++}
++/// Create a cron schedule from a reviewed rule. The first due instant is the
++/// next future occurrence; missed slots are never replayed.
++pub fn create_cron(
++    tx: &Transaction<'_>,
++    bot: i64,
++    chat: i64,
++    raw: &str,
++    now: u64,
++) -> rusqlite::Result<()> {
++    let (rule, operation, payload) = parse_cron(raw)?;
++    if !runs::owner_exists(tx, bot, chat)? {
++        return Err(invalid());
++    }
++    let mut count = 0;
++    for schedule in scan(tx, true)?.valid.into_iter().filter(|s| s.bot == bot) {
++        if runs::owner_exists(tx, schedule.bot, schedule.chat)? {
++            count += 1;
++            if count >= 100 {
++                return Err(invalid());
++            }
++        }
++    }
++    let next = rule
++        .next_after(i64::try_from(now).map_err(|_| invalid())?)
++        .map_err(|_| invalid())?;
++    let due = u64::try_from(next.due).map_err(|_| invalid())?;
++    if due > MAX_TIMESTAMP {
++        return Err(invalid());
++    }
++    tx.execute(
++        "INSERT INTO scheduled_proposals(bot_id,chat_id,due,interval_secs,operation,payload,status) VALUES(?,?,?,NULL,?,?,'pending')",
++        params![bot, chat, due, operation.key(), payload],
++    )?;
++    let id = tx.last_insert_rowid();
++    let encoded = serde_json::to_string(&rule).map_err(|_| invalid())?;
++    tx.execute(
++        "INSERT INTO schedule_cron_rules(schedule_id,rule) VALUES(?,?)",
++        params![id, encoded],
++    )?;
++    Ok(())
++}
+ const MAX_TIMESTAMP: u64 = 253_402_300_799;
+ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
+     let s = Schedule {
+@@ -308,6 +387,7 @@ pub fn inspect(
+     } else if crate::dispatch_pause::get(c)?.paused {
+         "Workspace dispatch paused".into()
+     } else {
++        let cron = cron_rule(c, current.id)?;
+         let rule = crate::zoned_calendar::rule(c, current.id);
+         match rule {
+             Err(rusqlite::Error::InvalidQuery) => {
+@@ -316,7 +396,7 @@ pub fn inspect(
+             Err(e) => return Err(e),
+             Ok(rule) => {
+                 let due = current.due;
+-                let recurring = current.interval.is_some() || rule.is_some();
++                let recurring = current.interval.is_some() || rule.is_some() || cron.is_some();
+                 let invalid_rule = rule.as_ref().is_some_and(|r| {
+                     current.interval.is_some()
+                         || !r.next_after(due as i64 - 1).is_ok_and(|o| {
+@@ -324,8 +404,13 @@ pub fn inspect(
+                                 && crate::zoned_calendar::validate_identity(r, bot, current.id, &o)
+                                     .is_ok()
+                         })
++                }) || cron.as_ref().is_some_and(|r| {
++                    current.interval.is_some()
++                        || !r
++                            .next_after(due as i64 - 1)
++                            .is_ok_and(|o| o.due as u64 == due)
+                 });
+-                let unresolved = if rule.is_some()
++                let unresolved = if (rule.is_some() || cron.is_some())
+                     && latest.is_some_and(|r| r.status == runs::Status::OutcomeUnknown)
+                 {
+                     !c.query_row("SELECT EXISTS(SELECT 1 FROM backend_worker_reconciliations WHERE run_id=?)",[current.run.unwrap()],|r|r.get::<_,bool>(0))?
+@@ -342,7 +427,15 @@ pub fn inspect(
+                         )
+                     });
+                 // The worker coalesces overdue intervals, never promises a tick.
+-                let time = if now < due {
++                let time = if let Some(rule) = cron.as_ref() {
++                    match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
++                        Ok(next) => format!(
++                            "Recorded due UTC epoch {due}; next {} (epoch {})",
++                            next.label, next.due
++                        ),
++                        Err(_) => format!("Recorded due UTC epoch {due}; cron next unavailable"),
++                    }
++                } else if now < due {
+                     format!("Next recorded due UTC epoch {due} (not yet due)")
+                 } else {
+                     format!("Recorded due UTC epoch {due} reached")
+@@ -427,6 +520,7 @@ pub fn edit(
+         row,
+     )?;
+     if crate::zoned_calendar::rule(tx, current.id)?.is_some()
++        || cron_rule(tx, current.id)?.is_some()
+         || current != *expected
+         || !matches!(current.status.as_str(), "pending" | "paused")
+         || current.due <= now
+@@ -1160,8 +1254,9 @@ pub fn pause(
+     if now > MAX_TIMESTAMP - 31_536_000 {
+         return Err(invalid());
+     }
+-    let rule = crate::zoned_calendar::rule(tx, id)?;
+-    if !pause && rule.is_some() {
++    let zoned = crate::zoned_calendar::rule(tx, id)?;
++    let cron = cron_rule(tx, id)?;
++    if !pause && (zoned.is_some() || cron.is_some()) {
+         let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_proposals s JOIN agent_runs r ON r.id=s.run_id WHERE s.id=? AND r.status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=r.id))",[id],|r|r.get(0))?;
+         if unresolved {
+             return Err(invalid());
+@@ -1169,7 +1264,12 @@ pub fn pause(
+     }
+     let changed = if pause {
+         tx.execute("UPDATE scheduled_proposals SET status='paused' WHERE id=? AND bot_id=? AND status='pending'",params![id,bot])?
+-    } else if let Some(rule) = rule {
++    } else if let Some(rule) = cron.as_ref() {
++        let next = rule
++            .next_after(i64::try_from(now).map_err(|_| invalid())?)
++            .map_err(|_| invalid())?;
++        tx.execute("UPDATE scheduled_proposals SET status='pending',due=? WHERE id=? AND bot_id=? AND status='paused'",params![next.due,id,bot])?
++    } else if let Some(rule) = zoned {
+         let next = rule
+             .next_after(i64::try_from(now).map_err(|_| invalid())?)
+             .map_err(|_| invalid())?;
+@@ -1222,46 +1322,73 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
+     if !runs::owner_exists(&tx, s.bot, s.chat)? {
+         cancel(&tx, s.bot, s.id)?;
+     } else {
+-        let rule = crate::zoned_calendar::rule(&tx, s.id);
+-        let next = match rule {
+-            Ok(Some(rule)) if s.interval.is_none() => {
+-                if !rule.next_after(s.due as i64 - 1).is_ok_and(|o| {
+-                    o.due as u64 == s.due
+-                        && crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o).is_ok()
+-                }) {
++        let cron = cron_rule(&tx, s.id)?;
++        let zoned = if cron.is_some() {
++            None
++        } else {
++            crate::zoned_calendar::rule(&tx, s.id)?
++        };
++        let next = if let Some(rule) = cron.as_ref() {
++            if s.interval.is_some()
++                || !rule
++                    .next_after(s.due as i64 - 1)
++                    .is_ok_and(|o| o.due as u64 == s.due)
++            {
++                tx.execute(
++                    "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
++                    [s.id],
++                )?;
++                tx.commit()?;
++                return Ok(true);
++            }
++            match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
++                Ok(o) => Some(u64::try_from(o.due).map_err(|_| invalid())?),
++                Err(_) => {
+                     tx.execute(
+-                        "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
++                        "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
+                         [s.id],
+                     )?;
+                     tx.commit()?;
+                     return Ok(true);
+                 }
+-                match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
+-                    Ok(o)
+-                        if crate::zoned_calendar::validate_identity(&rule, s.bot, s.id, &o)
+-                            .is_ok() =>
+-                    {
+-                        Some(u64::try_from(o.due).map_err(|_| invalid())?)
+-                    }
+-                    _ => {
++            }
++        } else {
++            match zoned.as_ref() {
++                Some(rule) => {
++                    if !rule.next_after(s.due as i64 - 1).is_ok_and(|o| {
++                        o.due as u64 == s.due
++                            && crate::zoned_calendar::validate_identity(rule, s.bot, s.id, &o)
++                                .is_ok()
++                    }) {
+                         tx.execute(
+-                            "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
++                            "UPDATE scheduled_proposals SET status='paused' WHERE id=?",
+                             [s.id],
+                         )?;
+                         tx.commit()?;
+                         return Ok(true);
+                     }
++                    match rule.next_after(i64::try_from(now).map_err(|_| invalid())?) {
++                        Ok(o)
++                            if crate::zoned_calendar::validate_identity(rule, s.bot, s.id, &o)
++                                .is_ok() =>
++                        {
++                            Some(u64::try_from(o.due).map_err(|_| invalid())?)
++                        }
++                        _ => {
++                            tx.execute(
++                                "UPDATE scheduled_proposals SET status='failed' WHERE id=?",
++                                [s.id],
++                            )?;
++                            tx.commit()?;
++                            return Ok(true);
++                        }
++                    }
+                 }
+-            }
+-            Ok(None) => s.interval.map(|interval| {
+-                let skipped = now.saturating_sub(s.due) / interval;
+-                s.due
+-                    .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
+-            }),
+-            _ => {
+-                tx.execute("INSERT OR IGNORE INTO schedule_quarantine(schedule_id,reason) VALUES(?,'Invalid named recurrence; retained without execution.')",[s.id])?;
+-                tx.commit()?;
+-                return Ok(true);
++                None => s.interval.map(|interval| {
++                    let skipped = now.saturating_sub(s.due) / interval;
++                    s.due
++                        .saturating_add(skipped.saturating_add(1).saturating_mul(interval))
++                }),
+             }
+         };
+         if next.is_some_and(|due| due > MAX_TIMESTAMP) {
+@@ -1269,7 +1396,7 @@ pub fn tick(c: &mut Connection, now: u64) -> rusqlite::Result<bool> {
+             tx.commit()?;
+             return Ok(true);
+         }
+-        if crate::zoned_calendar::rule(&tx, s.id)?.is_some() {
++        if cron.is_some() || zoned.is_some() {
+             if let Some(run) = s.run {
+                 let unknown: bool = tx.query_row(
+                     "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id=? AND status='unknown' AND NOT EXISTS(SELECT 1 FROM backend_worker_reconciliations x WHERE x.run_id=agent_runs.id))",
+@@ -2460,4 +2587,117 @@ mod tests {
+             102
+         );
+     }
++
++    #[test]
++    fn cron_create_tick_coalesce_and_persist_next_due() {
++        let (path, mut c, chat) = lifecycle_fixture(false);
++        let tx = c
++            .transaction_with_behavior(TransactionBehavior::Immediate)
++            .unwrap();
++        create_cron(
++            &tx,
++            0,
++            chat,
++            "* * * * * | UTC | earlier | note: cron test",
++            1000,
++        )
++        .unwrap();
++        tx.commit().unwrap();
++        let s = list(&c)
++            .unwrap()
++            .valid
++            .into_iter()
++            .find(|s| s.payload == "cron test")
++            .unwrap();
++        assert_eq!(s.due, 1020);
++        assert_eq!(s.interval, None);
++        assert_eq!(
++            cron_rule(&c, s.id).unwrap().unwrap().expression,
++            "* * * * *"
++        );
++        assert!(!tick(&mut c, 1019).unwrap());
++        assert!(tick(&mut c, 1020).unwrap());
++        let after = list(&c)
++            .unwrap()
++            .valid
++            .into_iter()
++            .find(|v| v.id == s.id)
++            .unwrap();
++        assert_eq!(after.due, 1080);
++        assert!(after.run.is_some());
++        let total: usize = c
++            .query_row(
++                "SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?",
++                [s.id],
++                |r| r.get(0),
++            )
++            .unwrap();
++        assert_eq!(total, 1);
++        // A missed long gap coalesces: only the next future minute is proposed.
++        assert!(tick(&mut c, 5000).unwrap());
++        let missed = list(&c)
++            .unwrap()
++            .valid
++            .into_iter()
++            .find(|v| v.id == s.id)
++            .unwrap();
++        assert_eq!(missed.due, 5040);
++        let tx = c
++            .transaction_with_behavior(TransactionBehavior::Immediate)
++            .unwrap();
++        pause(&tx, 0, s.id, true, 5050).unwrap();
++        tx.commit().unwrap();
++        assert_eq!(
++            list(&c)
++                .unwrap()
++                .valid
++                .into_iter()
++                .find(|v| v.id == s.id)
++                .unwrap()
++                .status,
++            "paused"
++        );
++        let tx = c
++            .transaction_with_behavior(TransactionBehavior::Immediate)
++            .unwrap();
++        pause(&tx, 0, s.id, false, 6000).unwrap();
++        tx.commit().unwrap();
++        let resumed = list(&c)
++            .unwrap()
++            .valid
++            .into_iter()
++            .find(|v| v.id == s.id)
++            .unwrap();
++        assert_eq!(resumed.due, 6060);
++        let tx = c
++            .transaction_with_behavior(TransactionBehavior::Immediate)
++            .unwrap();
++        assert!(
++            edit(&tx, 0, &resumed, "60 note: changed", 6001, true).is_err(),
++            "cron rows cannot be edited as interval rows"
++        );
++        tx.commit().unwrap();
++        remove_fixture(path, c);
++    }
++
++    #[test]
++    fn cron_command_and_rule_validation_are_strict() {
++        for bad in [
++            "",
++            "* * * * * | UTC | earlier",
++            "* * * * * | UTC | earlier | note: x | extra",
++            "60 * * * * | UTC | earlier | note: x",
++            "* * * * * | Invalid/Zone | earlier | note: x",
++            "* * * * * | UTC | nearest | note: x",
++            "* * * * * | UTC | earlier | send: x",
++            "* * * * * | UTC | earlier | note:",
++        ] {
++            assert!(parse_cron(bad).is_err(), "{bad}");
++        }
++        let (rule, op, payload) =
++            parse_cron("0 9 * * 1-5 | Europe/Berlin | later | checklist: weekly").unwrap();
++        assert_eq!(rule.expression, "0 9 * * 1-5");
++        assert_eq!(op, Operation::DraftChecklist);
++        assert_eq!(payload, "weekly");
++    }
+ }
+diff --git a/src/storage.rs b/src/storage.rs
+index c259d04..ff5ece2 100644
+--- a/src/storage.rs
++++ b/src/storage.rs
+@@ -156,7 +156,7 @@ impl Store {
+         let version: u32 = self
+             .0
+             .pragma_query_value(None, "user_version", |r| r.get(0))?;
+-        let components:bool=self.0.query_row("SELECT count(*)=169 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','local_library_removals','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_history_schema','memory_version_details','memory_restore_reviews','memory_restorations','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','personal_history_schema','personal_context_versions','personal_restore_reviews','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_candidate_restores','job_resume_versions','job_resume_restores','job_application_drafts','job_field_reviews','job_preparation_revisions','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_shared_evidence','coordinator_batches','coordinator_batch_runs','coordinator_batch_stop_reviews','coordinator_batch_stops','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','local_milestone_triggers','synthetic_event_sources','synthetic_event_receipts','synthetic_event_routes','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_operation_policy','local_mcp_endpoint_policy','local_mcp_tool_policy','local_delegate_recipient_policy','local_website_host_policy','local_launcher_policy','local_library_read_policy','local_preflight_policy','local_preflight_receipts','local_preflight_transitions','local_agent_templates','local_agent_template_versions','local_agent_template_shares','local_job_shortlist_receipts','local_application_tracker_receipts','local_discussions','local_discussion_messages','local_discussion_replies','local_discussion_members','local_discussion_lifecycle','local_discussion_lifecycle_head','local_discussion_revocations','local_discussion_review_fences','local_discussion_audience','local_discussion_source_evidence','local_structured_artifacts','local_structured_copy_receipts','local_structured_versions','local_structured_restores','local_grounded_report_receipts','local_grounded_report_sources','local_content_plan_receipts','local_drive_sheet_fixture_receipts','local_cleaning_receipts','local_budget_report_receipts','local_prospect_plan_receipts','local_reviewed_report_receipts','local_table_formulas','local_table_versions','local_table_restores','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','local_dashboard_refresh_epoch','local_dashboard_refresh_history','local_dashboard_refresh_history_state','agent_project_dependencies','zoned_schedule_rules','recurring_local_briefings','recurring_briefing_receipts','connector_refresh_attempts','connector_read_restrictions','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','fixture_browser_action_evidence','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs','coordinator_worker_policies','coordinator_failed_attempts','local_output_routines','local_output_occurrences','local_output_replacements','local_output_hold_state','local_output_hold_receipts','local_output_held_slots','local_calendar_agenda_receipts','local_domain_revisions','local_fitness_goal_plans','local_dashboard_report_selections','local_calendar_event_plans','local_calendar_event_receipts')) OR (type='trigger' AND name IN ('agent_run_approvals_immutable','dashboard_refresh_insert_epoch','dashboard_refresh_update_epoch','dashboard_refresh_delete_epoch','dashboard_refresh_archive_epoch','dashboard_refresh_restore_epoch','local_domain_revision_immutable','local_domain_revision_no_delete','local_fitness_goal_plan_delete','dashboard_report_selection_immutable','dashboard_report_selection_no_delete','dashboard_report_selection_cleanup'))",[],|r|r.get(0))?;
++        let components:bool=self.0.query_row("SELECT count(*)=170 FROM sqlite_master WHERE (type='table' AND name IN ('agent_run_approvals','local_library','local_library_removals','presentation_preferences','archived_conversations','core_reliability_migrations','agent_souls','soul_versions','memories','memory_versions','memory_history_schema','memory_version_details','memory_restore_reviews','memory_restorations','memory_fingerprints','memory_sources','memory_suppressed_sources','context_preparations','intelligence_migrations','context_read_grants','personal_context','personal_context_migrations','personal_history_schema','personal_context_versions','personal_restore_reviews','task_plans','task_plan_steps','scheduled_proposals','scheduled_occurrences','model_action_requests','model_action_children','schedule_quarantine','source_batches','source_records','source_observations','job_candidate_versions','job_candidate_restores','job_resume_versions','job_resume_restores','job_application_drafts','job_field_reviews','job_preparation_revisions','library_original_documents','job_candidate_extractions','job_search_cache','job_saved_visibility','local_table_artifacts','coordinator_requests','coordinator_handoffs','reusable_procedures','coordinator_shared_results','coordinator_shared_evidence','coordinator_batches','coordinator_batch_runs','coordinator_batch_stop_reviews','coordinator_batch_stops','coordinator_auto_queue','team_assist_requests','skill_evaluations','team_assist_accepted','skill_selection_events','local_dashboard_widgets','personal_goal_tracking','local_milestone_triggers','synthetic_event_sources','synthetic_event_receipts','synthetic_event_routes','source_job_descriptions','workspace_dispatch_pause','agent_projects','agent_project_milestones','agent_project_commitments','agent_project_events','local_documents','dashboard_card_order','dashboard_change_events','local_deadline_inbox','local_mcp_policy','local_operation_policy','local_mcp_endpoint_policy','local_mcp_tool_policy','local_delegate_recipient_policy','local_website_host_policy','local_launcher_policy','local_library_read_policy','local_preflight_policy','local_preflight_receipts','local_preflight_transitions','local_agent_templates','local_agent_template_versions','local_agent_template_shares','local_job_shortlist_receipts','local_application_tracker_receipts','local_discussions','local_discussion_messages','local_discussion_replies','local_discussion_members','local_discussion_lifecycle','local_discussion_lifecycle_head','local_discussion_revocations','local_discussion_review_fences','local_discussion_audience','local_discussion_source_evidence','local_structured_artifacts','local_structured_copy_receipts','local_structured_versions','local_structured_restores','local_grounded_report_receipts','local_grounded_report_sources','local_content_plan_receipts','local_drive_sheet_fixture_receipts','local_cleaning_receipts','local_budget_report_receipts','local_prospect_plan_receipts','local_reviewed_report_receipts','local_table_formulas','local_table_versions','local_table_restores','dashboard_rect_layouts','calendar_occurrence_metadata','local_scheduled_briefings','local_dashboard_refresh','local_dashboard_refresh_epoch','local_dashboard_refresh_history','local_dashboard_refresh_history_state','agent_project_dependencies','zoned_schedule_rules','schedule_cron_rules','recurring_local_briefings','recurring_briefing_receipts','connector_refresh_attempts','connector_read_restrictions','scheduler_presence','fixture_browser_profiles','fixture_browser_actions','fixture_browser_action_evidence','external_job_reviews','deadline_monitor_policies','benchmark_execution_observations','project_status_grants','desktop_deadline_policies','desktop_deadline_deliveries','memory_skill_sources','memory_skill_runs','coordinator_worker_policies','coordinator_failed_attempts','local_output_routines','local_output_occurrences','local_output_replacements','local_output_hold_state','local_output_hold_receipts','local_output_held_slots','local_calendar_agenda_receipts','local_domain_revisions','local_fitness_goal_plans','local_dashboard_report_selections','local_calendar_event_plans','local_calendar_event_receipts')) OR (type='trigger' AND name IN ('agent_run_approvals_immutable','dashboard_refresh_insert_epoch','dashboard_refresh_update_epoch','dashboard_refresh_delete_epoch','dashboard_refresh_archive_epoch','dashboard_refresh_restore_epoch','local_domain_revision_immutable','local_domain_revision_no_delete','local_fitness_goal_plan_delete','dashboard_report_selection_immutable','dashboard_report_selection_no_delete','dashboard_report_selection_cleanup'))",[],|r|r.get(0))?;
+         let backend_ready:bool=self.0.query_row("SELECT count(*)=16 FROM sqlite_master WHERE type='table' AND name IN ('backend_worker_leases','backend_worker_events','controlled_benchmarks','controlled_benchmark_pairs','controlled_benchmark_reviews','ats_reviewed_manifests','connector_sessions','connector_read_reviews','local_mcp_policy','backend_worker_reconciliations','local_ats_transfers','local_ats_actions','controlled_benchmark_activations','connector_auth_schema_v1','local_ats_schema_v2','connector_authorizations')",[],|r|r.get(0))?;
+         let calendar_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('calendar_occurrence_metadata') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('local_scheduled_briefings') WHERE name='named_label') AND EXISTS(SELECT 1 FROM pragma_table_info('recurring_local_briefings') WHERE name='revision') AND EXISTS(SELECT 1 FROM pragma_table_info('recurring_local_briefings') WHERE name='receipt_start') AND EXISTS(SELECT 1 FROM pragma_table_info('local_grounded_report_receipts') WHERE name='source_count') AND EXISTS(SELECT 1 FROM pragma_table_info('context_read_grants') WHERE name='expires_at') AND EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name='lease_started') AND EXISTS(SELECT 1 FROM pragma_table_info('fixture_browser_actions') WHERE name='lease_until')",[],|r|r.get(0))?;
+         let connector_ready:bool=self.0.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connector_read_reviews') WHERE name='pause_revision')",[],|r|r.get(0))?;
+@@ -1338,6 +1338,40 @@ impl Store {
+             Ok(())
+         })
+     }
++    pub fn schedule_cron(
++        &mut self,
++        bot: i64,
++        chat: i64,
++        raw: &str,
++        command: &str,
++    ) -> rusqlite::Result<()> {
++        if !self.2 {
++            return Err(rusqlite::Error::InvalidQuery);
++        }
++        self.intelligence_write(|tx| {
++            let draft: String = tx.query_row(
++                "SELECT draft FROM chats WHERE id=? AND bot_id=?",
++                params![chat, bot],
++                |r| r.get(0),
++            )?;
++            if draft.trim() != command {
++                return Err(rusqlite::Error::InvalidQuery);
++            }
++            crate::schedule::create_cron(tx, bot, chat, raw, crate::runs::unix_now())?;
++            tx.execute(
++                "UPDATE chats SET draft='' WHERE id=? AND bot_id=?",
++                params![chat, bot],
++            )?;
++            Ok(())
++        })
++    }
++    pub fn schedule_cron_labels(&self, bot: i64) -> rusqlite::Result<Vec<(i64, String)>> {
++        let mut q = self.0.prepare(
++            "SELECT r.schedule_id,r.rule FROM schedule_cron_rules r JOIN scheduled_proposals s ON s.id=r.schedule_id WHERE s.bot_id=? ORDER BY r.schedule_id",
++        )?;
++        q.query_map([bot], |row| Ok((row.get(0)?, row.get(1)?)))?
++            .collect()
++    }
+     pub fn edit_schedule(
+         &mut self,
+         bot: i64,
+diff --git a/src/ui/activity.rs b/src/ui/activity.rs
+index 2e076bb..0dd652b 100644
+--- a/src/ui/activity.rs
++++ b/src/ui/activity.rs
+@@ -438,6 +438,18 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+                         .wrap_anywhere(),
+                 )
+                 .child(text(&schedule.payload).font(kit.ty.ui).wrap_anywhere());
++            if let Some((_, label)) = state
++                .schedule_cron_labels
++                .iter()
++                .find(|(schedule_id, _)| *schedule_id == id)
++            {
++                card = card.child(
++                    text(format!("Cron · {label}"))
++                        .font(kit.ty.small)
++                        .color(kit.c.text_base)
++                        .wrap_anywhere(),
++                );
++            }
+             let inspect = schedule.clone();
+             card = card.child(
+                 Button::new("Inspect recorded occurrences")

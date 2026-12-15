@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T.A.R.A. Avatar — Agent 3 Asset/Material Lab (Bust V1)</title>
+<style>
+  body{margin:0;background:#0b0d14;color:#e8ecf4;font-family:system-ui,sans-serif;display:flex}
+  #stage{position:relative} canvas{display:block}
+  #hud{width:340px;padding:16px;background:rgba(20,24,38,.94);border-left:1px solid #3a2a5e}
+  h1{font-size:17px;margin:0 0 4px}.sub{color:#a99fd0;font-size:12px;margin-bottom:12px;line-height:1.45}
+  button{background:#241a3d;color:#e8ecf4;border:1px solid #6d4fc2;border-radius:8px;padding:7px 12px;margin:2px;cursor:pointer}
+  button.on{background:#6d4fc2}
+  label{display:block;font-size:12px;color:#aab4c8;margin:10px 0 2px}
+  input[type=range]{width:100%}
+  #log{white-space:pre-wrap;font-family:monospace;font-size:11px;color:#9fe8c0;background:#0d1420;border-radius:8px;padding:10px;margin-top:12px;min-height:200px}
+  #viewlabel{position:absolute;left:14px;bottom:12px;font-weight:700;letter-spacing:.06em;text-shadow:0 2px 8px #000;max-width:900px}
+</style></head>
+<body>
+<div id="stage"><canvas id="c" width="980" height="980"></canvas><div id="viewlabel"></div></div>
+<aside id="hud">
+  <h1>Agent 3 — Asset / Material Pass</h1>
+  <div class="sub">Bust V1 assets at contract anchors: dual-layer eyes (parallax iris + wet
+  cornea + tearline), top-bun hair cards (alpha-to-coverage, Kajiya-Kay), hoodie collar +
+  HDR purple piping, hoop earrings, skin LUT swatch. ICT face buffers = Agent 2 (pending);
+  no potato mesh, no bald head, no fake numbers.</div>
+  <div><button data-tier="0">Low T0</button><button data-tier="1" class="on">Mid T1</button><button data-tier="2">High T2</button></div>
+  <label>Smile (mouthSmile) <span id="v-smile">0</span></label><input id="s-smile" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Talk (jawOpen) <span id="v-talk">0</span></label><input id="s-talk" type="range" min="0" max="1" step="0.01" value="0">
+  <label>Blink <span id="v-blink">0</span></label><input id="s-blink" type="range" min="0" max="1" step="0.01" value="0">
+  <div id="log">loading…</div>
+</aside>
+<script type="importmap">
+{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {
+  createGradientBackground, AvatarBloomPass, applyAvatarEnvironment, addAvatarLighting,
+} from './avatar-materials.js';
+import {
+  ASSET_ANCHORS, createEyeAssembly, createHairCards, createHoodieCollar,
+  createHoopEarring, createSkinMaterial, createFabricMaterial,
+  createMetalMaterial, createNeonMaterial,
+} from './agent3-assets.js';
+
+const params = new URLSearchParams(location.search);
+const view = params.get('view') || 'front'; // before|front|34|wire
+document.getElementById('viewlabel').textContent = {
+  before: 'BEFORE — flat standard materials, old white rig (asset assembly)',
+  front: 'AFTER — FRONT · eyes + hair cards + collar + earrings + swatches',
+  '34': 'AFTER — 3/4 VIEW',
+  wire: 'WIREFRAME — asset geometry',
+}[view] || view;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alphaToCoverage: true });
+renderer.setSize(980, 980, false);
+renderer.info.autoReset = false;
+const gl = renderer.getContext();
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+const rendererName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 50);
+const lutTex = new THREE.TextureLoader().load('./agent3-assets/skin-lut.png');
+lutTex.minFilter = THREE.LinearFilter; lutTex.generateMipmaps = false;
+
+const assembly = new THREE.Group();
+const eyeL = createEyeAssembly(THREE, { camera }); eyeL.position.set(...ASSET_ANCHORS.eyeLeft);
+const eyeR = createEyeAssembly(THREE, { camera }); eyeR.position.set(...ASSET_ANCHORS.eyeRight);
+const hair = createHairCards(THREE, { camera });
+const collar = createHoodieCollar(THREE);
+const hoopL = createHoopEarring(THREE); hoopL.position.set(...ASSET_ANCHORS.earLeft); hoopL.position.y -= 0.028;
+const hoopR = createHoopEarring(THREE); hoopR.position.set(...ASSET_ANCHORS.earRight); hoopR.position.y -= 0.028;
+// material swatches row (skin LUT / fabric / metal / neon)
+const swatches = new THREE.Group();
+const swMats = [
+  ['skin-lut', createSkinMaterial(THREE, { lutTexture: lutTex, camera })],
+  ['fabric', createFabricMaterial(THREE)],
+  ['metal', createMetalMaterial(THREE)],
+  ['neon', createNeonMaterial(THREE)],
+];
+swMats.forEach(([name, mat], i) => {
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.034, 48, 32), mat);
+  s.name = 'swatch-' + name;
+  s.position.set(-0.135 + i * 0.09, -0.345, 0.02);
+  swatches.add(s);
+});
+assembly.add(eyeL, eyeR, hair, collar, hoopL, hoopR, swatches);
+scene.add(assembly);
+
+let triCount = 0, drawMeshes = 0;
+assembly.traverse(n => {
+  if (!n.isMesh) return;
+  drawMeshes += 1;
+  const idx = n.geometry.index;
+  triCount += (idx ? idx.count : n.geometry.attributes.position.count) / 3;
+});
+
+if (view === 'before') {
+  renderer.toneMapping = THREE.NoToneMapping;
+  scene.background = new THREE.Color(0x14171f);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x33415c, 1.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(2, 3, 4); scene.add(key);
+  assembly.traverse(n => {
+    if (n.isMesh) n.material = new THREE.MeshStandardMaterial({ color: 0x9a7bd8, roughness: 0.8 });
+  });
+} else {
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  scene.add(createGradientBackground(THREE, { radius: 8 }));
+  applyAvatarEnvironment(THREE, renderer, scene); scene.environmentIntensity = 0.85;
+  const lights = addAvatarLighting(THREE, scene);
+  lights.key.castShadow = false; // contract Rule 4: no heavy shadow maps T0/T1
+  if (view === 'wire') {
+    assembly.traverse(n => {
+      if (n.isMesh) n.material = new THREE.MeshBasicMaterial({ wireframe: true, color: 0x9a7bd8 });
+    });
+  }
+}
+
+const target = new THREE.Vector3(0, -0.09, 0);
+if (view === '34') camera.position.set(0.48, -0.04, 0.98);
+else camera.position.set(0, -0.07, 1.18);
+camera.lookAt(target);
+
+const bloom = (view !== 'before' && view !== 'wire')
+  ? new AvatarBloomPass(THREE, renderer, 980, 980) : null;
+
+let tier = 1;
+const logEl = document.getElementById('log');
+const lines = [];
+function log(s) { lines.push(s); logEl.textContent = lines.slice(-16).join('\n'); }
+document.querySelectorAll('[data-tier]').forEach(btn => btn.onclick = () => {
+  tier = Number(btn.dataset.tier);
+  document.querySelectorAll('[data-tier]').forEach(b => b.classList.toggle('on', b === btn));
+  log(`tier -> ${tier} ${['Low: LUT+SH, bloom off', 'Mid: LUT+SH+quarter bloom', 'High: bloom on, SSS spec'][tier]}`);
+});
+for (const k of ['smile', 'talk', 'blink']) {
+  const el = document.getElementById('s-' + k);
+  el.oninput = () => { document.getElementById('v-' + k).textContent = el.value; };
+}
+log(`view=${view}`);
+log(`renderer=${rendererName}`);
+log(`webgpu=${'gpu' in navigator} path=WebGL2 material proof (WebGPU cascade Agent1; Rust+wgpu NATIVE stays in plan)`);
+log(`assetTris=${Math.round(triCount)} meshes=${drawMeshes}`);
+log('sliders wired; morph targets pending Agent2 ICT buffers + Agent4 sparse morphs');
+log('skin=pre-integrated LUT 1 fetch + SH; shadowMaps=off');
+
+let frames = 0; const times = []; let last = performance.now();
+const baseX = camera.position.x;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = now - last; last = now;
+  camera.position.x = baseX + Math.sin(now * 0.0004) * 0.008;
+  camera.lookAt(target);
+  renderer.info.reset();
+  if (bloom && tier > 0) bloom.render(scene, camera); else renderer.render(scene, camera);
+  frames += 1;
+  if (frames > 40 && times.length < 240) times.push(dt);
+  if (times.length === 240 && !frame.done) {
+    frame.done = true;
+    const sorted = [...times].sort((a, b) => a - b);
+    const avg = times.reduce((a, b) => a + b, 0) / times.length;
+    const result = {
+      view, renderer: rendererName, webgpu: 'gpu' in navigator,
+      fpsAvg: Math.round(1000 / avg * 10) / 10,
+      frameMsAvg: Math.round(avg * 100) / 100,
+      frameMsP95: Math.round(sorted[Math.floor(sorted.length * 0.95)] * 100) / 100,
+      drawCalls: renderer.info.render.calls,
+      trisRendered: renderer.info.render.triangles,
+      assetTris: Math.round(triCount), meshes: drawMeshes,
+      heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+    };
+    log(`FPS avg=${result.fpsAvg} frame=${result.frameMsAvg}ms p95=${result.frameMsP95}ms`);
+    log(`drawCalls=${result.drawCalls} trisRendered=${result.trisRendered} heapMB=${result.heapMB}`);
+    window.__result = result;
+    console.log('AGENT3_RESULT ' + JSON.stringify(result));
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>

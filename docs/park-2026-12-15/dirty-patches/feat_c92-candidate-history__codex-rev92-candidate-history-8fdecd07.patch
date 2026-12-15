@@ -1,0 +1,642 @@
+diff --git a/src/job_store.rs b/src/job_store.rs
+index b96f772..95a6927 100644
+--- a/src/job_store.rs
++++ b/src/job_store.rs
+@@ -25,6 +25,14 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+             id INTEGER PRIMARY KEY AUTOINCREMENT, facts TEXT NOT NULL,
+             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
++         CREATE TABLE IF NOT EXISTS job_candidate_restores(
++            candidate_version INTEGER PRIMARY KEY REFERENCES job_candidate_versions(id),
++            base_version INTEGER NOT NULL REFERENCES job_candidate_versions(id),
++            source_version INTEGER NOT NULL REFERENCES job_candidate_versions(id),
++            owner INTEGER NOT NULL, chat INTEGER NOT NULL,
++            nonce TEXT NOT NULL UNIQUE, base_digest TEXT NOT NULL, source_digest TEXT NOT NULL,
++            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
++         );
+          CREATE TABLE IF NOT EXISTS job_resume_versions(
+             id INTEGER PRIMARY KEY AUTOINCREMENT, bot_id INTEGER NOT NULL,
+             library_id INTEGER NOT NULL, name TEXT NOT NULL,
+@@ -82,22 +90,23 @@ pub fn candidate(conn: &Connection) -> rusqlite::Result<Option<Candidate>> {
+             |r| Ok((r.get(0)?, r.get(1)?)),
+         )
+         .optional()?;
+-    row.map(|(id, raw)| {
+-        if raw.len() > 100_000 {
+-            return Err(invalid());
+-        }
+-        let mut values: Vec<String> = serde_json::from_str(&raw).map_err(|_| invalid())?;
+-        if values.len() == 7 {
+-            values.push(String::new());
+-        }
+-        let facts: [String; LABELS.len()] = values.try_into().map_err(|_| invalid())?;
+-        if !valid_facts(&facts) {
+-            return Err(invalid());
+-        }
+-        Ok(Candidate { id, facts })
+-    })
+-    .transpose()
++    row.map(|(id, raw)| decode_candidate(id, &raw)).transpose()
++}
++fn decode_candidate(id: i64, raw: &str) -> rusqlite::Result<Candidate> {
++    if id <= 0 || raw.len() > 100_000 {
++        return Err(invalid());
++    }
++    let mut values: Vec<String> = serde_json::from_str(raw).map_err(|_| invalid())?;
++    if values.len() == 7 {
++        values.push(String::new());
++    }
++    let facts = values.try_into().map_err(|_| invalid())?;
++    if !valid_facts(&facts) {
++        return Err(invalid());
++    }
++    Ok(Candidate { id, facts })
+ }
++
+ pub fn save_candidate(
+     tx: &Transaction<'_>,
+     base: Option<i64>,
+@@ -460,8 +469,18 @@ pub fn removal(c: &Connection, bot: i64, kind: RemovalKind) -> rusqlite::Result<
+     if rows.is_empty() || rows.len() > 200 {
+         return Err(invalid());
+     }
+-    let digest =
+-        crate::library::digest(serde_json::to_vec(&rows).map_err(|_| invalid())?.as_slice());
++    let lineage = if matches!(kind, RemovalKind::CandidateHistory) {
++        let mut q = c.prepare("SELECT json_array(candidate_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest,created_at) FROM job_candidate_restores ORDER BY candidate_version")?;
++        q.query_map([], |r| r.get::<_, String>(0))?
++            .collect::<rusqlite::Result<Vec<_>>>()?
++    } else {
++        Vec::new()
++    };
++    let digest = crate::library::digest(
++        serde_json::to_vec(&(rows.clone(), lineage))
++            .map_err(|_| invalid())?
++            .as_slice(),
++    );
+     Ok(Removal {
+         kind,
+         owner: bot,
+@@ -474,7 +493,10 @@ pub fn remove_reviewed(tx: &Transaction<'_>, bot: i64, expected: &Removal) -> ru
+         return Err(invalid());
+     }
+     let deleted = match expected.kind {
+-        RemovalKind::CandidateHistory => tx.execute("DELETE FROM job_candidate_versions", [])?,
++        RemovalKind::CandidateHistory => {
++            tx.execute("DELETE FROM job_candidate_restores", [])?;
++            tx.execute("DELETE FROM job_candidate_versions", [])?
++        }
+         RemovalKind::ResumeSelections => {
+             tx.execute("DELETE FROM job_resume_versions WHERE bot_id=?", [bot])?
+         }
+@@ -922,3 +944,448 @@ impl crate::app::State {
+         }
+     }
+ }
++
++/// Ephemeral user inspection only. No facts are copied into durable review records.
++#[derive(Default)]
++pub struct Panel {
++    pub scope: Option<(i64, i64)>,
++    pub rows: Vec<CandidateMetadata>,
++    pub review: Option<CandidateReview>,
++}
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct CandidateMetadata {
++    pub id: i64,
++    pub created: String,
++    pub provenance: String,
++}
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct CandidateReview {
++    pub owner: i64,
++    pub chat: i64,
++    pub current: Candidate,
++    pub source: Candidate,
++    base_raw: String,
++    source_raw: String,
++    pub nonce: String,
++    issued: std::time::Instant,
++}
++fn candidate_scope(c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<()> {
++    if !crate::runs::owner_exists(c, owner, chat)?
++        || c.query_row(
++            "SELECT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)",
++            [chat],
++            |r| r.get::<_, bool>(0),
++        )?
++    {
++        return Err(invalid());
++    }
++    Ok(())
++}
++fn candidate_raw(c: &Connection, id: i64) -> rusqlite::Result<String> {
++    let raw: String = c.query_row("SELECT facts FROM job_candidate_versions WHERE id=? AND length(CAST(facts AS BLOB))<=100000", [id], |r| r.get(0))?;
++    decode_candidate(id, &raw)?;
++    Ok(raw)
++}
++/// Bounded metadata only; historical bodies require a separate explicit inspection.
++pub fn candidate_history(
++    c: &Connection,
++    owner: i64,
++    chat: i64,
++) -> rusqlite::Result<Vec<CandidateMetadata>> {
++    candidate_scope(c, owner, chat)?;
++    candidate(c)?.ok_or_else(invalid)?;
++    let mut q = c.prepare("SELECT v.id,v.created_at,r.source_version,r.base_version,e.run_id,e.resume_version FROM job_candidate_versions v LEFT JOIN job_candidate_restores r ON r.candidate_version=v.id LEFT JOIN job_candidate_extractions e ON e.candidate_version=v.id ORDER BY v.id DESC LIMIT 200")?;
++    q.query_map([], |r| {
++        let source: Option<i64> = r.get(2)?;
++        let run: Option<i64> = r.get(4)?;
++        Ok(CandidateMetadata {
++            id: r.get(0)?,
++            created: r.get(1)?,
++            provenance: if let Some(source) = source {
++                format!(
++                    "User-reviewed restore of #{source}, based on #{}",
++                    r.get::<_, i64>(3)?
++                )
++            } else if let Some(run) = run {
++                format!(
++                    "User-reviewed extraction · run #{run} · resume #{} (user edits possible)",
++                    r.get::<_, i64>(5)?
++                )
++            } else {
++                "User-authored / legacy; no extraction or restore lineage".into()
++            },
++        })
++    })?
++    .collect()
++}
++pub fn inspect_candidate(
++    c: &Connection,
++    owner: i64,
++    chat: i64,
++    source: i64,
++) -> rusqlite::Result<CandidateReview> {
++    candidate_scope(c, owner, chat)?;
++    let current = candidate(c)?.ok_or_else(invalid)?;
++    let base_raw = candidate_raw(c, current.id)?;
++    let source_raw = candidate_raw(c, source)?;
++    Ok(CandidateReview {
++        owner,
++        chat,
++        current,
++        source: decode_candidate(source, &source_raw)?,
++        base_raw,
++        source_raw,
++        nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
++        issued: std::time::Instant::now(),
++    })
++}
++impl CandidateReview {
++    pub fn valid(&self, c: &Connection, owner: i64, chat: i64) -> rusqlite::Result<()> {
++        candidate_scope(c, owner, chat)?;
++        if self.owner != owner
++            || self.chat != chat
++            || self.issued.elapsed() >= std::time::Duration::from_secs(300)
++            || candidate(c)?.as_ref() != Some(&self.current)
++            || candidate_raw(c, self.current.id)? != self.base_raw
++            || candidate_raw(c, self.source.id)? != self.source_raw
++            || decode_candidate(self.source.id, &self.source_raw)? != self.source
++            || c.query_row(
++                "SELECT EXISTS(SELECT 1 FROM job_candidate_restores WHERE nonce=?)",
++                [&self.nonce],
++                |r| r.get::<_, bool>(0),
++            )?
++        {
++            return Err(invalid());
++        }
++        Ok(())
++    }
++}
++/// Append only. Pinned drafts, answers, extraction and ATS evidence are untouched.
++pub fn restore_candidate(
++    tx: &Transaction<'_>,
++    owner: i64,
++    chat: i64,
++    review: &CandidateReview,
++    nonce: &str,
++) -> rusqlite::Result<i64> {
++    review.valid(tx, owner, chat)?;
++    if nonce != review.nonce
++        || review.source.id == review.current.id
++        || tx.query_row("SELECT count(*) FROM job_candidate_versions", [], |r| {
++            r.get::<_, i64>(0)
++        })? >= MAX_VERSIONS
++    {
++        return Err(invalid());
++    }
++    let raw = serde_json::to_string(&review.source.facts).map_err(|_| invalid())?;
++    tx.execute("INSERT INTO job_candidate_versions(facts) VALUES(?)", [raw])?;
++    let id = tx.last_insert_rowid();
++    tx.execute("INSERT INTO job_candidate_restores(candidate_version,base_version,source_version,owner,chat,nonce,base_digest,source_digest) VALUES(?,?,?,?,?,?,?,?)",
++        params![id,review.current.id,review.source.id,owner,chat,nonce,crate::library::digest(review.base_raw.as_bytes()),crate::library::digest(review.source_raw.as_bytes())])?;
++    Ok(id)
++}
++impl crate::app::State {
++    fn candidate_history_ready(&mut self) -> bool {
++        !self.current().archived
++            && self.job_edit.is_none()
++            && self.job_write_ready(self.active_bot_id())
++    }
++    pub fn open_candidate_history(&mut self) {
++        self.candidate_history = Panel::default();
++        if !self.candidate_history_ready() {
++            return;
++        }
++        let owner = self.active_bot_id();
++        let chat = self.current().id;
++        let result = candidate_history(self.store.as_ref().unwrap().connection(), owner, chat);
++        match result {
++            Ok(rows) => {
++                self.candidate_history = Panel {
++                    scope: Some((owner, chat)),
++                    rows,
++                    review: None,
++                }
++            }
++            Err(_) => self.job_notice = Some("Candidate history unavailable or changed.".into()),
++        }
++    }
++    pub fn inspect_candidate_history(&mut self, source: i64) {
++        self.candidate_history.review = None;
++        if !self.candidate_history_ready() {
++            return;
++        }
++        let owner = self.active_bot_id();
++        let chat = self.current().id;
++        if self.candidate_history.scope != Some((owner, chat)) {
++            return;
++        }
++        match inspect_candidate(
++            self.store.as_ref().unwrap().connection(),
++            owner,
++            chat,
++            source,
++        ) {
++            Ok(r) => self.candidate_history.review = Some(r),
++            Err(_) => {
++                self.job_notice =
++                    Some("Exact candidate revision unavailable; inspect again.".into())
++            }
++        }
++    }
++    pub fn confirm_candidate_restore(&mut self, nonce: &str) {
++        if !self
++            .candidate_history
++            .review
++            .as_ref()
++            .is_some_and(|r| r.nonce == nonce)
++        {
++            return;
++        }
++        let Some(review) = self.candidate_history.review.take() else {
++            return;
++        };
++        if !self.candidate_history_ready() {
++            return;
++        }
++        let owner = self.active_bot_id();
++        let chat = self.current().id;
++        let result = self
++            .store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| restore_candidate(tx, owner, chat, &review, nonce));
++        self.candidate_history = Panel::default();
++        self.refresh_library();
++        self.job_notice=Some(if result.is_ok() { "Historical profile restored as a new revision. Existing drafts, answers and ATS evidence remain pinned to historical inputs and are stale. No automatic preparation or extraction." } else { "Restore rejected: scope, snapshots, expiry or one-use review changed. Inspect again." }.into());
++    }
++}
++
++#[cfg(test)]
++mod candidate_history_tests {
++    use super::*;
++    fn fixture() -> Connection {
++        let mut c = Connection::open_in_memory().unwrap();
++        c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE bots(id INTEGER PRIMARY KEY);
++            CREATE TABLE chats(id INTEGER PRIMARY KEY,bot_id INTEGER);
++            CREATE TABLE archived_conversations(chat_id INTEGER PRIMARY KEY);
++            INSERT INTO bots VALUES(1),(2); INSERT INTO chats VALUES(10,1),(20,2);
++            CREATE TABLE agent_runs(id INTEGER PRIMARY KEY,payload TEXT,status TEXT);
++            CREATE TABLE local_job_shortlist_receipts(id INTEGER PRIMARY KEY);
++            CREATE TABLE source_observations(record_id INTEGER,run_id INTEGER,PRIMARY KEY(record_id,run_id));").unwrap();
++        let tx = c.transaction().unwrap();
++        migrate(&tx).unwrap();
++        tx.commit().unwrap();
++        crate::local_ats::migrate(&c).unwrap();
++        crate::ats_backend::migrate(&c).unwrap();
++        c.execute(
++            "INSERT INTO job_candidate_versions(facts) VALUES(?)",
++            [r#"["Old","","Rust","","","",""]"#],
++        )
++        .unwrap();
++        c.execute(
++            "INSERT INTO job_candidate_versions(facts) VALUES(?)",
++            [r#"["Current","","SQL","","","","","Summary"]"#],
++        )
++        .unwrap();
++        c
++    }
++    fn review(c: &Connection) -> CandidateReview {
++        let mut r = inspect_candidate(c, 1, 10, 1).unwrap();
++        r.nonce = "synthetic-candidate-review".into();
++        r
++    }
++    fn restore(c: &mut Connection, r: &CandidateReview) -> rusqlite::Result<i64> {
++        let tx = c.transaction()?;
++        let id = restore_candidate(&tx, 1, 10, r, &r.nonce)?;
++        tx.commit()?;
++        Ok(id)
++    }
++    #[test]
++    fn append_legacy_restore_preserves_pinned_inputs_and_lineage() {
++        let mut c = fixture();
++        c.execute_batch("INSERT INTO job_resume_versions(id,bot_id,library_id,name,sha256) VALUES(1,1,1,'Synthetic',printf('%064d',0));
++            INSERT INTO source_observations VALUES(1,1);
++            INSERT INTO job_application_drafts(id,bot_id,record_id,source_run,candidate_version,resume_version,board,title,destination,status) VALUES(1,1,1,1,2,1,'synthetic','Synthetic','synthetic','queued');
++            INSERT INTO job_field_reviews VALUES(1,3,'[]',1);").unwrap();
++        let pinned = |c: &Connection| -> (i64, i64, String, i64) {
++            c.query_row("SELECT d.candidate_version,f.revision,f.fields,f.reviewed FROM job_application_drafts d JOIN job_field_reviews f ON f.draft_id=d.id",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap()
++        };
++        let mut answer = jobs::Field::new("name", true);
++        answer.answer = Some("Current".into());
++        answer.confirmed = true;
++        c.execute(
++            "UPDATE job_field_reviews SET fields=? WHERE draft_id=1",
++            [serde_json::to_string(&vec![answer]).unwrap()],
++        )
++        .unwrap();
++        c.execute_batch("INSERT INTO ats_reviewed_manifests VALUES(1,1,1,'synthetic-digest','synthetic historical manifest','fixture_validated','synthetic-action');
++            INSERT INTO local_ats_transfers VALUES(1,1,'synthetic-digest','synthetic-intent','synthetic pinned manifest','submitted','synthetic review','synthetic fixture receipt');
++            INSERT INTO local_ats_actions VALUES(1,'submit','synthetic-request','completed','synthetic fixture receipt');").unwrap();
++        let evidence = |c: &Connection| -> Vec<String> {
++            ["SELECT json_array(id,bot_id,draft_id,digest,manifest,status,action) FROM ats_reviewed_manifests",
++             "SELECT json_array(id,owner,digest,intent,manifest,status,review,receipt) FROM local_ats_transfers",
++             "SELECT json_array(transfer,action,request,status,receipt) FROM local_ats_actions"]
++                .into_iter().map(|sql| c.query_row(sql,[],|r|r.get(0)).unwrap()).collect()
++        };
++        let before_evidence = evidence(&c);
++        let before = pinned(&c);
++        let r = review(&c);
++        assert_eq!(r.source.facts[2], "Rust");
++        assert_eq!(r.source.facts[7], "");
++        let raw = candidate_raw(&c, 1).unwrap();
++        let id = restore(&mut c, &r).unwrap();
++        assert_eq!(id, 3);
++        assert_eq!(candidate(&c).unwrap().unwrap().facts, r.source.facts);
++        assert_eq!(candidate_raw(&c, 1).unwrap(), raw);
++        assert_eq!(pinned(&c), before);
++        assert_eq!(evidence(&c), before_evidence);
++        assert!(removal(&c, 1, RemovalKind::CandidateHistory).is_err());
++        assert_ne!(before.0, id);
++        assert!(restore(&mut c, &r).is_err());
++        let rows = candidate_history(&c, 1, 10).unwrap();
++        assert_eq!(rows.len(), 3);
++        assert!(rows[0].provenance.contains("restore of #1"));
++        let tuple:(i64,i64,i64,i64)=c.query_row("SELECT candidate_version,base_version,source_version,owner FROM job_candidate_restores",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
++        assert_eq!(tuple, (3, 2, 1, 1));
++    }
++    #[test]
++    fn stale_current_target_and_deleted_source_fail_without_append() {
++        for sql in [
++            "UPDATE job_candidate_versions SET facts='[\"Changed\",\"\",\"\",\"\",\"\",\"\",\"\"]' WHERE id=2",
++            "UPDATE job_candidate_versions SET facts='[\"Changed\",\"\",\"\",\"\",\"\",\"\",\"\"]' WHERE id=1",
++            "DELETE FROM job_candidate_versions WHERE id=1",
++            // Semantic equality is insufficient: exact legacy source bytes are bound.
++            "UPDATE job_candidate_versions SET facts='[\"Old\",\"\",\"Rust\",\"\",\"\",\"\",\"\",\"\"]' WHERE id=1",
++        ] {
++            let mut c = fixture();
++            let r = review(&c);
++            c.execute_batch(sql).unwrap();
++            assert!(restore(&mut c, &r).is_err());
++            assert_eq!(
++                c.query_row("SELECT count(*) FROM job_candidate_restores", [], |r| r
++                    .get::<_, i64>(0))
++                    .unwrap(),
++                0
++            );
++            assert_eq!(
++                c.query_row("SELECT max(id) FROM job_candidate_versions", [], |r| r
++                    .get::<_, i64>(0))
++                    .unwrap(),
++                2
++            );
++        }
++    }
++    #[test]
++    fn cross_scope_archived_expired_wrong_nonce_and_current_selection_reject() {
++        let mut c = fixture();
++        let r = review(&c);
++        assert!(candidate_history(&c, 2, 10).is_err());
++        assert!(r.valid(&c, 2, 20).is_err());
++        assert!(r.valid(&c, 1, 20).is_err());
++        {
++            let tx = c.transaction().unwrap();
++            assert!(restore_candidate(&tx, 2, 20, &r, &r.nonce).is_err());
++            assert!(restore_candidate(&tx, 1, 10, &r, "wrong-nonce").is_err());
++        }
++        let mut expired = r.clone();
++        expired.issued = std::time::Instant::now() - std::time::Duration::from_secs(301);
++        assert!(restore(&mut c, &expired).is_err());
++        let current = inspect_candidate(&c, 1, 10, 2).unwrap();
++        assert!(restore(&mut c, &current).is_err());
++        c.execute("INSERT INTO archived_conversations VALUES(10)", [])
++            .unwrap();
++        assert!(restore(&mut c, &r).is_err());
++        assert!(candidate_history(&c, 1, 10).is_err());
++    }
++    #[test]
++    fn invalid_historical_shape_is_never_disclosed() {
++        let c = fixture();
++        for raw in [
++            "[]",
++            r#"["", "", "", "", "", "", ""]"#,
++            r#"["Name",null,"","","","",""]"#,
++        ] {
++            c.execute(
++                "UPDATE job_candidate_versions SET facts=? WHERE id=1",
++                [raw],
++            )
++            .unwrap();
++            assert!(inspect_candidate(&c, 1, 10, 1).is_err());
++        }
++    }
++    #[test]
++    fn upgrade_preserves_legacy_and_version_cap_never_prunes() {
++        let mut c = fixture();
++        let old = candidate_raw(&c, 1).unwrap();
++        c.execute("DROP TABLE job_candidate_restores", []).unwrap();
++        let tx = c.transaction().unwrap();
++        migrate(&tx).unwrap();
++        tx.commit().unwrap();
++        assert_eq!(candidate_raw(&c, 1).unwrap(), old);
++        while c
++            .query_row("SELECT count(*) FROM job_candidate_versions", [], |r| {
++                r.get::<_, i64>(0)
++            })
++            .unwrap()
++            < MAX_VERSIONS
++        {
++            c.execute("INSERT INTO job_candidate_versions(facts) SELECT facts FROM job_candidate_versions WHERE id=2",[]).unwrap();
++        }
++        let r = review(&c);
++        assert!(restore(&mut c, &r).is_err());
++        assert_eq!(candidate_history(&c, 1, 10).unwrap().len(), 200);
++        assert_eq!(candidate_raw(&c, 1).unwrap(), old);
++    }
++    #[test]
++    fn removal_covers_restore_metadata_without_retaining_duplicate_facts() {
++        let mut c = fixture();
++        let r = review(&c);
++        restore(&mut c, &r).unwrap();
++        let removal = removal(&c, 1, RemovalKind::CandidateHistory).unwrap();
++        assert_eq!(removal.rows, 3);
++        let tx = c.transaction().unwrap();
++        remove_reviewed(&tx, 1, &removal).unwrap();
++        tx.commit().unwrap();
++        for table in ["job_candidate_versions", "job_candidate_restores"] {
++            assert_eq!(
++                c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
++                    .get::<_, i64>(0))
++                    .unwrap(),
++                0
++            );
++        }
++        assert!(r.valid(&c, 1, 10).is_err());
++    }
++    #[test]
++    fn additive_migration_and_restart_retain_lineage_and_deny_replay() {
++        let mut c = fixture();
++        let r = review(&c);
++        restore(&mut c, &r).unwrap();
++        let directory = std::env::temp_dir().join(format!(
++            "tara-candidate-history-{}",
++            crate::native_session_auth::nonce().unwrap()
++        ));
++        std::fs::create_dir(&directory).unwrap();
++        let path = directory.join("synthetic.sqlite3");
++        c.execute("VACUUM INTO ?", [path.to_str().unwrap()])
++            .unwrap();
++        drop(c);
++        let mut restarted = Connection::open(&path).unwrap();
++        let tx = restarted.transaction().unwrap();
++        migrate(&tx).unwrap();
++        tx.commit().unwrap();
++        assert!(Panel::default().review.is_none());
++        assert!(
++            candidate_history(&restarted, 1, 10).unwrap()[0]
++                .provenance
++                .contains("restore of #1")
++        );
++        assert!(restore(&mut restarted, &r).is_err());
++        let mut fresh = inspect_candidate(&restarted, 1, 10, 1).unwrap();
++        fresh.nonce = r.nonce;
++        assert!(restore(&mut restarted, &fresh).is_err());
++        drop(restarted);
++        std::fs::remove_file(path).unwrap();
++        std::fs::remove_dir(directory).unwrap();
++    }
++}
+diff --git a/src/ui/library.rs b/src/ui/library.rs
+index f0510da..fb16e3f 100644
+--- a/src/ui/library.rs
++++ b/src/ui/library.rs
+@@ -706,11 +706,96 @@ fn job_panel(s: &State, k: &Kit) -> El {
+         panel = panel.child(
+             Button::new("Edit candidate profile")
+                 .variant(ButtonVariant::Outline)
+-                .on_press(|s: &mut State| s.edit_candidate())
++                .on_press(|s: &mut State| {
++                    s.candidate_history = crate::job_store::Panel::default();
++                    s.edit_candidate();
++                })
+                 .build(k)
+                 .key("candidate-edit"),
+         );
+     }
++    panel = panel.child(
++        Button::new("Inspect candidate revision history")
++            .variant(ButtonVariant::Outline)
++            .disabled(s.current().archived || s.job_edit.is_some())
++            .on_press(State::open_candidate_history)
++            .build(k)
++            .key("candidate-history-open"),
++    );
++    if s.candidate_history.scope == Some((bot, s.current().id)) && !s.current().archived {
++        panel = panel.child(detail("Shared workspace profile · newest first, at most 200 revisions. Select an exact version to disclose its fields and compare. Restore creates a new revision; existing draft answers and ATS evidence stay historical and stale. No extraction or provider call.", k));
++        for v in &s.candidate_history.rows {
++            let id = v.id;
++            panel = panel
++                .child(detail(
++                    &format!(
++                        "Revision #{} · {} · {}{}",
++                        id,
++                        v.created,
++                        v.provenance,
++                        if s.job_data.candidate.as_ref().is_some_and(|c| c.id == id) {
++                            " · current"
++                        } else {
++                            " · historical"
++                        }
++                    ),
++                    k,
++                ))
++                .child(
++                    Button::new(format!("Inspect exact candidate #{id}"))
++                        .on_press(move |s: &mut State| s.inspect_candidate_history(id))
++                        .build(k)
++                        .key(format!("candidate-history-{id}")),
++                );
++        }
++        if let Some(r) = &s.candidate_history.review {
++            let valid = s
++                .store
++                .as_ref()
++                .is_some_and(|store| r.valid(store.connection(), bot, s.current().id).is_ok());
++            if valid {
++                panel = panel.child(detail(&format!("Explicit inspection: current #{} → selected #{}. Exact per-field comparison (empty fields shown as ∅).", r.current.id, r.source.id), k));
++                for (i, label) in crate::job_store::LABELS.iter().enumerate() {
++                    let before = &r.current.facts[i];
++                    let after = &r.source.facts[i];
++                    panel = panel.child(
++                        detail(
++                            &format!(
++                                "{} · {}\nCurrent: {}\nSelected: {}",
++                                label,
++                                if before == after {
++                                    "unchanged"
++                                } else {
++                                    "changed"
++                                },
++                                if before.is_empty() { "∅" } else { before },
++                                if after.is_empty() { "∅" } else { after }
++                            ),
++                            k,
++                        )
++                        .wrap_anywhere(),
++                    );
++                }
++                let nonce = r.nonce.clone();
++                panel = panel.child(
++                    Button::new("Confirm restore as NEW candidate revision")
++                        .disabled(r.current.id == r.source.id)
++                        .on_press(move |s: &mut State| s.confirm_candidate_restore(&nonce))
++                        .build(k)
++                        .key("candidate-history-confirm"),
++                );
++            } else {
++                panel = panel.child(detail("Review expired or exact candidate data changed. Inspect the version again; bodies are hidden.", k));
++            }
++        }
++        panel = panel.child(
++            Button::new("Close candidate inspection")
++                .variant(ButtonVariant::Ghost)
++                .on_press(|s: &mut State| s.candidate_history = crate::job_store::Panel::default())
++                .build(k)
++                .key("candidate-history-close"),
++        );
++    }
+     if let Some(resume) = s.job_data.resume.as_ref().filter(|r| r.bot == bot) {
+         panel = panel.child(detail(
+             &format!(

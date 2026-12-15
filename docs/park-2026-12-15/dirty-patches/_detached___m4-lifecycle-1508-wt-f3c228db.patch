@@ -1,0 +1,182 @@
+diff --git a/src/schedule.rs b/src/schedule.rs
+index 8814353..b72ffb5 100644
+--- a/src/schedule.rs
++++ b/src/schedule.rs
+@@ -3338,3 +3338,177 @@ mod tests {
+         remove_fixture(path, c);
+     }
+ }
++
++#[cfg(test)]
++mod m4_lifecycle_probe {
++    use super::*;
++    use crate::{app::State, storage::Store};
++    fn now() -> u64 { crate::runs::unix_now() }
++    fn row(c: &Connection, id: i64) -> Schedule {
++        list(c).unwrap().valid.into_iter().find(|s| s.id == id).unwrap()
++    }
++    fn occ_count(c: &Connection, id: i64) -> i64 {
++        c.query_row("SELECT count(*) FROM scheduled_occurrences WHERE schedule_id=?", [id], |r| r.get(0)).unwrap()
++    }
++    fn dump(c: &Connection, tag: &str, id: i64) {
++        let s = row(c, id);
++        let rule: Option<String> = c.query_row("SELECT rule FROM schedule_cron_rules WHERE schedule_id=?", [id], |r| r.get(0)).ok();
++        println!("M4LC {} at={} id={} bot={} chat={} due={} interval={:?} op={} payload={:?} status={} run={:?} occ={} rule={:?}",
++            tag, now(), s.id, s.bot, s.chat, s.due, s.interval, s.operation.key(), s.payload, s.status, s.run, occ_count(c, id), rule);
++    }
++    fn spawn_daemon(db: &std::path::Path, log: &std::path::Path) -> std::process::Child {
++        let f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
++        let f2 = f.try_clone().unwrap();
++        std::process::Command::new(std::env::var("M4LC_BIN").unwrap())
++            .arg("--scheduler-worker")
++            .env("STILLROOM_DB_PATH", db)
++            .env("STILLROOM_CREDENTIAL_DIR", db.parent().unwrap().join("empty-vault"))
++            .env("STILLROOM_API_BASE_URL", "http://127.0.0.1:9")
++            .env("STILLROOM_API_KEY", "synthetic-local-worker-only")
++            .stdout(f).stderr(f2).spawn().unwrap()
++    }
++    fn lifecycle(c: &mut Connection, chat: i64, id: i64, action: LifecycleAction) -> LifecycleReceipt {
++        let expected = row(c, id);
++        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
++        let review = prepare_lifecycle(&tx, 0, chat, &expected, action, now()).unwrap();
++        tx.commit().unwrap();
++        println!("M4LC review action={} reviewed={} expires={} next_due={} label={:?}", action.key(), review.reviewed, review.expires, review.next_due, review.next_label);
++        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
++        let receipt = confirm_lifecycle(&tx, 0, chat, &review, now()).unwrap();
++        tx.commit().unwrap();
++        println!("M4LC receipt ordinal={} action={} reviewed={} confirmed={} {}->{} due {}->{}",
++            receipt.ordinal, receipt.action.key(), receipt.reviewed, receipt.confirmed,
++            receipt.before_status, receipt.after_status, receipt.before_due, receipt.after_due);
++        receipt
++    }
++    #[test]
++    fn m4_lifecycle_complete() {
++        let db = std::path::PathBuf::from(std::env::var("M4LC_DB").unwrap());
++        let log = db.parent().unwrap().join("daemon.log");
++        let _ = std::fs::remove_file(&db);
++        let state = State::from_store(Store::open(&db).unwrap()).unwrap();
++        let chat = state.current().id; drop(state);
++        let mut c = Connection::open(&db).unwrap();
++        c.pragma_update(None, "foreign_keys", "ON").unwrap();
++        c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
++        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
++        migrate(&tx).unwrap(); tx.commit().unwrap();
++        assert!(lifecycle_ready(&c).unwrap());
++        println!("M4LC start at={} chat={} db={:?}", now(), chat, db);
++
++        // DST-edge rule math (stored-rule engine, exact epochs):
++        // 2026-11-01 01:30 America/Chicago ambiguous: earlier=CDT 06:30Z, later=CST 07:30Z.
++        let e = crate::schedule_cron::Rule::parse("30 1 1 11 *", "America/Chicago", "earlier").unwrap();
++        let l = crate::schedule_cron::Rule::parse("30 1 1 11 *", "America/Chicago", "later").unwrap();
++        let eo = e.next_after(1793509200).unwrap(); let lo = l.next_after(1793509200).unwrap();
++        println!("M4LC dst_fold earlier_due={} label={:?} later_due={} label={:?} delta={}", eo.due, eo.label, lo.due, lo.label, lo.due - eo.due);
++        assert_eq!(eo.due, 1793514600); assert_eq!(lo.due, 1793518200);
++        // 2026-03-08 02:30 Chicago nonexistent (spring gap): skipped, next yearly slot 2027-03-08 02:30 CST=08:30Z.
++        let g = crate::schedule_cron::Rule::parse("30 2 8 3 *", "America/Chicago", "earlier").unwrap();
++        let go = g.next_after(1772949600).unwrap();
++        println!("M4LC dst_gap due={} label={:?}", go.due, go.label);
++        assert_eq!(go.due, 1804494600);
++
++        // 1) CREATE cron every minute America/Chicago.
++        let t0 = now();
++        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
++        create_cron(&tx, 0, chat, "* * * * * | America/Chicago | earlier | note: m4 lifecycle", t0).unwrap();
++        tx.commit().unwrap();
++        let s = list(&c).unwrap().valid.into_iter().last().unwrap();
++        let id = s.id;
++        dump(&c, "created", id);
++        assert_eq!(s.status, "pending"); assert!(s.due > t0 && s.due <= t0 + 60 && s.due % 60 == 0);
++
++        // 2) FIRE via real pinned daemon binary, real wall clock.
++        let mut d1 = spawn_daemon(&db, &log);
++        println!("M4LC daemon1 pid={} spawned_at={}", d1.id(), now());
++        let mut fired_at = None;
++        for _ in 0..100 {
++            std::thread::sleep(std::time::Duration::from_secs(1));
++            if occ_count(&c, id) >= 1 { fired_at = Some(now()); break; }
++        }
++        let fired = fired_at.expect("daemon did not fire within 100s");
++        let after = row(&c, id);
++        let (occ_due, occ_run): (i64, i64) = c.query_row(
++            "SELECT due,run_id FROM scheduled_occurrences WHERE schedule_id=? ORDER BY due DESC LIMIT 1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
++        let run_status: String = c.query_row("SELECT status FROM agent_runs WHERE id=?", [occ_run], |r| r.get(0)).unwrap();
++        println!("M4LC fired observed_at={} occ_due={} lag_secs={} occ_run={} run_status={} next_due={} status={}",
++            fired, occ_due, fired as i64 - occ_due, occ_run, run_status, after.due, after.status);
++        assert_eq!(occ_due as u64, s.due); assert!(fired >= s.due && fired <= s.due + 10);
++        assert_eq!(after.status, "pending"); assert_eq!(after.due, s.due + 60);
++        dump(&c, "after_fire", id);
++        d1.kill().unwrap(); let st = d1.wait().unwrap();
++        println!("M4LC daemon1 killed_at={} status={:?}", now(), st);
++
++        // 3) EDIT + TIMEZONE CHANGE Chicago every-minute -> New_York daily wall time ~+150s.
++        let cur = row(&c, id);
++        let old_raw: String = c.query_row("SELECT rule FROM schedule_cron_rules WHERE schedule_id=?", [id], |r| r.get(0)).unwrap();
++        let target = (now() + 150) / 60 * 60;
++        let ny = target as i64 - 5 * 3600; // EST in December
++        let (hh, mm) = ((ny.rem_euclid(86400)) / 3600, (ny.rem_euclid(3600)) / 60);
++        let raw = format!("{} {} * * * | America/New_York | later | note: m4 lifecycle edited", mm, hh);
++        println!("M4LC edit_raw={:?} target={}", raw, target);
++        let review = prepare_cron_edit(&c, 0, chat, &cur, &old_raw, &raw, now()).unwrap();
++        println!("M4LC cron_edit_review due={} label={:?} zone={} fold={:?}", review.due, review.label, review.rule.zone, review.rule.fold);
++        assert_eq!(review.due, target);
++        let tx = c.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
++        confirm_cron_edit(&tx, 0, chat, &review, &raw, now()).unwrap(); tx.commit().unwrap();
++        dump(&c, "after_edit_tz", id);
++        let edited = row(&c, id);
++        assert_eq!(edited.due, target); assert_eq!(edited.payload, "m4 lifecycle edited");
++        assert_eq!((edited.due as i64 - 5 * 3600).rem_euclid(86400), hh * 3600 + mm * 60);
++        assert_eq!((edited.due as i64 - 6 * 3600).rem_euclid(86400), (hh * 3600 + mm * 60 - 3600).rem_euclid(86400));
++
++        // 4) DISABLE (pause) then daemon restart; wait past due; must not fire.
++        lifecycle(&mut c, chat, id, LifecycleAction::Pause);
++        dump(&c, "after_pause", id);
++        assert_eq!(row(&c, id).status, "paused");
++        let occ_before = occ_count(&c, id);
++        let mut d2 = spawn_daemon(&db, &log);
++        println!("M4LC daemon2 pid={} spawned_at={} (cold restart while paused)", d2.id(), now());
++        let wait_until = target + 8;
++        while now() < wait_until { std::thread::sleep(std::time::Duration::from_secs(2)); }
++        println!("M4LC paused_past_due at={} due={} occ_before={} occ_now={} status={}", now(), target, occ_before, occ_count(&c, id), row(&c, id).status);
++        assert_eq!(occ_count(&c, id), occ_before); assert_eq!(row(&c, id).status, "paused");
++        d2.kill().unwrap(); let st = d2.wait().unwrap();
++        println!("M4LC daemon2 killed_at={} status={:?}", now(), st);
++
++        // 5) ENABLE (resume): next NY daily occurrence, future.
++        let rec = lifecycle(&mut c, chat, id, LifecycleAction::Resume);
++        dump(&c, "after_resume", id);
++        let resumed = row(&c, id);
++        assert_eq!(resumed.status, "pending"); assert!(resumed.due > now());
++        assert_eq!(resumed.due, target + 86400); assert_eq!(rec.after_due, resumed.due);
++
++        // 6) DAEMON RESTART cold restore: row/rule/history identical, no spurious fire.
++        let before = row(&c, id);
++        let mut d3 = spawn_daemon(&db, &log);
++        println!("M4LC daemon3 pid={} spawned_at={} (cold restore)", d3.id(), now());
++        std::thread::sleep(std::time::Duration::from_secs(7));
++        let restored = row(&c, id);
++        println!("M4LC cold_restore at={} due_before={} due_after={} status={} occ={}", now(), before.due, restored.due, restored.status, occ_count(&c, id));
++        assert_eq!(restored, before); assert_eq!(occ_count(&c, id), occ_before);
++        dump(&c, "after_cold_restore", id);
++
++        // 7) DELETE (cancel: terminal, history retained; no hard-delete API in pin).
++        lifecycle(&mut c, chat, id, LifecycleAction::Cancel);
++        dump(&c, "after_cancel", id);
++        assert_eq!(row(&c, id).status, "cancelled");
++        std::thread::sleep(std::time::Duration::from_secs(5));
++        assert_eq!(occ_count(&c, id), occ_before); assert_eq!(row(&c, id).status, "cancelled");
++        d3.kill().unwrap(); let st = d3.wait().unwrap();
++        println!("M4LC daemon3 killed_at={} status={:?}", now(), st);
++
++        let hist = lifecycle_history(&c, 0, chat, &row(&c, id)).unwrap();
++        println!("M4LC history total={} legacy_unknown={} receipts={}", hist.total, hist.legacy_unknown, hist.receipts.len());
++        for r in &hist.receipts {
++            println!("M4LC hist ordinal={} action={} reviewed={} confirmed={} {}->{} due {}->{}",
++                r.ordinal, r.action.key(), r.reviewed, r.confirmed, r.before_status, r.after_status, r.before_due, r.after_due);
++        }
++        assert_eq!(hist.total, 3); assert_eq!(hist.receipts.len(), 3);
++        let integrity: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
++        println!("M4LC integrity={} finished_at={}", integrity, now());
++        assert_eq!(integrity, "ok");
++        println!("M4_LIFECYCLE_ALL_PASS");
++    }
++}

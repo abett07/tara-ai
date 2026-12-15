@@ -1,0 +1,7 @@
+copied:
+evidence/dc-maya-quality/gpu-composite-probe.rs
+src/maya_compositor.rs
+src/maya_gpu.rs
+skipped:
+assets/avatar-human/native/ (dir, listed only)
+evidence/dc-maya-final/ (dir, listed only)

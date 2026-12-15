@@ -1,0 +1,4 @@
+> WITHDRAWN by owner correction rev274. Historical only; see STOP.md. Do not execute.
+
+# Z8 voice multimodal — VM media specialist
+Reuse native Rust/Rune UI, provider.rs stream/cancel boundary, avatar branch d2ba19a clips. Capability negotiation explicit text/image/audio, typed attachment MIME/size/duration and consent, opt-in mic recording, visible recording state, stop/delete, no ambient capture, local STT/TTS if actually installed/supported, explicit remote provider privacy choice. Voice events drive real listening/thinking/talking/idle state; talking animation alone is NOT audio/lip-sync proof. Text fallback and accessibility transcript, no upload or external audio without consent, fail closed on unsupported format/engine. Synthetic audio/image fixtures, cancellation, permission denial, actual end-to-end device acceptance separate. No installation/remote service activation on laptop.

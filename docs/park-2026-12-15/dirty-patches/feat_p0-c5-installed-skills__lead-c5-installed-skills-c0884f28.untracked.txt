@@ -1,0 +1,6 @@
+copied:
+docs/SR-055 Installed Skill Evidence.md
+src/installed_skill_invocation.rs
+src/native_installed_skills.rs
+skipped:
+

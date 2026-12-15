@@ -1,0 +1,65 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 95a12c7..6f872e2 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -743,6 +743,7 @@ mod local_routine;
+ mod skilllens_live_acceptance;
+ 
+ mod agent_builder;
++mod agent_orbit;
+ mod agent_template_draft;
+ mod agent_template_library;
+ mod grounded_report;
+diff --git a/src/ui/bots.rs b/src/ui/bots.rs
+index 2a63323..a25c97e 100644
+--- a/src/ui/bots.rs
++++ b/src/ui/bots.rs
+@@ -610,6 +610,48 @@ pub fn builder(s: &State, k: &Kit) -> El {
+         }
+     } else {
+         let snapshot = s.agent_template_import_snapshot();
++        let orbit = crate::agent_orbit::columns(&s.agent_builder);
++        let mut orbit_row = row().w_full().gap(12.0).align_start();
++        for column in orbit {
++            let mut card = col()
++                .grow(1.0)
++                .min_w(0.0)
++                .gap(4.0)
++                .padding(12.0)
++                .radius(12.0)
++                .fill(k.c.layer_01)
++                .child(
++                    text(column.title)
++                        .font(k.ty.ui_medium)
++                        .color(k.c.text_base)
++                        .wrap(),
++                );
++            if column.rows.is_empty() {
++                card = card.child(
++                    text(column.empty)
++                        .font(k.ty.small)
++                        .color(k.c.text_muted)
++                        .wrap(),
++                );
++            }
++            for row_text in &column.rows {
++                card = card.child(
++                    text(row_text)
++                        .font(k.ty.small)
++                        .color(k.c.text_muted)
++                        .wrap_anywhere(),
++                );
++            }
++            orbit_row = orbit_row.child(card.key(column.key));
++        }
++        body = body
++            .child(title("Orbit · identity · capabilities · schedule", k))
++            .child(p(&crate::agent_orbit::progress(&s.agent_builder), k))
++            .child(orbit_row)
++            .child(p(
++                "Read-only layout of this local draft. Nothing is created, granted or scheduled here; a separate confirmation is required. Desktop orbit windows stay disabled while live egress is owner-gated.",
++                k,
++            ));
+         body = body
+             .child(p(s.agent_builder.notice.unwrap_or(""), k))
+             .child(

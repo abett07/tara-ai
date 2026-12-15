@@ -1,0 +1,234 @@
+diff --git a/src/app.rs b/src/app.rs
+index 3eb456c..3c9575d 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -276,6 +276,9 @@ pub struct State {
+     /// Live window focus from the shell root handler. Starts false:
+     /// unknown focus maps to the unfocused frame budget.
+     pub window_focused: bool,
++    /// Minimize requested from the app menu / Ctrl+M and not yet restored
++    /// by a host focus event. Drives the menu's Minimize/Restore toggle.
++    pub window_minimized: bool,
+     /// Latest Rune host preference, observed during view commit.
+     pub reduced_motion: std::cell::Cell<bool>,
+     /// Actual host visibility at the last poll (hidden/minimized pause).
+@@ -733,6 +736,7 @@ impl Default for State {
+             avatar_snapshot: false,
+             avatar_ticker: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+             window_focused: false,
++            window_minimized: false,
+             reduced_motion: std::cell::Cell::new(false),
+             avatar_window_visible: true,
+ 
+@@ -1560,6 +1564,10 @@ impl State {
+             self.cancel_reply();
+             return true;
+         }
++        if event.is_command('m') {
++            self.toggle_minimized(tx);
++            return true;
++        }
+         if event.is_command('n') && self.dialog == Dialog::None {
+             self.new_conversation();
+             tx.focus_when_shown("message-input", true);
+@@ -1732,6 +1740,21 @@ impl State {
+     /// Shell window activation fact, fed by the root `on_window_focus`.
+     pub fn set_window_focused(&mut self, focused: bool) {
+         self.window_focused = focused;
++        if focused {
++            self.window_minimized = false;
++        }
++    }
++    /// Minimize the window, or restore it when already minimized (app menu
++    /// and Ctrl+M). Restore asks the host to activate the main window,
++    /// which un-minimizes it; the focus event clears the flag.
++    pub fn toggle_minimized(&mut self, tx: &mut Tx) {
++        if self.window_minimized {
++            self.window_minimized = false;
++            tx.focus_window("main");
++        } else {
++            self.window_minimized = true;
++            tx.minimize();
++        }
+     }
+     /// Called by the view on a host preference change. Wake poll once so
+     /// an inactive ticker cannot strand a changed preference.
+diff --git a/src/ui/activity.rs b/src/ui/activity.rs
+index 367c0ec..23624e8 100644
+--- a/src/ui/activity.rs
++++ b/src/ui/activity.rs
+@@ -99,6 +99,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+         );
+     let mut tabs = row()
+         .key("activity-tabs")
++        .role("tablist")
++        .label("Activity")
+         .w_full()
+         .h(52.0)
+         .padding(4.0)
+@@ -139,6 +141,8 @@ pub fn panel(state: &State, kit: &Kit, layout: &ShellLayout) -> El {
+                 })
+                 .build(kit)
+                 .key(format!("activity-tab-{i}"))
++                .role("tab")
++                .a11y_selected(state.activity_tab == i)
+                 .grow(1.0)
+                 .h(44.0)
+                 .radius(22.0)
+diff --git a/src/ui/dialogs.rs b/src/ui/dialogs.rs
+index d119987..b53af57 100644
+--- a/src/ui/dialogs.rs
++++ b/src/ui/dialogs.rs
+@@ -905,6 +905,23 @@ pub fn app_menu(state: &State, kit: &Kit) -> El {
+                 .h(crate::theme::TOUCH_TARGET)
+                 .justify_start(),
+         )
++        .child(
++            Button::new(if state.window_minimized {
++                "Restore window"
++            } else {
++                "Minimize window"
++            })
++            .variant(ButtonVariant::Ghost)
++            .press_on_return(true)
++            .on_press(|s: &mut State, tx: &mut rune::Tx| {
++                s.close_dialog();
++                s.toggle_minimized(tx);
++            })
++            .build(kit)
++            .key("menu-minimize")
++            .h(crate::theme::TOUCH_TARGET)
++            .justify_start(),
++        )
+         .child(
+             Button::new("Close")
+                 .variant(ButtonVariant::Ghost)
+@@ -2011,16 +2028,17 @@ mod app_menu_keyboard_regression {
+                 "menu-shortcuts",
+                 "menu-appearance",
+                 "menu-settings",
++                "menu-minimize",
+                 "menu-close",
+             ];
+-            for _ in 0..8 {
++            for _ in 0..9 {
+                 key(&mut r, Key::Tab);
+                 assert!(
+                     keys.iter().any(|k| focused(&r, k)),
+                     "Tab escaped menu at {width}"
+                 );
+             }
+-            for _ in 0..8 {
++            for _ in 0..9 {
+                 if focused(&r, "menu-close") {
+                     break;
+                 }
+diff --git a/src/view.rs b/src/view.rs
+index c801583..c755557 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -236,6 +236,104 @@ mod tests {
+         assert!(!rt.state.reduced_motion.get());
+     }
+ 
++    #[test]
++    fn a11y_tree_exposes_focused_and_selected_states() {
++        fn nodes(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
++            out.push(v.clone());
++            if let Some(children) = v["children"].as_array() {
++                for child in children {
++                    nodes(child, out);
++                }
++            }
++        }
++        fn flat(runtime: &Runtime<State>) -> Vec<serde_json::Value> {
++            let mut out = Vec::new();
++            nodes(&runtime.accessibility_json(), &mut out);
++            out
++        }
++        fn has_state(node: &serde_json::Value, state: &str) -> bool {
++            node["states"]
++                .as_array()
++                .is_some_and(|states| states.iter().any(|s| s == state))
++        }
++        let mut runtime = super::boxed_test_runtime(
++            State::default(),
++            view,
++            (1440.0, 900.0),
++            Env::new(false, 1.0),
++        );
++        runtime.on_key = Some(State::on_key);
++        runtime.frame(0.0);
++        // Selected: activity tabs are tabs with exactly one selected.
++        let all = flat(&runtime);
++        let tabs: Vec<_> = all
++            .iter()
++            .filter(|n| {
++                n["key"]
++                    .as_str()
++                    .is_some_and(|k| k.starts_with("activity-tab-"))
++            })
++            .collect();
++        assert_eq!(tabs.len(), 5, "activity tabs in tree: {tabs:?}");
++        for tab in &tabs {
++            assert_eq!(tab["role"], "tab", "activity tab role: {tab}");
++        }
++        let selected: Vec<_> = tabs
++            .iter()
++            .filter(|n| has_state(n, "selected"))
++            .map(|n| n["key"].as_str().unwrap_or_default().to_owned())
++            .collect();
++        assert_eq!(selected, ["activity-tab-0"], "one selected tab");
++        assert_eq!(
++            tabs.iter().filter(|n| has_state(n, "unselected")).count(),
++            4,
++            "remaining tabs unselected"
++        );
++        // Focused: Tab traversal moves exactly one focused node.
++        let mut focused_keys = Vec::new();
++        for _ in 0..4 {
++            key(&mut runtime, Key::Tab);
++            let focused: Vec<_> = flat(&runtime)
++                .into_iter()
++                .filter(|n| has_state(n, "focused"))
++                .map(|n| n["key"].as_str().unwrap_or_default().to_owned())
++                .collect();
++            assert_eq!(focused.len(), 1, "exactly one focused node");
++            focused_keys.push(focused[0].clone());
++        }
++        let mut distinct = focused_keys.clone();
++        distinct.sort();
++        distinct.dedup();
++        assert_eq!(distinct.len(), 4, "focus moves: {focused_keys:?}");
++        // Selected follows activation.
++        click(&mut runtime, "activity-tab-2");
++        let selected: Vec<_> = flat(&runtime)
++            .into_iter()
++            .filter(|n| has_state(n, "selected"))
++            .map(|n| n["key"].as_str().unwrap_or_default().to_owned())
++            .collect();
++        assert_eq!(selected, ["activity-tab-2"], "selected follows click");
++        // A1: app menu minimize/restore toggle.
++        click(&mut runtime, "app-menu");
++        assert!(
++            runtime.find("menu-minimize").is_some(),
++            "minimize in menu dialog_appmenu={} keys={:?}",
++            runtime.state.dialog == crate::app::Dialog::AppMenu,
++            runtime
++                .elements()
++                .iter()
++                .filter_map(|e| e.key.clone())
++                .filter(|k| k.starts_with("menu-"))
++                .collect::<Vec<_>>()
++        );
++        click(&mut runtime, "menu-minimize");
++        assert!(runtime.state.window_minimized, "minimize requested");
++        assert!(runtime.state.dialog == crate::app::Dialog::None);
++        click(&mut runtime, "app-menu");
++        click(&mut runtime, "menu-minimize");
++        assert!(!runtime.state.window_minimized, "restore requested");
++    }
++
+     fn click(runtime: &mut Runtime<State>, key: &str) {
+         let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("missing {key}"));
+         runtime.pointer_move(x, y);

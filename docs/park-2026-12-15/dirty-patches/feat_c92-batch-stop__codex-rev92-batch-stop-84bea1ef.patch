@@ -1,0 +1,1083 @@
+diff --git a/src/team_batches.rs b/src/team_batches.rs
+index 0982e14..1879ef4 100644
+--- a/src/team_batches.rs
++++ b/src/team_batches.rs
+@@ -16,7 +16,19 @@ pub fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+       parent_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(batch_id,task_id));
+     CREATE TABLE IF NOT EXISTS coordinator_auto_queue(batch_id INTEGER PRIMARY KEY REFERENCES coordinator_batches(id), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)));
+     CREATE TABLE IF NOT EXISTS coordinator_worker_policies(batch_id INTEGER PRIMARY KEY REFERENCES coordinator_batches(id), spec_hash TEXT NOT NULL, pause_revision INTEGER NOT NULL, expires INTEGER NOT NULL);
+-    CREATE TABLE IF NOT EXISTS coordinator_failed_attempts(batch_id INTEGER NOT NULL REFERENCES coordinator_batches(id),task_id INTEGER NOT NULL,parent_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),child_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(batch_id,task_id,parent_run));")
++    CREATE TABLE IF NOT EXISTS coordinator_failed_attempts(batch_id INTEGER NOT NULL REFERENCES coordinator_batches(id),task_id INTEGER NOT NULL,parent_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),child_run INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),PRIMARY KEY(batch_id,task_id,parent_run));
++    CREATE TABLE IF NOT EXISTS coordinator_batch_stop_reviews(
++      batch_id INTEGER PRIMARY KEY REFERENCES coordinator_batches(id), nonce TEXT NOT NULL UNIQUE,
++      bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, snapshot TEXT NOT NULL,
++      issued INTEGER NOT NULL, expires INTEGER NOT NULL);
++    CREATE TABLE IF NOT EXISTS coordinator_batch_stops(
++      batch_id INTEGER PRIMARY KEY REFERENCES coordinator_batches(id), nonce TEXT NOT NULL UNIQUE,
++      bot_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, snapshot TEXT NOT NULL,
++      stopped_at INTEGER NOT NULL);
++    CREATE TRIGGER IF NOT EXISTS coordinator_batch_stops_no_update BEFORE UPDATE ON coordinator_batch_stops
++      BEGIN SELECT RAISE(ABORT,'permanent batch stop'); END;
++    CREATE TRIGGER IF NOT EXISTS coordinator_batch_stops_no_delete BEFORE DELETE ON coordinator_batch_stops
++      BEGIN SELECT RAISE(ABORT,'permanent batch stop'); END;")
+ }
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+@@ -38,6 +50,8 @@ pub struct Batch {
+     pub auto_queue: bool,
+     pub worker_until: Option<i64>,
+     pub retryable: Vec<FailedAttempt>,
++    pub stopped: bool,
++    pub stop_receipt: Option<StopReceipt>,
+     pub recipient_policies: Vec<crate::connector_policy::RecipientPolicy>,
+ }
+ fn node(t: &Task, state: graph::TaskState) -> graph::Node {
+@@ -171,11 +185,17 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
+                 )
+             })
+             .count();
+-        let ready = graph::execution_readiness(&nodes, 4usize.saturating_sub(occupied))
++        let mut ready = graph::execution_readiness(&nodes, 4usize.saturating_sub(occupied))
+             .map_err(|_| invalid())?;
+         let auto_queue = auto_enabled(c, id)?;
+         let worker_until = worker_policy(c, id)?.map(|(_, _, until)| until);
+-        let retryable = failed_attempts(c, id, &tasks, &nodes)?;
++        let stop_receipt = stop_receipt(c, bot, chat, id)?;
++        let stopped = stop_receipt.is_some();
++        let mut retryable = failed_attempts(c, id, &tasks, &nodes)?;
++        if stopped {
++            ready.ready_ids.clear();
++            retryable.clear();
++        }
+         let recipients = tasks
+             .iter()
+             .map(|t| t.bot)
+@@ -194,6 +214,8 @@ pub fn list(c: &Connection, bot: i64) -> rusqlite::Result<Vec<Batch>> {
+             auto_queue,
+             worker_until,
+             retryable,
++            stopped,
++            stop_receipt,
+             recipient_policies,
+         });
+     }
+@@ -233,7 +255,8 @@ pub fn set_worker(
+         .find(|b| b.id == expected.id)
+         .ok_or_else(invalid)?;
+     let pause = crate::dispatch_pause::get(tx)?;
+-    if &b != expected
++    if b.stopped
++        || &b != expected
+         || !runs::owner_exists(tx, owner, b.chat)?
+         || b.worker_until.is_some() == enable
+         || now < 0
+@@ -302,7 +325,8 @@ pub fn tick_worker(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<bool> {
+             Err(e) => return Err(e),
+         };
+         let valid = b.as_ref().is_some_and(|b| {
+-            !pause.paused
++            !b.stopped
++                && !pause.paused
+                 && p.1 == pause.revision
+                 && p.2 > now
+                 && spec_hash(b).is_ok_and(|h| h == p.0)
+@@ -397,7 +421,8 @@ pub fn retry_failed(
+         .into_iter()
+         .find(|b| b.id == expected.id)
+         .ok_or_else(invalid)?;
+-    if &b != expected
++    if b.stopped
++        || &b != expected
+         || !b.retryable.contains(attempt)
+         || crate::dispatch_pause::get(tx)?.paused
+         || !runs::owner_exists(tx, owner, b.chat)?
+@@ -532,7 +557,8 @@ pub fn set_auto(
+         .into_iter()
+         .find(|b| b.id == snapshot.id)
+         .ok_or_else(invalid)?;
+-    if current != *snapshot
++    if current.stopped
++        || current != *snapshot
+         || current.bot != bot
+         || current.auto_queue == enabled
+         || (enabled && (current.worker_until.is_some() || !recipients_allowed(tx, &current)?))
+@@ -564,7 +590,8 @@ pub fn tick_auto(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
+             )?;
+             continue;
+         };
+-        if !runs::owner_exists(tx, bot, b.chat)?
++        if b.stopped
++            || !runs::owner_exists(tx, bot, b.chat)?
+             || !recipients_allowed(tx, &b)?
+             || b.nodes.iter().any(|n| {
+                 matches!(
+@@ -629,7 +656,8 @@ pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqli
+         .into_iter()
+         .find(|b| b.id == snapshot.id)
+         .ok_or_else(invalid)?;
+-    if b != *snapshot
++    if b.stopped
++        || b != *snapshot
+         || b.bot != bot
+         || !runs::owner_exists(tx, bot, b.chat)?
+         || b.ready.ready_ids.is_empty()
+@@ -663,8 +691,959 @@ pub fn propose_ready(tx: &Transaction<'_>, bot: i64, snapshot: &Batch) -> rusqli
+     }
+     Ok(count)
+ }
++/// Absence of this additive table is a migration error, never permission to queue.
++pub fn is_stopped(c: &Connection, batch: i64) -> rusqlite::Result<bool> {
++    c.query_row(
++        "SELECT EXISTS(SELECT 1 FROM coordinator_batch_stops WHERE batch_id=?)",
++        [batch],
++        |r| r.get(0),
++    )
++}
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct StopRun {
++    pub id: i64,
++    pub bot: i64,
++    pub chat: i64,
++    pub status: String,
++    /// Canonical content plus execution state; no private recipient output in the card.
++    pub digest: String,
++}
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct StopLink {
++    pub task: i64,
++    pub parent: StopRun,
++    pub child: Option<StopRun>,
++}
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct StopReceipt {
++    pub stopped_at: i64,
++    pub nonce: String,
++    pub snapshot_digest: String,
++    /// Historical review statuses; recipient work can progress after the stop.
++    pub links: Vec<StopLink>,
++}
++fn stop_receipt(
++    c: &Connection,
++    owner: i64,
++    chat: i64,
++    batch: i64,
++) -> rusqlite::Result<Option<StopReceipt>> {
++    let row: Option<(i64,i64,i64,String,String)> = c.query_row("SELECT bot_id,chat_id,stopped_at,nonce,snapshot FROM coordinator_batch_stops WHERE batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
++    let Some((bot, scope, stopped_at, nonce, snapshot)) = row else {
++        return Ok(None);
++    };
++    if bot != owner || scope != chat || stopped_at < 0 || nonce.is_empty() {
++        return Err(invalid());
++    }
++    let value: serde_json::Value = serde_json::from_str(&snapshot).map_err(|_| invalid())?;
++    let links = serde_json::from_value(value.get("links").cloned().ok_or_else(invalid)?)
++        .map_err(|_| invalid())?;
++    Ok(Some(StopReceipt {
++        stopped_at,
++        nonce,
++        snapshot_digest: crate::library::digest(snapshot.as_bytes()),
++        links,
++    }))
++}
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct StopPreview {
++    pub batch: Batch,
++    pub links: Vec<StopLink>,
++    pub nonce: String,
++    pub issued: i64,
++    pub expires: i64,
++    snapshot: String,
++}
++fn stop_run(c: &Connection, r: &runs::Run) -> rusqlite::Result<StopRun> {
++    // Bind raw storage as well as typed canonical identity (including claim and receipt).
++    let raw: String = c.query_row("SELECT json_array(id,bot_id,chat_id,operation,target,payload,status,result,submission_revision,context,error,claim,lease_until,(SELECT hex(snapshot_digest) FROM agent_run_approvals WHERE run_id=agent_runs.id)) FROM agent_runs WHERE id=?", [r.id], |row| row.get(0))?;
++    if matches!(
++        r.status,
++        Status::Approved
++            | Status::Running
++            | Status::Completed
++            | Status::Failed
++            | Status::OutcomeUnknown
++    ) && !runs::approval_matches(c, r)?
++    {
++        return Err(invalid());
++    }
++    Ok(StopRun {
++        id: r.id,
++        bot: r.bot,
++        chat: r.chat,
++        status: r.status.key().into(),
++        digest: crate::library::digest(raw.as_bytes()),
++    })
++}
++fn stop_snapshot(
++    tx: &Transaction<'_>,
++    owner: i64,
++    chat: i64,
++    id: i64,
++) -> rusqlite::Result<(Batch, Vec<StopLink>, String)> {
++    let b = list(tx, owner)?
++        .into_iter()
++        .find(|b| b.id == id && b.chat == chat)
++        .ok_or_else(invalid)?;
++    if b.stopped || !runs::owner_exists(tx, owner, chat)? {
++        return Err(invalid());
++    }
++    let mut q = tx.prepare(
++        "SELECT task_id,parent_run FROM coordinator_batch_runs WHERE batch_id=? ORDER BY task_id",
++    )?;
++    let rows = q
++        .query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
++        .collect::<rusqlite::Result<Vec<_>>>()?;
++    let mut links = Vec::new();
++    for (task, parent) in rows {
++        let t = b.tasks.iter().find(|t| t.id == task).ok_or_else(invalid)?;
++        let p = runs::find(tx, parent)?.ok_or_else(invalid)?;
++        let payload = crate::tools::snapshot(
++            tx,
++            owner,
++            Operation::Delegate,
++            &format!("{}/{} {}", t.bot, t.chat, t.task),
++        )?;
++        if p.bot != owner
++            || p.chat != chat
++            || p.operation != Operation::Delegate
++            || p.payload != payload
++            || p.context.is_some()
++        {
++            return Err(invalid());
++        }
++        let child: Option<i64> = tx
++            .query_row(
++                "SELECT child_run FROM coordinator_handoffs WHERE parent_run=?",
++                [parent],
++                |r| r.get(0),
++            )
++            .optional()?;
++        let child = if let Some(child) = child {
++            let r = runs::find(tx, child)?.ok_or_else(invalid)?;
++            if p.status != Status::Completed
++                || r.bot != t.bot
++                || r.chat != t.chat
++                || r.operation != Operation::Reason
++                || r.payload != t.task
++                || !runs::owner_exists(tx, r.bot, r.chat)?
++            {
++                return Err(invalid());
++            }
++            Some(stop_run(tx, &r)?)
++        } else {
++            None
++        };
++        links.push(StopLink {
++            task,
++            parent: stop_run(tx, &p)?,
++            child,
++        });
++    }
++    // Full Batch equality includes policy revisions, graph, recipient eligibility and exact specification.
++    let spec: String = tx.query_row(
++        "SELECT spec FROM coordinator_batches WHERE id=?",
++        [id],
++        |r| r.get(0),
++    )?;
++    let snapshot = serde_json::json!({"batch":format!("{b:?}"),"spec":spec,"links":links,"worker":worker_policy(tx,id)?,"auto":tx.query_row("SELECT enabled FROM coordinator_auto_queue WHERE batch_id=?",[id],|r|r.get::<_,i64>(0)).optional()?,"pause":format!("{:?}",crate::dispatch_pause::get(tx)?)}).to_string();
++    Ok((b, links, snapshot))
++}
++/// A new review supersedes the previous nonce; no approval or run is created.
++pub fn preview_stop(
++    tx: &Transaction<'_>,
++    owner: i64,
++    chat: i64,
++    expected: &Batch,
++    now: i64,
++) -> rusqlite::Result<StopPreview> {
++    let (batch, links, snapshot) = stop_snapshot(tx, owner, chat, expected.id)?;
++    if batch != *expected || now < 0 {
++        return Err(invalid());
++    }
++    let expires = now.checked_add(300).ok_or_else(invalid)?;
++    let nonce = crate::native_session_auth::nonce().map_err(|_| invalid())?;
++    tx.execute("INSERT INTO coordinator_batch_stop_reviews VALUES(?,?,?,?,?,?,?) ON CONFLICT(batch_id) DO UPDATE SET nonce=excluded.nonce,bot_id=excluded.bot_id,chat_id=excluded.chat_id,snapshot=excluded.snapshot,issued=excluded.issued,expires=excluded.expires",params![batch.id,nonce,owner,chat,snapshot,now,expires])?;
++    Ok(StopPreview {
++        batch,
++        links,
++        nonce,
++        issued: now,
++        expires,
++        snapshot,
++    })
++}
++/// All validation precedes writes; the savepoint also rolls back event/SQL failures
++/// if a caller catches the error and commits its outer transaction.
++pub fn confirm_stop(
++    tx: &Transaction<'_>,
++    owner: i64,
++    chat: i64,
++    review: &StopPreview,
++    nonce: &str,
++    now: i64,
++) -> rusqlite::Result<()> {
++    if nonce != review.nonce
++        || now < review.issued
++        || now >= review.expires
++        || review.expires.checked_sub(review.issued) != Some(300)
++    {
++        return Err(invalid());
++    }
++    let stored: Option<(i64,i64,String,String,i64,i64)> = tx.query_row("SELECT bot_id,chat_id,nonce,snapshot,issued,expires FROM coordinator_batch_stop_reviews WHERE batch_id=?",[review.batch.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
++    if stored
++        != Some((
++            owner,
++            chat,
++            nonce.into(),
++            review.snapshot.clone(),
++            review.issued,
++            review.expires,
++        ))
++    {
++        return Err(invalid());
++    }
++    let (batch, links, snapshot) = stop_snapshot(tx, owner, chat, review.batch.id)?;
++    if batch != review.batch || links != review.links || snapshot != review.snapshot {
++        return Err(invalid());
++    }
++    tx.execute_batch("SAVEPOINT exact_batch_stop")?;
++    let result = (|| {
++        tx.execute(
++            "INSERT INTO coordinator_batch_stops VALUES(?,?,?,?,?,?)",
++            params![batch.id, nonce, owner, chat, snapshot, now],
++        )?;
++        tx.execute(
++            "UPDATE coordinator_auto_queue SET enabled=0 WHERE batch_id=?",
++            [batch.id],
++        )?;
++        tx.execute(
++            "DELETE FROM coordinator_worker_policies WHERE batch_id=?",
++            [batch.id],
++        )?;
++        for link in &links {
++            let next = match link.parent.status.as_str() {
++                "awaiting" => "cancelled",
++                "approved" => "revoked",
++                _ => continue,
++            };
++            if tx.execute(
++                "UPDATE agent_runs SET status=? WHERE id=? AND status=?",
++                params![next, link.parent.id, link.parent.status],
++            )? != 1
++            {
++                return Err(invalid());
++            }
++            runs::event(tx, link.parent.id, next)?;
++        }
++        tx.execute(
++            "DELETE FROM coordinator_batch_stop_reviews WHERE batch_id=?",
++            [batch.id],
++        )?;
++        Ok(())
++    })();
++    match result {
++        Ok(()) => tx.execute_batch("RELEASE exact_batch_stop"),
++        Err(e) => {
++            tx.execute_batch("ROLLBACK TO exact_batch_stop; RELEASE exact_batch_stop")?;
++            Err(e)
++        }
++    }
++}
++#[derive(Default)]
++pub struct Panel {
++    pub review: Option<StopPreview>,
++}
++impl crate::app::State {
++    pub fn review_team_batch_stop(&mut self, b: &Batch) {
++        self.batch_stop = Panel::default();
++        if !self.live_allowed()
++            || self.current().archived
++            || self.active_bot_id() != b.bot
++            || self.current().id != b.chat
++        {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let result =
++            self.store.as_mut().unwrap().intelligence_write(|tx| {
++                preview_stop(tx, b.bot, b.chat, b, runs::unix_now() as i64)
++            });
++        match result {
++            Ok(p) => self.batch_stop.review = Some(p),
++            Err(_) => {
++                self.personal_error = Some("Batch links or ownership changed; review again.".into())
++            }
++        }
++    }
++    pub fn confirm_team_batch_stop(&mut self, nonce: &str) {
++        let Some(p) = self.batch_stop.review.take() else {
++            return;
++        };
++        if !self.live_allowed()
++            || self.current().archived
++            || self.active_bot_id() != p.batch.bot
++            || self.current().id != p.batch.chat
++        {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let ok = self
++            .store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| {
++                confirm_stop(
++                    tx,
++                    p.batch.bot,
++                    p.batch.chat,
++                    &p,
++                    nonce,
++                    runs::unix_now() as i64,
++                )
++            })
++            .is_ok();
++        self.personal_error=Some(if ok {"Batch permanently stopped. Queued parents cancelled/revoked; independent recipient work and terminal results retained."} else {"Stop review expired or changed; nothing stopped. Review again."}.into());
++        self.refresh_runs();
++        self.refresh_registry();
++    }
++}
++/// Mount in the existing Activity batch area. No separate navigation surface.
++pub fn card(s: &crate::app::State, k: &rune_kit::Kit) -> rune::El {
++    use crate::app::State;
++    use rune::{col, text};
++    use rune_kit::Button;
++    let mut out = col().gap(8.0).w_full();
++    for b in s
++        .team_batches
++        .iter()
++        .filter(|b| b.bot == s.active_bot_id() && b.chat == s.current().id)
++    {
++        out = out.child(
++            text(format!(
++                "Batch #{} · {}",
++                b.id,
++                if b.stopped {
++                    "Permanently stopped · receipt retained"
++                } else {
++                    "Active"
++                }
++            ))
++            .font(k.ty.ui_medium),
++        );
++        if let Some(receipt) = &b.stop_receipt {
++            out=out.child(text(format!("Stopped at UTC epoch {} · receipt {} · snapshot {}. Historical linked statuses at confirmation; independent recipient runs may have progressed since.",receipt.stopped_at,receipt.nonce,receipt.snapshot_digest)).font(k.ty.small).wrap_anywhere());
++            for link in &receipt.links {
++                out = out.child(
++                    text(format!(
++                        "Task {} · parent #{} {} → {} · child {}",
++                        link.task,
++                        link.parent.id,
++                        link.parent.status,
++                        match link.parent.status.as_str() {
++                            "awaiting" => "cancelled",
++                            "approved" => "revoked",
++                            _ => "retained unchanged",
++                        },
++                        link.child
++                            .as_ref()
++                            .map(|c| format!(
++                                "#{} owner #{} / chat #{} · {} retained independently",
++                                c.id, c.bot, c.chat, c.status
++                            ))
++                            .unwrap_or_else(|| "none linked".into())
++                    ))
++                    .font(k.ty.small)
++                    .wrap_anywhere(),
++                );
++            }
++        }
++        if !b.stopped {
++            let b = b.clone();
++            out = out.child(
++                Button::new("Review permanent batch stop")
++                    .on_press(move |s: &mut State| s.review_team_batch_stop(&b))
++                    .build(k),
++            );
++        }
++    }
++    if let Some(p) = s
++        .batch_stop
++        .review
++        .as_ref()
++        .filter(|p| p.batch.bot == s.active_bot_id() && p.batch.chat == s.current().id)
++    {
++        out=out.child(text(format!("Stop batch #{} permanently · coordinator #{} / chat #{} · auto {} · worker {:?} · confirm before UTC epoch {}. Both queue policies turn off; no retry or re-enable. Only awaiting/approved PARENT Delegate runs change. Recipient approval and work remain independent.",p.batch.id,p.batch.bot,p.batch.chat,p.batch.auto_queue,p.batch.worker_until,p.expires)).font(k.ty.small).wrap_anywhere());
++        for t in &p.batch.tasks {
++            out = out.child(
++                text(format!(
++                    "Task {} · recipient #{} / chat #{} · dependencies {:?} · {}{}",
++                    t.id,
++                    t.bot,
++                    t.chat,
++                    t.dependencies,
++                    t.task,
++                    if p.links.iter().any(|l| l.task == t.id) {
++                        ""
++                    } else {
++                        " · not proposed; permanently blocked"
++                    }
++                ))
++                .font(k.ty.small)
++                .wrap_anywhere(),
++            );
++        }
++        for l in &p.links {
++            let action = match l.parent.status.as_str() {
++                "awaiting" => "cancel parent",
++                "approved" => "revoke parent",
++                "unknown" => "preserve UNKNOWN outcome; no replay",
++                "running" => "already dispatched; preserve",
++                _ => "preserve terminal result/status",
++            };
++            out = out.child(
++                text(format!(
++                    "Task {} · parent #{} owner #{} / chat #{} · {} · {}",
++                    l.task, l.parent.id, l.parent.bot, l.parent.chat, l.parent.status, action
++                ))
++                .font(k.ty.small)
++                .wrap_anywhere(),
++            );
++            let child = l
++                .child
++                .as_ref()
++                .map(|c| {
++                    format!(
++                        "Independent child #{} owner #{} / chat #{} · {} · {}",
++                        c.id,
++                        c.bot,
++                        c.chat,
++                        c.status,
++                        match c.status.as_str() {
++                            "awaiting" =>
++                                "held awaiting independent recipient approval; retained unchanged",
++                            "approved" => "independently approved and queued; retained unchanged",
++                            "unknown" => "UNKNOWN outcome retained; no replay",
++                            "running" => "already dispatched; retained unchanged",
++                            _ => "terminal result/status retained",
++                        }
++                    )
++                })
++                .unwrap_or_else(|| {
++                    if l.parent.status == "completed" {
++                        "No linked child: outcome UNKNOWN; no recall or replay claimed.".into()
++                    } else {
++                        "No linked child.".into()
++                    }
++                });
++            out = out.child(text(child).font(k.ty.small).wrap_anywhere());
++        }
++        let nonce = p.nonce.clone();
++        out = out
++            .child(
++                Button::new("Confirm exact permanent stop")
++                    .on_press(move |s: &mut State| s.confirm_team_batch_stop(&nonce))
++                    .build(k)
++                    .key("team-batch-stop-confirm"),
++            )
++            .child(
++                Button::new("Discard stop review")
++                    .on_press(|s: &mut State| s.batch_stop = Panel::default())
++                    .build(k),
++            );
++    }
++    out
++}
+ #[cfg(test)]
+ mod tests {
++    fn stop_fixture() -> (std::path::PathBuf, crate::storage::Store, i64) {
++        use crate::{app::State, storage::Store};
++        let path = std::env::temp_dir().join(format!(
++            "tara-stop-{}.sqlite",
++            crate::native_session_auth::nonce().unwrap()
++        ));
++        let state = State::from_store(Store::open(&path).unwrap()).unwrap();
++        let chat = state.current().id;
++        let mut store = state.store.unwrap();
++        let c = store.connection();
++        let cols: Vec<String> = {
++            let mut q = c.prepare("PRAGMA table_info(bots)").unwrap();
++            q.query_map([], |r| r.get::<_, String>(1))
++                .unwrap()
++                .collect::<rusqlite::Result<_>>()
++                .unwrap()
++        };
++        let bot_cols = cols.join(",");
++        let bot_values = cols
++            .iter()
++            .map(|v| if v == "id" { "1" } else { v.as_str() })
++            .collect::<Vec<_>>()
++            .join(",");
++        c.execute(
++            &format!("INSERT INTO bots({bot_cols}) SELECT {bot_values} FROM bots WHERE id=0"),
++            [],
++        )
++        .unwrap();
++        let cols: Vec<String> = {
++            let mut q = c.prepare("PRAGMA table_info(chats)").unwrap();
++            q.query_map([], |r| r.get::<_, String>(1))
++                .unwrap()
++                .collect::<rusqlite::Result<_>>()
++                .unwrap()
++        };
++        let chat_cols = cols.join(",");
++        let chat_values = cols
++            .iter()
++            .map(|v| match v.as_str() {
++                "id" => "999",
++                "bot_id" => "1",
++                _ => v.as_str(),
++            })
++            .collect::<Vec<_>>()
++            .join(",");
++        c.execute(
++            &format!("INSERT INTO chats({chat_cols}) SELECT {chat_values} FROM chats WHERE id=?"),
++            [chat],
++        )
++        .unwrap();
++        store.create_team_batch(0,chat,r#"[{"id":1,"bot":1,"chat":999,"dependencies":[],"task":"One"},{"id":2,"bot":1,"chat":999,"dependencies":[],"task":"Two"},{"id":3,"bot":1,"chat":999,"dependencies":[],"task":"Three"},{"id":4,"bot":1,"chat":999,"dependencies":[1],"task":"Four"}]"#).unwrap();
++        (path, store, chat)
++    }
++    #[test]
++    fn stop_both_policy_modes_replay_reopen_and_worker_fences() {
++        use super::*;
++        use crate::runs::Decision;
++        for worker in [false, true] {
++            let (path, mut store, chat) = stop_fixture();
++            let b = store.team_batches(0).unwrap().remove(0);
++            if worker {
++                store
++                    .intelligence_write(|tx| set_worker(tx, 0, &b, true, 100))
++                    .unwrap();
++            } else {
++                store.set_team_auto(0, &b, true).unwrap();
++            }
++            let b = store.team_batches(0).unwrap().remove(0);
++            store.propose_ready_tasks(0, &b).unwrap();
++            let parents = store.runs().unwrap();
++            store.decide_run(0, &parents[0], Decision::Approve).unwrap();
++            let b = store.team_batches(0).unwrap().remove(0);
++            let p = store
++                .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 100))
++                .unwrap();
++            assert_eq!(p.links.len(), 3);
++            let before = store.runs().unwrap();
++            assert!(
++                store
++                    .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, "wrong", 101))
++                    .is_err()
++            );
++            assert!(
++                store
++                    .intelligence_write(|tx| confirm_stop(tx, 1, chat, &p, &p.nonce, 101))
++                    .is_err()
++            );
++            assert!(
++                store
++                    .intelligence_write(|tx| confirm_stop(tx, 0, 999, &p, &p.nonce, 101))
++                    .is_err()
++            );
++            for at in [99, 400] {
++                assert!(
++                    store
++                        .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, at))
++                        .is_err()
++                );
++            }
++            assert_eq!(store.runs().unwrap(), before);
++            store
++                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 399))
++                .unwrap();
++            assert!(
++                store
++                    .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 399))
++                    .is_err()
++            );
++            for r in store.runs().unwrap() {
++                assert_eq!(
++                    r.status,
++                    if r.id == parents[0].id {
++                        Status::Revoked
++                    } else {
++                        Status::Cancelled
++                    }
++                );
++            }
++            let stopped = store.team_batches(0).unwrap().remove(0);
++            assert!(stopped.stopped && !stopped.auto_queue && stopped.worker_until.is_none());
++            assert!(stopped.ready.ready_ids.is_empty());
++            assert_eq!(
++                store
++                    .connection()
++                    .query_row("SELECT count(*) FROM agent_run_approvals", [], |r| r
++                        .get::<_, i64>(0))
++                    .unwrap(),
++                1
++            ); // stop creates no approval
++
++            assert!(store.set_team_auto(0, &stopped, true).is_err());
++            assert!(store.propose_ready_tasks(0, &stopped).is_err());
++            assert!(
++                store
++                    .intelligence_write(|tx| set_worker(tx, 0, &stopped, true, 101))
++                    .is_err()
++            );
++            assert!(
++                store
++                    .intelligence_write(|tx| retry_failed(
++                        tx,
++                        0,
++                        &stopped,
++                        &FailedAttempt {
++                            task: 1,
++                            parent: 1,
++                            child: 2
++                        }
++                    ))
++                    .is_err()
++            );
++            drop(store);
++            let mut store =
++                crate::app::State::from_store(crate::storage::Store::open(&path).unwrap())
++                    .unwrap()
++                    .store
++                    .unwrap();
++            assert!(store.team_batches(0).unwrap()[0].stopped);
++            assert_eq!(store.tick_team_auto().unwrap(), 0);
++            assert!(!store.scheduler_maintenance().unwrap());
++            assert_eq!(store.runs().unwrap().len(), 3);
++            // Even stale externally restored policy rows cannot bypass the marker.
++            store
++                .connection()
++                .execute(
++                    "INSERT INTO coordinator_auto_queue VALUES(?,1) ON CONFLICT(batch_id) DO UPDATE SET enabled=1",
++                    [b.id],
++                )
++                .unwrap();
++            store
++                .connection()
++                .execute(
++                    "INSERT INTO coordinator_worker_policies VALUES(?,'stale',1,9999999999)",
++                    [b.id],
++                )
++                .unwrap();
++            assert_eq!(store.tick_team_auto().unwrap(), 0);
++            assert!(store.scheduler_maintenance().unwrap());
++            assert!(!store.scheduler_maintenance().unwrap());
++            assert_eq!(store.runs().unwrap().len(), 3);
++            assert_eq!(
++                store
++                    .connection()
++                    .query_row("SELECT count(*) FROM coordinator_batch_stops", [], |r| r
++                        .get::<_, i64>(0))
++                    .unwrap(),
++                1
++            );
++            assert!(
++                store
++                    .connection()
++                    .execute("DELETE FROM coordinator_batch_stops", [])
++                    .is_err()
++            );
++            drop(store);
++            std::fs::remove_file(path).unwrap();
++        }
++    }
++    #[test]
++    fn stop_stale_equal_count_swap_and_invalid_canonical_links_fail_closed() {
++        use super::*;
++        let (path, mut store, chat) = stop_fixture();
++        let b = store.team_batches(0).unwrap().remove(0);
++        store.propose_ready_tasks(0, &b).unwrap();
++        let b = store.team_batches(0).unwrap().remove(0);
++        let p = store
++            .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 100))
++            .unwrap();
++        let old = p.links[0].parent.id;
++        let fresh = store
++            .intelligence_write(|tx| {
++                runs::insert_proposal(tx, 0, chat, Operation::Delegate, "1/999 One", None)
++            })
++            .unwrap();
++        store
++            .connection()
++            .execute(
++                "UPDATE coordinator_batch_runs SET parent_run=? WHERE batch_id=? AND task_id=1",
++                params![fresh.id, b.id],
++            )
++            .unwrap();
++        assert_eq!(store.team_batches(0).unwrap()[0], b); // identical readiness and counts
++        assert!(
++            store
++                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 101))
++                .is_err()
++        );
++        let fresh_review = store
++            .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 101))
++            .unwrap();
++        assert_ne!(fresh_review.nonce, p.nonce);
++        assert!(
++            store
++                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 102))
++                .is_err()
++        );
++        store
++            .connection()
++            .execute("UPDATE agent_runs SET payload='{}' WHERE id=?", [fresh.id])
++            .unwrap();
++        assert!(
++            store
++                .intelligence_write(|tx| confirm_stop(
++                    tx,
++                    0,
++                    chat,
++                    &fresh_review,
++                    &fresh_review.nonce,
++                    102
++                ))
++                .is_err()
++        );
++        assert!(
++            store
++                .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 102))
++                .is_err()
++        );
++        assert!(!is_stopped(store.connection(), b.id).unwrap());
++        assert_eq!(
++            runs::find(store.connection(), old).unwrap().unwrap().status,
++            Status::AwaitingApproval
++        );
++        drop(store);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn stop_preserves_independent_held_running_unknown_and_completed_children() {
++        use super::*;
++        use crate::runs::{Decision, Execution};
++        for status in [
++            Status::AwaitingApproval,
++            Status::Approved,
++            Status::Running,
++            Status::OutcomeUnknown,
++            Status::Completed,
++            Status::Denied,
++            Status::Revoked,
++            Status::Cancelled,
++            Status::Failed,
++        ] {
++            let (path, mut store, chat) = stop_fixture();
++            let b = store.team_batches(0).unwrap().remove(0);
++            store.propose_ready_tasks(0, &b).unwrap();
++            let parent = store
++                .runs()
++                .unwrap()
++                .into_iter()
++                .find(|r| r.payload.contains("One"))
++                .unwrap();
++            store.decide_run(0, &parent, Decision::Approve).unwrap();
++            assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
++            let child = store
++                .runs()
++                .unwrap()
++                .into_iter()
++                .find(|r| r.bot == 1)
++                .unwrap();
++            if status != Status::AwaitingApproval {
++                store.decide_run(1, &child, Decision::Approve).unwrap();
++            }
++            if matches!(
++                status,
++                Status::Running
++                    | Status::OutcomeUnknown
++                    | Status::Completed
++                    | Status::Denied
++                    | Status::Revoked
++                    | Status::Cancelled
++                    | Status::Failed
++            ) {
++                store
++                    .connection()
++                    .execute(
++                        "UPDATE agent_runs SET status=?1,result=?2,claim=CASE WHEN ?1='running' THEN 'synthetic-stop-claim' END,lease_until=CASE WHEN ?1='running' THEN 9999999999 END WHERE id=?3",
++                        params![
++                            status.key(),
++                            if status == Status::Completed {
++                                Some("Retained result")
++                            } else {
++                                None
++                            },
++                            child.id
++                        ],
++                    )
++                    .unwrap();
++            }
++            let independent = runs::find(store.connection(), child.id).unwrap().unwrap();
++            let parent = runs::find(store.connection(), parent.id).unwrap().unwrap();
++            let b = store.team_batches(0).unwrap().remove(0);
++            let p = store
++                .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 100))
++                .unwrap();
++            assert_eq!(
++                p.links
++                    .iter()
++                    .find(|l| l.task == 1)
++                    .unwrap()
++                    .child
++                    .as_ref()
++                    .unwrap()
++                    .status,
++                status.key()
++            );
++            store
++                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 101))
++                .unwrap();
++            assert_eq!(
++                runs::find(store.connection(), child.id).unwrap().unwrap(),
++                independent
++            );
++            assert_eq!(
++                runs::find(store.connection(), parent.id).unwrap().unwrap(),
++                parent
++            );
++            // Held recipient can still independently approve after the batch stop.
++            if status == Status::AwaitingApproval {
++                store
++                    .decide_run(1, &independent, Decision::Approve)
++                    .unwrap();
++            }
++            drop(store);
++            std::fs::remove_file(path).unwrap();
++        }
++    }
++    #[test]
++    fn stop_sql_failure_rolls_back_even_if_outer_transaction_commits() {
++        use super::*;
++        let (path, mut store, chat) = stop_fixture();
++        let b = store.team_batches(0).unwrap().remove(0);
++        store.set_team_auto(0, &b, true).unwrap();
++        let b = store.team_batches(0).unwrap().remove(0);
++        store.propose_ready_tasks(0, &b).unwrap();
++        let b = store.team_batches(0).unwrap().remove(0);
++        let p = store
++            .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 100))
++            .unwrap();
++        let before = store.runs().unwrap();
++        store.connection().execute_batch("CREATE TRIGGER stop_test_failure BEFORE INSERT ON agent_run_events WHEN NEW.event='cancelled' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
++        store
++            .intelligence_write(|tx| {
++                assert!(confirm_stop(tx, 0, chat, &p, &p.nonce, 101).is_err());
++                Ok(())
++            })
++            .unwrap();
++        assert_eq!(store.runs().unwrap(), before);
++        assert_eq!(store.team_batches(0).unwrap()[0], b);
++        assert!(!is_stopped(store.connection(), b.id).unwrap());
++        drop(store);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn stop_additive_migration_retains_existing_batches_without_fabricated_history() {
++        use super::*;
++        let (path, mut store, _) = stop_fixture();
++        let b = store.team_batches(0).unwrap().remove(0);
++        store.propose_ready_tasks(0, &b).unwrap();
++        let before = store.runs().unwrap();
++        let batch = store.team_batches(0).unwrap().remove(0);
++        store
++            .connection()
++            .execute_batch(
++                "DROP TABLE coordinator_batch_stop_reviews; DROP TABLE coordinator_batch_stops;",
++            )
++            .unwrap();
++        assert!(store.team_batches(0).is_err()); // missing migration fails closed
++        store.intelligence_write(|tx| migrate(tx)).unwrap();
++        store.intelligence_write(|tx| migrate(tx)).unwrap();
++        assert_eq!(store.team_batches(0).unwrap()[0], batch);
++        assert_eq!(store.runs().unwrap(), before);
++        for table in ["coordinator_batch_stops", "coordinator_batch_stop_reviews"] {
++            assert_eq!(
++                store
++                    .connection()
++                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
++                        .get::<_, i64>(0))
++                    .unwrap(),
++                0
++            );
++        }
++        drop(store);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn stop_rejects_child_link_to_unrelated_recipient_task_without_mutation() {
++        use super::*;
++        use crate::runs::{Decision, Execution};
++        let (path, mut store, chat) = stop_fixture();
++        let b = store.team_batches(0).unwrap().remove(0);
++        store.propose_ready_tasks(0, &b).unwrap();
++        let parent = store
++            .runs()
++            .unwrap()
++            .into_iter()
++            .find(|r| r.payload.contains("One"))
++            .unwrap();
++        store.decide_run(0, &parent, Decision::Approve).unwrap();
++        assert!(matches!(store.execute_run().unwrap(), Execution::Changed));
++        let b = store.team_batches(0).unwrap().remove(0);
++        let p = store
++            .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 100))
++            .unwrap();
++        let unrelated = store
++            .intelligence_write(|tx| {
++                runs::insert_proposal(
++                    tx,
++                    1,
++                    999,
++                    Operation::Reason,
++                    "Independent unrelated work",
++                    None,
++                )
++            })
++            .unwrap();
++        store
++            .connection()
++            .execute(
++                "UPDATE coordinator_handoffs SET child_run=? WHERE parent_run=?",
++                params![unrelated.id, parent.id],
++            )
++            .unwrap();
++        assert_eq!(store.team_batches(0).unwrap()[0], b);
++        assert!(
++            store
++                .intelligence_write(|tx| confirm_stop(tx, 0, chat, &p, &p.nonce, 101))
++                .is_err()
++        );
++        assert!(
++            store
++                .intelligence_write(|tx| preview_stop(tx, 0, chat, &b, 101))
++                .is_err()
++        );
++        assert!(!is_stopped(store.connection(), b.id).unwrap());
++        assert_eq!(
++            runs::find(store.connection(), unrelated.id)
++                .unwrap()
++                .unwrap(),
++            unrelated
++        );
++        drop(store);
++        std::fs::remove_file(path).unwrap();
++    }
+     #[test]
+     fn rejects_invalid_graphs() {
+         let raw = r#"[{"id":1,"bot":2,"chat":3,"dependencies":[1],"task":"one"}]"#;

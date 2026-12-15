@@ -1,0 +1,938 @@
+diff --git a/src/calendar_connector.rs b/src/calendar_connector.rs
+index 21cc13b..1f6fb79 100644
+--- a/src/calendar_connector.rs
++++ b/src/calendar_connector.rs
+@@ -43,6 +43,9 @@ pub struct Connector {
+     revoke_review: Option<(c::RevokeReview, Option<g::CredentialReview>)>,
+     page: Option<Snapshot>,
+     analysis: Option<crate::calendar_read_plan::Analysis>,
++    agenda_selection: std::collections::BTreeSet<usize>,
++    agenda_review: Option<AgendaReview>,
++    agenda_receipt: Option<(i64, i64, usize)>,
+     pending: Option<Pending>,
+     pub notice: String,
+ }
+@@ -55,13 +58,127 @@ struct Snapshot {
+ }
+ impl Snapshot {
+     fn valid(&self, store: &crate::storage::Store, bot: i64, chat: i64) -> bool {
+-        self.chat==chat&&self.review.grant.owner==bot&&self.review.grant.active&&self.plan.owner==bot&&self.review.capability=="calendar.events.read"
+-        &&c::calendar_dates(&self.review).is_ok_and(|(a,b)|a==self.plan.from&&b==self.plan.until)
+-        &&store.connector_grants(bot).is_ok_and(|v|v.contains(&self.review.grant))
+-        &&c::refresh_state(store.connection(),&self.review.grant).is_ok_and(|v|!v.blocked())
+-        &&serde_json::to_string(&self.review).is_ok_and(|raw|store.connection().query_row("SELECT EXISTS(SELECT 1 FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='completed')",rusqlite::params![self.id,bot,self.review.grant.id,raw],|r|r.get::<_,bool>(0)).unwrap_or(false))
+-        &&receipt(&self.page).is_ok_and(|raw|store.connector_read_result(bot,self.id).is_ok_and(|r|r.status=="completed"&&r.public_projection.as_ref()==Some(&raw)))
++        self.valid_connection(store.connection(), bot, chat)
+     }
++    fn valid_connection(&self, db: &rusqlite::Connection, bot: i64, chat: i64) -> bool {
++        self.chat == chat && self.plan.owner == bot
++        && self.review.grant.owner == bot && self.review.grant.active
++        && crate::runs::owner_exists(db, bot, chat).unwrap_or(false)
++        && db.query_row("SELECT NOT EXISTS(SELECT 1 FROM archived_conversations WHERE chat_id=?)", [chat], |r| r.get::<_,bool>(0)).unwrap_or(false)
++        && crate::calendar_read_plan::analyze(&self.plan, &self.page).is_ok()
++        && c::preview_calendar(db, bot, &self.review.grant, &self.plan.from, &self.plan.until).is_ok_and(|r| r == self.review)
++        && c::read_blocked(db, &self.review.grant).is_ok_and(|blocked| !blocked)
++        && c::refresh_state(db, &self.review.grant).is_ok_and(|v| !v.blocked())
++        && serde_json::to_string(&self.review).is_ok_and(|raw| receipt(&self.page).is_ok_and(|result|
++            db.query_row("SELECT EXISTS(SELECT 1 FROM connector_read_reviews WHERE id=? AND bot_id=? AND grant_id=? AND preview=? AND status='completed' AND result=? AND pause_revision=?)",
++                rusqlite::params![self.id,bot,self.review.grant.id,raw,result,self.plan.pause_revision], |r|r.get::<_,bool>(0)).unwrap_or(false)))
++    }
++}
++/// Lead integration hook: register this migration and table readiness with Store.
++/// No runtime migration or provider access occurs in the agenda commands.
++pub fn migrate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
++    db.execute_batch("CREATE TABLE IF NOT EXISTS local_calendar_agenda_receipts(artifact_id INTEGER PRIMARY KEY REFERENCES local_structured_artifacts(id),bot_id INTEGER NOT NULL,chat_id INTEGER NOT NULL,read_id INTEGER NOT NULL,grant_id INTEGER NOT NULL,grant_revision INTEGER NOT NULL,source_digest TEXT NOT NULL CHECK(length(source_digest)=64),content_digest TEXT NOT NULL CHECK(length(content_digest)=64),selected_indexes TEXT NOT NULL,all_projected INTEGER NOT NULL CHECK(all_projected IN(0,1)),row_count INTEGER NOT NULL CHECK(row_count BETWEEN 0 AND 20),nonce TEXT NOT NULL UNIQUE,created INTEGER NOT NULL);")
++}
++#[derive(Clone)]
++struct AgendaReview {
++    bot: i64,
++    chat: i64,
++    read: i64,
++    grant: Grant,
++    plan: Plan,
++    source: String,
++    indexes: Vec<usize>,
++    all: bool,
++    nonce: String,
++    created: u64,
++    pause: i64,
++    content: crate::structured_store::Content,
++}
++fn agenda_preview(
++    db: &rusqlite::Connection,
++    v: &Snapshot,
++    bot: i64,
++    chat: i64,
++    indexes: Vec<usize>,
++    all: bool,
++    now: u64,
++) -> rusqlite::Result<AgendaReview> {
++    let invalid = || rusqlite::Error::InvalidQuery;
++    let pause = crate::dispatch_pause::get(db)?;
++    if pause.paused || !v.valid_connection(db, bot, chat) {
++        return Err(invalid());
++    }
++    // Fail closed until the lead registers the additive migration.
++    db.prepare("SELECT artifact_id,bot_id,chat_id,read_id,grant_id,grant_revision,source_digest,content_digest,selected_indexes,all_projected,row_count,nonce,created FROM local_calendar_agenda_receipts LIMIT 0")?;
++    Ok(AgendaReview {
++        bot,
++        chat,
++        read: v.id,
++        grant: v.review.grant.clone(),
++        plan: v.plan.clone(),
++        source: receipt(&v.page).map_err(|_| invalid())?,
++        content: crate::calendar_read_plan::agenda_document(&v.plan, &v.page, &indexes, all)
++            .map_err(|_| invalid())?,
++        indexes,
++        all,
++        nonce: crate::native_session_auth::nonce().map_err(|_| invalid())?,
++        created: now,
++        pause: pause.revision,
++    })
++}
++fn save_agenda(
++    tx: &rusqlite::Transaction<'_>,
++    v: &Snapshot,
++    r: &AgendaReview,
++    bot: i64,
++    chat: i64,
++    now: u64,
++) -> rusqlite::Result<i64> {
++    let invalid = || rusqlite::Error::InvalidQuery;
++    if r.bot != bot
++        || r.chat != chat
++        || now < r.created
++        || now - r.created >= 300
++        || r.nonce.len() != 32
++        || !r
++            .nonce
++            .bytes()
++            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
++        || r.read != v.id
++        || r.grant != v.review.grant
++        || r.plan != v.plan
++    {
++        return Err(invalid());
++    }
++    let current = agenda_preview(tx, v, bot, chat, r.indexes.clone(), r.all, now)?;
++    if current.source != r.source || current.content != r.content || current.pause != r.pause {
++        return Err(invalid());
++    }
++    crate::structured_store::save(tx, bot, chat, None, &r.content)?;
++    let id = tx.last_insert_rowid();
++    tx.execute(
++        "INSERT INTO local_calendar_agenda_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
++        rusqlite::params![
++            id,
++            bot,
++            chat,
++            r.read,
++            r.grant.id,
++            r.grant.revision,
++            page_digest(&v.page).map_err(|_| invalid())?,
++            crate::library::digest(r.content.encode().as_bytes()),
++            serde_json::to_string(&r.indexes).map_err(|_| invalid())?,
++            r.all,
++            if r.all {
++                v.page.items.len()
++            } else {
++                r.indexes.len()
++            },
++            r.nonce,
++            now
++        ],
++    )?;
++    Ok(id)
+ }
+ impl Drop for Connector {
+     fn drop(&mut self) {
+@@ -81,6 +198,8 @@ impl Connector {
+     pub fn clear_page(&mut self) {
+         self.page = None;
+         self.analysis = None;
++        self.agenda_selection.clear();
++        self.agenda_review = None;
+     }
+     fn busy(&self) -> bool {
+         self.pending.is_some()
+@@ -132,11 +251,101 @@ async fn stopped(flag: &AtomicBool) {
+         tokio::time::sleep(Duration::from_millis(100)).await;
+     }
+ }
+-fn receipt(page: &Page) -> Result<String, ()> {
++fn page_digest(page: &Page) -> Result<String, ()> {
+     let bytes = zeroize::Zeroizing::new(serde_json::to_vec(page).map_err(|_| ())?);
+-    Ok(serde_json::json!({"count":page.items.len(),"more":page.next_page_token.is_some(),"sha256":crate::library::digest(&bytes)}).to_string())
++    Ok(crate::library::digest(&bytes))
++}
++fn receipt(page: &Page) -> Result<String, ()> {
++    Ok(serde_json::json!({"count":page.items.len(),"more":page.next_page_token.is_some(),"sha256":page_digest(page)?}).to_string())
+ }
+ impl State {
++    pub fn preview_calendar_agenda(&mut self, all: bool) {
++        self.calendar_read.connector.agenda_review = None;
++        if self.section != Some(Section::Connectors)
++            || self.current().archived
++            || !self.live_allowed()
++        {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let panel = &self.calendar_read.connector;
++        let result = self
++            .store
++            .as_ref()
++            .zip(panel.page.as_ref())
++            .ok_or(rusqlite::Error::InvalidQuery)
++            .and_then(|(store, page)| {
++                agenda_preview(
++                    store.connection(),
++                    page,
++                    self.active_bot_id(),
++                    self.current().id,
++                    if all {
++                        vec![]
++                    } else {
++                        panel.agenda_selection.iter().copied().collect()
++                    },
++                    all,
++                    crate::runs::unix_now(),
++                )
++            });
++        match result {
++            Ok(review) => { self.calendar_read.connector.agenda_review = Some(review); self.calendar_read.connector.notice = "Local agenda preview ready. Review exact content, then confirm a separate editable document.".into(); }
++            Err(_) => self.calendar_read.connector.notice = "Agenda preview unavailable: select rows explicitly; source, scope, eligibility or migration may have changed.".into(),
++        }
++    }
++    pub fn confirm_calendar_agenda(&mut self) {
++        let Some(review) = self.calendar_read.connector.agenda_review.take() else {
++            return;
++        };
++        if self.section != Some(Section::Connectors)
++            || self.current().archived
++            || !self.live_allowed()
++        {
++            return;
++        }
++        self.checkpoint();
++        if !self.backend_snapshot_ready() {
++            return;
++        }
++        let bot = self.active_bot_id();
++        let chat = self.current().id;
++        if !review.all
++            && self
++                .calendar_read
++                .connector
++                .agenda_selection
++                .iter()
++                .copied()
++                .collect::<Vec<_>>()
++                != review.indexes
++        {
++            return;
++        }
++        let result = self
++            .store
++            .as_mut()
++            .zip(self.calendar_read.connector.page.as_ref())
++            .ok_or(rusqlite::Error::InvalidQuery)
++            .and_then(|(store, page)| {
++                store.intelligence_write(|tx| {
++                    save_agenda(tx, page, &review, bot, chat, crate::runs::unix_now())
++                })
++            });
++        match result {
++            Ok(id) => {
++                let count = if review.all { self.calendar_read.connector.page.as_ref().map_or(0, |v| v.page.items.len()) } else { review.indexes.len() };
++                self.calendar_read.connector.agenda_receipt = Some((bot, id, count));
++                self.calendar_read.connector.agenda_selection.clear();
++                self.refresh_tables();
++                self.calendar_read.connector.notice = "Historical local agenda saved as an editable structured document in Spaces. No provider synchronization.".into();
++            }
++            Err(_) => self.calendar_read.connector.notice = "Agenda save rejected: changed source, scope, restriction, quarantine, expired review or capacity. Preview again.".into(),
++        }
++    }
+     pub fn analyze_calendar_page(&mut self, id: i64) {
+         self.calendar_read.connector.analysis = None;
+         if self.section != Some(Section::Connectors)
+@@ -375,6 +584,7 @@ impl State {
+         }
+     }
+     pub fn review_calendar_revoke(&mut self, grant: &Grant) {
++        self.calendar_read.connector.agenda_review = None;
+         self.calendar_read.connector.revoke_review = None;
+         if !self.live_allowed()
+             || self.section != Some(Section::Connectors)
+@@ -543,7 +753,7 @@ impl State {
+                         && s.connector_read_result(p.owner, id)
+                             .is_ok_and(|r| r.status == "completed")
+                 });
+-                self.calendar_read.connector.analysis = None;
++                self.calendar_read.connector.clear_page();
+                 self.calendar_read.connector.page = if finished
+                     && allowed
+                     && chat == self.current().id
+@@ -715,6 +925,26 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
+             .font(k.ty.small),
+         );
+         for (i, e) in page.items.iter().enumerate() {
++            let chosen = panel.agenda_selection.contains(&i);
++            out = out.child(
++                Button::new(format!(
++                    "{} row #{} for local agenda",
++                    if chosen { "Deselect" } else { "Select" },
++                    i + 1
++                ))
++                .variant(ButtonVariant::Outline)
++                .on_press(move |s: &mut State| {
++                    let p = &mut s.calendar_read.connector;
++                    p.agenda_review = None;
++                    if p.page.as_ref().is_some_and(|v| v.id == id) {
++                        if !p.agenda_selection.remove(&i) {
++                            p.agenda_selection.insert(i);
++                        }
++                    }
++                })
++                .build(k)
++                .key(format!("calendar-agenda-select-{i}")),
++            );
+             out = out
+                 .child(
+                     text(format!(
+@@ -781,7 +1011,38 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
+                         .font(k.ty.small),
+                 );
+             }
+-            out=out.child(text("Inert local conflict notes only. No event modification, reschedule, notification or data persistence.").font(k.ty.small).wrap_anywhere());
++            out=out.child(text("Temporary local conflict notes. A separate agenda confirmation can save selected rows and their advisory notes as a historical document.").font(k.ty.small).wrap_anywhere());
++        }
++        out = out.child(text("Local agenda: nothing selected by default. Preview selected rows or explicitly all projected rows; confirmation makes a historical editable copy only.").font(k.ty.small).wrap_anywhere())
++            .child(Button::new("Preview local agenda from selected rows").variant(ButtonVariant::Outline).on_press(|s: &mut State| s.preview_calendar_agenda(false)).build(k).key("calendar-agenda-preview-selected"))
++            .child(Button::new("Preview local agenda from ALL projected rows").variant(ButtonVariant::Outline).on_press(|s: &mut State| s.preview_calendar_agenda(true)).build(k).key("calendar-agenda-preview-all"));
++        if let Some(r) = &panel.agenda_review {
++            out = out.child(
++                text(format!(
++                    "Exact local document preview · expires five minutes after review\n{}",
++                    r.content.title()
++                ))
++                .font(k.ty.ui)
++                .wrap_anywhere(),
++            );
++            if let crate::structured_store::Content::Document(d) = &r.content {
++                for block in &d.blocks {
++                    out = out.child(text(&block.text).font(k.ty.small).wrap_anywhere());
++                }
++            }
++            out = out
++                .child(
++                    Button::new("Confirm reviewed local agenda copy")
++                        .on_press(State::confirm_calendar_agenda)
++                        .build(k)
++                        .key("calendar-agenda-confirm"),
++                )
++                .child(
++                    Button::new("Cancel local agenda preview")
++                        .variant(ButtonVariant::Ghost)
++                        .on_press(|s: &mut State| s.calendar_read.connector.agenda_review = None)
++                        .build(k),
++                );
+         }
+         out = out.child(
+             Button::new("Clear temporary Calendar metadata")
+@@ -790,11 +1051,409 @@ pub fn controls(s: &State, k: &rune_kit::Kit) -> rune::El {
+                 .build(k),
+         );
+     }
++    if let Some((_, id, count)) = panel
++        .agenda_receipt
++        .filter(|(bot, _, _)| *bot == s.active_bot_id())
++    {
++        out = out.child(text(format!("Local historical agenda receipt · document #{id} · {count} rows. Editable in Spaces; no provider synchronization.")).font(k.ty.small).wrap_anywhere());
++    }
+     out
+ }
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    // Entirely synthetic completed receipt and page: no credential file, config,
++    // real account, network or provider read is used by these fixtures.
++    fn agenda_fixture(register_migration: bool) -> (State, PathBuf) {
++        let path = std::env::temp_dir().join(format!(
++            "tara-agenda-{}.sqlite",
++            crate::native_session_auth::nonce().unwrap()
++        ));
++        let mut s = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
++        let bot = s.active_bot_id();
++        let chat = s.current().id;
++        let session = g::Session::synthetic_calendar();
++        let store = s.store.as_mut().unwrap();
++        if register_migration {
++            store.intelligence_write(|tx| migrate(tx)).unwrap();
++        } else {
++            // Brand-new synthetic workspace only; model the missing integration hook.
++            store
++                .intelligence_write(|tx| {
++                    tx.execute_batch("DROP TABLE IF EXISTS local_calendar_agenda_receipts")
++                })
++                .unwrap();
++        }
++        let grant = store
++            .intelligence_write(|tx| c::register_calendar(tx, bot, &session))
++            .unwrap();
++        let review =
++            c::preview_calendar(store.connection(), bot, &grant, "2027-01-01", "2027-01-03")
++                .unwrap();
++        let plan = crate::calendar_read_plan::prepare(
++            bot,
++            "2027-01-01",
++            "2027-01-03",
++            store.dispatch_pause().unwrap().revision,
++            crate::runs::unix_now(),
++        )
++        .unwrap();
++        let page = crate::calendar_read_plan::project_response(&plan, br#"{"nextPageToken":"PRIVATE_TOKEN","items":[{"id":"PRIVATE_ID_A","summary":"First synthetic event","status":"confirmed","start":{"dateTime":"2027-01-01T10:00:00Z"},"end":{"dateTime":"2027-01-01T11:00:00Z"}},{"id":"PRIVATE_ID_B","summary":"Second synthetic event","start":{"date":"2027-01-02"},"end":{"date":"2027-01-03"}}]}"#).unwrap();
++        let id = store.propose_connector_read(bot, &review).unwrap();
++        let claim = store
++            .intelligence_write(|tx| {
++                c::approve(tx, bot, id, &review)?;
++                c::claim_calendar(tx, bot, id, &review, &session)
++            })
++            .unwrap();
++        let result = receipt(&page).unwrap();
++        store
++            .intelligence_write(|tx| c::finish(tx, bot, id, &review, &claim, &Ok(result)))
++            .unwrap();
++        s.open_connectors();
++        s.calendar_read.connector.page = Some(Snapshot {
++            chat,
++            id,
++            review,
++            plan,
++            page,
++        });
++        (s, path)
++    }
++    fn reject_agenda_save(s: &mut State, r: &AgendaReview, now: u64) {
++        let bot = s.active_bot_id();
++        let chat = s.current().id;
++        let store = s.store.as_mut().unwrap();
++        let page = s.calendar_read.connector.page.as_ref().unwrap();
++        assert!(
++            store
++                .intelligence_write(|tx| save_agenda(tx, page, r, bot, chat, now))
++                .is_err()
++        );
++        assert!(store.structured_artifacts(bot).unwrap().is_empty());
++        assert_eq!(
++            store
++                .connection()
++                .query_row(
++                    "SELECT count(*) FROM local_calendar_agenda_receipts",
++                    [],
++                    |r| r.get::<_, i64>(0)
++                )
++                .unwrap(),
++            0
++        );
++    }
++    #[test]
++    fn agenda_selected_exact_atomic_save_one_use_reopen_and_edit() {
++        let (mut s, path) = agenda_fixture(true);
++        let bot = s.active_bot_id();
++        let chat = s.current().id;
++        assert!(s.calendar_read.connector.agenda_selection.is_empty());
++        s.preview_calendar_agenda(false);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.calendar_read.connector.agenda_selection.insert(1);
++        s.preview_calendar_agenda(false);
++        let r = s.calendar_read.connector.agenda_review.clone().unwrap();
++        let encoded = r.content.encode();
++        assert!(encoded.contains("Second synthetic event"));
++        assert!(!encoded.contains("First synthetic event"));
++        assert!(!encoded.contains("PRIVATE_"));
++        s.confirm_calendar_agenda();
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.confirm_calendar_agenda();
++        let records = s.store.as_ref().unwrap().structured_artifacts(bot).unwrap();
++        assert_eq!(records.len(), 1);
++        assert_eq!(records[0].content, r.content);
++        // Replay with the original nonce fails and rolls back the tentative new document.
++        let store = s.store.as_mut().unwrap();
++        let page = s.calendar_read.connector.page.as_ref().unwrap();
++        assert!(
++            store
++                .intelligence_write(|tx| save_agenda(tx, page, &r, bot, chat, r.created))
++                .is_err()
++        );
++        assert_eq!(store.structured_artifacts(bot).unwrap(), records);
++        let expected = (
++            records[0].id,
++            r.read,
++            r.grant.revision,
++            page_digest(&s.calendar_read.connector.page.as_ref().unwrap().page).unwrap(),
++            crate::library::digest(encoded.as_bytes()),
++            "[1]".to_string(),
++            0i64,
++            1i64,
++            r.nonce.clone(),
++        );
++        drop(s);
++        let mut reopened = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
++        let store = reopened.store.as_mut().unwrap();
++        assert_eq!(store.structured_artifacts(bot).unwrap(), records);
++        let actual: (i64, i64, i64, String, String, String, i64, i64, String) = store.connection().query_row("SELECT artifact_id,read_id,grant_revision,source_digest,content_digest,selected_indexes,all_projected,row_count,nonce FROM local_calendar_agenda_receipts WHERE bot_id=? AND chat_id=?", rusqlite::params![bot,chat], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?))).unwrap();
++        assert_eq!(expected, actual);
++        let mut edited = records[0].content.clone();
++        if let crate::structured_store::Content::Document(d) = &mut edited {
++            d.title = "Locally edited agenda".into();
++        }
++        store
++            .save_structured(bot, chat, Some(&records[0]), &edited)
++            .unwrap();
++        assert_eq!(store.structured_artifacts(bot).unwrap()[0].content, edited);
++        drop(reopened);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn agenda_scope_tamper_expiry_restriction_quarantine_and_invalidation() {
++        let (mut s, path) = agenda_fixture(true);
++        let bot = s.active_bot_id();
++        let chat = s.current().id;
++        s.preview_calendar_agenda(true);
++        let r = s.calendar_read.connector.agenda_review.clone().unwrap();
++        reject_agenda_save(&mut s, &r, r.created + 300);
++        reject_agenda_save(&mut s, &r, r.created - 1);
++        for field in 0..6 {
++            let mut tampered = r.clone();
++            match field {
++                0 => tampered.source.push('x'),
++                1 => tampered.indexes.push(20),
++                2 => tampered.chat += 1,
++                3 => tampered.bot += 1,
++                4 => tampered.plan.start += 1,
++                _ => tampered.content = crate::structured_store::Content::starter(false),
++            }
++            reject_agenda_save(&mut s, &tampered, r.created);
++        }
++        s.calendar_read.connector.page.as_mut().unwrap().page.items[0].summary =
++            Some("Tampered".into());
++        reject_agenda_save(&mut s, &r, r.created);
++        s.calendar_read.connector.page.as_mut().unwrap().page.items[0].summary =
++            Some("First synthetic event".into());
++        for (column, changed, restored) in [
++            ("status", "unknown".to_string(), "completed".to_string()),
++            ("result", "tampered receipt".to_string(), r.source.clone()),
++            (
++                "preview",
++                "{}".to_string(),
++                serde_json::to_string(&s.calendar_read.connector.page.as_ref().unwrap().review)
++                    .unwrap(),
++            ),
++        ] {
++            let sql = format!("UPDATE connector_read_reviews SET {column}=? WHERE id=?");
++            s.store
++                .as_ref()
++                .unwrap()
++                .connection()
++                .execute(&sql, rusqlite::params![changed, r.read])
++                .unwrap();
++            reject_agenda_save(&mut s, &r, r.created);
++            s.store
++                .as_ref()
++                .unwrap()
++                .connection()
++                .execute(&sql, rusqlite::params![restored, r.read])
++                .unwrap();
++        }
++        s.store.as_ref().unwrap().connection().execute("UPDATE connector_authorizations SET scope='synthetic-invalid-scope' WHERE grant_id=?", [r.grant.id]).unwrap();
++        reject_agenda_save(&mut s, &r, r.created);
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "UPDATE connector_authorizations SET scope=? WHERE grant_id=?",
++                rusqlite::params![crate::calendar_read_plan::SCOPE, r.grant.id],
++            )
++            .unwrap();
++        let db = s.store.as_ref().unwrap().connection();
++        db.execute(
++            "INSERT INTO connector_read_restrictions VALUES(?,1)",
++            [r.grant.id],
++        )
++        .unwrap();
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        reject_agenda_save(&mut s, &r, r.created);
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "DELETE FROM connector_read_restrictions WHERE grant_id=?",
++                [r.grant.id],
++            )
++            .unwrap();
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "INSERT INTO connector_refresh_attempts VALUES(?,?,?,?,?,?,'unknown',NULL)",
++                rusqlite::params![
++                    r.read,
++                    r.grant.id,
++                    bot,
++                    r.grant.revision,
++                    r.created,
++                    r.created + 300
++                ],
++            )
++            .unwrap();
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        reject_agenda_save(&mut s, &r, r.created);
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "DELETE FROM connector_refresh_attempts WHERE read_id=?",
++                [r.read],
++            )
++            .unwrap();
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute("INSERT INTO archived_conversations VALUES(?)", [chat])
++            .unwrap();
++        reject_agenda_save(&mut s, &r, r.created);
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute("DELETE FROM archived_conversations WHERE chat_id=?", [chat])
++            .unwrap();
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "UPDATE connector_sessions SET revision=revision+1 WHERE id=?",
++                [r.grant.id],
++            )
++            .unwrap();
++        reject_agenda_save(&mut s, &r, r.created);
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "UPDATE connector_sessions SET revision=revision-1 WHERE id=?",
++                [r.grant.id],
++            )
++            .unwrap();
++        s.section = None;
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.section = Some(Section::Connectors);
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_some());
++        s.calendar_read.connector.clear_page();
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        assert!(s.calendar_read.connector.agenda_selection.is_empty());
++        drop(s);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn agenda_empty_partial_page_requires_explicit_all_and_saves_exactly() {
++        let (mut s, path) = agenda_fixture(true);
++        let bot = s.active_bot_id();
++        let v = s.calendar_read.connector.page.as_mut().unwrap();
++        v.page.items.clear();
++        // Replace only the synthetic completed receipt to model an empty returned
++        // partial page. This does not issue another provider request.
++        let result = receipt(&v.page).unwrap();
++        s.store
++            .as_ref()
++            .unwrap()
++            .connection()
++            .execute(
++                "UPDATE connector_read_reviews SET result=? WHERE id=?",
++                rusqlite::params![result, v.id],
++            )
++            .unwrap();
++        s.preview_calendar_agenda(false);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.preview_calendar_agenda(true);
++        let expected = s
++            .calendar_read
++            .connector
++            .agenda_review
++            .as_ref()
++            .unwrap()
++            .content
++            .clone();
++        assert!(
++            expected
++                .encode()
++                .contains("No events in this returned page")
++        );
++        assert!(expected.encode().contains("Partial page"));
++        s.confirm_calendar_agenda();
++        let store = s.store.as_ref().unwrap();
++        assert_eq!(
++            store.structured_artifacts(bot).unwrap()[0].content,
++            expected
++        );
++        assert_eq!(
++            store
++                .connection()
++                .query_row(
++                    "SELECT row_count,all_projected FROM local_calendar_agenda_receipts",
++                    [],
++                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
++                )
++                .unwrap(),
++            (0, 1)
++        );
++        drop(s);
++        let reopened = State::from_store(crate::storage::Store::open(&path).unwrap()).unwrap();
++        assert_eq!(
++            reopened
++                .store
++                .as_ref()
++                .unwrap()
++                .structured_artifacts(bot)
++                .unwrap()[0]
++                .content,
++            expected
++        );
++        drop(reopened);
++        std::fs::remove_file(path).unwrap();
++    }
++    #[test]
++    fn agenda_requires_migration_and_never_saves_on_preview_or_stop() {
++        let (mut s, path) = agenda_fixture(false);
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.store
++            .as_mut()
++            .unwrap()
++            .intelligence_write(|tx| migrate(tx))
++            .unwrap();
++        s.preview_calendar_agenda(true);
++        assert!(s.calendar_read.connector.agenda_review.is_some());
++        assert!(
++            s.store
++                .as_ref()
++                .unwrap()
++                .structured_artifacts(s.active_bot_id())
++                .unwrap()
++                .is_empty()
++        );
++        s.calendar_read.connector.stop();
++        assert!(s.calendar_read.connector.agenda_review.is_none());
++        s.confirm_calendar_agenda();
++        assert!(
++            s.store
++                .as_ref()
++                .unwrap()
++                .structured_artifacts(s.active_bot_id())
++                .unwrap()
++                .is_empty()
++        );
++        drop(s);
++        std::fs::remove_file(path).unwrap();
++    }
+     #[test]
+     fn conflict_review_uses_exact_completed_page_and_scope() {
+         let path = std::env::temp_dir().join(format!(
+diff --git a/src/calendar_read_plan.rs b/src/calendar_read_plan.rs
+index b26d804..32953f5 100644
+--- a/src/calendar_read_plan.rs
++++ b/src/calendar_read_plan.rs
+@@ -264,6 +264,119 @@ pub fn analyze(plan: &Plan, page: &Page) -> Result<Analysis, ()> {
+     }
+     Ok(out)
+ }
++/// Project only explicitly chosen zero-based indexes; `all` is a separate opt-in,
++/// including for an empty page. Provider identifiers and paging data stay out.
++pub fn agenda_document(
++    plan: &Plan,
++    page: &Page,
++    indexes: &[usize],
++    all: bool,
++) -> Result<crate::structured_store::Content, ()> {
++    use crate::document_block_model::{BlockKind, Document, DocumentBlock};
++    let analysis = analyze(plan, page)?;
++    if (all && !indexes.is_empty())
++        || (!all && indexes.is_empty())
++        || indexes.windows(2).any(|w| w[0] >= w[1])
++        || indexes.iter().any(|i| *i >= page.items.len())
++    {
++        return Err(());
++    }
++    let selected: Vec<usize> = if all {
++        (0..page.items.len()).collect()
++    } else {
++        indexes.to_vec()
++    };
++    let mut blocks = Vec::new();
++    let mut push = |text: String| {
++        blocks.push(DocumentBlock {
++            id: blocks.len() as i64 + 1,
++            kind: BlockKind::Paragraph,
++            text,
++        });
++    };
++    push(format!(
++        "Historical local agenda · reviewed UTC window {}T00:00:00Z to {}T00:00:00Z (exclusive). {} of {} projected rows explicitly selected.",
++        plan.from,
++        plan.until,
++        selected.len(),
++        page.items.len()
++    ));
++    push(format!(
++        "{}. Only this returned primary-calendar page is represented; completeness and free time are unknown. Other calendars and transparency were not retrieved. Editable historical export; edits do not synchronize with the provider.",
++        if analysis.more {
++            "Partial page: more events were not fetched"
++        } else {
++            "No further-page indicator in this response; this is not a completeness guarantee"
++        }
++    ));
++    if selected.is_empty() {
++        push("No events in this returned page. This does not establish availability or a complete calendar.".into());
++    }
++    for &i in &selected {
++        let e = &page.items[i];
++        push(format!(
++            "Projected row #{}\nTitle: {}\nStatus: {}\n{}: {} — {} (end exclusive)",
++            i + 1,
++            e.summary.as_deref().unwrap_or("Title unavailable"),
++            e.status.as_deref().unwrap_or("Unknown (not supplied)"),
++            if e.start.date.is_some() {
++                "All-day civil dates; timezone boundary unknown"
++            } else {
++                "Timed interval (validated absolute instants)"
++            },
++            e.start
++                .date_time
++                .as_ref()
++                .or(e.start.date.as_ref())
++                .ok_or(())?,
++            e.end.date_time.as_ref().or(e.end.date.as_ref()).ok_or(())?
++        ));
++    }
++    let mut overlaps = 0;
++    for pair in &analysis.pairs {
++        if selected.contains(&pair.first) && selected.contains(&pair.second) {
++            overlaps += 1;
++            if overlaps > 20 {
++                continue;
++            }
++            push(format!(
++                "Rows #{} and #{}: {}{}.",
++                pair.first + 1,
++                pair.second + 1,
++                match pair.kind {
++                    OverlapKind::Timed => "timed overlap inside reviewed UTC window",
++                    OverlapKind::CivilDates =>
++                        "all-day civil-date overlap; actual timezone boundary unknown",
++                },
++                if pair.tentative {
++                    "; tentative or unknown status"
++                } else {
++                    ""
++                }
++            ));
++        }
++    }
++    if overlaps > 20 {
++        push(format!(
++            "{} further overlapping pairs omitted from these notes.",
++            overlaps - 20
++        ));
++    }
++    let timed = selected
++        .iter()
++        .filter(|&&i| page.items[i].start.date_time.is_some())
++        .count();
++    push(format!(
++        "Selected rows: {overlaps} advisory overlap(s); {} mixed all-day/timed pair(s) unassessed because all-day timezone boundaries are unknown. No free/busy inference. Status absent means unknown.",
++        timed * (selected.len() - timed)
++    ));
++    let content = crate::structured_store::Content::Document(Document {
++        title: format!("Local Calendar agenda · {} to {}", plan.from, plan.until),
++        blocks,
++    });
++    content.validate().map_err(|_| ())?;
++    Ok(content)
++}
+ #[derive(Default)]
+ pub struct Panel {
+     pub connector: crate::calendar_connector::Connector,
+@@ -350,6 +463,58 @@ pub fn card(s: &State, k: &rune_kit::Kit) -> rune::El {
+ mod tests {
+     use super::*;
+     #[test]
++    fn agenda_explicit_selection_empty_partial_and_private_field_exclusion() {
++        let plan = prepare(0, "2027-01-01", "2027-01-05", 1, 100).unwrap();
++        let page = project_response(&plan, br#"{"nextPageToken":"PRIVATE_PAGE_TOKEN","items":[{"id":"PRIVATE_EVENT_ID_1","summary":"Excluded title","status":"confirmed","start":{"dateTime":"2027-01-02T10:00:00Z"},"end":{"dateTime":"2027-01-02T11:00:00Z"}},{"id":"PRIVATE_EVENT_ID_2","summary":"Exact selected title","status":"tentative","start":{"date":"2027-01-02"},"end":{"date":"2027-01-03"}},{"id":"PRIVATE_EVENT_ID_3","start":{"dateTime":"2027-01-02T10:30:00Z"},"end":{"dateTime":"2027-01-02T11:30:00Z"}}]}"#).unwrap();
++        assert!(agenda_document(&plan, &page, &[], false).is_err());
++        for invalid in [vec![3], vec![1, 1], vec![2, 0]] {
++            assert!(agenda_document(&plan, &page, &invalid, false).is_err());
++        }
++        assert!(agenda_document(&plan, &page, &[0], true).is_err());
++        let doc = agenda_document(&plan, &page, &[1, 2], false)
++            .unwrap()
++            .encode();
++        for expected in [
++            "Exact selected title",
++            "tentative",
++            "2027-01-02",
++            "2027-01-03",
++            "2027-01-02T10:30:00Z",
++            "Partial page",
++            "1 mixed all-day/timed",
++            "Unknown (not supplied)",
++            "UTC window",
++        ] {
++            assert!(doc.contains(expected), "{expected}");
++        }
++        for excluded in [
++            "Excluded title",
++            "PRIVATE_EVENT",
++            "PRIVATE_PAGE",
++            "attendees",
++            "description",
++            "location",
++        ] {
++            assert!(!doc.contains(excluded), "{excluded}");
++        }
++        let all = agenda_document(&plan, &page, &[], true).unwrap().encode();
++        assert!(all.contains("Excluded title"));
++        assert!(all.contains("timed overlap"));
++        let empty = project_response(
++            &plan,
++            br#"{"items":[],"nextPageToken":"PRIVATE_PAGE_TOKEN"}"#,
++        )
++        .unwrap();
++        assert!(agenda_document(&plan, &empty, &[], false).is_err());
++        let doc = agenda_document(&plan, &empty, &[], true).unwrap().encode();
++        assert!(doc.contains("No events in this returned page"));
++        assert!(doc.contains("Partial page"));
++        assert!(!doc.contains("PRIVATE_PAGE_TOKEN"));
++        let mut invalid = plan.clone();
++        invalid.end += 1;
++        assert!(agenda_document(&invalid, &page, &[0], false).is_err());
++    }
++    #[test]
+     fn conflict_analysis_absolute_instants_civil_dates_partial_page_and_touching_edges() {
+         let plan = prepare(0, "2027-01-01", "2027-01-05", 1, 100).unwrap();
+         let raw=br#"{"timeZone":"UTC","nextPageToken":"synthetic-unfetched","items":[

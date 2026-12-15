@@ -1,0 +1,4 @@
+> WITHDRAWN by owner correction rev274. Historical only; see STOP.md. Do not execute.
+
+# Z5 skill library and reviewed self-improvement — VM skill specialist
+Reuse memory_skill.rs, skill_metadata.rs, skill_selection.rs, skill_benchmark.rs, skill_promotion_check.rs, learning_evidence_review.rs and skilllens_live_acceptance.rs. Discover verified installed skill versions/hash/capabilities; explicit candidate creation from outcome with source provenance, sandboxed deterministic evaluation with baseline/candidate and quality/latency/token metrics; independent acceptance; human-reviewed promotion/rollback with version fence. No self-modifying policy, permission expansion, unapproved installs or executable code from retrieved data. SkillLens live eval remains off until authorized; distinguish synthetic evaluation from live. Test stale/foreign/cross-agent, eval leakage, failed regression, rollback, exact installed version and revoked grants.
