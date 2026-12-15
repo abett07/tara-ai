@@ -24,6 +24,10 @@ struct Asset {
 const HTML: &str = "text/html; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const GLB: &str = "model/gltf-binary";
+const BIN: &str = "application/octet-stream";
+const JSON: &str = "application/json; charset=utf-8";
+const PNG: &str = "image/png";
+const TEXT: &str = "text/plain; charset=utf-8";
 
 const ASSETS: &[Asset] = &[
     Asset {
@@ -142,12 +146,142 @@ const ASSETS: &[Asset] = &[
         content_type: GLB,
         bytes: include_bytes!("../assets/avatars/triangle.glb"),
     },
+    // MAYA human bust (SWARM2-1800 Task5): ICT-FaceKit buffers + TSL assets.
+    // Same exact-match allowlist; vendored three entries above are reused.
+    Asset {
+        path: "/assets/avatar-human/index.html",
+        content_type: HTML,
+        bytes: include_bytes!("../assets/avatar-human/index.html"),
+    },
+    Asset {
+        path: "/assets/avatar-human/README.md",
+        content_type: TEXT,
+        bytes: include_bytes!("../assets/avatar-human/README.md"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent3/agent3-tsl.js",
+        content_type: JS,
+        bytes: include_bytes!("../assets/avatar-human/agent3/agent3-tsl.js"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent3/agent3-fix-geometry.js",
+        content_type: JS,
+        bytes: include_bytes!("../assets/avatar-human/agent3/agent3-fix-geometry.js"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent3/agent3-assets.js",
+        content_type: JS,
+        bytes: include_bytes!("../assets/avatar-human/agent3/agent3-assets.js"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent3/avatar-materials.js",
+        content_type: JS,
+        bytes: include_bytes!("../assets/avatar-human/agent3/avatar-materials.js"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent3/skin-lut.png",
+        content_type: PNG,
+        bytes: include_bytes!("../assets/avatar-human/agent3/skin-lut.png"),
+    },
+    Asset {
+        path: "/assets/avatar-human/agent4/sparse-morphs.js",
+        content_type: JS,
+        bytes: include_bytes!("../assets/avatar-human/agent4/sparse-morphs.js"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/manifest.json",
+        content_type: JSON,
+        bytes: include_bytes!("../assets/avatar-human/ict/manifest.json"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/THIRD_PARTY_LICENSES.md",
+        content_type: TEXT,
+        bytes: include_bytes!("../assets/avatar-human/ict/THIRD_PARTY_LICENSES.md"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod0.vertices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod0.vertices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod0.indices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod0.indices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod0.morphIndex.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod0.morphIndex.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod0.morphDelta.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod0.morphDelta.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod0.morphRanges.json",
+        content_type: JSON,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod0.morphRanges.json"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod1.vertices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod1.vertices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod1.indices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod1.indices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod1.morphIndex.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod1.morphIndex.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod1.morphDelta.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod1.morphDelta.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod1.morphRanges.json",
+        content_type: JSON,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod1.morphRanges.json"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod2.vertices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod2.vertices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod2.indices.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod2.indices.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod2.morphIndex.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod2.morphIndex.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod2.morphDelta.bin",
+        content_type: BIN,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod2.morphDelta.bin"),
+    },
+    Asset {
+        path: "/assets/avatar-human/ict/lod2.morphRanges.json",
+        content_type: JSON,
+        bytes: include_bytes!("../assets/avatar-human/ict/lod2.morphRanges.json"),
+    },
 ];
 
 pub const CHARACTERS: [&str; 9] = [
     "bean", "cloud", "cube", "droplet", "frog", "heart", "pebble", "star", "triangle",
 ];
 pub const POSES: [&str; 4] = ["idle", "talking", "happy", "thinking"];
+pub const HUMAN_MODES: [&str; 3] = ["widget", "widget-mobile", "studio"];
+pub const HUMAN_STATES: [&str; 3] = ["connected", "talking", "thinking"];
+pub const HUMAN_TIERS: [&str; 3] = ["low", "mid", "high"];
 
 fn asset_for_path(path: &str) -> Option<&'static Asset> {
     ASSETS.iter().find(|asset| asset.path == path)
@@ -164,6 +298,22 @@ pub fn avatar_url(port: u16, character: &str, pose: &str) -> String {
     let pose = if POSES.contains(&pose) { pose } else { "idle" };
     format!(
         "http://127.0.0.1:{port}/assets/avatar-web/index.html?character={character}&pose={pose}"
+    )
+}
+
+/// URL of the MAYA human bust page. Compact circular widget is the primary
+/// layout; studio is the secondary customize/proof modal. Unknown values
+/// fall back to widget/connected/low, so caller state cannot inject.
+pub fn human_url(port: u16, mode: &str, state: &str, tier: &str) -> String {
+    let mode = if HUMAN_MODES.contains(&mode) { mode } else { "widget" };
+    let state = if HUMAN_STATES.contains(&state) {
+        state
+    } else {
+        "connected"
+    };
+    let tier = if HUMAN_TIERS.contains(&tier) { tier } else { "low" };
+    format!(
+        "http://127.0.0.1:{port}/assets/avatar-human/index.html?mode={mode}&state={state}&tier={tier}"
     )
 }
 
@@ -237,7 +387,18 @@ fn handle(mut stream: TcpStream) {
 /// character and pose in the system browser.
 pub fn open(character: &str, pose: &str) -> Result<(), String> {
     let port = ensure_server()?;
-    let url = avatar_url(port, character, pose);
+    open_url(avatar_url(port, character, pose))
+}
+
+/// Open the MAYA human bust page (widget by default) in the system browser.
+/// Native wgpu in-app rendering remains the daily-chat path; this is the
+/// browser proof surface on the same loopback allowlist.
+pub fn open_human(mode: &str, state: &str, tier: &str) -> Result<(), String> {
+    let port = ensure_server()?;
+    open_url(human_url(port, mode, state, tier))
+}
+
+fn open_url(url: String) -> Result<(), String> {
     // Same desktop-environment allowlist as the ChatGPT browser opener:
     // xdg-open gets display/session variables only, nothing inherited blindly.
     const ALLOWED: &[&str] = &[
@@ -322,6 +483,52 @@ mod tests {
     }
 
     #[test]
+    fn embedded_human_assets_cover_maya_bust() {
+        let page = asset_for_path("/assets/avatar-human/index.html").unwrap();
+        let page = String::from_utf8_lossy(page.bytes);
+        assert!(page.contains("MAYA"));
+        assert!(page.contains("rendererBadge"));
+        assert!(page.contains("three-webgl-fallback"));
+        for path in [
+            "/assets/avatar-human/agent3/agent3-tsl.js",
+            "/assets/avatar-human/agent3/agent3-fix-geometry.js",
+            "/assets/avatar-human/agent4/sparse-morphs.js",
+            "/assets/avatar-human/ict/manifest.json",
+            "/assets/avatar-human/ict/THIRD_PARTY_LICENSES.md",
+        ] {
+            assert!(asset_for_path(path).unwrap().bytes.len() > 1000, "{path}");
+        }
+        for lod in 0..3 {
+            let verts = asset_for_path(&format!("/assets/avatar-human/ict/lod{lod}.vertices.bin"))
+                .unwrap();
+            assert_eq!(verts.bytes.len() % 48, 0, "lod{lod} 48B stride");
+            assert_eq!(verts.content_type, BIN);
+            let ranges =
+                asset_for_path(&format!("/assets/avatar-human/ict/lod{lod}.morphRanges.json"))
+                    .unwrap();
+            assert_eq!(ranges.content_type, JSON);
+        }
+        assert_eq!(
+            asset_for_path("/assets/avatar-human/agent3/skin-lut.png")
+                .unwrap()
+                .content_type,
+            PNG
+        );
+    }
+
+    #[test]
+    fn human_url_sanitizes_mode_state_tier() {
+        assert_eq!(
+            human_url(1234, "widget", "talking", "low"),
+            "http://127.0.0.1:1234/assets/avatar-human/index.html?mode=widget&state=talking&tier=low"
+        );
+        assert_eq!(
+            human_url(1234, "studio&state=evil", "../../etc", "ultra"),
+            "http://127.0.0.1:1234/assets/avatar-human/index.html?mode=widget&state=connected&tier=low"
+        );
+    }
+
+    #[test]
     fn only_allowlisted_paths_exist() {
         for path in [
             "/",
@@ -330,6 +537,8 @@ mod tests {
             "/prototypes/avatar-webgpu/avatar-style.js",
             "/etc/passwd",
             "/assets/avatar-web/",
+            "/assets/avatar-human/ict/../index.html",
+            "/assets/avatar-human/ict/lod9.vertices.bin",
             "",
         ] {
             assert!(asset_for_path(path).is_none(), "{path}");

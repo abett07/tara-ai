@@ -1,0 +1,863 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>T.A.R.A. Avatar — MAYA Human Bust (ICT-FaceKit)</title><style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Inter,'Noto Sans',system-ui,sans-serif}
+:root{--stateColor:#4ade80}
+body[data-state="talking"]{--stateColor:#a855f7}
+body[data-state="thinking"]{--stateColor:#8b5cf6}
+body[data-state="happy"]{--stateColor:#c084fc}
+body{width:100vw;height:100vh;overflow:hidden;color:#f4f1ff;
+ background:radial-gradient(900px 600px at 55% -10%,#2a1650 0%,transparent 60%),
+ radial-gradient(700px 500px at 95% 110%,#1c0f3d 0%,transparent 55%),#07060d}
+button{font-family:inherit;cursor:pointer}
+/* ---------- shared glass / Tier0 ---------- */
+.glass{background:rgba(16,18,26,.88);border:1px solid rgba(168,130,255,.20);
+ border-radius:24px;
+ box-shadow:0 24px 60px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.07)}
+/* Tier 0 (low): backdrop-filter OFF, crisp opaque cards (680M FPS fix) */
+body.tier-low .glass,body.tier-low .chip,body.tier-low .states,body.tier-low .preset,
+body.tier-low .viewbar,body.tier-low .chatCard,body.tier-low .msg,body.tier-low .companionCard{
+ backdrop-filter:none;-webkit-backdrop-filter:none;
+ background:rgba(16,18,26,0.92);border:1px solid rgba(168,130,255,.32)}
+/* ---------- studio (secondary modal) ---------- */
+#studioWrap{display:none}
+body.mode-studio #studioWrap{display:grid;grid-template-columns:236px 1fr 348px;gap:18px;
+ padding:20px;height:calc(100vh - 36px);margin:18px;border-radius:30px;
+ border:1px solid rgba(196,160,255,.35);background:rgba(10,8,20,.55);
+ box-shadow:0 40px 120px rgba(0,0,0,.7)}
+.side{padding:22px 16px;display:flex;flex-direction:column}
+.logo{display:flex;gap:12px;align-items:center;padding:2px 8px 20px}
+.mark{width:40px;height:40px;border-radius:13px;background:linear-gradient(135deg,#c084fc,#7c3aed);
+ display:grid;place-items:center;font-weight:800;font-size:19px;box-shadow:0 8px 24px rgba(168,85,247,.45)}
+.logo h1{font-size:19px;letter-spacing:.14em}.logo p{font-size:11px;color:#a79fc0;margin-top:2px}
+.nav{display:flex;flex-direction:column;gap:4px}
+.nav a{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;
+ color:#cfc8e8;text-decoration:none;font-size:14.5px;font-weight:550}
+.nav a i{width:20px;text-align:center;font-style:normal;color:#a78bfa;font-size:15px}
+.nav a.on{background:linear-gradient(90deg,rgba(168,85,247,.85),rgba(124,58,237,.55));color:#fff;
+ box-shadow:0 10px 28px rgba(147,51,234,.35)}
+.nav a.on i{color:#fff}
+.side .foot{margin-top:auto;padding:14px;border-radius:16px;background:rgba(168,85,247,.10);
+ border:1px solid rgba(168,130,255,.22);font-size:12px;line-height:1.55;color:#cfc8e8}
+.side .foot b{color:#e9d5ff}
+.center{display:flex;flex-direction:column;gap:16px;min-width:0}
+.stage{position:relative;flex:1;contain:strict;border-radius:28px;overflow:hidden;
+ border:1px solid rgba(168,130,255,.25);box-shadow:0 30px 80px rgba(0,0,0,.55);background:#0a0716}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;contain:strict;will-change:transform}
+.chip{position:absolute;padding:8px 14px;border-radius:999px;background:rgba(10,8,20,.55);
+ border:1px solid rgba(196,160,255,.35);;font-size:12px;font-weight:600;z-index:3}
+.chip .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--stateColor);
+ margin-right:7px;box-shadow:0 0 10px var(--stateColor)}
+.stage .who{position:absolute;left:28px;right:28px;bottom:24px;display:flex;
+ align-items:flex-end;justify-content:space-between;gap:16px;z-index:3}
+.who h2{font-size:34px;letter-spacing:.18em}.who p{color:#cfc8e8;font-size:13px;margin-top:5px}
+.states{display:flex;gap:4px;padding:5px;border-radius:999px;background:rgba(10,8,20,.55);
+ border:1px solid rgba(196,160,255,.30);}
+.states button{padding:9px 16px;border-radius:999px;border:0;background:transparent;
+ font-size:13px;font-weight:600;color:#cfc8e8}
+.states button.on{background:linear-gradient(90deg,#a855f7,#7c3aed);color:#fff;
+ box-shadow:0 6px 18px rgba(147,51,234,.45)}
+.viewbar{position:absolute;top:68px;left:50%;transform:translateX(-50%);display:flex;gap:4px;
+ padding:5px;border-radius:999px;background:rgba(10,8,20,.55);
+ border:1px solid rgba(196,160,255,.30);;z-index:3}
+.viewbar button,.seg button{padding:8px 16px;border-radius:999px;border:0;background:transparent;
+ color:#cfc8e8;font-size:13px;font-weight:650}
+.viewbar button.on,.seg button.on{background:linear-gradient(90deg,#a855f7,#7c3aed);color:#fff}
+.seg{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(255,255,255,.05);
+ border:1px solid rgba(255,255,255,.08)}
+.seg button{flex:1;padding:7px 0;font-size:12px}
+.picker{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.preset{display:flex;gap:12px;align-items:center;padding:10px 14px 10px 10px;border-radius:20px;
+ background:rgba(16,18,26,.90);border:1px solid rgba(255,255,255,.10);
+ ;text-align:left;color:inherit}
+.preset .tile{flex:none;width:48px;height:56px;border-radius:15px;display:grid;place-items:center;
+ font-weight:800;font-size:20px;color:#fff}
+.preset h4{font-size:15px;letter-spacing:.10em}.preset p{font-size:11px;white-space:nowrap;color:#a79fc0;margin-top:3px}
+.preset .num{font-size:11px;font-weight:800;letter-spacing:.14em}
+.preset.on{box-shadow:0 0 0 1px currentColor,0 14px 34px rgba(0,0,0,.4)}
+.rail{display:flex;flex-direction:column;gap:16px;min-height:0;overflow:hidden}
+.panel{padding:14px 18px}
+.panel h3{font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:#c4b5fd;margin-bottom:12px}
+.perf{display:flex;gap:18px;align-items:flex-start}
+.fps b{font-size:34px;line-height:1;color:#fff}
+.fps small{display:block;color:#a79fc0;font-size:11px;margin-top:6px;line-height:1.5}
+.kv{flex:1;font-size:13px}.kv div{display:flex;justify-content:space-between;padding:5px 0;
+ border-bottom:1px solid rgba(255,255,255,.06)}
+.kv span{color:#a79fc0}.kv b{font-weight:650;text-align:right}
+.pipe{margin-top:10px;font-size:12px;color:#cfc8e8;line-height:1.65;word-break:break-word}
+.pipe b{color:#e9d5ff}
+.tierSeg{display:flex;gap:4px;padding:4px;border-radius:14px;background:rgba(255,255,255,.05);
+ border:1px solid rgba(255,255,255,.08);margin-bottom:14px}
+.tierSeg button{flex:1;padding:9px 0;border-radius:11px;border:0;background:transparent;
+ color:#a79fc0;font-size:13px;font-weight:700}
+.tierSeg button.on{background:linear-gradient(90deg,#a855f7,#7c3aed);color:#fff}
+.sliderRow{display:grid;grid-template-columns:64px 1fr 44px;align-items:center;gap:12px;margin:10px 0}
+.sliderRow label{font-size:13.5px;font-weight:650;color:#e9e4ff}
+.sliderRow output{text-align:right;font-size:13px;color:#c4b5fd;font-weight:700}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:8px;border-radius:99px;
+ background:linear-gradient(90deg,#7c3aed var(--v,0%),rgba(255,255,255,.12) var(--v,0%));outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+ background:#fff;border:4px solid #a855f7;cursor:pointer}
+.weights{font-size:11.5px;color:#a79fc0;line-height:1.6;margin-top:8px}.weights b{color:#e9d5ff}
+.swatches{display:flex;gap:12px;align-items:center}
+.sw{width:34px;height:34px;border-radius:50%;border:2px solid rgba(255,255,255,.18)}
+.sw.on{border-color:#e9d5ff;box-shadow:0 0 0 3px rgba(168,85,247,.45)}
+.swatches small{color:#a79fc0;font-size:12px}
+.logLines{font-family:ui-monospace,monospace;font-size:10.5px;line-height:1.55;color:#9fe8c0;
+ white-space:pre-wrap;word-break:break-word;max-height:118px;overflow:hidden}
+/* ---------- widget (primary, desktop chat) ---------- */
+#chatLayout{display:none}
+body.mode-widget #chatLayout{display:grid;grid-template-columns:232px 1fr 308px;gap:18px;
+ padding:20px;height:100vh}
+.chatCol{display:flex;flex-direction:column;gap:14px;min-width:0}
+.chatHead{padding:16px 20px;display:flex;align-items:center;gap:12px}
+.chatHead h2{font-size:17px;letter-spacing:.06em}.chatHead p{font-size:12px;color:#a79fc0;margin-top:2px}
+.chatBody{flex:1;padding:20px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.msg{max-width:72%;padding:12px 16px;border-radius:18px;font-size:14px;line-height:1.55;
+ background:rgba(22,20,38,.92);border:1px solid rgba(168,130,255,.18)}
+.msg.me{align-self:flex-end;background:linear-gradient(90deg,rgba(168,85,247,.75),rgba(124,58,237,.55))}
+.msg small{display:block;color:#c4b5fd;font-size:11px;margin-bottom:4px;letter-spacing:.08em}
+.chatInput{display:flex;align-items:center;gap:14px;padding:14px 14px 14px 22px;border-radius:999px}
+.chatInput .ph{flex:1;color:#a79fc0;font-size:15px}
+.send{width:46px;height:46px;border-radius:50%;border:0;color:#fff;
+ background:linear-gradient(135deg,#c084fc,#7c3aed);display:grid;place-items:center;font-size:18px;
+ box-shadow:0 10px 26px rgba(147,51,234,.5)}
+.companionRail{display:flex;flex-direction:column;gap:14px;min-height:0}
+.companionCard{padding:20px 18px 16px;text-align:center}
+.circleWrap{width:140px;height:140px;contain:strict;margin:0 auto;border-radius:50%;overflow:hidden;position:relative;
+ background:#0a0716;box-shadow:0 0 0 2px var(--stateColor),0 0 28px var(--stateColor),
+ 0 18px 44px rgba(0,0,0,.55)}
+.circleWrap canvas{width:100%;height:100%;display:block;contain:strict;will-change:transform}
+.waveOverlay{display:none;position:absolute;left:50%;bottom:12%;transform:translateX(-50%);
+ gap:3px;align-items:center;z-index:2;pointer-events:none}
+body[data-state="talking"] .waveOverlay{display:flex}
+.waveOverlay i{width:3px;border-radius:2px;background:#e9d5ff;box-shadow:0 0 6px #a855f7}
+.waveOverlay i:nth-child(1){height:8px}.waveOverlay i:nth-child(2){height:14px}
+.waveOverlay i:nth-child(3){height:20px}.waveOverlay i:nth-child(4){height:12px}
+.waveOverlay i:nth-child(5){height:17px}.waveOverlay i:nth-child(6){height:9px}
+.companionName{font-size:21px;letter-spacing:.22em;margin-top:14px}
+.statusPill{display:inline-flex;align-items:center;gap:8px;margin-top:8px;padding:6px 14px;
+ border-radius:999px;border:1px solid var(--stateColor);color:#fff;font-size:12.5px;font-weight:650;
+ background:rgba(10,8,20,.55)}
+.statusPill i{width:8px;height:8px;border-radius:50%;background:var(--stateColor);
+ box-shadow:0 0 10px var(--stateColor)}
+.companionCard .sub{font-size:11.5px;color:#a79fc0;margin-top:8px;line-height:1.5}
+.companionRail .states{flex-wrap:wrap;justify-content:center}
+.companionRail .states button{padding:7px 10px;font-size:12px}
+.miniPerf{font-size:11.5px;color:#cfc8e8;line-height:1.7;text-align:left}
+.miniPerf b{color:#fff}
+/* ---------- widget-mobile (80px header pill) ---------- */
+#mobileLayout{display:none}
+body.mode-widget-mobile #mobileLayout{display:flex;flex-direction:column;gap:12px;
+ padding:14px;height:100vh;max-width:520px;margin:0 auto}
+.mobileHead{display:flex;align-items:center;gap:14px;padding:12px 16px}
+.mobileHead .circleWrap{width:80px;height:80px;margin:0;flex:none}
+.mobileHead .waveOverlay{display:none;position:absolute;left:50%;bottom:12%;transform:translateX(-50%);
+ gap:3px;align-items:center;z-index:2;pointer-events:none}
+body[data-state="talking"] .waveOverlay{display:flex}
+.waveOverlay i{width:3px;border-radius:2px;background:#e9d5ff;box-shadow:0 0 6px #a855f7}
+.waveOverlay i:nth-child(1){height:8px}.waveOverlay i:nth-child(2){height:14px}
+.waveOverlay i:nth-child(3){height:20px}.waveOverlay i:nth-child(4){height:12px}
+.waveOverlay i:nth-child(5){height:17px}.waveOverlay i:nth-child(6){height:9px}
+.companionName{margin-top:0;font-size:19px}
+.mobileHead .statusPill{margin-top:6px}
+body.mode-widget-mobile .chatBody{padding:16px}
+body.mode-widget-mobile .msg{max-width:86%;font-size:13.5px}
+</style>
+<script type="importmap">{"imports":{
+ "three":"../../prototypes/avatar-webgpu/vendor/three/build/three.module.js",
+ "three/webgpu":"../../prototypes/avatar-webgpu/vendor/three/build/three.webgpu.js",
+ "three/tsl":"../../prototypes/avatar-webgpu/vendor/three/build/three.tsl.js",
+ "three/addons/":"../../prototypes/avatar-webgpu/vendor/three/examples/jsm/"}}</script></head>
+<body class="mode-studio" data-state="connected">
+
+<!-- ===== STUDIO (secondary modal: customize / presets / quality / proof) ===== -->
+<div id="studioWrap">
+ <aside class="glass side"><div class="logo"><div class="mark">T</div>
+  <div><h1>T.A.R.A.</h1><p>Studio · Customize</p></div></div>
+  <nav class="nav"><a class="on"><i>◉</i>Avatar</a><a><i>☺</i>Expression</a><a><i>≋</i>Voice</a>
+  <a><i>✦</i>Appearance</a><a><i>⌒</i>Hair</a><a><i>▣</i>Environment</a><a><i>↗</i>Motion</a>
+  <a><i>⬡</i>Mesh (ICT)</a><a><i>⚙</i>Settings</a></nav>
+  <div class="foot"><b class="footTier">Quality · High (Tier 2)</b><br>
+  <span class="footDrs">Render scale 1.00× · DRS canvas only</span><br>
+  <span class="footBackend">Backend: …</span></div></aside>
+ <div class="center">
+  <div class="stage" id="stage">
+   <div class="chip" style="top:20px;left:20px"><span class="dot"></span><span class="stageChip">Live canvas · V1 bust</span></div>
+   <div class="chip" style="top:20px;right:20px"><span class="rendererBadge" data-path="">…</span> · <span class="drsChip">DRS 1.00×</span></div>
+   <div class="viewbar">
+    <button data-view="front" class="on">Front</button>
+    <button data-view="three-quarter">3/4</button>
+    <button data-wire="1">Wireframe</button>
+   </div>
+   <div class="who"><div><h2 class="presetName">MAYA</h2>
+    <p class="presetDesc">Preset 01 · purple accent · ICT bust + TSL assets</p></div>
+    <div class="states">
+     <button data-state="connected" class="on">Connected</button>
+     <button data-state="talking">Talking</button>
+     <button data-state="thinking">Thinking</button>
+    </div></div>
+  </div>
+  <div class="picker" id="picker"></div>
+ </div>
+ <div class="rail">
+  <section class="glass panel"><h3>Quality tier · working</h3>
+   <div class="tierSeg">
+    <button data-tier="low">Low</button><button data-tier="mid">Mid</button>
+    <button data-tier="high" class="on">High</button></div>
+   <h3>Performance · measured live</h3>
+   <div class="perf"><div class="fps"><b class="perfFps">— FPS</b>
+    <small class="perfFrame">frame — ms<br>real rAF measurement</small></div>
+    <div class="kv">
+     <div><span>Draw calls</span><b class="perfDraws">—</b></div>
+     <div><span>Triangles</span><b class="perfTris">—</b></div>
+     <div><span>JS heap</span><b class="perfHeap">—</b></div>
+     <div><span>Canvas px</span><b class="perfCanvas">—</b></div>
+     <div><span>LOD / DRS</span><b class="perfLod">—</b></div>
+    </div></div>
+   <p class="pipe perfPipe">Renderer: <b>…</b></p></section>
+  <section class="glass panel"><h3>Expression sliders · working</h3>
+   <div class="sliderRow"><label>Smile</label><input type="range" class="slider-smile" min="0" max="100" value="0"><output class="out-smile">0%</output></div>
+   <div class="sliderRow"><label>Talk</label><input type="range" class="slider-talk" min="0" max="100" value="0"><output class="out-talk">0%</output></div>
+   <div class="sliderRow"><label>Blink</label><input type="range" class="slider-blink" min="0" max="100" value="0"><output class="out-blink">0%</output></div>
+   <p class="weights">weights f32[52] · active ≤<b class="morphCap">32</b> (tier cap)<br>
+   mouthSmileL/R <b class="wSmile">0.00</b> · jawOpen <b class="wTalk">0.00</b> · eyeBlinkL/R <b class="wBlink">0.00</b><br>
+   ICT sparse morphs (Agent 4 evaluator, Agent 2 buffers).</p></section>
+  <section class="glass panel"><h3>Appearance</h3>
+   <div class="swatches"><div class="sw on" style="background:#e8b48f"></div>
+   <div class="sw" style="background:#c98a5e"></div><div class="sw" style="background:#8a5a3b"></div>
+   <div class="sw" style="background:#5b3a26"></div><div class="sw" style="background:#a855f7"></div>
+   <small>Skin tone · accent</small></div></section>
+  <section class="glass panel"><h3>Log · INTEGRATED</h3><div class="logLines"></div></section>
+ </div>
+</div>
+
+<!-- ===== WIDGET (primary: desktop chat + 140px circular companion) ===== -->
+<div id="chatLayout">
+ <aside class="glass side"><div class="logo"><div class="mark">T</div>
+  <div><h1>T.A.R.A.</h1><p>Companion Chat</p></div></div>
+  <nav class="nav"><a class="on"><i>◉</i>Chat</a><a><i>☺</i>Companion</a><a><i>≋</i>Voice</a>
+  <a><i>✦</i>Studio</a><a><i>⚙</i>Settings</a></nav>
+  <div class="foot"><b class="footTier">Quality · Low (Tier 0)</b><br>
+  <span class="footDrs">DRS canvas only</span><br><span class="footBackend">Backend: …</span></div></aside>
+ <div class="chatCol">
+  <div class="glass chatHead"><div class="mark">T</div>
+   <div><h2>Chat with MAYA</h2><p>Live 3D companion widget · right rail</p></div></div>
+  <div class="glass chatBody">
+   <div class="msg"><small>MAYA</small>Hey Abett — nenu ikkade unna. Widget lo live ga kanipisthunna kada?</div>
+   <div class="msg me">Avunu, circular widget lo clear ga unnav. Smile cheyu.</div>
+   <div class="msg"><small>MAYA</small>Smile / Talk / Blink sliders right rail lo unnai — try cheyu, morphs live ga move avuthai.</div>
+   <div class="msg me">Studio open cheyali ante?</div>
+   <div class="msg"><small>MAYA</small>Studio secondary modal — presets, quality, wireframe proof akkada. Daily chat ki widget chaalu.</div>
+  </div>
+  <div class="glass chatInput"><span class="ph">Message MAYA…</span><span style="color:#c084fc;font-size:13px;font-weight:650">Mic</span>
+   <button class="send">↑</button></div>
+ </div>
+ <div class="companionRail">
+  <section class="glass companionCard">
+   <div class="circleWrap" id="widgetSlot"><div class="waveOverlay"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+   <div class="companionName presetName">MAYA</div>
+   <div><span class="statusPill"><i></i><span class="statusText">Connected</span></span></div>
+   <p class="sub stageChip">Live widget · 140px · LOD2 default</p>
+  </section>
+  <section class="glass panel"><h3>Widget controls</h3>
+   <div class="tierSeg"><button data-tier="low">Low</button><button data-tier="mid">Mid</button>
+    <button data-tier="high">High</button></div>
+   <div class="seg" style="margin-bottom:10px">
+    <button data-view="front" class="on">Front</button>
+    <button data-view="three-quarter">3/4</button>
+    <button data-wire="1">Wire</button></div>
+   <div class="states" style="justify-content:center">
+    <button data-state="connected">Connected</button>
+    <button data-state="talking">Talking</button>
+    <button data-state="thinking">Thinking</button><button data-state="happy">Happy</button></div>
+   <div class="sliderRow"><label>Smile</label><input type="range" class="slider-smile" min="0" max="100" value="0"><output class="out-smile">0%</output></div>
+   <div class="sliderRow"><label>Talk</label><input type="range" class="slider-talk" min="0" max="100" value="0"><output class="out-talk">0%</output></div>
+   <div class="sliderRow"><label>Blink</label><input type="range" class="slider-blink" min="0" max="100" value="0"><output class="out-blink">0%</output></div>
+   <p class="miniPerf"><b class="perfFps">— FPS</b> · draws <b class="perfDraws">—</b> ·
+   tris <b class="perfTris">—</b><br>heap <b class="perfHeap">—</b> · canvas <b class="perfCanvas">—</b> ·
+   <b class="perfLod">—</b></p>
+   <p class="pipe perfPipe">Renderer: <b>…</b></p></section>
+  <section class="glass panel"><h3>Log · INTEGRATED</h3><div class="logLines"></div></section>
+ </div>
+</div>
+
+<!-- ===== WIDGET-MOBILE (80px header pill) ===== -->
+<div id="mobileLayout">
+ <div class="glass mobileHead">
+  <div class="circleWrap" id="mobileSlot"><div class="waveOverlay"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+  <div><div class="companionName presetName">MAYA</div>
+   <span class="statusPill"><i></i><span class="statusText">Connected</span></span>
+   <p class="sub stageChip" style="font-size:11px;color:#a79fc0;margin-top:6px">Live widget · 80px</p></div>
+ </div>
+ <div class="glass chatBody">
+  <div class="msg"><small>MAYA</small>Mobile header pill lo unna — 80px lo kuda expression clear ga kanipisthundi.</div>
+  <div class="msg me">Blink + smile try chesthunna.</div>
+  <div class="msg"><small>MAYA</small>Controls kinda unnai. Studio proof ki mode=studio.</div>
+ </div>
+ <section class="glass panel"><h3>Widget controls</h3>
+  <div class="tierSeg"><button data-tier="low">Low</button><button data-tier="mid">Mid</button>
+   <button data-tier="high">High</button></div>
+  <div class="seg" style="margin-bottom:10px">
+   <button data-view="front" class="on">Front</button>
+   <button data-view="three-quarter">3/4</button>
+   <button data-wire="1">Wire</button></div>
+  <div class="states" style="justify-content:center">
+   <button data-state="connected">Connected</button>
+   <button data-state="talking">Talking</button>
+   <button data-state="thinking">Thinking</button><button data-state="happy">Happy</button></div>
+  <div class="sliderRow"><label>Smile</label><input type="range" class="slider-smile" min="0" max="100" value="0"><output class="out-smile">0%</output></div>
+  <div class="sliderRow"><label>Talk</label><input type="range" class="slider-talk" min="0" max="100" value="0"><output class="out-talk">0%</output></div>
+  <div class="sliderRow"><label>Blink</label><input type="range" class="slider-blink" min="0" max="100" value="0"><output class="out-blink">0%</output></div>
+  <p class="miniPerf"><b class="perfFps">— FPS</b> · draws <b class="perfDraws">—</b> ·
+  tris <b class="perfTris">—</b> · canvas <b class="perfCanvas">—</b> · <b class="perfLod">—</b></p>
+  <p class="pipe perfPipe">Renderer: <b>…</b></p>
+  <div class="logLines"></div></section>
+ <div class="glass chatInput"><span class="ph">Message MAYA…</span>
+  <button class="send">↑</button></div>
+</div>
+
+<canvas id="gl" style="display:none"></canvas>
+<script type="module">
+// T.A.R.A. integrated V1 bust proof gate (CONTRACT.md 17:55 + UX pivot 17:57).
+// Studio = Agent5 UI + Agent2 ICT buffers + Agent3 TSL assets + Agent4 sparse
+// morphs. Widget = primary circular companion (140px desktop / 80px mobile).
+// WebGPURenderer primary (TSL -> WGSL), WebGL2 fallback logged (TSL -> GLSL
+// via WebGPURenderer forceWebGL backend; plain-material WebGLRenderer only if
+// WebGPURenderer init itself fails). Rust+wgpu NATIVE desktop path stays in
+// plan (not WASM, not dropped) — this page is the browser proof surface.
+import * as THREE_GPU from 'three/webgpu';
+import { WebGPURenderer } from 'three/webgpu';
+import * as TSL from 'three/tsl';
+import { createStrandAlphaTexture } from './agent3/agent3-assets.js';
+import {
+  createSkinMaterialTSL, createIrisMaterialTSL, createCorneaMaterialTSL,
+  createHairMaterialTSL, createFabricMaterialTSL, createNeonMaterialTSL,
+  createMetalMaterialTSL,
+} from './agent3/agent3-tsl.js';
+import {
+  createMergedHairGeometry, createDrapedHoodieGeometry, createPipingGeometry,
+  createMergedEyesGeometry, createMergedHoopsGeometry, createMergedBrowsGeometry,
+  createHairShellGeometry,
+} from './agent3/agent3-fix-geometry.js';
+import { buildActiveList, evaluateSparseCPU, TIER_CAPS } from './agent4/sparse-morphs.js';
+
+const q = new URLSearchParams(location.search);
+const logLines = [];
+function log(s) {
+  logLines.push(s);
+  console.log('INTEGRATED ' + s);
+  document.querySelectorAll('.logLines').forEach(el => {
+    el.textContent = logLines.slice(-7).join('\n');
+  });
+}
+window.__result = null;
+
+// ---- params (all preserved across modes) ----
+// mode=studio|widget|widget-mobile (default studio, back-compat proof gate)
+// tier=low|mid|high (default: studio high, widget/widget-mobile low)
+// lod=0|1|2 override (tier still drives DRS + morph cap + Tier0 CSS)
+// view=front|34|three-quarter|wire|wireframe ; wire=1
+// smile/talk/blink 0..1 or 0..100 (>1 treated as percent)
+// state=connected|talking|thinking ; preset=maya|kabir|lin|marcus
+// renderer=webgl forces WebGL2 backend ; idle=0 disables widget nod/blink
+const modeRaw = (q.get('mode') || 'studio').toLowerCase();
+const mode = ['widget', 'widget-mobile', 'studio'].includes(modeRaw) ? modeRaw : 'studio';
+const isWidget = mode !== 'studio';
+const TIERS = {
+  low:  { drs: 0.65, lod: 'lod2', label: 'Low · Tier 0' },
+  mid:  { drs: 0.85, lod: 'lod1', label: 'Mid · Tier 1' },
+  high: { drs: 1.00, lod: 'lod0', label: 'High · Tier 2' },
+};
+let tier = (q.get('tier') || (isWidget ? 'low' : 'high')).toLowerCase();
+if (!TIERS[tier]) tier = isWidget ? 'low' : 'high';
+const lodParam = q.get('lod');
+let lodOverride = null;
+if (lodParam !== null) {
+  const m = String(lodParam).toLowerCase().replace('lod', '');
+  if (['0', '1', '2'].includes(m)) lodOverride = 'lod' + m;
+}
+const viewRaw = (q.get('view') || 'front').toLowerCase();
+let view = (viewRaw === '34' || viewRaw === 'three-quarter' || viewRaw === '3/4')
+  ? 'three-quarter' : 'front';
+let wire = q.get('wire') === '1' || viewRaw === 'wire' || viewRaw === 'wireframe';
+let stateName = (q.get('state') || 'connected').toLowerCase();
+if (stateName === 'idle') stateName = 'connected';
+if (!['connected', 'talking', 'thinking', 'happy'].includes(stateName)) stateName = 'connected';
+const STATE_DEFAULTS = {
+  connected: { smile: 0.30, talk: 0, blink: 0 },
+  talking:   { smile: 0.35, talk: 0.70, blink: 0 },
+  thinking:  { smile: 0.20, talk: 0, blink: 0.30 },
+  happy:     { smile: 0.95, talk: 0.15, blink: 0.10 },
+};
+function weightParam(name) {
+  if (!q.has(name)) return null;
+  let v = Number(q.get(name));
+  if (!Number.isFinite(v)) return null;
+  if (v > 1) v /= 100;
+  return Math.min(1, Math.max(0, v));
+}
+const weights = { ...STATE_DEFAULTS[stateName] };
+for (const k of ['smile', 'talk', 'blink']) {
+  const v = weightParam(k);
+  if (v !== null) weights[k] = v;
+}
+const explicitBlink = q.has('blink');
+const idleAnim = q.get('idle') !== '0';
+const PRESETS = {
+  maya:   { name: 'MAYA',   desc: 'Preset 01 · purple accent', accent: '#a855f7', tile: 'linear-gradient(135deg,#c084fc,#7c3aed)' },
+  kabir:  { name: 'KABIR',  desc: 'Preset 02 · cyan accent',   accent: '#22d3ee', tile: 'linear-gradient(135deg,#67e8f9,#0891b2)' },
+  lin:    { name: 'LIN',    desc: 'Preset 03 · violet accent', accent: '#8b5cf6', tile: 'linear-gradient(135deg,#a78bfa,#6d28d9)' },
+  marcus: { name: 'MARCUS', desc: 'Preset 04 · amber accent',  accent: '#f59e0b', tile: 'linear-gradient(135deg,#fbbf24,#d97706)' },
+};
+let preset = (q.get('preset') || 'maya').toLowerCase();
+if (!PRESETS[preset]) preset = 'maya';
+
+// ---- DOM mode + canvas slot ----
+document.body.className = 'mode-' + mode;
+document.body.dataset.state = stateName;
+const canvas = document.getElementById('gl');
+canvas.style.display = 'block';
+const slot = mode === 'widget' ? document.getElementById('widgetSlot')
+  : mode === 'widget-mobile' ? document.getElementById('mobileSlot')
+  : document.getElementById('stage');
+if (mode === 'studio') slot.prepend(canvas); else slot.appendChild(canvas);
+const picker = document.getElementById('picker');
+for (const [key, p] of Object.entries(PRESETS)) {
+  const b = document.createElement('button');
+  b.className = 'preset'; b.dataset.preset = key; b.style.color = p.accent;
+  b.innerHTML = `<span class="tile" style="background:${p.tile}">${p.name[0]}</span>` +
+    `<span><span class="num">${key === 'maya' ? '01' : key === 'kabir' ? '02' : key === 'lin' ? '03' : '04'}</span>` +
+    `<h4 style="color:#f4f1ff">${p.name}</h4><p>${p.desc.split('· ')[1]}</p></span>`;
+  picker.appendChild(b);
+}
+log(`mode=${mode} tier=${tier} lod=${lodOverride || TIERS[tier].lod}` +
+  `${lodOverride ? ' (lod override)' : ''} view=${view}${wire ? '+wire' : ''} state=${stateName}` +
+  ` smile=${weights.smile} talk=${weights.talk} blink=${weights.blink} preset=${preset}`);
+
+// ---- renderer: WebGPURenderer primary, WebGL2 fallback logged ----
+let THREE = THREE_GPU, renderer, backend, adapter = 'unknown', tslActive = true;
+const forceWebGL = q.get('renderer') === 'webgl' || q.get('backend') === 'webgl';
+try {
+  if (!forceWebGL && !navigator.gpu) throw new Error('navigator.gpu missing');
+  renderer = new WebGPURenderer({ canvas, antialias: true, alphaToCoverage: true,
+    forceWebGL, powerPreference: 'high-performance' });
+  await Promise.race([renderer.init(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('init timeout 8s')), 8000))]);
+  backend = renderer.backend?.isWebGPUBackend === true ? 'webgpu' : 'webgl2';
+  if (backend === 'webgl2') log('WebGPURenderer on WebGL2 backend (TSL -> GLSL fallback)');
+} catch (e) {
+  log(`WebGPURenderer init failed (${e.message}) — plain WebGL2 fallback, TSL off`);
+  THREE = await import('three');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  backend = 'webgl2-plain'; tslActive = false;
+}
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.info.autoReset = false;
+if (backend === 'webgpu') {
+  try {
+    let info = renderer.backend?.device?.adapterInfo || null;
+    if (!info && navigator.gpu) {
+      const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      info = ad?.info || null;
+    }
+    if (info) adapter = [info.vendor, info.architecture, info.device, info.description]
+      .filter(Boolean).join(' ') || 'webgpu (info empty)';
+  } catch (e) { adapter = 'webgpu (adapter info error: ' + e.message + ')'; }
+} else {
+  const gl = renderer.getContext();
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  adapter = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+}
+// Renderer badge: label derived from the real backend (3001521 harness
+// semantics: three-webgpu / three-webgl-fallback / fallback-2d), never faked.
+const badgePath = backend === 'webgpu' ? 'three-webgpu'
+  : backend === 'webgl2' ? 'three-webgl-fallback' : 'fallback-2d';
+const badgeLabel = backend === 'webgpu' ? 'WebGPU'
+  : backend === 'webgl2' ? 'WebGL fallback' : '2D fallback';
+document.body.dataset.path = badgePath;
+document.querySelectorAll('.rendererBadge').forEach(el => {
+  el.dataset.path = badgePath; el.textContent = badgeLabel;
+});
+log(`three r${THREE.REVISION} backend=${backend} badge=${badgePath} tsl=${tslActive} forceWebGL=${forceWebGL}`);
+log(`adapter=${adapter}`);
+log('Rust+wgpu NATIVE desktop path stays in plan (not WASM, not dropped)');
+
+// ---- scene / lights (strong rim in widget for silhouette at 80-140px) ----
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14101f);
+const camera = new THREE.PerspectiveCamera(isWidget ? 30 : 30, 1, 0.01, 50);
+const key = new THREE.DirectionalLight(0xffe3c2, 1.9); key.position.set(0.45, 0.75, 0.65); scene.add(key);
+const fill = new THREE.DirectionalLight(0xbfd9ff, 0.7); fill.position.set(-0.6, 0.1, 0.5); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xd8f0e2, isWidget ? 2.4 : 1.25);
+rim.position.set(0, 0.4, -0.8); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0x8a7bd8, 0x1a1428, 0.40));
+
+// ---- ICT buffers (Agent 2 contract: 48B stride, u32 index, sparse morphs) ----
+const lodCache = new Map();
+async function loadLod(lod) {
+  if (lodCache.has(lod)) return lodCache.get(lod);
+  const base = `./ict/${lod}.`;
+  const fetchOk = async (url, kind) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url} HTTP ${r.status}`);
+    return kind === 'json' ? r.json() : r.arrayBuffer();
+  };
+  const [vBuf, iBuf, miBuf, mdBuf, ranges] = await Promise.all([
+    fetchOk(base + 'vertices.bin'), fetchOk(base + 'indices.bin'),
+    fetchOk(base + 'morphIndex.bin'), fetchOk(base + 'morphDelta.bin'),
+    fetchOk(base + 'morphRanges.json', 'json')]);
+  const inter = new Float32Array(vBuf);           // 12 f32/vertex (48B)
+  const vertCount = inter.length / 12;
+  const pos = new Float32Array(vertCount * 3), nor = new Float32Array(vertCount * 3);
+  const uvA = new Float32Array(vertCount * 2), tan = new Float32Array(vertCount * 4);
+  for (let i = 0; i < vertCount; i++) {
+    pos.set(inter.subarray(i * 12, i * 12 + 3), i * 3);
+    nor.set(inter.subarray(i * 12 + 3, i * 12 + 6), i * 3);
+    uvA.set(inter.subarray(i * 12 + 6, i * 12 + 8), i * 2);
+    tan.set(inter.subarray(i * 12 + 8, i * 12 + 12), i * 4);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvA, 2));
+  geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 4));
+  const index = new Uint32Array(iBuf);
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
+  if (!Array.isArray(ranges) || ranges.length !== 52)
+    throw new Error(`${lod} morphRanges length ${ranges?.length} != 52`);
+  const rangeTable = new Uint32Array(52 * 2);
+  ranges.forEach((r, i) => { rangeTable[i * 2] = r.offset; rangeTable[i * 2 + 1] = r.count; });
+  const entry = { lod, geo, basePos: pos, vertCount, tris: index.length / 3,
+    packed: { morphIndex: new Uint32Array(miBuf),
+              morphDelta: new Float32Array(mdBuf), rangeTable } };
+  lodCache.set(lod, entry);
+  log(`ict ${lod} verts=${vertCount} tris=${entry.tris} morphEntries=${entry.packed.morphIndex.length}`);
+  return entry;
+}
+
+// ---- materials: Agent3 TSL (skin LUT+SH, dual eye, Kajiya-Kay hair) ----
+let lutTex = null;
+try {
+  lutTex = await new THREE.TextureLoader().loadAsync('./agent3/skin-lut.png');
+  lutTex.minFilter = THREE.LinearFilter; lutTex.generateMipmaps = false;
+  lutTex.colorSpace = THREE.NoColorSpace;
+} catch (e) { log('skin-lut.png load failed: ' + e.message); }
+const strandTex = createStrandAlphaTexture(THREE);
+function makeMaterials() {
+  if (tslActive && lutTex) {
+    // Widget: skin LUT + strong rim; SSSS/micro-pore skipped (aliasing/waste).
+    return {
+      skin: createSkinMaterialTSL(THREE, TSL, { lutTexture: lutTex, microPore: !isWidget }),
+      iris: createIrisMaterialTSL(THREE, TSL),
+      cornea: createCorneaMaterialTSL(THREE),
+      hair: createHairMaterialTSL(THREE, TSL, { strandTexture: strandTex }),
+      fabric: createFabricMaterialTSL(THREE, TSL),
+      neon: createNeonMaterialTSL(THREE, TSL),
+      metal: createMetalMaterialTSL(THREE),
+    };
+  }
+  log('plain materials (no TSL): skin LUT/eye/hair shaders unavailable on this path');
+  return {
+    skin: new THREE.MeshStandardMaterial({ color: 0xc98f66, roughness: 0.5 }),
+    iris: new THREE.MeshStandardMaterial({ color: 0x3a2008, roughness: 0.15 }),
+    cornea: new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true,
+      opacity: 0.14, roughness: 0.03, depthWrite: false }),
+    hair: new THREE.MeshStandardMaterial({ color: 0x2a1b12, roughness: 0.45,
+      side: THREE.DoubleSide, alphaMap: strandTex, alphaTest: 0.08 }),
+    fabric: new THREE.MeshStandardMaterial({ color: 0x262833, roughness: 0.86,
+      side: THREE.DoubleSide }),
+    neon: new THREE.MeshStandardMaterial({ color: 0x1a0a2e,
+      emissive: new THREE.Color(0.48, 0.06, 1.0), emissiveIntensity: 1.4 }),
+    metal: new THREE.MeshStandardMaterial({ color: 0xc9cdd6, metalness: 0.95, roughness: 0.2 }),
+  };
+}
+const mats = makeMaterials();
+
+// ---- assembly: 9 meshes total (draw calls < 15) ----
+const assembly = new THREE.Group();
+const hairGeo = createMergedHairGeometry(THREE);
+const head = new THREE.Mesh(new THREE.BufferGeometry(), mats.skin); head.name = 'ict-head-skin';
+const iris = new THREE.Mesh(createMergedEyesGeometry(THREE), mats.iris); iris.name = 'eyes-iris-merged';
+const cornea = new THREE.Mesh(createMergedEyesGeometry(THREE, { cornea: true }), mats.cornea);
+cornea.name = 'eyes-cornea-merged';
+const hair = new THREE.Mesh(hairGeo, mats.hair); hair.name = 'hair-cards-MERGED-1draw';
+const collar = new THREE.Mesh(createDrapedHoodieGeometry(THREE), mats.fabric);
+collar.name = 'draped-hoodie-collar';
+const piping = new THREE.Mesh(createPipingGeometry(THREE), mats.neon); piping.name = 'neon-piping-merged';
+const hoops = new THREE.Mesh(createMergedHoopsGeometry(THREE), mats.neon); hoops.name = 'hoop-earrings-merged';
+const brows = new THREE.Mesh(createMergedBrowsGeometry(THREE),
+  new THREE.MeshStandardMaterial({ color: 0x241610, roughness: 0.6, side: THREE.DoubleSide }));
+brows.name = 'brows-merged';
+const hairShell = new THREE.Mesh(createHairShellGeometry(THREE),
+  new THREE.MeshStandardMaterial({ color: 0x1a120c, roughness: 0.72, side: THREE.DoubleSide }));
+hairShell.name = 'hair-density-shell';
+const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.006), mats.metal);
+zipper.position.set(0, -0.115, 0.084); zipper.name = 'zipper-metal';
+const ring = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.0018, 8, 96),
+  new THREE.MeshBasicMaterial({ color: 0xa855f7 }));
+ring.position.set(0, -0.01, -0.10); ring.name = 'accent-ring';
+ring.visible = !isWidget; // widget uses CSS glow ring instead
+assembly.add(head, iris, cornea, hairShell, hair, brows, collar, piping, hoops, zipper, ring);
+scene.add(assembly);
+log(`assembly meshes=${assembly.children.length} hairCardsMerged=${hairGeo.userData.cardCount}` +
+  ` hairTris=${hairGeo.index.count / 3} microPore=${tslActive && !isWidget}`);
+
+// ---- sparse morphs (Agent 4 evaluator; widget weights boosted for 96-160px) ----
+let current = null, activeCount = 0, effective = { ...weights };
+function applyMorphs() {
+  if (!current) return;
+  const boost = isWidget ? 1.25 : 1.0;
+  effective = {
+    smile: Math.min(1, weights.smile * boost),
+    talk: Math.min(1, weights.talk * boost),
+    blink: Math.min(1, weights.blink * boost),
+  };
+  const pose = {
+    mouthSmileLeft: effective.smile, mouthSmileRight: effective.smile,
+    jawOpen: effective.talk,
+    eyeBlinkLeft: effective.blink, eyeBlinkRight: effective.blink,
+  };
+  const built = buildActiveList(pose, tier); // caps low8/mid16/high32
+  activeCount = built.activeCount;
+  const posAttr = current.geo.attributes.position;
+  evaluateSparseCPU(current.basePos, current.packed, built.weights,
+    built.activeList, built.activeCount, posAttr.array);
+  posAttr.needsUpdate = true;
+  current.geo.computeVertexNormals(); // no normal deltas in v1 contract
+  document.querySelectorAll('.wSmile').forEach(e => e.textContent = effective.smile.toFixed(2));
+  document.querySelectorAll('.wTalk').forEach(e => e.textContent = effective.talk.toFixed(2));
+  document.querySelectorAll('.wBlink').forEach(e => e.textContent = effective.blink.toFixed(2));
+  document.querySelectorAll('.morphCap').forEach(e => e.textContent = TIER_CAPS[tier]);
+}
+
+// ---- sizing / DRS (canvas only; DOM UI stays native resolution) ----
+function canvasCssSize() {
+  const r = slot.getBoundingClientRect();
+  return [Math.max(1, Math.round(r.width)), Math.max(1, Math.round(r.height))];
+}
+function applySize() {
+  const [w, h] = canvasCssSize();
+  const drs = TIERS[tier].drs;
+  let backing;
+  if (mode === 'widget') backing = Math.min(384, Math.max(256, Math.round(392 * drs)));
+  else if (mode === 'widget-mobile') backing = Math.min(256, Math.max(160, Math.round(256 * drs)));
+  else backing = null;
+  if (backing) { renderer.setPixelRatio(backing / w); renderer.setSize(w, h, false); }
+  else { renderer.setPixelRatio(drs); renderer.setSize(w, h, false); }
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  document.querySelectorAll('.drsChip').forEach(e =>
+    e.textContent = `DRS ${drs.toFixed(2)}× · ${TIERS[tier].label}`);
+  document.querySelectorAll('.perfCanvas').forEach(e =>
+    e.textContent = `${canvas.width}×${canvas.height} / CSS ${w}×${h}`);
+  document.querySelectorAll('.perfLod').forEach(e =>
+    e.textContent = `${current ? current.lod : '…'} · ${drs.toFixed(2)}×`);
+}
+function applyCamera() {
+  // Widget: tight head+bun+collar in circular mask. Studio: full bust.
+  const target = new THREE.Vector3(0, isWidget ? 0.008 : -0.01, 0.01);
+  if (view === 'three-quarter') {
+    if (isWidget) camera.position.set(0.30, 0.03, 0.66);
+    else camera.position.set(0.38, 0.02, 0.84);
+  } else {
+    camera.position.set(0, isWidget ? 0.01 : 0.0, isWidget ? 0.72 : 0.98);
+  }
+  camera.lookAt(target);
+}
+const origMats = new Map(assembly.children.map(m => [m, m.material]));
+function applyWire() {
+  for (const m of assembly.children) {
+    m.material = wire
+      ? new THREE.MeshBasicMaterial({ wireframe: true, color: 0x9a7bd8 })
+      : origMats.get(m);
+  }
+}
+function applyPreset() {
+  const p = PRESETS[preset];
+  ring.material.color.set(p.accent);
+  document.querySelectorAll('.presetName').forEach(e => e.textContent = p.name);
+  document.querySelectorAll('.presetDesc').forEach(e =>
+    e.textContent = p.desc + ' · ICT bust + TSL assets');
+  document.querySelectorAll('[data-preset]').forEach(b =>
+    b.classList.toggle('on', b.dataset.preset === preset));
+}
+function applyStateUI() {
+  document.body.dataset.state = stateName;
+  const label = stateName[0].toUpperCase() + stateName.slice(1);
+  document.querySelectorAll('.statusText').forEach(e => e.textContent = label);
+  document.querySelectorAll('[data-state]').forEach(b => {
+    if (b.tagName === 'BUTTON') b.classList.toggle('on', b.dataset.state === stateName);
+  });
+}
+function applySlidersUI() {
+  for (const k of ['smile', 'talk', 'blink']) {
+    document.querySelectorAll('.slider-' + k).forEach(el => {
+      el.value = Math.round(weights[k] * 100);
+      el.style.setProperty('--v', Math.round(weights[k] * 100) + '%');
+    });
+    document.querySelectorAll('.out-' + k).forEach(e =>
+      e.textContent = Math.round(weights[k] * 100) + '%');
+  }
+}
+function applyTierUI() {
+  document.body.classList.toggle('tier-low', tier === 'low');
+  document.querySelectorAll('[data-tier]').forEach(b =>
+    b.classList.toggle('on', b.dataset.tier === tier));
+  document.querySelectorAll('.footTier').forEach(e =>
+    e.textContent = `Quality · ${TIERS[tier].label}`);
+  document.querySelectorAll('.footDrs').forEach(e =>
+    e.textContent = `Render scale ${TIERS[tier].drs.toFixed(2)}× · DRS canvas only`);
+  document.querySelectorAll('.footBackend').forEach(e =>
+    e.textContent = `Backend: ${backend} · ${current ? current.lod : '…'}`);
+  document.querySelectorAll('.stageChip').forEach(e =>
+    e.textContent = `Live ${isWidget ? 'widget' : 'canvas'} · ${current ? current.lod : '…'}`);
+  document.querySelectorAll('.perfPipe').forEach(e => e.innerHTML =
+    `Renderer: <b>Three.js r${THREE.REVISION} ${backend}${tslActive ? ' + TSL' : ''}</b><br>` +
+    `Adapter: <b>${adapter}</b><br>DRS scales <b>3D canvas only</b> — UI native crisp`);
+  document.querySelectorAll('[data-view]').forEach(b =>
+    b.classList.toggle('on', b.dataset.view === view));
+  document.querySelectorAll('[data-wire]').forEach(b => b.classList.toggle('on', wire));
+}
+
+// ---- measurement: stable frames -> window.__result (no fake numbers) ----
+const WARMUP = 30, SAMPLE = 120;
+let frameCount = 0, sampleTimes = [], lastT = performance.now(), emaMs = 16.7;
+let prevCalls = 0, frameCalls = 0, prevTris = 0, frameTris = 0;
+function resetMeasure(reason) {
+  frameCount = 0; sampleTimes = []; window.__result = null;
+  document.body.dataset.ready = '';
+  if (reason) log('measure reset: ' + reason);
+}
+let tierSeq = 0;
+async function applyTier(reason) {
+  const seq = ++tierSeq;
+  const lod = lodOverride || TIERS[tier].lod;
+  const entry = await loadLod(lod);
+  if (seq !== tierSeq) return;
+  current = entry;
+  head.geometry = entry.geo;
+  applyMorphs(); applySize(); applyTierUI();
+  log(`tier=${tier} lod=${lod} drs=${TIERS[tier].drs} morphCap=${TIER_CAPS[tier]} (${reason})`);
+  resetMeasure(reason);
+}
+
+// ---- controls ----
+document.querySelectorAll('[data-tier]').forEach(b => b.addEventListener('click', () => {
+  tier = b.dataset.tier; applyTier('tier click').catch(err => log('ERROR ' + err.message));
+}));
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+  view = b.dataset.view; applyCamera(); applyTierUI(); resetMeasure('view ' + view);
+  log('view=' + view);
+}));
+document.querySelectorAll('[data-wire]').forEach(b => b.addEventListener('click', () => {
+  wire = !wire; applyWire(); applyTierUI(); resetMeasure('wire ' + wire);
+  log('wireframe=' + wire);
+}));
+document.querySelectorAll('button[data-state]').forEach(b => b.addEventListener('click', () => {
+  stateName = b.dataset.state;
+  Object.assign(weights, STATE_DEFAULTS[stateName]);
+  applyStateUI(); applySlidersUI(); applyMorphs(); resetMeasure('state ' + stateName);
+  log(`state=${stateName} smile=${weights.smile} talk=${weights.talk} blink=${weights.blink}`);
+}));
+document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+  preset = b.dataset.preset; applyPreset(); log('preset=' + preset + ' (accent only, same ICT bust)');
+}));
+for (const k of ['smile', 'talk', 'blink']) {
+  document.querySelectorAll('.slider-' + k).forEach(el =>
+    el.addEventListener('input', () => {
+      weights[k] = Number(el.value) / 100;
+      applySlidersUI(); applyMorphs(); resetMeasure('slider ' + k);
+    }));
+}
+window.addEventListener('resize', () => { applySize(); resetMeasure('resize'); });
+
+// ---- boot + render loop ----
+applyPreset(); applyStateUI(); applySlidersUI(); applyCamera(); applyWire();
+try { await applyTier('boot'); } catch (e) {
+  log('ERROR boot: ' + e.message);
+  window.__result = { error: e.message, mode, backend, adapter };
+  document.body.dataset.ready = 'error';
+  throw e;
+}
+let autoBlinkUntil = 0, nextBlink = performance.now() + 2600;
+function frame() {
+  const now = performance.now();
+  const dt = now - lastT; lastT = now;
+  // Widget life: subtle nod/sway + auto-blink (off if explicit blink / idle=0 / wire).
+  if (isWidget && idleAnim && !wire) {
+    const nod = stateName === 'talking' ? Math.sin(now / 280) * 0.035
+      : stateName === 'thinking' ? Math.sin(now / 900) * 0.02 + 0.03
+      : Math.sin(now / 1600) * 0.012;
+    assembly.rotation.x = nod;
+    assembly.rotation.y = (view === 'three-quarter' ? 0 : Math.sin(now / 2400) * 0.05);
+    if (!explicitBlink && weights.blink === 0) {
+      if (now > nextBlink) { autoBlinkUntil = now + 140; nextBlink = now + 2400 + Math.random() * 1800; }
+      const b = now < autoBlinkUntil ? 0.9 : 0;
+      if ((applyMorphs._autoBlink || 0) !== b) {
+        applyMorphs._autoBlink = b;
+        const saved = weights.blink; weights.blink = b; applyMorphs(); weights.blink = saved;
+      }
+    }
+  }
+  renderer.render(scene, camera);
+  const callsNow = renderer.info.render.calls;
+  if (callsNow >= prevCalls) frameCalls = callsNow - prevCalls;
+  prevCalls = callsNow;
+  const trisNow = renderer.info.render.triangles;
+  if (trisNow >= prevTris) frameTris = trisNow - prevTris;
+  prevTris = trisNow;
+  frameCount++;
+  if (dt > 0 && dt < 250) emaMs = emaMs * 0.92 + dt * 0.08;
+  if (frameCount % 12 === 0) {
+    document.querySelectorAll('.perfFps').forEach(e =>
+      e.textContent = Math.round(1000 / emaMs) + ' FPS');
+    document.querySelectorAll('.perfFrame').forEach(e => e.innerHTML =
+      `frame ${emaMs.toFixed(1)} ms EMA<br>real rAF measurement`);
+    document.querySelectorAll('.perfDraws').forEach(e =>
+      e.textContent = assembly.children.filter(m => m.visible).length);
+    document.querySelectorAll('.perfTris').forEach(e =>
+      e.textContent = frameTris.toLocaleString('en-US'));
+    document.querySelectorAll('.perfHeap').forEach(e => e.textContent =
+      performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + ' MB' : 'n/a');
+  }
+  if (frameCount > WARMUP && sampleTimes.length < SAMPLE && dt > 0 && dt < 1000)
+    sampleTimes.push(dt);
+  if (sampleTimes.length === SAMPLE && !window.__result) {
+    const sorted = [...sampleTimes].sort((a, b) => a - b);
+    const avg = sampleTimes.reduce((a, b) => a + b, 0) / sampleTimes.length;
+    const [cssW, cssH] = canvasCssSize();
+    window.__result = {
+      mode, state: stateName, tier, view, wire, preset,
+      adapter, backend, tsl: tslActive, threeRevision: THREE.REVISION,
+      fps: Math.round(1000 / avg * 10) / 10,
+      frameMsAvg: Math.round(avg * 100) / 100,
+      frameMsP95: Math.round(sorted[Math.floor(sorted.length * 0.95)] * 100) / 100,
+      // Visible meshes = draw submissions (1 material each); backend
+      // info.render.calls delta counts passes, kept separately, not faked.
+      drawCalls: assembly.children.filter(m => m.visible).length,
+      infoCallsDelta: frameCalls,
+      tris: frameTris,
+      drsScale: TIERS[tier].drs,
+      lod: current.lod, lodOverride: !!lodOverride,
+      heap: performance.memory
+        ? Math.round(performance.memory.usedJSHeapSize / 1048576 * 10) / 10 : null,
+      canvas: [canvas.width, canvas.height], css: [cssW, cssH],
+      verts: current.vertCount, morphActive: activeCount, morphCap: TIER_CAPS[tier],
+      weights: { ...weights }, effectiveWeights: { ...effective },
+      hairCards: hairGeo.userData.cardCount, meshes: assembly.children.length,
+      sampleFrames: SAMPLE, warmupFrames: WARMUP,
+    };
+    document.body.dataset.ready = '1';
+    document.body.dataset.result = JSON.stringify(window.__result);
+    log(`RESULT fps=${window.__result.fps} frame=${window.__result.frameMsAvg}ms ` +
+      `p95=${window.__result.frameMsP95}ms drawCalls=${window.__result.drawCalls} ` +
+      `tris=${window.__result.tris} heapMB=${window.__result.heap} ` +
+      `backend=${backend} lod=${current.lod} drs=${TIERS[tier].drs} mode=${mode}`);
+    console.log('INTEGRATED_RESULT ' + JSON.stringify(window.__result));
+  }
+}
+renderer.setAnimationLoop(frame);
+log('render loop started');
+</script></body></html>
