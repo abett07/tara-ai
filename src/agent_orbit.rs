@@ -2,8 +2,11 @@
 //!
 //! The orbit is a presentation model: it never creates, grants or saves an
 //! agent. Every row is derived from the same `Panel` fields the reviewed
-//! preview uses, so the columns cannot disagree with the proposal. Live
-//! desktop orbit windows remain gated by the browser-agent egress policy.
+//! preview uses, so the columns cannot disagree with the proposal. The
+//! only external handoff is the typed `OpenWebsite` action: it stages the
+//! existing `open_website` run operation for approval, and only for an
+//! exact https origin pinned in the browser-agent egress allowlist
+//! (default deny). Staging itself performs no network or launch.
 use crate::agent_builder::Panel;
 
 pub const COLUMNS: usize = 3;
@@ -106,6 +109,54 @@ pub enum Action {
     Clarification,
     LocalNote,
     ScheduledNote,
+    OpenWebsite,
+}
+
+/// Typed external handoff target. Constructible only for an https URL
+/// whose exact origin is pinned in the browser egress allowlist
+/// (`allowed_origins`); an empty or non-matching allowlist denies by
+/// default. No credentials, query or fragment are accepted, so the
+/// staged command shows the exact destination that approval covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWebsite {
+    origin: String,
+    url: String,
+}
+impl OpenWebsite {
+    pub fn pinned(raw: &str, allowed_origins: &[String]) -> Option<Self> {
+        if raw.len() > 1000 {
+            return None;
+        }
+        let url = crate::tools::website(raw)?;
+        if url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        let host = url.host_str()?;
+        let origin = match url.port() {
+            Some(port) => format!("https://{host}:{port}"),
+            None => format!("https://{host}"),
+        };
+        // Exact-origin pin only: IP literals, punycode, subdomains and
+        // unlisted origins all fail closed here.
+        let origin = crate::browser_worker::normalize_allowed_origin(&origin)?;
+        if !crate::browser_worker::origin_allowlisted(allowed_origins, &origin, url.as_str()) {
+            return None;
+        }
+        Some(Self {
+            origin,
+            url: url.to_string(),
+        })
+    }
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+    /// Existing reviewed command for the `open_website` run operation.
+    pub fn command(&self) -> String {
+        format!("/open-web {}", self.url)
+    }
 }
 impl crate::app::State {
     pub fn open_orbit_actions(&mut self) {
@@ -121,6 +172,26 @@ impl crate::app::State {
         };
     }
     pub fn stage_orbit_action(&mut self, owner: i64, chat: i64, kind: Action) {
+        // Egress policy source for the external handoff: the reviewed
+        // browser-worker settings allowlist. Missing, malformed or
+        // expired settings yield no pinned origins (default deny).
+        let allowed_origins = if matches!(kind, Action::OpenWebsite) {
+            crate::browser_dispatch::browser_settings_path()
+                .and_then(|path| crate::browser_dispatch::load_browser_settings(&path))
+                .map(|settings| settings.allowed_origins)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.stage_orbit_action_with_origins(owner, chat, kind, &allowed_origins);
+    }
+    pub(crate) fn stage_orbit_action_with_origins(
+        &mut self,
+        owner: i64,
+        chat: i64,
+        kind: Action,
+        allowed_origins: &[String],
+    ) {
         let scope = (owner, chat);
         if self.dialog != crate::app::Dialog::BotDetails
             || self.orbit_action.scope != Some(scope)
@@ -154,6 +225,15 @@ impl crate::app::State {
             Action::Clarification => format!("Clarification requested: {raw}"),
             Action::LocalNote => format!("/note {raw}"),
             Action::ScheduledNote => format!("/schedule 60 note: {raw}"),
+            Action::OpenWebsite => match OpenWebsite::pinned(raw, allowed_origins) {
+                Some(target) => target.command(),
+                None => {
+                    self.orbit_action.notice = Some(
+                        "Open website needs an exact https origin pinned in the browser egress allowlist. Unpinned origins are denied; nothing was staged.",
+                    );
+                    return;
+                }
+            },
         };
         self.orbit_action = Default::default();
         self.prepare_tool(&command);
@@ -227,6 +307,84 @@ mod tests {
             Some("Selected agent synthetic note")
         );
         assert_eq!((s.runs[0].bot, s.runs[0].chat), (owner, chat));
+        drop(s);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn open_website_requires_exact_pinned_origin_default_deny() {
+        let allowed = vec!["https://example.com".to_owned()];
+        let target = OpenWebsite::pinned("https://example.com/", &allowed).unwrap();
+        assert_eq!(target.origin(), "https://example.com");
+        assert_eq!(target.url(), "https://example.com/");
+        assert_eq!(target.command(), "/open-web https://example.com/");
+        assert!(OpenWebsite::pinned("https://example.com/docs", &allowed).is_some());
+        // Default deny: no pinned origin, no staging target.
+        assert!(OpenWebsite::pinned("https://example.com/", &[]).is_none());
+        for bad in [
+            "http://example.com/",
+            "https://sub.example.com/",
+            "https://example.com.evil.test/",
+            "https://user:pass@example.com/",
+            "https://example.com/?q=1",
+            "https://example.com/#frag",
+            "https://example.com:8443/",
+            "http://127.0.0.1:18099/",
+            "https://127.0.0.1/",
+            "example.com",
+            "/open-web https://example.com/",
+        ] {
+            assert!(OpenWebsite::pinned(bad, &allowed).is_none(), "{bad}");
+        }
+    }
+    #[test]
+    fn orbit_open_website_stages_pinned_origin_for_approval_without_sending() {
+        use crate::runs::{Decision, Execution, Operation, Status};
+        let path = std::env::temp_dir().join(format!(
+            "tara-orbit-web-{}.sqlite",
+            crate::native_session_auth::nonce().unwrap()
+        ));
+        let mut s = reopen(&path);
+        s.start_bot();
+        s.bot_name.replace_text("Orbit Web QA");
+        s.create_bot();
+        s.checkpoint();
+        let owner = s.active_bot_id();
+        let chat = s.current().id;
+        s.bot_details();
+        s.open_orbit_actions();
+        s.orbit_action.text.replace_text("https://example.com/");
+        // Unpinned (default deny): nothing staged, no run, notice shown.
+        s.stage_orbit_action_with_origins(owner, chat, Action::OpenWebsite, &[]);
+        assert!(s.current().draft.text.is_empty());
+        assert!(s.orbit_action.notice.is_some());
+        assert!(s.runs.is_empty());
+        // Exact pinned origin: staged into the composer only, not sent.
+        let allowed = vec!["https://example.com".to_owned()];
+        s.stage_orbit_action_with_origins(owner, chat, Action::OpenWebsite, &allowed);
+        assert_eq!(s.current().draft.text, "/open-web https://example.com/");
+        assert!(s.runs.is_empty());
+        // Sending creates the existing open_website run awaiting approval;
+        // it does not launch anything before that approval.
+        assert!(s.send_draft());
+        let r = s.runs[0].clone();
+        assert_eq!(
+            (r.bot, r.chat, r.operation, r.status),
+            (
+                owner,
+                chat,
+                Operation::OpenWebsite,
+                Status::AwaitingApproval
+            )
+        );
+        assert_eq!(r.payload, "https://example.com/");
+        let store = s.store.as_mut().unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        store.decide_run(owner, &r, Decision::Deny).unwrap();
+        assert!(matches!(store.execute_run().unwrap(), Execution::Idle));
+        drop(s);
+        let s = reopen(&path);
+        assert_eq!(s.runs.len(), 1);
+        assert_eq!(s.runs[0].status, Status::Denied);
         drop(s);
         std::fs::remove_file(path).unwrap();
     }
